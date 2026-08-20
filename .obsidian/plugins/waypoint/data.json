@@ -1,0 +1,20 @@
+{
+%% Error: Cannot create a waypoint in a note that's not the folder note. For more information, check the instructions [here](https://github.com/IdreesInc/Waypoint) %%
+%% Error: Cannot create a landmark in a note that's not the folder note. For more information, check the instructions [here](https://github.com/IdreesInc/Waypoint) %%
+  "stopScanAtFolderNotes": false,
+  "showFolderNotes": false,
+  "showNonMarkdownFiles": true,
+  "foldersOnTop": true,
+  "debugLogging": false,
+  "useWikiLinks": true,
+  "useFrontMatterTitle": false,
+  "showEnclosingNote": false,
+  "folderNoteType": "CUSTOM_FILENAME",
+  "folderNoteFilename": "README.md",
+  "ignorePaths": [
+    "_attachments",
+    ".git"
+  ],
+  "useSpaces": false,
+  "numSpaces": 2
+}

@@ -1,0 +1,24 @@
+{
+  "transformPreset": "DEFAULT",
+  "rules": [
+    {
+      "matcher": {
+        "method": "STARTS_WITH",
+        "value": "00-archive",
+        "context": "NAME"
+      },
+      "mode": "DIM",
+      "excludes": []
+    },
+    {
+      "matcher": {
+        "method": "STARTS_WITH",
+        "value": "00-template",
+        "context": "NAME"
+      },
+      "mode": "DIM",
+      "excludes": []
+    }
+  ],
+  "fileOverwrites": {}
+}
