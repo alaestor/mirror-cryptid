@@ -17,6 +17,7 @@ For use in `md` \#scope/tags and conventional git commit messages.
 - `nix` -- the flake, dev shell, and checks
 - `plan` -- segment and task notes
 - `agents` -- changes to agent-facing documentation
+- `design` -- grilling/finalizing `docs/brainstorming/`, `docs/adr/`, `CONTEXT.md`
 - list to be expanded as needed; submit suggestions for user approval before adding to this list.
 
 Scopes may be narrowed with a path (`scope/nix/check/format`).
