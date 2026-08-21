@@ -19,6 +19,12 @@ brainstorming corpus later once all eight are finalized.)
 Task order matches the reading order in `docs/brainstorming/README.md`, and each
 task is `blocked-by` the one before it: later docs assume earlier ones are settled.
 
+> [!NOTE]
+> Follow-up once all eight are done: a top-level usage guide that advertises cryptid's
+> strengths and weaknesses up front (recommended operating environment, what it does and
+> doesn't defend against). No task exists for this yet — `docs/threat-model.md`'s
+> "plaintext exposure during operation" risk currently carries a placeholder pointer to it.
+
 # Associated Tasks
 
 %% LANDMARK %%
