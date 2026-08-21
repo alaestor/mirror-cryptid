@@ -30,6 +30,15 @@ How reachable a credential's private material is: `offline` (vault-only, air-gap
 `hardware` (on a token, non-exportable), or `host-resident` (a private key file on a
 networked machine — the weakest tier).
 
+**Resident key**:
+The live, in-use private key material for a credential — on a hardware token or a host,
+per its exposure tier. Paired with a break-glass key when the credential requires backup.
+
+**Break-glass key**:
+Distinct private key material, kept in the vault, backing up a resident key's
+*capability* (not a copy of the resident key itself). Exists only where backup is
+policy-required; must be algorithm-compatible with the resident key it backs up.
+
 > **Note:** "cryptid protocol" (an operator's own deployment policy — e.g. a specific
 > choice of cloneable USB plus ephemeral NixOS) and "cryptid host" (a bootable live-USB
 > project that consumes this app) are historical/adjacent naming from the legacy scripts.
