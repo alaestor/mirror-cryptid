@@ -54,6 +54,13 @@ material). Not every artifact is a credential — a QR code or a merged `authori
 isn't.
 _Avoid_: key (ambiguous with cryptographic key material generically), identity
 
+**Schema-of-schemas**:
+The schema's shape: a small, genuinely type-agnostic core (fields true of every
+credential regardless of type) with each plugin contributing its own additional options
+on top, the same way a NixOS service module layers type-specific options onto a common
+`enable`/`package` base. See [ADR-0012](docs/adr/0012-schema-is-a-nix-module-system-with-a-shared-base.md).
+_Avoid_: flat schema, one big attrset (the earlier, rejected shape)
+
 **Rule**:
 Declares the inputs it consumes, the artifacts it outputs, what human/hardware interaction
 it requires, and whether it's derived or generative. The unit plugins implement.
@@ -80,6 +87,21 @@ A named set of credentials interchangeable for some purpose (e.g. `may-decrypt-m
 materialized into a derived artifact (a merged `recipients.txt`). Cross-credential
 invariants — algorithm compatibility, exposure-tier policy — are checked against a group's
 membership, not tracked per-pair.
+
+**Hard relation**:
+A relationship between artifacts that a plugin itself enforces or defines structurally —
+e.g. PGP's primary key certifying its subkeys. Not every credential type has one; a
+plugin without a structural mechanism (SSH, age) has no hard relations at all. Contrast
+[[Soft relation]].
+
+**Soft relation**:
+A relationship expressed only by naming convention (e.g. an `alice/`-prefixed credential
+name) — pure documentation for the operator's own legibility, with zero meaning cryptid
+enforces or checks. Distinct from the composed-of relationship in `artifact-model.md`, which is explicit
+declared schema structure; a soft relation is neither declared structure nor
+plugin-enforced, just a label. The age resident/break-glass compatibility bug (see `protocol.md#known-gaps`) is
+handled as a soft relation checked behaviorally by `proof` and group policy, not promoted
+to a hard relation — no schema-level link was needed to catch it, only a tested output.
 
 **Verify**:
 The three-way diff between declared (schema), recorded (on-disk state), and observed

@@ -3,9 +3,10 @@
 The conceptual core. Everything else is a projection of this.
 
 > [!NOTE]
-> This doc's addressing/composition shape is a **wishlist**, not a commitment. Schema UX
-> and feasibility — worked out in [schema.md](schema.md) — get final say on the concrete
-> artifact shape; expect this doc to be amended once that task lands.
+> This doc's addressing/composition shape was a **wishlist**, not a commitment, pending
+> schema UX and feasibility. [schema.md](schema.md) has since confirmed it as workable:
+> explicit links (`recovery = "alice/laptop-age-bg"`), no implicit creation, no implicit
+> group membership.
 
 ## Surface
 
