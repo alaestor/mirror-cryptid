@@ -21,6 +21,16 @@ Carries a decision from [[plan/01-grilling/03-protocol]]: a YubiKey-config plugi
 inventory metadata, so hardware-tier credentials can name which token they're bound
 to. Mechanism undecided.
 
+Carries a decision from [[plan/01-grilling/04-artifact-model]]: `proof` is a new,
+optional plugin capability alongside `probe` — a functional round-trip check (not a
+structural one) confirming a credential actually works, gated by a hardware touch where
+applicable, purely ephemeral (no recorded outcome). Design its contract here: what a
+plugin implementing `proof` returns, how it composes across a declared composition (e.g.
+proving `my-host` proves its declared children, then whatever merges consume them), and
+confirm the touch-budget accounting in `plan --print-commands`/`explain` includes proof's
+touches when a generative operation bakes proof in as its atomic-commit gate. See
+ADR-0010, ADR-0011.
+
 # Tasks
 - [ ] Grill to resolve the OPENs and pressure-test scenarios
 - [ ] Extract ADRs for hard-to-reverse, non-obvious, trade-off decisions

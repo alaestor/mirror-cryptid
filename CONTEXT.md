@@ -39,6 +39,60 @@ Distinct private key material, kept in the vault, backing up a resident key's
 *capability* (not a copy of the resident key itself). Exists only where backup is
 policy-required; must be algorithm-compatible with the resident key it backs up.
 
+### Artifact model
+
+**Artifact**:
+Anything a rule produces — the unit the model tracks: a private key, a public key, a
+merged `recipients.txt`, a QR code, even the generated `RECOVERY.md`. Confidentiality
+class and exposure tier are properties artifacts carry.
+_Avoid_: object, resource
+
+**Credential**:
+An artifact whose purpose is authenticating, encrypting, or signing on someone's behalf —
+the subset of artifacts `protocol.md`'s inventory concerns itself with (PGP, age, SSH key
+material). Not every artifact is a credential — a QR code or a merged `authorized_keys`
+isn't.
+_Avoid_: key (ambiguous with cryptographic key material generically), identity
+
+**Rule**:
+Declares the inputs it consumes, the artifacts it outputs, what human/hardware interaction
+it requires, and whether it's derived or generative. The unit plugins implement.
+
+**Derived artifact**:
+Deterministic, reproducible from its inputs, freely regenerable — a cache miss, not a
+decision. Contrast [[Generative artifact]].
+
+**Generative artifact**:
+Random, irreversible, requiring hardware and human consent to produce. Missing one is a
+decision the system must ask about, never silently resolve. Committed atomically: built in
+a temporary area, written into state only after the plugin's `proof` step succeeds (where
+implemented).
+
+**Generation**:
+One immutable, dated instance of a logical credential name (`alice/laptop-age@2`).
+Rotation appends a generation; nothing is overwritten. Cryptid's own bookkeeping about a
+generation is never destructive by choice — where the underlying credential type is
+itself physically destructive to rotate (e.g. overwriting a hardware token's resident-key
+slot), that's a property of the hardware, not a cryptid design decision.
+
+**Group**:
+A named set of credentials interchangeable for some purpose (e.g. `may-decrypt-my-files`),
+materialized into a derived artifact (a merged `recipients.txt`). Cross-credential
+invariants — algorithm compatibility, exposure-tier policy — are checked against a group's
+membership, not tracked per-pair.
+
+**Verify**:
+The three-way diff between declared (schema), recorded (on-disk state), and observed
+(probed reality). Cheap and automatic; the record is a cache, not authority — verify heals
+recorded-vs-observed drift on its own but only reports declared-vs-observed drift.
+_Avoid_: proof, check (reserve "proof" for the distinct operation below)
+
+**Proof**:
+A plugin-defined functional round-trip check (encrypt/decrypt, sign/verify, SSH auth)
+confirming a credential and anything derived from it actually works — distinct from
+verify's structural diff. Optional per plugin, costs a hardware touch so it's deliberately
+invoked rather than automatic, and is purely ephemeral: no recorded outcome.
+
 > **Note:** "cryptid protocol" (an operator's own deployment policy — e.g. a specific
 > choice of cloneable USB plus ephemeral NixOS) and "cryptid host" (a bootable live-USB
 > project that consumes this app) are historical/adjacent naming from the legacy scripts.

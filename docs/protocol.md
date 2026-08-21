@@ -156,8 +156,8 @@ match the resident key.
 
 > [!NOTE]
 > This gap persisted unnoticed because nothing was in a position to check it. Under the
-> new design, incompatible pairing is a group-policy violation caught at evaluation time —
-> see [artifact-model.md](artifact-model.md#algorithm-compatibility). A concrete example
+> new design, incompatible pairing is caught by a plugin-defined `proof` round-trip — see
+> [artifact-model.md](artifact-model.md#proof). A concrete example
 > of exactly the failure class that check exists for: not "post-quantum is disallowed,"
 > but "a mismatched pair is a bug," and a reminder that the system's real adversary is
 > operator error.

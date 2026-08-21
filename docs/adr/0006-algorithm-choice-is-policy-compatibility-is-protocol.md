@@ -1,3 +1,7 @@
+---
+status: mechanism refined by ADR-0010
+---
+
 # Algorithm choice is per-credential policy; pairwise compatibility is a protocol requirement
 
 Which algorithm a credential uses (an SSH key type, whether age recipients are
