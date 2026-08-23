@@ -76,11 +76,22 @@ a temporary area, written into state only after the plugin's `proof` step succee
 implemented).
 
 **Generation**:
-One immutable, dated instance of a logical credential name (`alice/laptop-age@2`).
-Rotation appends a generation; nothing is overwritten. Cryptid's own bookkeeping about a
-generation is never destructive by choice — where the underlying credential type is
-itself physically destructive to rotate (e.g. overwriting a hardware token's resident-key
-slot), that's a property of the hardware, not a cryptid design decision.
+One immutable, dated instance of a logical artifact's name (`alice/laptop-age@2`),
+created only alongside an actual generative or rebuild event — cryptid never produces
+two generations with identical content. Rotation appends a generation; nothing is
+overwritten. Cryptid's own bookkeeping about a generation is never destructive by
+choice — where the underlying credential type is itself physically destructive to
+rotate (e.g. overwriting a hardware token's resident-key slot), that's a property of the
+hardware, not a cryptid design decision. See [state.md](docs/state.md) for the on-disk
+`@N`/write-timestamp mechanics.
+
+**Export**:
+Copying an artifact's current generation out of the app home directory to an
+operator-specified destination — separate from generation and versioning, opt-in per
+artifact, and outside cryptid core's concern once the copy is made. May be performed by
+a dedicated plugin or by an entirely separate program that only reads cryptid's schema
+and app home directory.
+_Avoid_: bundling (early, looser name for the same idea)
 
 **Group**:
 A named set of credentials interchangeable for some purpose (e.g. `may-decrypt-my-files`),

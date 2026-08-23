@@ -14,7 +14,17 @@ requirements.
 Carries a decision from [[plan/01-grilling/02-threat-model]]: vault `init`/`open`/
 `close` should be modeled as a plugin contract, the same as any other credential-type
 plugin, rather than hardcoded to one backend. See
-[[plan/01-grilling/06-state]] for the backend interface this plugs into.
+[[plan/01-grilling/06-state]] for the backend interface (now `init`/`open`/`close`/
+`status`/`rekey`) this plugs into.
+
+Carries three decisions from [[plan/01-grilling/06-state]]: (1) `vault.provider`'s
+concrete shape (string/enum vs. a Nix package) is undecided, design it here; (2) a
+candidate `extension.<name>` schema escape-hatch namespace, for consumer-owned data
+(export destinations, etc.) that core cryptid validates the presence of but doesn't
+interpret, sketched as `extension.export = [{ artifact = "name"; path = "/dest"; }]` —
+concrete shape TBD, deliberately not retrofitted into the already-crystallized
+`schema.md`; (3) whether host-material export/rekeying is a cryptid plugin or an
+external tool remains genuinely open, carried again from `05-schema` via `06-state`.
 
 Carries a decision from [[plan/01-grilling/03-protocol]]: a YubiKey-config plugin
 (or similar) should be able to expose a physical token's name/serial/purpose as

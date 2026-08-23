@@ -1,0 +1,284 @@
+# State
+
+## Surface
+
+**Owns:** the on-disk layout, the vault backend abstraction, versioning and garbage
+collection, record keeping, and the disposability of tool state.
+
+**Defers:** what artifacts *are* → [artifact-model.md](artifact-model.md). Which specific
+tools → [tooling.md](tooling.md). Classification rules → [threat-model.md](threat-model.md).
+Concrete schema fields, including the export mechanism sketched below →
+[plugins.md](plugins.md).
+
+---
+
+## INVARIANT: all state lives in one place
+
+> Cryptid keeps no state outside the app home directory, and everything is recoverable
+> from that directory alone.
+
+The ISO is read-only by design. Only the app home directory is writable. Nothing in
+`$HOME`, nothing in `/etc`, nothing that survives only in RAM.
+
+## INVARIANT: state is hand-writable
+
+Per [principles.md](principles.md), cryptid must not be required to work with cryptid's
+state:
+
+- Plain files, obvious names, no index, no database, no binary formats.
+- Manually creating a correctly-named, correctly-placed file must work exactly as if
+  cryptid had produced it — this is how the legacy scripts behaved, and it remains the
+  standard.
+- Cryptid reads the filesystem as it finds it, and produces nothing it could not also
+  accept from a human.
+- Every file's meaning is apparent from its path plus `cat`.
+
+## Layout
+
+```
+root/
+├── schema/
+│   └── default.nix
+├── RECOVERY.md
+├── vault.img              # or vault.age — backend chosen by the schema's vault.provider
+├── public/
+│   ├── pgp/
+│   ├── age/
+│   └── ssh/
+└── private/                # mountpoint, exists only while the vault is open
+    ├── pgp/
+    ├── age/
+    └── ssh/
+```
+
+The top two path levels are fixed and cryptid's alone to decide: a credential's
+`class` (`secret` or `public`, per [threat-model.md](threat-model.md)) picks
+`private/` or `public/`; its `type` picks the plugin subdirectory. `protocol.md`'s
+credential inventory — PGP, age, SSH — is what currently populates that second level;
+a new plugin adds a new subdirectory, nothing else changes.
+
+Inside its own `<class>/<type>/` box, a plugin owns the specific filenames it produces.
+Cryptid doesn't template or guess a plugin's internal structure; it only enforces the
+box a plugin's artifacts live in and the versioning scheme layered on top of whatever
+name the plugin picks. This isn't a loophole in the hand-writable invariant — a
+plugin's artifact names are fixed and documented as part of that plugin's own spec, not
+computed at runtime.
+
+`schema/` is a directory, not a single file, even though nothing populates it beyond
+`default.nix` yet: [ADR-0012](adr/0012-schema-is-a-nix-module-system-with-a-shared-base.md)
+already commits the schema to a module-system shape, and a directory leaves room for a
+plugin to colocate its own schema fragment later without a breaking migration.
+
+The ISO's app home directory is just *one possible* root. Running cryptid elsewhere is a
+matter of pointing it at a different root, which is what makes "runnable anywhere" true
+rather than aspirational — the intended use remains the offline ISO.
+
+## Every artifact is a versioned, plugin-owned output
+
+Every artifact cryptid manages is versioned, including derived and composed ones:
+`recipients.txt` and `authorized_keys` are not exempt just because they're
+reconstructable from other artifacts. They live under their owning plugin's path
+(`public/age/`, `public/ssh/`) and get the same generation treatment as any credential.
+
+Two identifiers travel with a generation, and they answer different questions:
+
+- **`@N`** — the stable, operator-facing generation number, assigned once at creation
+  and never reused. It's what a person types or says: "revoke `alice/laptop-age@2`."
+- **A write-timestamp** — the physical detail of when that generation's file(s) were
+  last written, in the legacy scripts' `20250714T093000` shape.
+
+A generation exists only alongside an actual generative or rebuild event. Nothing
+forces `@1`, `@2`, `@3` to hold identical content at different times, because cryptid
+never creates one without new material behind it — the counter and the timestamp stay
+in lockstep with real events by construction, not by convention.
+
+There is no separate "current" pointer file. The newest write-timestamp among a
+generation's files *is* current, discoverable the same way the legacy scripts read it:
+by listing and sorting. A pointer would be one more hand-writable artifact to get
+wrong, for no benefit Option A's directory-is-the-record approach (below) doesn't
+already give for free.
+
+Cryptid, not the plugin, enforces this. A plugin answers "here is the artifact" with a
+path; cryptid is the one that moves it into its versioned, class/type-correct home,
+following the same build-in-a-temporary-area-then-commit sequence
+[ADR-0011](adr/0011-generative-operations-commit-atomically.md) already established for
+generative operations — a plugin never needs to know versioning exists.
+
+> [!NOTE]
+> This makes the app home directory conceptually a private, versioned artifact store —
+> plugins realize outputs into it the way a build deposits outputs into a store — without
+> being implemented as the Nix store itself. See
+> [ADR-0015](adr/0015-app-home-directory-is-a-private-artifact-store-not-the-nix-store.md)
+> for why that distinction matters.
+
+## The vault is cryptid's responsibility
+
+Cryptid manages the vault's lifecycle, as the legacy `vault-init` / `vault-open` /
+`vault-close` scripts did. The vault is part of cryptid's state, not an external
+precondition.
+
+### Backend interface
+
+```
+init    — create a new container
+open    — make private/ available
+close   — tear down, flush, ensure nothing is left decrypted
+status  — is it open? where? what backend?
+rekey   — change the unlock passphrase without touching contents
+```
+
+`destroy` isn't part of this interface: deleting `vault.img`/`vault.age` is an
+operation on a file, not on the vault abstraction, and needs no backend-specific
+behavior to hide behind a verb.
+
+Defining this interface at all has value beyond backend choice: it forces the
+application to stop assuming a mountpoint exists, which is precisely the assumption
+tangled through the legacy scripts' constants.
+
+### Backend selection
+
+Which backend a given app home directory uses is a global schema field,
+`vault.provider` — a property of this deployment, not of any credential. Its concrete
+shape (a string enum, or something closer to a Nix package) is [plugins.md](plugins.md)'s
+call, since a backend is itself the kind of thing the plugin contract needs to describe.
+
+### Backend candidates
+
+Sizing is not a constraint — roughly 400 MB of partition is available after the ISO,
+and the vault's actual contents are on the order of hundreds of kilobytes.
+
+**LUKS file container** — the default.
+
+```
+cryptsetup luksFormat vault.img            # a file, not a partition
+cryptsetup open vault.img cryptid-vault    # loop device attached automatically
+mount /dev/mapper/cryptid-vault private/
+```
+
+Kernel-level, in-place, mature, `cryptsetup` is everywhere. Requires root, as the
+legacy VeraCrypt-based approach did.
+
+**age-encrypted tarball** — the recovery-optimized alternative.
+
+Recovery is `age -d vault.age | tar x`. One pipeline. No loop devices, no
+device-mapper, no root, no FUSE — it composes with a tool already in the stack instead
+of adding a dependency.
+
+> [!IMPORTANT]
+> This backend must be passphrase-only, per the recovery invariant. age's passphrase
+> mode uses an scrypt recipient, and age refuses to combine an scrypt recipient with any
+> other recipient — passphrase mode is *inherently* exclusive, which happens to match
+> the requirement exactly. Verify against the pinned version.
+
+Whole-file rewrite on every close, no partial access. That risk is exactly what the
+atomic, temp-area-then-commit write pattern above exists to cover.
+
+**Decision:** LUKS is the default for its maturity; age stays live behind the same
+interface, not as a fork in the road. Once open, a vault is just a folder path to the
+rest of cryptid — mounted-LUKS and extracted-tarball are indistinguishable at that
+point, and neither backend offers deniability, so there's no meaningful weakening in
+choosing one over the other. A hypothetical future backend with a stronger property
+(e.g. a hidden container) would be an operator policy choice on top of this floor, not
+something cryptid's core assumes. See
+[ADR-0014](adr/0014-vault-backend-is-a-pluggable-interface.md).
+
+## Garbage collection
+
+Retain the last N generations of a plugin's artifacts (5 is a reasonable default),
+configurable per artifact class, with retired-but-still-referenced generations pinned —
+an age key that existing ciphertext depends on must never be collected regardless of
+age.
+
+**INVARIANT: garbage collection is never automatic on `secret` material.** Deleting
+anything the vault holds requires an explicit, confirmed operation, no exceptions.
+Silent deletion of key material is the one thing this system exists to prevent.
+Public/derived artifacts remain freely regenerable regardless of now being versioned,
+so they're the only things GC may prune without confirmation — versioning is a storage
+discipline, not an exemption from garbage collection.
+
+No prune command is designed here; the invariant above is state.md's whole
+contribution. The command surface belongs with the rest of cryptid's tooling, not the
+state model.
+
+## Record keeping
+
+Beyond raw files, something must record that `alice/laptop-age@2` corresponds to a
+given public key, was created on a date, and was deployed to a given device.
+
+### The directory is the record
+
+Generations are the record; a small metadata file sits beside each generation's
+material. No separate index — `ls` and `cat` explain everything, and nothing can desync
+because there is no second copy to desync from.
+
+That metadata file is state-owned and deliberately minimal: a creation timestamp
+(redundant with the write-timestamp, kept explicit for grep-ability) and any deployment
+target — which host or device a generation was pushed to, since that's not observable
+from the credential material itself. Nothing else belongs there. A public key, a
+purpose, an exposure tier are either derivable by `probe` or already declared in the
+schema; recording them a second time here would just be a second source of truth for
+something `verify` already reconciles.
+
+**INVARIANT: the record is a cache, never the authority.** Per
+[artifact-model.md](artifact-model.md#verify), a lost or wrong record is recoverable by
+observation — `verify` heals it.
+
+### On a journal, specifically
+
+`principles.md` already rules on this: *a journal must never become authoritative,
+because a journal is a format that requires interpretation.* An append-only journal of
+credential lifecycle events (created, deployed, retired, revoked) is a real idea with
+real value for querying and audit, but it stays exactly that: a cache, rebuildable from
+the directory tree at any later date, never promoted to state cryptid depends on.
+Nothing here adopts one — see [unplanned-feature-ideas.md](unplanned-feature-ideas.md)
+for where the idea is parked, including the attestation-flavored version of it.
+
+### Debug/operational logging is out of scope
+
+If cryptid ever produces debug or operational log output, that output must be treated
+as vault-confidential and stored under `private/`, since it may capture secret material
+in transit. Beyond that guardrail, logging isn't part of the state model — it's an
+implementation concern like any other software has, not a cryptid-specific
+record-keeping decision.
+
+## INVARIANT: tool state is derived and disposable
+
+The legacy scripts wipe `GNUPGHOME` and re-import from the vault on every run rather
+than persisting it. That's the correct instinct, and it generalizes to a law:
+
+> `sq` cert stores, GnuPG homes, agent sockets, keystores — **all are derived
+> artifacts**, rebuilt from the app home directory each session. Nothing may depend on
+> tool state surviving.
+
+Consequences:
+- Tool state belongs on tmpfs, and its destruction is never a loss.
+- "Import keys into the keystore" is not a setup chore; it's a *derived rule in the
+  graph*, executed automatically like any other.
+- This is what keeps the ISO read-only and the recovery story honest. If tool state
+  mattered, recovery would depend on reproducing it.
+- No operation may rely on a tool's implicit default home. Every invocation points at
+  an explicit, ephemeral location. See [tooling.md](tooling.md).
+
+## Export is a separate concern
+
+Copying an artifact somewhere outside the app home directory — onto a USB drive, into
+an email, wherever an operator actually needs it — is not part of generation or
+versioning. It's opt-in per artifact, and cryptid's only involvement is exposing a
+place for the operator to say where a given artifact's current generation should be
+copied. Bundling, transforming, or encrypting that copy for a specific destination is
+the exporter's job, not cryptid's — and an exporter may not even be a cryptid plugin;
+it may be an entirely separate program that only reads the schema and the app home
+directory, same as any other consumer no-lock-in already allows.
+
+The concrete schema shape for declaring an export destination (a candidate:
+`extension.<name>`, a namespace for data cryptid itself doesn't interpret but still
+validates the presence of unrecognized keys around) is left to
+[plugins.md](plugins.md), where export gets designed as an actual consumer rather than
+speculatively.
+
+## Open questions
+
+- **OPEN, carried forward from schema.md and 05-schema:** whether host-material
+  export/rekeying (re-encrypting private material for delivery to a specific host, or
+  an agenix-style rekey) is itself a cryptid plugin or a fully external tool. Genuinely
+  unresolved, not a gap in this doc.
