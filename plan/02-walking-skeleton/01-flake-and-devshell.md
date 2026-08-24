@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/nix
-status: todo
+status: done
 blocked-by: []
 ---
 
@@ -80,13 +80,30 @@ a file rather than reorganize.
 > mechanism being built is the `@N`-plus-write-timestamp scheme in
 > [state.md](../../docs/state.md); don't let the repo's own git history creep into it.
 
+> [!IMPORTANT]
+> A module may *use* another flake's input lazily — `inputs.foo.packages.<system>.bar`
+> inside a `perSystem` — but it may not `imports = [ inputs.foo.flakeModule ]`.
+> `nucleus/bootstrap-flake.nix` carries only `nixpkgs` and `flake-parts`, and imports are
+> forced during rendering, so an external flake module makes the clean-clone bootstrap
+> unevaluatable. This is why the formatter is treefmt from nixpkgs configured in-repo
+> rather than the `treefmt-nix` flake module. Plugins declaring their own dependency
+> closure are unaffected: a package reference is lazy.
+
 # Tasks
-- [ ] Stage `nucleus/`, run `nucleus/bootstrap.sh`, commit the generated `flake.nix`
-- [ ] `modules/` tree created, discovery confirmed against a deliberately `_`-prefixed path
-- [ ] Pinned toolchain, `$PATH` wrapped at build rather than resolved in cryptid's logic
-- [ ] Dev shell carrying the toolchain
-- [ ] Formatter, plus a `nix flake check` that runs it and nucleus's own diff check
-- [ ] Python packaging for `cryptid` core, stdlib only
-- [ ] `flake.modules.cryptidPlugin` / `cryptidBackend` classes declared, enums derived from
-      their `attrNames`
-- [ ] Clean-clone check: bootstrap reproduces the committed `flake.nix` byte-for-byte
+- [x] Stage `nucleus/`, run `nucleus/bootstrap.sh`, commit the generated `flake.nix`
+- [x] `modules/` tree created, discovery confirmed against a deliberately `_`-prefixed path
+      (`modules/_ignored/discovery-guard.nix` is a bare `throw`; evaluation succeeding
+      *is* the confirmation). `lib/eval-schema.nix` is left to `03-schema-core`, and
+      `core/project.nix` was added for `nucleus.enable`, the description, `systems`, and
+      the two inputs every module assumes.
+- [x] Pinned toolchain, `$PATH` wrapped at build rather than resolved in cryptid's logic
+      — `cryptid.tools` keys each pinned package by the binary name cryptid invokes, and
+      `checks.toolchain` asserts the mapping still holds.
+- [x] Dev shell carrying the toolchain
+- [x] Formatter, plus a `nix flake check` that runs it and nucleus's own diff check —
+      `nucleus/` and the generated `flake.nix` are excluded from formatting.
+- [x] Python packaging for `cryptid` core, stdlib only
+- [x] `flake.modules.cryptidPlugin` / `cryptidBackend` classes declared, enums derived from
+      their `attrNames` — `nix eval .#lib` reports `["pgp"]` and
+      `["age-tarball", "luks"]`.
+- [x] Clean-clone check: bootstrap reproduces the committed `flake.nix` byte-for-byte
