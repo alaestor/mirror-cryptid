@@ -244,6 +244,44 @@ def check_sqop_encrypt_decrypt(work: Path) -> str:
     return "message encrypted and decrypted"
 
 
+def check_age_passphrase_exclusive(work: Path) -> str:
+    """age's passphrase mode must stay exclusive of every other recipient.
+
+    The vault's passphrase-only invariant rests on this refusal being the tool's, not
+    cryptid's discipline: an scrypt recipient combined with an X25519 one would be a vault
+    openable by a keyfile somebody could lose separately from the passphrase.
+    """
+    identity, message = work / "age-key.txt", work / "age-message"
+    message.write_bytes(MESSAGE)
+    run(["age-keygen", "-o", str(identity)])
+    recipient = run(["age-keygen", "-y", str(identity)]).stdout.decode().strip()
+
+    # Empty stdin, not the terminal's: a regression here must fail rather than sit at a
+    # passphrase prompt nobody is watching.
+    combined = subprocess.run(
+        [
+            "age",
+            "--passphrase",
+            "-r",
+            recipient,
+            "-o",
+            str(work / "age-out"),
+            str(message),
+        ],
+        input=b"",
+        capture_output=True,
+    )
+    stderr = combined.stderr.decode(errors="replace").strip()
+
+    if combined.returncode == 0:
+        raise Failed("`age` accepted a passphrase and a recipient together")
+
+    if "can't be combined" not in stderr:
+        raise Failed(f"`age` refused for some other reason: {stderr}")
+
+    return "`age` refuses a passphrase combined with a recipient"
+
+
 def check_oct_output_version(_: Path) -> str:
     offered = run(["oct", "output-versions"]).stdout.decode(errors="replace")
 
@@ -307,6 +345,7 @@ CHECKS: dict[str, Callable[[Path], str]] = {
     "sq.encrypt-decrypt": check_sq_encrypt_decrypt,
     "sqop.sign-verify": check_sqop_sign_verify,
     "sqop.encrypt-decrypt": check_sqop_encrypt_decrypt,
+    "age.passphrase-exclusive": check_age_passphrase_exclusive,
     "oct.output-version": check_oct_output_version,
     "oct.card-list": check_oct_card_list,
     "ykman.version": check_ykman_version,
