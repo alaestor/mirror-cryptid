@@ -1,0 +1,70 @@
+"""The layout invariants: cryptid owns two path levels, and secrets need the vault.
+
+Path placement is derived from an artifact's class and type rather than declared
+(ADR-0023), so the interesting cases are the ones the layout refuses: a name that escapes
+its box, and secret material written while `private/` is not there to hold it.
+"""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from cryptid.home import Home, Refused, artifact_name
+
+
+class Layout(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.home = Home(self.root)
+        self.home.create()
+
+    def open_vault(self):
+        self.home.private.mkdir()
+
+    def test_create_leaves_private_to_the_vault(self):
+        self.assertTrue(self.home.schema.is_dir())
+        self.assertTrue(self.home.public.is_dir())
+        self.assertFalse(self.home.private.exists())
+        self.assertFalse(self.home.vault_is_open)
+
+    def test_class_picks_the_tree_and_type_picks_the_box(self):
+        self.open_vault()
+
+        self.assertEqual(
+            self.home.artifact("public", "pgp", "alice/card-sign"),
+            self.root / "public/pgp/alice/card-sign",
+        )
+        self.assertEqual(
+            self.home.artifact("secret", "age", "alice/laptop-age"),
+            self.root / "private/age/alice/laptop-age",
+        )
+
+    def test_secret_material_outside_an_open_vault_is_refused(self):
+        with self.assertRaises(Refused):
+            self.home.box("secret", "pgp")
+
+        self.open_vault()
+        self.assertEqual(self.home.box("secret", "pgp"), self.root / "private/pgp")
+
+    def test_public_placement_does_not_need_the_vault(self):
+        self.assertEqual(self.home.box("public", "pgp"), self.root / "public/pgp")
+
+    def test_unknown_class_is_refused(self):
+        with self.assertRaises(Refused):
+            self.home.tree("private")
+
+
+class Names(unittest.TestCase):
+    def test_slashes_are_nesting_and_nothing_more(self):
+        self.assertEqual(artifact_name("alice/card-sign"), ("alice", "card-sign"))
+
+    def test_a_name_may_not_escape_its_box(self):
+        for name in ("", "..", "alice/../../etc", "alice//card", "alice/"):
+            with self.subTest(name=name), self.assertRaises(Refused):
+                artifact_name(name)
+
+    def test_a_name_may_not_collide_with_generation_syntax(self):
+        with self.assertRaises(Refused):
+            artifact_name("alice/card-sign@2")
