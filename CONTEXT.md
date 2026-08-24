@@ -65,6 +65,63 @@ _Avoid_: flat schema, one big attrset (the earlier, rejected shape)
 Declares the inputs it consumes, the artifacts it outputs, what human/hardware interaction
 it requires, and whether it's derived or generative. The unit plugins implement.
 
+**Plugin**:
+An extension: a separate executable adding a credential or mechanism capability, invoked
+by cryptid core via a fixed set of verbs (`describe`/`plan`/`apply`/`probe`/`export`) —
+the interface *between* the plugin and core, never exposed in the schema. Three kinds:
+_mechanism_ (pure transformation — QR encoding, format conversion, host-material
+rekeying; the ordinary case, and the only kind that touches `secret`-class material
+outside a credential's own type, which is why rekeying is a cryptid plugin rather than
+an external tool), _credential_ (owns a credential type end to end, including how it
+lands on a token — `pgp`, `age`, `ssh`), and _device_ (owns a physical token's generic
+lifecycle — reset, PIN/PUK/management-key policy, touch policy, retry counters,
+attestation, serial enumeration — shared across whatever credential types live on it;
+`yubikey`). A credential plugin declares a *dependency* on device capabilities rather
+than the device plugin knowing about credential types. Contrast [[Backend]].
+_Avoid_: using "plugin" for the vault backend; "workflow" (considered and rejected as a
+schema-declared concept — see [[Multi-target invocation]])
+
+**Backend**:
+An infrastructural dependency cryptid's core relies on, not an extension — currently only
+the vault backend (LUKS container, age-encrypted tarball; see [state.md](docs/state.md)),
+selected by the deployment-wide `vault.provider` schema field. Has its own verb set
+(`init`/`open`/`close`/`status`/`rekey`), distinct from a plugin's, because it produces no
+artifact and isn't credential- or mechanism-shaped. `vault.provider`'s valid values are
+derived from whichever backend modules a given cryptid build was composed with — a
+closed, build-time set, not a hardcoded exhaustive list or a runtime `$PATH` lookup. See
+[ADR-0016](docs/adr/0016-vault-provider-enum-derived-from-build-composition.md). Contrast
+[[Plugin]].
+
+**Device inventory**:
+A device plugin's own declaration of a physical token's identity (name, serial, purpose),
+kept as one record per token rather than repeated on every credential that happens to
+live there. A credential's `device = "yubikey-primary"` field references this record by
+name; it doesn't restate the token's facts.
+
+**Requires block**:
+A plugin verb's static declaration of what it needs to run (`vault-unlocked`,
+`card-present: yubikey-primary`, `pin: admin`, `touch: 2`) — a manifest of totals, not a
+sequencing spec. Declared per verb, not per plugin, since a credential plugin's `probe`
+(read-only) and `apply` (mint/rotate) have genuinely different requirements. Touch
+*ordering* and batched announcement ("touch 3 of 7") across a multi-target invocation is
+computed by cryptid core from the union of `requires:` across the resolved target list —
+a plugin has no visibility into the rest of the invocation, so it declares only its own
+totals, never order.
+
+**Multi-target invocation**:
+`plan`/`apply`/`proof` accepting more than one explicit named target in a single call,
+batching interaction (one unlock, a predictable drumbeat of touches) across all of them —
+cryptid's entire answer to what the legacy scripts called a batch operation (e.g.
+`extend-keys`). Deliberately not a declared, named "workflow" concept, and no
+property-based filter language (`type == age and exposure != offline`) lives in core:
+targets are exact declared names only (pattern/glob matching deferred, not designed).
+Anything resembling filtered bulk selection is an external script's job — it queries the
+schema (already Nix, so trivial) and calls cryptid with the resulting name list, same
+posture as [[Export]].
+_Avoid_: workflow, porcelain (both considered and rejected as core concepts at this
+level; "porcelain vs. plumbing" still applies *within* a plugin's own implementation, but
+not to cryptid's own command surface)
+
 **Derived artifact**:
 Deterministic, reproducible from its inputs, freely regenerable — a cache miss, not a
 decision. Contrast [[Generative artifact]].

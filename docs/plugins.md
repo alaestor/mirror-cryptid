@@ -1,0 +1,290 @@
+# Plugins
+
+## Surface
+
+**Owns:** plugin and backend kinds, their verb contracts, capability and
+interaction-requirement declaration, and multi-target invocation.
+
+**Defers:** what rules produce → [artifact-model.md](artifact-model.md). Specific tool
+invocations → [tooling.md](tooling.md). Concrete schema syntax → [schema.md](schema.md).
+
+---
+
+## YAGNI warning, up front
+
+> Writing a general plugin ABI for three plugins you already have and already understand is
+> how this project dies.
+
+The **data model** — kinds, verbs, `requires:` — is worth designing carefully in advance.
+The exact **wire format** between core and a plugin process is not; it should be
+*discovered*. Recommended order:
+
+1. Implement PGP concretely, with no abstraction. Let it be ugly.
+2. Implement age. Notice what it wants to share.
+3. Implement SSH. Extract the contract only where the third one fights the shape.
+
+The kinds and verb contracts below are committed. The serialization detail (JSON on
+stdio or something else) is not — see [Interface style](#interface-style).
+
+## Two categories: plugin and backend
+
+Cryptid has two shapes of external component, and they are not the same thing:
+
+- **Plugin** — an *extension*: adds a credential or mechanism capability. Three kinds,
+  below.
+- **Backend** — an *infrastructural dependency* cryptid's core relies on. Currently only
+  the vault. Not credential- or mechanism-shaped, has its own verb set, and is never
+  called a plugin.
+
+Naming is provisional, but the distinction itself isn't: a backend produces no artifact
+and isn't optional the way a plugin capability is — cryptid cannot run without *a* vault
+backend, whereas it can run with zero mechanism plugins installed.
+
+## Three plugin kinds
+
+### Mechanism plugins — the ordinary case
+
+Pure transformations: inputs in, outputs out. QR encoding, paperkey, merging public keys,
+extracting a certificate from a key, importing into a tool keystore, host-material
+rekeying.
+
+These are the *normal* case: deterministic, produce derived artifacts, need no consent,
+freely re-run. Nothing about them is special-cased.
+
+Host-material export/rekeying — re-encrypting private material for delivery to a
+specific host, or an agenix-style rekey — belongs here rather than as a separate
+category or an external tool. Mechanically it's an ordinary transformation (private
+material plus a target public key in, a new rekeyed secret out), and the deciding factor
+for keeping it inside cryptid isn't the transform shape, it's the confidentiality-class
+invariant: the operation needs the opened vault's `secret`-class material, and nothing
+outside cryptid should ever touch that. An external tool doing this would need either
+direct vault access (a containment break) or cryptid to hand out raw private material —
+neither is acceptable. Once produced, the rekeyed secret is versioned like any other
+derived artifact: it goes stale and is regenerated when the host key it depends on
+changes, the same dependency-graph mechanism that already re-derives a group's merged
+`recipients.txt` when membership changes.
+
+### Credential plugins — the unusual case
+
+`pgp`, `age`, `ssh`. Unusual because they consume entropy and touch hardware, and so
+produce generative artifacts.
+
+Each owns its credential type end to end, **including how it lands on a token** — because
+each uses a different applet (OpenPGP, PIV, FIDO2) with genuinely different mechanics that
+share little worth abstracting over.
+
+### Device plugins — the token itself
+
+`yubikey`. Owns the *device* lifecycle: reset, PIN/PUK/management-key policy, touch
+policy, retry counters, attestation, serial enumeration. This is the legacy `yubi-reset`
+and friends, and it has no business knowing what age is.
+
+> [!IMPORTANT]
+> A device plugin must not be a hub that knows about every credential type — that is the
+> design trap. Credential plugins **declare dependencies on device capabilities**
+> ("I need the OpenPGP applet, admin PIN, one touch") rather than the device plugin
+> knowing how to provision an age key. This is deliberate even where a credential type's
+> landing mechanics differ completely from another's (PGP's subkey-to-card binding vs.
+> `age-plugin-yubikey`'s resident-key mechanics) — that difference lives entirely in the
+> credential plugin, never in the device plugin.
+
+### Device inventory
+
+A hardware-tier credential names the physical token it's bound to, but not by repeating
+the token's facts on every credential entry. The device plugin owns one inventory record
+per token (name, serial, purpose); a credential's schema entry (`device =
+"yubikey-primary"`) references that record by name. Renaming a token or replacing a lost
+one is a one-place edit, not a find-and-replace across every credential that lived on it.
+
+## Plugin verb contract
+
+| Verb | Class | Purpose |
+|---|---|---|
+| `describe` | — | Capabilities, supported purposes, schema attributes understood |
+| `plan` | — | Given desired state, report what would be done. Never mutates. |
+| `apply` | — | Perform the rule. Produces declared outputs. |
+| `probe` | — | Report observed reality. **Mandatory** — `verify` depends on it. |
+| `export` | derived | Emit public material |
+
+These verbs are the interface *between* a plugin executable and cryptid core — cryptid
+core invokes them; nothing about them appears in the schema, which only declares what
+exists, not how it's operated on.
+
+`probe` is non-negotiable: it is what makes the record a cache rather than an authority,
+per [artifact-model.md](artifact-model.md#verify).
+
+### Interface style
+
+Constraint: language-agnostic, subprocess-based. This lets the legacy shell scripts
+become plugin implementations almost unchanged — a real migration advantage. The exact
+serialization (JSON on stdin/stdout is the leading candidate) is left to discover during
+the PGP-first implementation pass, per the YAGNI warning above; it's cheap to change
+later and costs nothing to leave open now.
+
+## Backend verb contract
+
+A backend's verb set is distinct from a plugin's — it produces no artifact and isn't
+credential- or mechanism-shaped:
+
+```
+init    — create a new container
+open    — make private/ available
+close   — tear down, flush, ensure nothing is left decrypted
+status  — is it open? where? what backend?
+rekey   — change the unlock passphrase without touching contents
+```
+
+Every backend implementation shares this exact set — there is no per-backend variation
+in verbs, only in what happens underneath them. `destroy` isn't part of this interface:
+deleting `vault.img`/`vault.age` is an operation on a file, not on the vault
+abstraction.
+
+### `vault.provider`'s shape
+
+`vault.provider` is a string, but its valid values are not a fixed list cryptid core
+hardcodes forever. They're derived from whichever backend modules a given cryptid build
+was composed with — the same schema-of-schemas pattern
+[ADR-0012](adr/0012-schema-is-a-nix-module-system-with-a-shared-base.md) already uses for
+plugins: a build wiring in only LUKS has a `vault.provider` enum of exactly `["luks"]`; a
+build wiring in both LUKS and the age-tarball backend has `["luks" "age-tarball"]`.
+Adding a third backend later means writing a new backend module, not editing a hardcoded
+enum. This is a closed, build-time-composed set deliberately — not a runtime lookup
+against whatever happens to be on `$PATH`. See
+[ADR-0016](adr/0016-vault-provider-enum-derived-from-build-composition.md).
+
+## Interaction requirements: the differentiating feature
+
+The stated goal is not to *eliminate* interaction — hardware tokens require touch by
+design — but to **minimize and make it predictable**. This is architectural, not
+incidental.
+
+Every plugin verb — not every plugin — declares its requirements up front:
+
+```
+requires:
+  - vault-unlocked
+  - card-present: yubikey-primary
+  - pin: admin
+  - touch: 2
+```
+
+Declared per verb, because a credential plugin's `probe` (read-only) and `apply`
+(mint/rotate) have genuinely different requirements — a `probe` that claimed to need a
+touch would make `verify`'s "cheap, automatic, touchless" invariant false for any plugin
+that got this wrong.
+
+`requires:` is a manifest of totals, never a sequencing spec. A plugin declares *how
+much* it needs, not *when* during its own execution it needs it, and has no visibility
+into what else is in a given invocation — so it cannot meaningfully declare
+cross-plugin order anyway. Cryptid core computes touch ordering and batched announcement
+("touch 3 of 7") from the union of `requires:` across a resolved multi-target
+invocation.
+
+A multi-target invocation can then:
+
+1. compute the union of requirements across every resolved target
+2. **fail before any mutation** if something is missing — wrong card inserted, vault
+   unavailable
+3. prompt once for everything: passphrase, PINs
+4. hold credentials for the session, then discard them
+5. batch and *announce* touches: `touch 3 of 7`
+
+This converts "twenty scattered prompts you cannot anticipate" into "one unlock and a
+predictable drumbeat of touches." It is the single largest UX improvement over the legacy
+scripts, and it is only possible because requirements are *declared* rather than
+discovered by running the operation.
+
+### PIN delivery
+
+PINs are passed to a plugin via file descriptor, the primary mechanism — this avoids
+ever writing a PIN to any filesystem, including tmpfs. A documented tmpfs fallback covers
+a tool that can't accept fd input. No agent process: a long-lived thing holding secrets
+in memory outlives the operation it was needed for and is exactly the kind of state
+[state.md](state.md)'s "tool state is derived and disposable" invariant rules out.
+
+What a plugin does with a PIN once it has it — an environment variable, the underlying
+tool's own argument convention, anything else — is the plugin's own business. Cryptid's
+only obligation is reliable delivery to the plugin process.
+
+### Partial failure
+
+A plugin verb call is atomic from cryptid core's point of view: it either succeeds or
+fails, full stop. Core does not track partial-touch state within a call — if touch 5 of
+7 times out inside one invocation, that invocation failed; there is no resumption from
+touch 5. Any internal retry (e.g. "wrong PIN, try again") is the plugin's own
+prerogative, invisible to core. Nothing new needs designing beyond stating this
+explicitly: because generative artifacts are committed atomically
+([ADR-0011](adr/0011-generative-operations-commit-atomically.md)) and `plan` always
+recomputes from current state, re-running a multi-target invocation after a failure
+naturally skips already-committed work — that's a consequence of the existing
+atomic-commit invariant, not new recovery machinery.
+
+## Proof's plugin contract
+
+`proof` is optional per plugin — see [artifact-model.md](artifact-model.md#proof) for
+what it means and why it's a distinct operation from `verify`. Its plugin-facing
+contract is deliberately narrow:
+
+- A plugin's `proof` implementation proves **one artifact** and returns pass, fail, or a
+  reason. It knows nothing about composition, merges, or groups.
+- **Cryptid core walks the composition graph**, calling `proof` per node and aggregating
+  results — proving `my-host` means core calls `proof` on its declared children first,
+  then on whatever merges consume them. A plugin never recurses into a subtree itself.
+
+This keeps a plugin's `proof` contract exactly as simple as `plan`/`apply`/`probe`
+already are: operate on one artifact, let core own graph traversal.
+
+### Touch-budget accounting
+
+`plan --print-commands`/`explain`'s touch count includes `proof`'s touches automatically
+whenever a generative rule is in the plan — proof is unconditionally baked in as that
+rule's atomic-commit gate (see [artifact-model.md](artifact-model.md#proof)), so its
+touches are part of the rule's own total, not optional. A standalone `cryptid <plugin>
+proof <target>` invocation is accounted for like any other plumbing command, with its own
+`requires:` block.
+
+## Multi-target invocation
+
+`plan`, `apply`, and `proof` accept more than one explicit named target in a single
+call, batching interaction across all of them exactly as the single-target case
+already would:
+
+```
+cryptid plan alice/card-sign alice/builder-sign alice/laptop-age
+cryptid apply alice/card-sign alice/builder-sign alice/laptop-age
+```
+
+This is cryptid's entire answer to what the legacy scripts called a batch operation
+(`extend-keys`: unlock once, run one operation across a known set of targets, batch the
+touches) — it needs no declared filter language, because the common case is a specific
+named target or a known subset, not an open-ended query.
+
+**Deliberately not designed:** a schema-declared "workflow" concept (`rotate: all
+credentials where type == age and exposure != offline`), and any property-based filter
+language in core. Property-based bulk selection is rare enough, and the schema is
+already Nix, that it's better served by an external script querying the schema directly
+and calling cryptid with the resulting explicit name list — the same posture
+[state.md](state.md) already gives `export`. Targets in a multi-target invocation are
+exact declared names only; pattern/glob matching is deferred, not designed — adding it
+later is a pure pre-processing step (resolve a pattern to a name list before `plan`
+ever sees it) that doesn't touch the `plan`/`apply`/`proof` contract, so there's no cost
+to leaving it out now.
+
+The "porcelain vs. plumbing" distinction from the legacy scripts still applies, but one
+level down: *within* a plugin's own implementation, reusing common internal scripts is
+that plugin's concern. It is not a distinction cryptid's own command surface makes —
+there is no separate workflow layer above `plan`/`apply`/`proof`.
+
+## Plan / apply
+
+Given that operations are destructive, irreversible, and involve hardware, a dry run is
+not a nicety:
+
+```
+cryptid plan alice/laptop-age alice/laptop-age-bg
+cryptid apply alice/laptop-age alice/laptop-age-bg
+```
+
+`plan` output is the natural place to surface the derived/generative split — derived work
+listed as routine, generative work called out as consequential and requiring
+confirmation.

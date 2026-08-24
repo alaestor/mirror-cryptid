@@ -16,3 +16,9 @@ tracked.
 - **Git for generation history.** Using git itself as the versioning/history mechanism
   for generations, instead of (or alongside) the datetime-suffix scheme. Only mentioned
   in passing, worth not losing.
+- **`extension.<name>` schema escape hatch.** A candidate namespace for consumer-owned
+  data (export destinations, etc.) that core cryptid would validate the presence of but
+  not interpret. Raised while designing `state.md`'s export mechanism and again while
+  designing [plugins.md](plugins.md), and explicitly deferred both times — not needed by
+  anything currently designed. Sketch preserved here rather than re-derived from scratch
+  if it resurfaces: `extension.export = [{ artifact = "name"; path = "/dest"; }]`.

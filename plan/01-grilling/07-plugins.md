@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/design
-status: todo
+status: done
 spec: []
 blocked-by:
   - "[[plan/01-grilling/06-state]]"
@@ -42,7 +42,45 @@ touches when a generative operation bakes proof in as its atomic-commit gate. Se
 ADR-0010, ADR-0011.
 
 # Tasks
-- [ ] Grill to resolve the OPENs and pressure-test scenarios
-- [ ] Extract ADRs for hard-to-reverse, non-obvious, trade-off decisions
-- [ ] Update `CONTEXT.md` with any resolved vocabulary
-- [ ] Write `docs/plugins.md`
+- [x] Grill to resolve the OPENs and pressure-test scenarios
+- [x] Extract ADRs for hard-to-reverse, non-obvious, trade-off decisions
+- [x] Update `CONTEXT.md` with any resolved vocabulary
+- [x] Write `docs/plugins.md`
+
+> [!NOTE]
+> Both OPENs resolved: PIN session handling is fd-passing (primary) with a documented
+> tmpfs fallback, no agent process; partial-touch failure needs no recovery machinery —
+> a plugin verb call is atomic (succeed/fail, no mid-call resume), and re-running after
+> a failure naturally skips already-committed work via the existing atomic-commit
+> invariant. All four carried-forward items from 02/03/04/05/06 resolved too: backend is
+> a fourth category distinct from the three plugin kinds (mechanism/credential/device),
+> not folded into device; `vault.provider` is a string enum whose valid values are
+> derived from build-time backend-module composition, not hardcoded
+> ([ADR-0016](../../docs/adr/0016-vault-provider-enum-derived-from-build-composition.md));
+> YubiKey inventory is a device-plugin-owned record referenced by name, not repeated per
+> credential; `proof`'s contract is single-artifact only, with core walking the
+> composition graph; host-material export/rekeying resolved as a mechanism plugin
+> (closes a question carried since `05-schema`) — the deciding factor was that it needs
+> opened-vault `secret`-class material, which nothing outside cryptid should touch.
+> `extension.<name>` stayed deliberately undesigned, parked in
+> [unplanned-feature-ideas.md](../../docs/unplanned-feature-ideas.md).
+>
+> The session went beyond the draft in one significant way: the brainstorming doc's
+> "porcelain" layer (declared named workflows with property-based selectors, e.g.
+> `rotate: all credentials where type == age and exposure != offline`) was rejected
+> entirely, not just given concrete syntax. `plan`/`apply`/`proof` accepting multiple
+> explicit named targets in one invocation covers the batching UX the legacy scripts
+> needed; property-based bulk selection is pushed to external scripts querying the
+> already-Nix schema directly, same posture as `export`. This **contradicts**
+> `docs/brainstorming/tooling.md`'s legacy-migration table, which maps
+> `scripts/workflows/*` to "declared workflows with property selectors" — flagged below
+> for `08-tooling`.
+>
+> Forward notes planted for [[plan/01-grilling/08-tooling]]: (1) the legacy-migration
+> table's `scripts/workflows/*` row needs updating — no declared-workflow feature exists
+> to migrate into, only multi-target `plan`/`apply`/`proof` invocations plus (if actually
+> needed) an external script; (2) `tooling.md`'s brainstorming draft states the plugin
+> interface as settled "JSON in, JSON out" — `plugins.md` narrowed this to a constraint
+> only (language-agnostic, subprocess-based), leaving exact serialization for discovery
+> during implementation; reconcile the wording rather than re-committing to JSON
+> specifically without re-deriving why.
