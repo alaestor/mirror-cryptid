@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/core/vault
-status: todo
+status: done
 blocked-by:
   - "[[plan/02-walking-skeleton/05-vault-interface-and-luks]]"
 ---
@@ -34,8 +34,8 @@ interface, not a fork in the road. Both are shipped; `vault.provider` picks.
 > actually does, under an interrupted `close`.
 
 # Tasks
-- [ ] age-tarball backend implementing the identical verb set
-- [ ] scrypt-exclusivity verified against the pinned age, and asserted in `selftest`
-- [ ] `vault.provider` selects between the two, enum derived from composed backends
-- [ ] Interrupted `close` leaves the previous vault intact
-- [ ] Any LUKS-shaped assumption found in `05` hoisted out of core and fixed
+- [x] age-tarball backend implementing the identical verb set
+- [x] scrypt-exclusivity verified against the pinned age, and asserted in `selftest`
+- [x] `vault.provider` selects between the two, enum derived from composed backends
+- [x] Interrupted `close` leaves the previous vault intact
+- [x] Any LUKS-shaped assumption found in `05` hoisted out of core and fixed
