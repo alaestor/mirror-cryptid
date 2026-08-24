@@ -13,8 +13,10 @@ of declaring things.
 
 **Defers:** what the constructs *mean* → [artifact-model.md](artifact-model.md). Policy
 about which credentials should be declared → [protocol.md](protocol.md). File-path and
-on-disk naming conventions, and whether host-material export/rekeying is a cryptid
-subfeature → [state.md](state.md) and [plugins.md](plugins.md) (open; not yet settled).
+on-disk naming conventions → [state.md](state.md), whose layout the schema derives paths
+from rather than restating ([ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md)).
+Whether host-material export/rekeying is a cryptid subfeature →
+[plugins.md](plugins.md) (open; not yet settled).
 
 ---
 
@@ -82,23 +84,34 @@ here.
 
 ```nix
 {
+  schemaVersion = 1;
+
+  vault.provider = "age-tarball";
+
+  devices.yubikey-primary.meta.description = "Daily-driver token.";
+
   identity.alice = {
     # PGP-plugin-owned concept: identity has no meaning outside pgp's own module.
     userids = [ "Alice Adams <alice@example.org>" ];
-    primary = {
-      type = "pgp";
-      exposure = "offline";
-      expiry = "13mo";              # PGP-native field, not core
-      rotationCadence = "extend/13mo";
-    };
+    primary = "alice/primary";    # a reference; every credential is declared once
   };
 
   credentials = {
+    "alice/primary" = {
+      type = "pgp";
+      purpose = "certification";
+      exposure = "offline";
+      algorithm = "ed25519";
+      expiry = "13mo";              # PGP-native field, not core
+      rotationCadence = "extend/13mo";
+    };
+
     "alice/card-sign" = {
       type = "pgp";
       purpose = "signing";
       exposure = "hardware";
       device = "yubikey-primary";
+      algorithm = "ed25519";
       expiry = "13mo";
       rotationCadence = "13mo";
       meta.description = "Card-resident PGP signing subkey, daily-driver.";
@@ -109,6 +122,7 @@ here.
       purpose = "signing";
       exposure = "host-resident";
       host = "builder";
+      algorithm = "ed25519";
       expiry = "3mo";
       rotationCadence = "3mo";
       meta.description = "Autonomous signing subkey for the builder host.";
@@ -119,6 +133,7 @@ here.
       purpose = "encryption";
       exposure = "hardware";
       device = "yubikey-primary";
+      algorithm = "x25519";
       recovery = "alice/laptop-age-bg";   # explicit link, not implicit creation
       rotationCadence = "1y";
     };
@@ -127,20 +142,23 @@ here.
       type = "age";
       purpose = "encryption";
       exposure = "offline";
+      algorithm = "x25519";         # agreeing with its pair is the point; see below
       rotationCadence = "1y";
-      meta.description = "Break-glass pair for alice/laptop-age. Must stay algorithm-compatible.";
+      meta.description = "Break-glass pair for alice/laptop-age.";
     };
   };
 
   groups = {
     "signs-on-my-behalf" = {
       members = [ "alice/card-sign" "alice/builder-sign" ];
-      output = "public/keyring/signers.asc";
+      output = "signers.asc";       # filename only: public/pgp/ follows from class and type
+      class = "public";
     };
 
     "may-decrypt-my-files" = {
       members = [ "alice/laptop-age" "alice/laptop-age-bg" ];
-      output = "public/merged-age/recipients.txt";
+      output = "recipients.txt";
+      class = "public";
       policy.max-exposure = "hardware";     # rejects host-resident members
       policy.mutually-encryptable = true;   # see "Hard relations vs. soft relations" above
     };
@@ -149,12 +167,12 @@ here.
   outputs = {
     "paper-primary" = {
       mechanism = "paperkey";
-      input = "identity.alice.primary";
+      inputs = [ "alice/primary" ];
       class = "secret";
     };
     "qr-paper-primary" = {
       mechanism = "qrencode";
-      input = "paper-primary";   # an output can be another output's input
+      inputs = [ "paper-primary" ];   # an output can be another output's input
       class = "secret";
     };
   };
@@ -172,7 +190,8 @@ here.
 | `exposure` | `offline` \| `hardware` \| `host-resident`. See [threat-model.md](threat-model.md#exposure-tier). |
 | `device` / `host` | Where it lives — two separate attributes, not one polymorphic field, since `exposure` already discriminates the tier. |
 | `recovery` | Explicit reference to another credential's name (or absent), never a keyword. Nothing is inferred; see [Nothing is inferred](#nothing-is-inferred) below. |
-| `class` | Usually inferred from `exposure`; overridable. |
+| `algorithm` | The concrete algorithm or recipient type, in the plugin's own vocabulary. Mandatory, no default. Core compares it for equality and never interprets it; see [Algorithm compatibility](#algorithm-compatibility) and [ADR-0024](adr/0024-algorithm-is-a-mandatory-shared-base-field.md). |
+| `class` | `secret` or `public`. Defaults to `public` for `hardware` exposure (the secret half never lands on disk) and `secret` otherwise; overridable. Picks the tree the credential's artifacts live in — see [ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md). |
 | `rotationCadence` | Duration, mandatory, **no default** — carried from [protocol.md](protocol.md#rotation-and-expiry) and [ADR-0005](adr/0005-no-protocol-level-defaults.md). Universal: every credential has a rotation policy even if it has no native cryptographic expiry to set. |
 | `meta.description` | Free text. Inspectable documentation in place of ad-hoc comments. |
 
@@ -181,15 +200,16 @@ here.
 | Plugin | Extra options |
 |---|---|
 | `pgp` | `identity` (hard relation: primary certifies subkeys), `expiry` (native field) |
-| `age` | recipient algorithm (conventional vs. post-quantum) |
-| `ssh` | key type (RSA-4096, Ed25519, ...) |
+| `age` | plugin-specific recipient handling; the recipient type itself is the shared `algorithm` |
+| `ssh` | authorized-principal and certificate concepts; the key type is the shared `algorithm` |
 
 ### Group
 
 | Attribute | Notes |
 |---|---|
-| `members` | Credential names. No implicit membership — break-glass credentials join a group only if explicitly listed, per [Nothing is inferred](#nothing-is-inferred). |
-| `output` | Path of the materialization artifact. |
+| `members` | Credential names. No implicit membership — break-glass credentials join a group only if explicitly listed, per [Nothing is inferred](#nothing-is-inferred). Members share a `type`: one materialization lands in one plugin's box. |
+| `output` | Filename of the materialization artifact, not a path. The directory follows from `class` and the members' type ([ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md)). |
+| `class` | `secret` or `public`. Mandatory here — a group has no `exposure` to infer it from. |
 | `policy` | Constraints checked at eval and at verify (e.g. `max-exposure`, `mutually-encryptable`). |
 
 ### Output / mechanism
@@ -202,13 +222,16 @@ under one owning credential would require picking an arbitrary owner where none 
 | Attribute | Notes |
 |---|---|
 | `mechanism` | The transformation: `qrencode`, `paperkey`, `merge`, `export-cert`. |
-| `input` / `inputs` | Artifact references — a credential, group, or another output. |
-| `class` | `secret` or `public`. Determines placement, and is verified. |
+| `inputs` | Artifact references — credentials, groups, or other outputs. Always a list, even of one. |
+| `class` | `secret` or `public`. Mandatory. Picks the tree; the box beneath it follows from the artifact being transformed. |
 
 ## Algorithm compatibility
 
 Credentials must record their **concrete algorithm / recipient type**, not merely their
-purpose. This is not bookkeeping — it is load-bearing, and there is a live example.
+purpose. This is not bookkeeping — it is load-bearing, and there is a live example. The
+field is `algorithm`, mandatory on every credential, written in the plugin's own
+vocabulary; core compares it for equality and never interprets it, per
+[ADR-0024](adr/0024-algorithm-is-a-mandatory-shared-base-field.md).
 
 The current age break-glass key was generated as post-quantum, while `age-plugin-yubikey`
 supports only conventional recipients. The two therefore **cannot be encrypted to
@@ -238,13 +261,26 @@ pinning. The schema should refuse to evaluate when:
   undeclared one is unrepresentable; see
   [ADR-0022](adr/0022-composed-plugin-set-derives-the-type-enum.md))
 - a group policy is violated by a declared member
-- a `secret`-class artifact is placed in the public subtree
+- a group mixes credential types, since its one materialization has only one plugin box
+  to land in (see [ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md))
 - a mechanism's input doesn't exist, or the dependency graph has a cycle
 - a credential requiring hardware names a device that isn't declared
 - a group requires mutual encryptability and its members' algorithms are incompatible
-- a credential omits `rotationCadence`
+- a credential omits `rotationCadence`, `algorithm`, or the schema omits `schemaVersion`
+- a reference dangles: a `recovery`, a group member, or an `identity`'s `primary`
+- an identity's `primary` is not a certification-purpose PGP credential
+- a declaration carries an attribute no module declares, which is the module system's
+  own default and is accepted deliberately (the parked `extension.<name>` escape hatch in
+  [unplanned-feature-ideas.md](unplanned-feature-ideas.md) is refused, not merely unbuilt)
 
-Catching these at eval — before touching hardware — is most of the point.
+Placement is absent from that list on purpose. A `secret`-class artifact cannot be
+written into the public subtree, because no one writes a path at all — see
+[ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md). Checking the tree on
+disk is `verify`'s job.
+
+Catching these at eval — before touching hardware — is most of the point. Every entry
+here has a fixture under `tests/schema/refused/` that must fail to evaluate; a validator
+with no failing test proves nothing.
 
 ## Nothing is inferred
 
@@ -279,10 +315,12 @@ but that is entirely outside cryptid's scope. See
 
 ## Open questions
 
-- **OPEN, deferred to [state.md](state.md) / [plugins.md](plugins.md):** file-path and
-  on-disk naming conventions overlap with schema in ways not yet fully separated (public
-  certs, vault-internal naming). Related and still baking: should host-material
-  export/rekeying (e.g. re-encrypting private material for delivery to a specific host,
-  or an agenix-style rekey) be a cryptid subfeature, or an external tool that consumes
-  the schema's soft-relation names? No shape yet — deliberately left open rather than
-  forced.
+- **OPEN, deferred to [plugins.md](plugins.md):** should host-material export/rekeying
+  (e.g. re-encrypting private material for delivery to a specific host, or an
+  agenix-style rekey) be a cryptid subfeature, or an external tool that consumes the
+  schema's soft-relation names? No shape yet — deliberately left open rather than forced.
+
+  The file-path half of this question is settled:
+  [ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md) gives the top two
+  levels to state.md's layout and derives them, leaving each plugin the filenames inside
+  its own box. Vault-internal naming is still the vault backend's business.
