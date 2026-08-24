@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/plugin/pgp
-status: todo
+status: done
 blocked-by:
   - "[[plan/02-walking-skeleton/02-selftest]]"
   - "[[plan/02-walking-skeleton/07-dispatcher]]"
@@ -42,12 +42,12 @@ from [[plan/02-walking-skeleton/04-app-home-and-generations]] work in both direc
 since this one credential produces artifacts on both sides of the vault boundary.
 
 # Tasks
-- [ ] `describe`: capabilities, supported purposes, schema attributes understood
-- [ ] `pgp` schema module: `identity`, native `expiry`, layered on the shared base
-- [ ] `apply`: mint a certify-only primary into the vault via `sq`, explicit ephemeral home
-- [ ] Pre-generated revocation certificate written `public`
-- [ ] `probe`: report observed reality off the filesystem and the certificate
-- [ ] `export`: emit the public certificate
-- [ ] Wire [ADR-0018](../../docs/adr/0018-selftest-gates-generative-apply-and-is-a-flake-check.md)'s
+- [x] `describe`: capabilities, supported purposes, schema attributes understood
+- [x] `pgp` schema module: `identity`, native `expiry`, layered on the shared base
+- [x] `apply`: mint a certify-only primary into the vault via `sq`, explicit ephemeral home
+- [x] Pre-generated revocation certificate written `public`
+- [x] `probe`: report observed reality off the filesystem and the certificate
+- [x] `export`: emit the public certificate
+- [x] Wire [ADR-0018](../../docs/adr/0018-selftest-gates-generative-apply-and-is-a-flake-check.md)'s
       gate — generative `apply` refuses without a passing `selftest`
-- [ ] No `expect`, anywhere
+- [x] No `expect`, anywhere
