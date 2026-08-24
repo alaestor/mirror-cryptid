@@ -52,6 +52,14 @@ top@{ inputs, ... }:
       checks.unit = pkgs.runCommandLocal "check-unit" { } ''
         cd ${inputs.self}
         export PATH=${lib.makeBinPath (lib.attrValues config.cryptid.tools)}:$PATH
+        # A real manifest, evaluated by the real evaluator, so the tests resolve names
+        # against what the schema actually produces rather than a hand-written echo of it.
+        # Nix cannot run inside the sandbox, so it is handed over already evaluated.
+        export CRYPTID_TEST_MANIFEST=${
+          pkgs.writeText "manifest.json" (
+            top.config.flake.lib.schemaManifestJSON { file = ../../tests/schema/valid/full.nix; }
+          )
+        }
         PYTHONPATH=src ${lib.getExe pkgs.python3} -m unittest discover \
           --start-directory tests --top-level-directory tests 2>&1 | tee $out
       '';
