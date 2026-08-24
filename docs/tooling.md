@@ -103,7 +103,10 @@ everything except the physical touch, which is the one thing that genuinely cann
 scripted around.
 
 Other tools remain: `cryptsetup` (or `age`) for the vault, `age`/`age-plugin-yubikey`,
-`ssh-keygen`, `ykman` for device administration, `paperkey`, `qrencode`.
+`ssh-keygen`, `ykman` for device administration, `paperkey`, `qrencode`. The LUKS backend
+also pins `mkfs.ext4`, `mount`, and `umount`: a container with no filesystem in it and no
+way to attach that filesystem is not a vault, so they are part of the backend's toolchain
+exactly as `cryptsetup` is.
 
 ### PIN, PUK, and management-key handling
 
@@ -152,6 +155,18 @@ line it reads is still there. The machine-readable surfaces are `sqop`, whose ve
 line ends in a JSON object naming the signers, and `oct`, which takes `--output-format
 json` alongside an explicit `--output-version`. Self-test pins that version, so an `oct`
 that stops offering it fails there rather than mid-operation.
+
+`cryptsetup` needed the same treatment, and gave up one fact that would have been a very
+unpleasant surprise later. Its `--key-file -` is how a passphrase reaches it without going
+through argv, and it takes the bytes on stdin **exactly as given, trailing newline
+included** — `printf 'hunter2\n'` and `printf 'hunter2'` are two different keys, and only
+the second one matches what an operator types at the interactive prompt. Since
+`RECOVERY.md` tells a human to run `cryptsetup open vault.img` and type the passphrase,
+that equivalence is load-bearing rather than cosmetic. Verified against the pinned version:
+formatting a file container and testing a passphrase (`open --test-passphrase`) both work
+unprivileged, and `luksChangeKey` in batch mode reads the current passphrase up to a
+newline and the replacement to end of input, which is why a passphrase may not contain
+one.
 
 Each check reports **pass, fail, or unreachable** — the same three-way vocabulary
 `verify` already uses — with overall failure driven only by an actual `fail`. A check

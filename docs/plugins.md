@@ -175,6 +175,11 @@ in verbs, only in what happens underneath them. `destroy` isn't part of this int
 deleting `vault.img`/`vault.age` is an operation on a file, not on the vault
 abstraction.
 
+Unlike a plugin, a backend is **not** a subprocess: it runs inside core, because handing
+the unlock passphrase across a process boundary is the one thing this interface most needs
+to avoid. See [ADR-0027](adr/0027-a-vault-backend-runs-inside-core-not-as-a-subprocess.md),
+which also names the cost — a third-party backend isn't possible without patching core.
+
 ### `vault.provider`'s shape
 
 `vault.provider` is a string, but its valid values are not a fixed list cryptid core
