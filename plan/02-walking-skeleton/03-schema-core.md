@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/core/schema
-status: todo
+status: done
 blocked-by:
   - "[[plan/02-walking-skeleton/01-flake-and-devshell]]"
 ---
@@ -39,11 +39,34 @@ An operator's own outer source of truth is entirely outside cryptid's scope.
 > so the day someone wants it, it reads as a decision rather than an accident.
 
 # Tasks
-- [ ] Shared credential base: `type`, `purpose`, `exposure`, `device`/`host`, `recovery`,
-      `class`, `rotationCadence`, `meta.description`
-- [ ] Plugin option layering keyed on `type`; `pgp`'s `identity` and native `expiry` live
-      in the plugin module, not core
-- [ ] `groups` and `outputs` blocks, `vault.provider`, mandatory `schemaVersion`
-- [ ] `type` and `vault.provider` enums derived from the composed module sets
-- [ ] Every refusal in `schema.md`'s validation list, each with a fixture that must fail
-- [ ] Frozen manifest emitted as JSON, with nothing sensitive in it
+- [x] Shared credential base: `type`, `purpose`, `exposure`, `device`/`host`, `recovery`,
+      `class`, `rotationCadence`, `meta.description` — plus `algorithm`, which the task's
+      list omitted and `schema.md`'s "Algorithm compatibility" section demands. It is what
+      makes `policy.mutually-encryptable` a real check
+      ([ADR-0024](../../docs/adr/0024-algorithm-is-a-mandatory-shared-base-field.md)).
+- [x] Plugin option layering keyed on `type`; `pgp`'s `identity` and native `expiry` live
+      in the plugin module, not core. `identity.<name>.primary` names a declared
+      credential rather than declaring one inline as `schema.md`'s sketch showed
+      ([ADR-0025](../../docs/adr/0025-identity-references-a-declared-credential.md)).
+- [x] `groups` and `outputs` blocks, `vault.provider`, mandatory `schemaVersion`. A group
+      declares a filename plus a mandatory `class`; the directory is derived from
+      state.md's layout
+      ([ADR-0023](../../docs/adr/0023-artifact-paths-are-derived-not-declared.md)), which
+      also makes mixed-type group membership a new refusal.
+- [x] `type` and `vault.provider` enums derived from the composed module sets — the test
+      runner composes an extra `signing-only` plugin, which exercises refusals needing a
+      second plugin and demonstrates the enum following composition.
+- [x] Every refusal in `schema.md`'s validation list, each with a fixture that must fail —
+      `tests/schema/` reports 2 accepted, 16 refused, wired as `checks.schema`. "A
+      `secret`-class artifact is placed in the public subtree" left the list instead of
+      gaining a fixture: under ADR-0023 nobody writes a path, so it is unrepresentable,
+      the same way ADR-0022 retired "unknown plugin".
+- [x] Frozen manifest emitted as JSON, with nothing sensitive in it — `flake.lib.evalSchema`
+      and `flake.lib.schemaManifestJSON`. `_module` and `assertions` are stripped;
+      `directory`/`path` are derived into it.
+
+Deviations worth carrying forward: `modules/core/project.nix` declares `options.flake.lib`
+as `lazyAttrsOf raw` so more than one module can contribute to that freeform output, which
+forced its body under an explicit `config = { ... }`. The schema modules live under
+`modules/lib/_schema/`, where the `_` prefix keeps nucleus discovery out of them — they are
+plain functions imported explicitly, not modules to be collected.
