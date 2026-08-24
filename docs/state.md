@@ -298,6 +298,16 @@ speculatively.
 
 ## Open questions
 
+- **OPEN, surfaced by building the generation store:** where a generation's *retired*
+  mark lives. [artifact-model.md](artifact-model.md#generations) has derived artifacts
+  consume "all generations not marked retired", and nothing on disk carries that mark
+  yet. The metadata file above is deliberately two fields, so a third one is a decision
+  rather than an oversight, and the alternative — deriving retirement from the credential
+  material itself, as a PGP revocation is observable but an age recipient's retirement is
+  not — is not uniformly available. Nothing is built here; retention takes a pinned set
+  from its caller in the meantime. Settle it when rotation is designed, since rotation is
+  what first produces a retired generation.
+
 - **OPEN, carried forward from schema.md and 05-schema:** whether host-material
   export/rekeying (re-encrypting private material for delivery to a specific host, or
   an agenix-style rekey) is itself a cryptid plugin or a fully external tool. Genuinely

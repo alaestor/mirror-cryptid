@@ -116,7 +116,8 @@ alice/laptop-age@2  age1abc…  created 2025-06-01  active
 - Retired generations are retained so existing ciphertext remains readable.
 - Derived artifacts that consume a set — merged recipients, `authorized_keys` — consume
   *all generations not marked retired*. This gives graceful rotation windows with no
-  manual bookkeeping.
+  manual bookkeeping. Where that mark physically lives is unsettled and tracked in
+  [state.md](state.md#open-questions); the generation store carries no retired mark yet.
 
 Non-destruction here is a choice about **cryptid's own bookkeeping**, not a claim about the
 underlying cryptography: cryptid never destroys a record when it has a choice, but some
