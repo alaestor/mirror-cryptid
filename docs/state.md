@@ -101,6 +101,20 @@ by listing and sorting. A pointer would be one more hand-writable artifact to ge
 wrong, for no benefit Option A's directory-is-the-record approach (below) doesn't
 already give for free.
 
+Concretely, a generation is a directory named `<write-timestamp>@<N>` — timestamp first
+so that `ls` sorts chronologically and current needs no parsing — holding the plugin's
+own files plus the metadata file described under [Record keeping](#record-keeping):
+
+```
+public/pgp/alice/primary/20250714T093000@1/
+├── cert.asc
+└── metadata
+```
+
+See [ADR-0026](adr/0026-a-generation-is-a-directory-named-timestamp-then-number.md),
+which also covers the staging directory the atomic commit renames into place and why the
+next number comes from the directory rather than a counter file.
+
 Cryptid, not the plugin, enforces this. A plugin answers "here is the artifact" with a
 path; cryptid is the one that moves it into its versioned, class/type-correct home,
 following the same build-in-a-temporary-area-then-commit sequence
@@ -214,7 +228,10 @@ Generations are the record; a small metadata file sits beside each generation's
 material. No separate index — `ls` and `cat` explain everything, and nothing can desync
 because there is no second copy to desync from.
 
-That metadata file is state-owned and deliberately minimal: a creation timestamp
+That metadata file is named `metadata`, sits inside the generation's directory, and is
+plain `key: value` lines a person edits correctly without a reference open. An unknown key
+is refused rather than ignored. It is state-owned and deliberately minimal: a creation
+timestamp
 (redundant with the write-timestamp, kept explicit for grep-ability) and any deployment
 target — which host or device a generation was pushed to, since that's not observable
 from the credential material itself. Nothing else belongs there. A public key, a
