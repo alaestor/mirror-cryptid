@@ -39,7 +39,7 @@
         name = "treefmt";
         runtimeInputs = [
           pkgs.treefmt
-          pkgs.nixfmt-rfc-style
+          pkgs.nixfmt
           pkgs.ruff
           pkgs.shfmt
         ];
