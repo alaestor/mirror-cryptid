@@ -23,8 +23,10 @@ The exact **wire format** between core and a plugin process is not; it should be
 2. Implement age. Notice what it wants to share.
 3. Implement SSH. Extract the contract only where the third one fights the shape.
 
-The kinds and verb contracts below are committed. The serialization detail (JSON on
-stdio or something else) is not — see [Interface style](#interface-style).
+The kinds and verb contracts below are committed, and so is the serialization — see
+[Interface style](#interface-style). What stays open is the *shape* of the messages: what
+`plan` returns, how a `requires:` manifest is encoded, what `probe` reports. Three real
+plugins will teach us that; nothing will teach us anything more about the encoding.
 
 ## Two categories: plugin and backend
 
@@ -142,11 +144,18 @@ per [artifact-model.md](artifact-model.md#verify).
 
 ### Interface style
 
-Constraint: language-agnostic, subprocess-based. This lets the legacy shell scripts
-become plugin implementations almost unchanged — a real migration advantage. The exact
-serialization (JSON on stdin/stdout is the leading candidate) is left to discover during
-the PGP-first implementation pass, per the YAGNI warning above; it's cheap to change
-later and costs nothing to leave open now.
+Constraint: language-agnostic, subprocess-based, **JSON on stdin/stdout**. This lets the
+legacy shell scripts become plugin implementations almost unchanged — a real migration
+advantage — and it lets a plugin be written in whatever its underlying tool is most
+pleasant to drive from. The encoding has to be the boring universal one for that freedom
+to be real: JSON is a one-liner from shell (`jq`), Python, C++, and Nix alike, and `oct`
+already emits it. See [ADR-0021](adr/0021-plugin-wire-format-is-json-on-stdio.md).
+
+Language-agnosticism binds third-party plugins. Cryptid's own core and every first-party
+plugin are Python, standard library only, because
+[principles.md](principles.md)'s legibility invariant asks whether the implementation can
+be *read on the recovery medium it ships on* — which a compiled binary cannot be. See
+[ADR-0020](adr/0020-core-and-first-party-plugins-are-python.md).
 
 ## Backend verb contract
 
@@ -178,6 +187,19 @@ Adding a third backend later means writing a new backend module, not editing a h
 enum. This is a closed, build-time-composed set deliberately — not a runtime lookup
 against whatever happens to be on `$PATH`. See
 [ADR-0016](adr/0016-vault-provider-enum-derived-from-build-composition.md).
+
+### The plugin set composes the `type` enum
+
+The same mechanism applies one level up. Each plugin is its own Nix package with its own
+dependency closure, so the set of plugins a given cryptid build was composed with is known
+at build time — and that set derives the valid values of a credential's `type`. A build
+wiring in only `pgp` admits `type = "pgp"` and nothing else.
+
+This makes "a credential references an unknown plugin" structurally unrepresentable rather
+than a check core performs: an undeclared `type` isn't a value the enum admits, so the
+module system refuses it without cryptid writing any validation for it. Plugins are
+runtime dependencies in the ordinary packaging sense; the *set* of them is closed at build
+time. See [ADR-0022](adr/0022-composed-plugin-set-derives-the-type-enum.md).
 
 ## Interaction requirements: the differentiating feature
 

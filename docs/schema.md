@@ -233,7 +233,10 @@ hard link between the paired credentials: see
 Nix's real value here is **not codegen** — it is evaluation-time validation and closure
 pinning. The schema should refuse to evaluate when:
 
-- a credential references an unknown plugin or an unsupported purpose for that plugin
+- a credential names an unsupported purpose for its plugin (an unknown *plugin* needs no
+  check — `type`'s enum is derived from the plugins the build was composed with, so an
+  undeclared one is unrepresentable; see
+  [ADR-0022](adr/0022-composed-plugin-set-derives-the-type-enum.md))
 - a group policy is violated by a declared member
 - a `secret`-class artifact is placed in the public subtree
 - a mechanism's input doesn't exist, or the dependency graph has a cycle

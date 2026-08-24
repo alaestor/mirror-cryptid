@@ -184,8 +184,10 @@ favor:
 | `constants.nix` paths | Schema-relative, derived |
 | `constants.nix` crypto parameters | Schema defaults |
 
-The plugin interface being language-agnostic and subprocess-based means existing shell
-can be ported largely as-is and cleaned up incrementally, rather than requiring a
-rewrite before anything works. The exact serialization on the wire (JSON on stdio is the
-leading candidate) is left to discover during the PGP-first implementation pass — see
-[plugins.md](plugins.md#interface-style).
+The plugin interface being language-agnostic, subprocess-based, and JSON-on-stdio means
+existing shell can be ported largely as-is and cleaned up incrementally, rather than
+requiring a rewrite before anything works — see
+[plugins.md](plugins.md#interface-style). Cryptid's own core and the first-party plugins
+are Python; `pgp` is written first and is the implementation the plugin contract is later
+extracted from. See [ADR-0020](adr/0020-core-and-first-party-plugins-are-python.md) and
+[ADR-0021](adr/0021-plugin-wire-format-is-json-on-stdio.md).

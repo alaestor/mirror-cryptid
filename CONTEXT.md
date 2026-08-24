@@ -77,7 +77,11 @@ lands on a token — `pgp`, `age`, `ssh`), and _device_ (owns a physical token's
 lifecycle — reset, PIN/PUK/management-key policy, touch policy, retry counters,
 attestation, serial enumeration — shared across whatever credential types live on it;
 `yubikey`). A credential plugin declares a *dependency* on device capabilities rather
-than the device plugin knowing about credential types. Contrast [[Backend]].
+than the device plugin knowing about credential types. Each plugin is its own Nix package
+with its own dependency closure, so the set a build was composed with derives the valid
+values of a credential's `type`, exactly as backend composition derives
+`vault.provider`'s. Plugins speak JSON on stdin/stdout and may be written in any language;
+cryptid's own core and every first-party plugin are Python. Contrast [[Backend]].
 _Avoid_: using "plugin" for the vault backend; "workflow" (considered and rejected as a
 schema-declared concept — see [[Multi-target invocation]])
 
