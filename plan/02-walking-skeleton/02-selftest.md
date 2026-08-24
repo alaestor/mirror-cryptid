@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/core
-status: todo
+status: done
 blocked-by:
   - "[[plan/02-walking-skeleton/01-flake-and-devshell]]"
 ---
@@ -29,9 +29,20 @@ correct result, not a stub.
 handling, against the pinned version rather than against documentation or a secondhand
 summary. That distrust is the entire reason this command exists.
 
+Two flag-surface facts came out of the pinned versions rather than out of documentation,
+which is the whole reason for checking: `sq encrypt` refuses to run without a signer or an
+explicit `--without-signature`, and `sq key generate` requires `--rev-cert`. `sq` 1.4 also
+has no machine-readable output at all, so fingerprints are read out of `sq inspect`'s
+prose; [tooling.md](../../docs/tooling.md#pinning-and-self-test) now records that, and the
+`sq.inspect-fingerprint` check exists to catch the day that prose changes.
+
 # Tasks
-- [ ] `sq`/`sqop` round-trip checks: generate, sign, verify, encrypt, decrypt
-- [ ] Tool output parsing checks — the JSON shapes core will actually depend on
-- [ ] Three-way pass/fail/unreachable reporting, failure driven only by `fail`
-- [ ] Hardware checks present and reporting `unreachable` with no token attached
-- [ ] Expose as a Nix flake check so `nix flake check` is the pin-review integration point
+- [x] `sq`/`sqop` round-trip checks: generate, sign, verify, encrypt, decrypt — `sq` runs
+      against an explicit `--home` per invocation, never a tool's implicit default state.
+- [x] Tool output parsing checks — the JSON shapes core will actually depend on, which are
+      `sqop`'s verification line and `oct`'s negotiated `--output-version`, plus the
+      fingerprint scraped from `sq inspect`.
+- [x] Three-way pass/fail/unreachable reporting, failure driven only by `fail` —
+      `tests/test_selftest.py` pins it, run by `checks.unit`.
+- [x] Hardware checks present and reporting `unreachable` with no token attached
+- [x] Expose as a Nix flake check so `nix flake check` is the pin-review integration point

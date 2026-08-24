@@ -146,6 +146,13 @@ Therefore:
   asks whether the pinned binaries still behave the way cryptid's code assumes, before
   any real credential is involved at all.
 
+Parsing tool output is narrower than it sounds. `sq` 1.4 has no machine-readable output
+at all, so a fingerprint is read out of `sq inspect`'s prose and self-test checks that the
+line it reads is still there. The machine-readable surfaces are `sqop`, whose verification
+line ends in a JSON object naming the signers, and `oct`, which takes `--output-format
+json` alongside an explicit `--output-version`. Self-test pins that version, so an `oct`
+that stops offering it fails there rather than mid-operation.
+
 Each check reports **pass, fail, or unreachable** — the same three-way vocabulary
 `verify` already uses — with overall failure driven only by an actual `fail`. A check
 that needs a YubiKey reports `unreachable` when none is attached; that is an operational
