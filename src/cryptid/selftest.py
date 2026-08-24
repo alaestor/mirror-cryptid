@@ -353,10 +353,19 @@ CHECKS: dict[str, Callable[[Path], str]] = {
 }
 
 
-def run_checks(work: Path) -> list[Result]:
+def run_checks(work: Path, only: str = "") -> list[Result]:
+    """Every check, or the ones under one tool's prefix.
+
+    The prefix exists for ADR-0018's gate: a plugin about to do generative work asks
+    whether *its* pinned tools still behave, and making it sit through the whole set would
+    be answering a question it did not ask.
+    """
     results = []
 
     for name, check in CHECKS.items():
+        if not name.startswith(only):
+            continue
+
         try:
             results.append(Result(name, Status.PASS, check(work)))
         except Unreachable as reason:

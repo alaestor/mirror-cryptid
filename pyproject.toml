@@ -9,6 +9,8 @@ dependencies = []
 
 [project.scripts]
 cryptid = "cryptid.cli:main"
+# Found by core on $PATH as `cryptid-plugin-<type>`, derived from the schema's `type`.
+"cryptid-plugin-pgp" = "cryptid.plugin_pgp:main"
 
 [build-system]
 requires = ["setuptools>=77"]

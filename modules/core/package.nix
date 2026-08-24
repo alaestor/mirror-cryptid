@@ -100,6 +100,14 @@ top@{ ... }:
             "PATH"
             ":"
             (lib.makeBinPath (lib.attrValues config.cryptid.tools))
+            # First-party plugins ship in this same package and are found by an ordinary
+            # `$PATH` lookup for `cryptid-plugin-<type>`, like any third-party one would
+            # be. Naming the output directory explicitly means core finds them however it
+            # was itself invoked, rather than only when its own bin/ happens to be on PATH.
+            "--prefix"
+            "PATH"
+            ":"
+            "${builtins.placeholder "out"}/bin"
             "--set"
             "CRYPTID_SCHEMA_EVALUATOR"
             "${evaluator}"
