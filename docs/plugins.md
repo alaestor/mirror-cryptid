@@ -142,6 +142,27 @@ exists, not how it's operated on.
 `probe` is non-negotiable: it is what makes the record a cache rather than an authority,
 per [artifact-model.md](artifact-model.md#verify).
 
+### What `probe` answers
+
+`probe` answers twice, because it has two audiences. `observed` is the plugin's own
+vocabulary — whatever detail that credential type finds worth reporting, which for PGP is
+key flags, user IDs, and which generations exist on each side of the vault boundary.
+`facts` is the small shared set core diffs: `exists`, `algorithm`, and `expires` as an
+ISO 8601 instant.
+
+The split follows the schema's. `verify` is a three-way diff that has to work for every
+plugin, so it can only compare fields every plugin can be asked for, and those are exactly
+the ones the shared credential base already declares
+([ADR-0012](adr/0012-schema-is-a-nix-module-system-with-a-shared-base.md)). Core compares
+`algorithm` for equality and never interprets it, the same posture
+[schema.md](schema.md)'s "Algorithm compatibility" gives the declared one. Everything a
+plugin knows beyond that stays in `observed`, where it is `explain`'s material rather than
+something core is tempted to reason about.
+
+Normalizing is the plugin's job, not core's. `sq` reports an expiry as prose with a
+parenthetical duration after it; teaching core to read one tool's prose would make core
+know about that tool. The plugin hands over an instant.
+
 ### Interface style
 
 Constraint: language-agnostic, subprocess-based, **JSON on stdin/stdout**. This lets the

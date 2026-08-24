@@ -65,6 +65,13 @@ CIPHER_SUITES = {
     "rsa4096": "rsa4k",
 }
 
+# `sq inspect` names an algorithm family where the schema names a curve. Inverting the
+# cipher-suite mapping would not do it: several suites report the same family.
+ALGORITHMS = {
+    "EdDSA": "ed25519",
+    "RSA": "rsa4096",
+}
+
 KEY = "key.pgp"
 CERT = "cert.pgp"
 REVOCATION = "revocation.pgp"
@@ -81,6 +88,11 @@ FIELDS = {
 }
 
 USERID = re.compile(r"^\s*UserID:\s*(.+?)\s*$", re.MULTILINE)
+
+# `sq` reports an expiry as a local-looking timestamp with a parenthetical duration after
+# it. Core diffs `facts`, so the date is normalized here rather than leaving core to learn
+# one tool's prose.
+EXPIRES = re.compile(r"\A(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC")
 
 
 class Refused(Exception):
@@ -404,7 +416,49 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
 
         observed["revocation"] = (public.path / REVOCATION).is_file()
 
-    return {"requires": [], "actions": [], "observed": observed}
+    return {
+        "requires": [],
+        "actions": [],
+        "observed": observed,
+        "facts": facts(observed),
+    }
+
+
+def facts(observed: dict[str, Any]) -> dict[str, Any]:
+    """The shared-base fields core diffs, lifted out of PGP's own vocabulary.
+
+    `verify` is a three-way diff and it has to work for every plugin, so `probe` answers
+    twice: `observed` is this plugin's own detail, and `facts` is the small set of fields
+    the shared credential base already declares (ADR-0012). Core compares `algorithm` for
+    equality and never interprets it, which is exactly what schema.md says it does with the
+    declared one.
+    """
+    certificate = observed.get("certificate")
+
+    if certificate is None:
+        return {"exists": False, "algorithm": None, "expires": None}
+
+    return {
+        "exists": True,
+        # `sq inspect` names the algorithm family; the schema names the curve. They are the
+        # same claim in two vocabularies, so this reports the one the schema uses.
+        "algorithm": ALGORITHMS.get(certificate["algorithm"]),
+        "expires": expires(certificate["expires"]),
+        "fingerprint": certificate["fingerprint"],
+    }
+
+
+def expires(reported: str | None) -> str | None:
+    """`sq`'s expiry prose as an ISO 8601 instant, or `None` for a key that never expires."""
+    if reported is None or reported.strip() == "never":
+        return None
+
+    match = EXPIRES.match(reported)
+
+    if match is None:
+        raise Refused(f"`sq` reported an expiry this plugin cannot read: {reported!r}")
+
+    return match.group(1).replace(" ", "T") + "Z"
 
 
 def export(request: dict[str, Any]) -> dict[str, Any]:
