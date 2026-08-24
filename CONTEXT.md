@@ -96,7 +96,22 @@ closed, build-time set, not a hardcoded exhaustive list or a runtime `$PATH` loo
 A device plugin's own declaration of a physical token's identity (name, serial, purpose),
 kept as one record per token rather than repeated on every credential that happens to
 live there. A credential's `device = "yubikey-primary"` field references this record by
-name; it doesn't restate the token's facts.
+name; it doesn't restate the token's facts. Public, unlike [[Device secret]].
+
+**Device secret**:
+The vault-resident PIN/PUK/management-key material for a physical token, produced by the
+device plugin's own provisioning step the first time a token is set up. The private
+counterpart to Device inventory: inventory is the public record of a token's identity,
+a device secret is the secret-class material needed to administer it. Generative in the
+ordinary sense (hardware, consent, irreversible, versioned as a generation), and
+delivered to a dependent credential plugin's `requires:` block by resolving it from the
+open vault rather than re-prompting the operator every session. Not a `Credential` — it
+authenticates the operator to the device, not on anyone's behalf, and can't be `verify`d
+for content-correctness since PINs and PUKs aren't readable off hardware, only whether
+one is set. Not schema-declared, keeping secret material out of Nix source. Lives at
+`private/yubikey/<device-name>/`, per [state.md](docs/state.md). See
+[ADR-0019](docs/adr/0019-device-secrets-are-vault-resident-generative-artifacts.md).
+_Avoid_: credential (this isn't one), PIN file
 
 **Requires block**:
 A plugin verb's static declaration of what it needs to run (`vault-unlocked`,

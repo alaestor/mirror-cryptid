@@ -55,7 +55,10 @@ The top two path levels are fixed and cryptid's alone to decide: a credential's
 `class` (`secret` or `public`, per [threat-model.md](threat-model.md)) picks
 `private/` or `public/`; its `type` picks the plugin subdirectory. `protocol.md`'s
 credential inventory — PGP, age, SSH — is what currently populates that second level;
-a new plugin adds a new subdirectory, nothing else changes.
+a new plugin adds a new subdirectory, nothing else changes. A device plugin follows the
+same rule: `private/yubikey/<device-name>/` holds that token's device secrets (PIN,
+PUK, management key), keyed by the device plugin's own name exactly like a credential
+type is. See [plugins.md](plugins.md#device-secrets).
 
 Inside its own `<class>/<type>/` box, a plugin owns the specific filenames it produces.
 Cryptid doesn't template or guess a plugin's internal structure; it only enforces the

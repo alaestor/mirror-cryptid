@@ -96,6 +96,33 @@ per token (name, serial, purpose); a credential's schema entry (`device =
 "yubikey-primary"`) references that record by name. Renaming a token or replacing a lost
 one is a one-place edit, not a find-and-replace across every credential that lived on it.
 
+### Device secrets
+
+Device inventory is public: name, serial, purpose, the facts a credential's `device =
+"yubikey-primary"` field references. A token also has secret administrative material —
+PIN, PUK, management key — needed to provision or reset it, and that material doesn't
+fit the schema at all: it isn't a `Credential` (it authenticates the operator to the
+device, not on anyone's behalf), and it can't be schema-declared without putting secret
+material in Nix source, which no-lock-in already rules out for cryptid's own state.
+
+A **device secret** is the vault-resident answer: an artifact owned by the device
+plugin, produced by that plugin's own provisioning step the first time a token is set
+up. Setting a management key or PIN is generative in exactly the artifact-model sense
+(hardware, consent, irreversible), so it gets the same treatment as any other generative
+artifact — versioned as a generation, committed only after the plugin's own checks pass.
+It lives at `private/yubikey/<device-name>/...`, keyed by the device plugin's own name,
+the same convention every credential-type subdirectory already follows
+([state.md](state.md#layout)).
+
+Once provisioned, a credential plugin that declares `pin: admin` or similar in its
+`requires:` block gets that material resolved from the open vault automatically, not by
+re-prompting the operator every session — the vault already holds it, so there's nothing
+to ask for after the first time. A missing device secret is a decision the same way a
+missing generative credential is (the operator provisions it), never something silently
+regenerated. See [tooling.md](tooling.md#pin-puk-and-management-key-handling) for how
+`oct`/`ykman` actually receive this material once resolved, and
+[ADR-0019](adr/0019-device-secrets-are-vault-resident-generative-artifacts.md).
+
 ## Plugin verb contract
 
 | Verb | Class | Purpose |
@@ -205,6 +232,11 @@ in memory outlives the operation it was needed for and is exactly the kind of st
 What a plugin does with a PIN once it has it — an environment variable, the underlying
 tool's own argument convention, anything else — is the plugin's own business. Cryptid's
 only obligation is reliable delivery to the plugin process.
+
+For hardware-tier operations, the PIN, PUK, or management key being delivered here is
+usually a [device secret](#device-secrets) resolved from the open vault, not something
+freshly typed by the operator — see that section for where the material actually comes
+from.
 
 ### Partial failure
 
