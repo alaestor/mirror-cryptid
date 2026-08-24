@@ -223,8 +223,8 @@ class Surface(Plugged):
         self.assertEqual(code, 0)
         self.assertIn("fake", printed)
 
-    def test_the_unbuilt_verbs_are_present_and_say_they_are_unbuilt(self):
-        self.assertEqual(self.invoke("verify", "alice/primary")[0], 2)
+    def test_the_unbuilt_verb_is_present_and_says_it_is_unbuilt(self):
+        # `verify` left this group with 09; `explain` waits for 10.
         self.assertEqual(self.invoke("explain", "alice/primary")[0], 2)
 
 

@@ -69,6 +69,30 @@ def have_sq() -> bool:
     return shutil.which("sq") is not None
 
 
+def install(root: Path) -> Path:
+    """Put a real `cryptid-plugin-pgp` on `$PATH`, the way core expects to find one.
+
+    Core finds a plugin by an ordinary `$PATH` lookup for `cryptid-plugin-<type>`. Nothing
+    installs that name during a unit run, so any test driving core rather than the verb
+    functions directly needs one. The shim is not the interesting part; that core spawns a
+    real process and reads a real pipe is.
+    """
+    binaries = root / "bin"
+    binaries.mkdir(exist_ok=True)
+    executable = binaries / "cryptid-plugin-pgp"
+    # The interpreter by path, not by `env`: a build sandbox has no /usr/bin/env.
+    executable.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        f"sys.path.insert(0, {str(Path(plugin_pgp.__file__).parent.parent)!r})\n"
+        "from cryptid.plugin_pgp import main\n"
+        "raise SystemExit(main())\n"
+    )
+    executable.chmod(executable.stat().st_mode | stat.S_IEXEC)
+
+    return binaries
+
+
 class Plugin(unittest.TestCase):
     """An app home with an open vault, and requests shaped exactly as core sends them."""
 
@@ -85,6 +109,13 @@ class Plugin(unittest.TestCase):
     def open_vault(self) -> None:
         """`private/` existing is what "the vault is open" means (home.py)."""
         self.home.private.mkdir(exist_ok=True)
+
+    def on_path(self) -> None:
+        """For tests that drive core, which spawns the plugin rather than importing it."""
+        binaries = install(self.root)
+        patcher = patch.dict(os.environ, {"PATH": f"{binaries}:{os.environ['PATH']}"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
     def request(self, verb: str, name: str = TARGET) -> dict:
         """The real request, built by core's own serializer rather than by hand."""
@@ -381,22 +412,7 @@ class ThroughCore(Plugin):
         super().setUp()
         self.open_vault()
 
-        binaries = self.root / "bin"
-        binaries.mkdir()
-        executable = binaries / "cryptid-plugin-pgp"
-        # The interpreter by path, not by `env`: a build sandbox has no /usr/bin/env.
-        executable.write_text(
-            f"#!{sys.executable}\n"
-            "import sys\n"
-            f"sys.path.insert(0, {str(Path(plugin_pgp.__file__).parent.parent)!r})\n"
-            "from cryptid.plugin_pgp import main\n"
-            "raise SystemExit(main())\n"
-        )
-        executable.chmod(executable.stat().st_mode | stat.S_IEXEC)
-
-        patcher = patch.dict(os.environ, {"PATH": f"{binaries}:{os.environ['PATH']}"})
-        patcher.start()
-        self.addCleanup(patcher.stop)
+        self.on_path()
 
     def test_core_plans_and_applies_through_the_real_executable(self):
         target = self.manifest.resolve(TARGET)

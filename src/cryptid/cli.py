@@ -21,7 +21,7 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__, plugins, selftest, session, vault
+from . import __version__, plugins, selftest, session, vault, verify
 from .home import Home, Refused
 from .manifest import Manifest, SchemaError
 from .plugins import GENERATIVE, PluginError
@@ -159,6 +159,16 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     return 0
 
 
+def run_verify(home: Home, targets: list[str]) -> int:
+    """Cheap, touchless, and safe to run constantly. No session, because nothing prompts."""
+    findings = verify.run(targets, Manifest.read(home), home)
+
+    for finding in findings:
+        print(finding.describe())
+
+    return 1 if verify.failed(findings) else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = parser().parse_args(sys.argv[1:] if argv is None else argv)
     home = Home(arguments.home or default_home())
@@ -173,9 +183,11 @@ def main(argv: list[str] | None = None) -> int:
                 return run_plan(home, arguments.targets)
             case "apply":
                 return run_apply(home, arguments.targets, arguments.yes)
-            case "verify" | "explain":
-                # The surface exists; 09-verify and 10-explain-and-recovery fill it in.
-                print(f"{arguments.command} is not built yet", file=sys.stderr)
+            case "verify":
+                return run_verify(home, arguments.targets)
+            case "explain":
+                # The surface exists; 10-explain-and-recovery fills it in.
+                print("explain is not built yet", file=sys.stderr)
                 return 2
     except FAILURES as failure:
         print(f"cryptid: {failure}", file=sys.stderr)
