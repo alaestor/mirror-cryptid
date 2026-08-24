@@ -1,0 +1,276 @@
+"""The vault interface, and LUKS driven without root or a real device.
+
+Two things are worth pinning here and neither needs a kernel. First, the passphrase never
+appears in argv and never carries a trailing newline, because `--key-file -` takes the
+bytes as typed and a stray newline silently produces key material no interactive prompt
+will ever reproduce. Second, the verb set is the same five for every backend, since that
+is the whole reason the interface exists.
+"""
+
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from cryptid import luks, vault
+from cryptid.home import Home
+
+
+class Machine:
+    """A fake kernel: what is attached, what is mounted, what the tools were told."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.mapper_dir = root / "dev"
+        self.mounts = root / "mounts"
+        self.mapper_dir.mkdir()
+        self.mounts.write_text("")
+        self.calls: list[tuple[list[str], bytes | None]] = []
+
+    def run(self, argv, input=None, capture_output=False):
+        self.calls.append((argv, input))
+
+        match argv:
+            case ["cryptsetup", "open", *rest]:
+                (self.mapper_dir / rest[-1]).write_text("")
+            case ["cryptsetup", "close", name]:
+                (self.mapper_dir / name).unlink()
+            case ["mount", _, target]:
+                self.mounts.write_text(f"/dev/loop0 {target} ext4 rw 0 0\n")
+            case ["umount", _]:
+                self.mounts.write_text("")
+
+        return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+    def argv(self, verb: str) -> list[str]:
+        for argv, _ in self.calls:
+            if verb in argv:
+                return argv
+        raise AssertionError(f"nothing invoked {verb}: {self.calls}")
+
+    def stdin(self, verb: str) -> bytes | None:
+        for argv, given in self.calls:
+            if verb in argv:
+                return given
+        raise AssertionError(f"nothing invoked {verb}: {self.calls}")
+
+
+class Backed(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+        self.home = Home(self.root / "home")
+        self.home.create()
+
+        self.machine = Machine(self.root)
+        self.vault = luks.Luks(self.home)
+
+        for target, replacement in (
+            ("MAPPER_DIR", self.machine.mapper_dir),
+            ("MOUNTS", self.machine.mounts),
+        ):
+            patcher = patch.object(luks, target, replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        for target, replacement in (
+            ("subprocess.run", self.machine.run),
+            ("os.geteuid", lambda: 0),
+        ):
+            patcher = patch(f"cryptid.luks.{target}", replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def existing_container(self) -> None:
+        self.vault.container.write_bytes(b"LUKS")
+
+
+class Interface(unittest.TestCase):
+    def test_every_backend_answers_exactly_five_verbs(self):
+        self.assertEqual(
+            vault.Vault.__abstractmethods__,
+            frozenset({"init", "open", "close", "status", "rekey"}),
+        )
+
+    def test_destroy_is_not_a_verb(self):
+        self.assertFalse(hasattr(vault.Vault, "destroy"))
+
+    def test_an_unimplemented_provider_says_so(self):
+        with self.assertRaises(vault.VaultError):
+            vault.backend("age-tarball", Home(Path("/nonexistent")))
+
+    def test_the_provider_name_selects_the_backend(self):
+        chosen = vault.backend("luks", Home(Path("/nonexistent")))
+
+        self.assertIsInstance(chosen, luks.Luks)
+        self.assertEqual(chosen.provider, "luks")
+
+
+class Passphrases(Backed):
+    def test_a_passphrase_never_reaches_argv(self):
+        self.vault.init("hunter2")
+        self.vault.open("hunter2")
+        self.vault.rekey("hunter2", "correct horse")
+
+        for argv, _ in self.machine.calls:
+            self.assertNotIn("hunter2", argv)
+            self.assertNotIn("correct horse", argv)
+
+    def test_a_passphrase_carries_no_trailing_newline(self):
+        self.existing_container()
+        self.vault.open("hunter2")
+
+        self.assertEqual(self.machine.stdin("open"), b"hunter2")
+
+    def test_no_path_accepts_a_keyfile(self):
+        self.vault.init("hunter2")
+        self.vault.open("hunter2")
+
+        for argv, _ in self.machine.calls:
+            for flag in ("--key-file", "--keyfile"):
+                if flag in argv:
+                    self.assertEqual(argv[argv.index(flag) + 1], "-")
+
+    def test_rekey_sends_the_old_passphrase_then_the_new_one(self):
+        self.existing_container()
+        self.vault.rekey("hunter2", "correct horse")
+
+        self.assertEqual(self.machine.stdin("luksChangeKey"), b"hunter2\ncorrect horse")
+
+    def test_a_passphrase_may_not_contain_a_newline(self):
+        self.existing_container()
+
+        with self.assertRaises(vault.VaultError):
+            self.vault.rekey("hunter2", "two\nlines")
+
+
+class Lifecycle(Backed):
+    def test_init_creates_a_container_and_leaves_it_closed(self):
+        self.vault.init("hunter2")
+
+        self.assertTrue(self.vault.container.exists())
+        self.assertIn("luksFormat", self.machine.argv("luksFormat"))
+        self.assertIn("mkfs.ext4", self.machine.argv("mkfs.ext4"))
+        self.assertFalse(self.vault.status().is_open)
+
+    def test_init_never_overwrites_an_existing_container(self):
+        self.existing_container()
+
+        with self.assertRaises(vault.VaultError):
+            self.vault.init("hunter2")
+
+        self.assertEqual(self.vault.container.read_bytes(), b"LUKS")
+
+    def test_a_failed_init_leaves_no_half_made_vault(self):
+        def refuse(argv, input=None, capture_output=False):
+            if "mkfs.ext4" in argv:
+                return subprocess.CompletedProcess(argv, 1, b"", b"no space")
+            return self.machine.run(argv, input, capture_output)
+
+        with patch("cryptid.luks.subprocess.run", refuse):
+            with self.assertRaises(vault.VaultError):
+                self.vault.init("hunter2")
+
+        self.assertFalse(self.vault.container.exists())
+        self.assertFalse(self.vault.device.exists())
+
+    def test_open_makes_private_available(self):
+        self.existing_container()
+        self.vault.open("hunter2")
+
+        status = self.vault.status()
+        self.assertTrue(status.is_open)
+        self.assertEqual(status.private, self.home.private)
+        self.assertTrue(self.home.vault_is_open)
+
+    def test_opening_a_vault_that_does_not_exist_is_refused(self):
+        with self.assertRaises(vault.VaultError):
+            self.vault.open("hunter2")
+
+    def test_opening_an_open_vault_is_refused(self):
+        self.existing_container()
+        self.vault.open("hunter2")
+
+        with self.assertRaises(vault.VaultError):
+            self.vault.open("hunter2")
+
+    def test_a_failed_mount_detaches_the_device_again(self):
+        self.existing_container()
+
+        def refuse(argv, input=None, capture_output=False):
+            if argv[0] == "mount":
+                return subprocess.CompletedProcess(argv, 1, b"", b"no")
+            return self.machine.run(argv, input, capture_output)
+
+        with patch("cryptid.luks.subprocess.run", refuse):
+            with self.assertRaises(vault.VaultError):
+                self.vault.open("hunter2")
+
+        self.assertFalse(self.vault.device.exists())
+
+    def test_close_leaves_nothing_decrypted(self):
+        self.existing_container()
+        self.vault.open("hunter2")
+        self.vault.close()
+
+        self.assertFalse(self.vault.device.exists())
+        self.assertFalse(self.vault.is_mounted())
+        self.assertFalse(self.home.private.exists())
+        self.assertFalse(self.vault.status().is_open)
+
+    def test_close_says_so_when_teardown_did_not_take(self):
+        self.existing_container()
+        self.vault.open("hunter2")
+
+        def ignore(argv, input=None, capture_output=False):
+            return subprocess.CompletedProcess(argv, 0, b"", b"")
+
+        with patch("cryptid.luks.subprocess.run", ignore):
+            with self.assertRaises(vault.VaultError):
+                self.vault.close()
+
+    def test_close_tears_down_a_vault_left_attached_but_unmounted(self):
+        self.existing_container()
+        self.vault.attach("hunter2")
+
+        self.vault.close()
+
+        self.assertFalse(self.vault.device.exists())
+
+    def test_close_on_a_closed_vault_does_nothing(self):
+        self.vault.close()
+
+        self.assertEqual(self.machine.calls, [])
+
+
+class Root(Backed):
+    def test_the_root_requirement_is_stated_rather_than_hit_as_eperm(self):
+        self.existing_container()
+
+        with patch("cryptid.luks.os.geteuid", lambda: 1000):
+            with self.assertRaises(vault.VaultError) as refusal:
+                self.vault.open("hunter2")
+
+        self.assertIn("root", str(refusal.exception))
+
+
+class Reporting(Backed):
+    def test_status_reads_the_machine_rather_than_remembering(self):
+        self.existing_container()
+        self.vault.open("hunter2")
+
+        # Something outside cryptid unmounts it. Status has to notice.
+        self.machine.mounts.write_text("")
+
+        self.assertFalse(self.vault.status().is_open)
+
+    def test_status_describes_itself_in_one_line(self):
+        self.existing_container()
+
+        self.assertIn("closed", self.vault.status().describe())
+
+        self.vault.open("hunter2")
+        self.assertIn("open at", self.vault.status().describe())

@@ -1,0 +1,95 @@
+"""The vault backend interface: five verbs, one folder path.
+
+The vault is part of cryptid's state, not an external precondition, so cryptid manages its
+lifecycle the way the legacy `vault-init`/`vault-open`/`vault-close` scripts did. Every
+backend implements exactly `init`, `open`, `close`, `status`, and `rekey` — variation lives
+underneath the verbs, never in which verbs exist. `destroy` is deliberately absent:
+deleting `vault.img` is an operation on a file, not on the vault abstraction.
+
+Defining the interface at all is what stops the rest of cryptid from assuming a mountpoint,
+which is the assumption tangled through every path the legacy scripts touched. Once open, a
+vault is just a folder path. See docs/state.md, ADR-0014, and ADR-0027.
+"""
+
+from abc import ABC, abstractmethod
+from dataclasses import dataclass
+from pathlib import Path
+
+from .home import Home
+
+
+class VaultError(Exception):
+    """The vault could not do what was asked, and said so in words."""
+
+
+@dataclass(frozen=True)
+class Status:
+    """Is it open? Where? What backend?"""
+
+    provider: str
+    is_open: bool
+    container: Path
+    private: Path | None = None
+
+    def describe(self) -> str:
+        if self.is_open:
+            return f"{self.provider}: open at {self.private}"
+        return f"{self.provider}: closed ({self.container})"
+
+
+class Vault(ABC):
+    """One vault container, behind the five verbs every backend shares.
+
+    Unlock is passphrase-only, everywhere, with no path that accepts a keyfile. That is
+    the recovery floor from threat-model.md, and it is not negotiable for convenience:
+    anything else makes recovery depend on a second artifact that can be lost separately
+    from the passphrase in the operator's head.
+    """
+
+    provider: str
+
+    def __init__(self, home: Home):
+        self.home = home
+
+    @property
+    def container(self) -> Path:
+        """The file the material lives in. Its name is the backend's business."""
+        raise NotImplementedError
+
+    @abstractmethod
+    def init(self, passphrase: str) -> None:
+        """Create a new container. Refuses to touch an existing one."""
+
+    @abstractmethod
+    def open(self, passphrase: str) -> None:
+        """Make `private/` available."""
+
+    @abstractmethod
+    def close(self) -> None:
+        """Tear down, and leave nothing decrypted."""
+
+    @abstractmethod
+    def status(self) -> Status:
+        """Report what is true right now, by observation rather than by memory."""
+
+    @abstractmethod
+    def rekey(self, passphrase: str, replacement: str) -> None:
+        """Change the unlock passphrase without touching the contents."""
+
+
+def backend(provider: str, home: Home) -> Vault:
+    """The backend a schema's `vault.provider` names.
+
+    Which providers a build admits is settled in Nix, where the composed backend set
+    derives the enum (ADR-0016). By the time a name reaches here it has already survived
+    that enum, so an unknown one is a build that shipped a backend module without an
+    implementation rather than an operator's typo.
+    """
+    from . import luks
+
+    backends = {luks.Luks.provider: luks.Luks}
+
+    if provider not in backends:
+        raise VaultError(f"no implementation for vault provider '{provider}'")
+
+    return backends[provider](home)
