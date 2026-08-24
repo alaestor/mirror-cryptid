@@ -6,9 +6,10 @@ subdirectory beneath that. Inside its own box a plugin owns whatever filenames i
 produces; cryptid enforces the box and the versioning layered over those names, and never
 templates or guesses a plugin's internal structure. See docs/state.md.
 
-`private/` is the vault's mountpoint and exists only while the vault is open, which is
-what makes "is the vault open?" answerable by looking at the directory rather than by
-asking a backend. Writing secret material with the vault closed would put plaintext key
+`private/` is where an open vault's contents are reachable and exists only while the vault
+is open, which is what makes "is the vault open?" answerable by looking at the directory
+rather than by asking a backend. Whether it got there by a mount or by an extraction is the
+backend's business and nothing above it can tell. Writing secret material with the vault closed would put plaintext key
 material on the ISO's disk, so it is refused here rather than caught later.
 """
 

@@ -107,6 +107,18 @@ Other tools remain: `cryptsetup` (or `age`) for the vault, `age`/`age-plugin-yub
 also pins `mkfs.ext4`, `mount`, and `umount`: a container with no filesystem in it and no
 way to attach that filesystem is not a vault, so they are part of the backend's toolchain
 exactly as `cryptsetup` is.
+The age-tarball backend pins `tar` for the same reason.
+
+`age -p` is the one place a pinned tool has no non-interactive passphrase path: it reads
+the passphrase from a terminal or from `/dev/tty`, and offers no flag, file descriptor, or
+environment variable instead. The backend allocates a pty from Python's standard library
+and types at it, which is what `expect` would have been reached for and is not the same
+thing — there is no pattern matching against a tool's output, no timeout, and no second
+language in the loop, only a file descriptor the passphrase is written to. The prompt is a
+canonical-mode read, so the passphrase carries a trailing newline for the tty driver to
+strip; `cryptsetup --key-file -` takes stdin bytes as typed and must carry none. Both
+spellings deliver the passphrase an operator would type, and the difference is only in who
+delimits it.
 
 ### PIN, PUK, and management-key handling
 
