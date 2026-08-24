@@ -69,3 +69,12 @@ Carries two corrections from [[plan/01-grilling/07-plugins]]:
 > This closes `01-grilling` — all eight docs in `docs/brainstorming/README.md`'s
 > reading order are now crystallized. Next phase is a synthesis pass reconciling
 > everything into one coherent implementation plan.
+
+> [!NOTE]
+> Superseded in part by the synthesis pass. Correction 2 above reconciled `tooling.md`
+> toward "serialization left to discover"; that deferral has since been resolved in favour
+> of JSON on stdio —
+> [ADR-0021](../../docs/adr/0021-plugin-wire-format-is-json-on-stdio.md). The reasoning:
+> the YAGNI warning was right about the message *shapes*, which three plugins will teach
+> us, and over-cautious about the *encoding*, which nothing further will. Left standing
+> here as the record of what this session actually decided.
