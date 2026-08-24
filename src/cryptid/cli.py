@@ -6,17 +6,20 @@ executable the rest of the walking skeleton grows inside of.
 
 import sys
 
-from . import __version__
+from . import __version__, selftest
 
-USAGE = "usage: cryptid --version"
+USAGE = "usage: cryptid [--version | selftest]"
 
 
 def main(argv: list[str] | None = None) -> int:
     argv = sys.argv[1:] if argv is None else argv
 
-    if argv == ["--version"]:
-        print(f"cryptid {__version__}")
-        return 0
+    match argv:
+        case ["--version"]:
+            print(f"cryptid {__version__}")
+            return 0
+        case ["selftest"]:
+            return selftest.main()
 
     print(USAGE, file=sys.stderr)
     return 2

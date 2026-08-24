@@ -1,5 +1,7 @@
 .*
 /__*
+__pycache__/
+*.pyc
 result
 result-*
 node_modules

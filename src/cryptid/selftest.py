@@ -1,0 +1,344 @@
+"""Exercise the pinned tool surface against synthetic material.
+
+`selftest` answers one question: do the binaries this build pinned still behave the way
+cryptid's code assumes? It never touches a real credential — every key it generates is
+throwaway and dies with the temporary directory. `verify` asks whether a real artifact
+matches what was declared, and `proof` asks whether a real credential works; both are
+different questions.
+
+Each check reports pass, fail, or unreachable, and only a `fail` fails the run. A check
+that needs a token reports unreachable when none is attached, which is an operational
+condition rather than a CI mode: one set of checks runs everywhere and the environment
+decides what is reachable. See docs/tooling.md and docs/adr/0018.
+"""
+
+import json
+import re
+import subprocess
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+
+# The `oct` JSON output version cryptid's parsing is written against. `oct` negotiates
+# this explicitly, so a version it no longer offers is a break worth failing on.
+OCT_OUTPUT_VERSION = "0.11.0"
+
+FINGERPRINT = re.compile(r"\bFingerprint:\s*([0-9A-F]{40})\b")
+
+MESSAGE = b"cryptid selftest\n"
+
+
+class Status(StrEnum):
+    PASS = "pass"
+    FAIL = "fail"
+    UNREACHABLE = "unreachable"
+
+
+class Unreachable(Exception):
+    """The check cannot run here — no token, no reader, nothing to exercise."""
+
+
+class Failed(Exception):
+    """The pinned tool did not behave the way cryptid assumes."""
+
+
+@dataclass(frozen=True)
+class Result:
+    name: str
+    status: Status
+    detail: str
+
+
+def run(argv: list[str], stdin: bytes | None = None) -> subprocess.CompletedProcess:
+    """Invoke a pinned tool. A tool that is missing or fails is a `fail`, not a crash."""
+    try:
+        completed = subprocess.run(argv, input=stdin, capture_output=True)
+    except OSError as error:
+        raise Failed(f"{argv[0]}: {error}") from error
+
+    if completed.returncode != 0:
+        stderr = completed.stderr.decode(errors="replace").strip()
+        raise Failed(f"{' '.join(argv)} exited {completed.returncode}: {stderr}")
+
+    return completed
+
+
+def sq(
+    work: Path, *args: str, stdin: bytes | None = None
+) -> subprocess.CompletedProcess:
+    """`sq` with an explicit, ephemeral home — never a tool's implicit default state."""
+    home = work / "sq-home"
+    home.mkdir(exist_ok=True)
+    return run(["sq", "--home", str(home), *args], stdin=stdin)
+
+
+def sq_material(work: Path) -> tuple[Path, Path]:
+    """A throwaway key and its certificate, generated once per run."""
+    key, cert = work / "sq-key.pgp", work / "sq-cert.pgp"
+
+    if not key.exists():
+        sq(
+            work,
+            "key",
+            "generate",
+            "--without-password",
+            "--own-key",
+            "--name",
+            "cryptid selftest",
+            "--output",
+            str(key),
+            "--rev-cert",
+            str(work / "sq-key.rev"),
+        )
+        sq(work, "key", "delete", f"--cert-file={key}", f"--output={cert}")
+
+    return key, cert
+
+
+def check_sq_key_generate(work: Path) -> str:
+    key, cert = sq_material(work)
+    revocation = work / "sq-key.rev"
+
+    for path in (key, cert, revocation):
+        if path.stat().st_size == 0:
+            raise Failed(f"{path.name} is empty")
+
+    if cert.read_bytes() == key.read_bytes():
+        raise Failed("the extracted certificate still carries the secret key")
+
+    return "generated a key, its certificate, and a revocation certificate"
+
+
+def check_sq_inspect_fingerprint(work: Path) -> str:
+    _, cert = sq_material(work)
+    inspected = sq(work, "inspect", str(cert)).stdout.decode(errors="replace")
+
+    # `sq` 1.4 has no machine-readable output, so the fingerprint is read out of prose.
+    # That makes this check load-bearing rather than incidental.
+    match = FINGERPRINT.search(inspected)
+    if match is None:
+        raise Failed("no fingerprint in `sq inspect` output")
+
+    return f"fingerprint parsed from prose output: {match.group(1)}"
+
+
+def check_sq_sign_verify(work: Path) -> str:
+    key, cert = sq_material(work)
+    message, signed = work / "message.txt", work / "message.signed"
+    message.write_bytes(MESSAGE)
+
+    sq(
+        work,
+        "sign",
+        "--message",
+        "--signer-file",
+        str(key),
+        "--output",
+        str(signed),
+        str(message),
+    )
+    verified = sq(
+        work,
+        "verify",
+        "--message",
+        "--signer-file",
+        str(cert),
+        "--output",
+        "-",
+        str(signed),
+    )
+
+    if verified.stdout != MESSAGE:
+        raise Failed("verified message differs from what was signed")
+
+    return "inline signature made and verified"
+
+
+def check_sq_encrypt_decrypt(work: Path) -> str:
+    key, cert = sq_material(work)
+    message, encrypted = work / "message.txt", work / "message.enc"
+    message.write_bytes(MESSAGE)
+
+    # 1.4 refuses to encrypt without a signer or an explicit `--without-signature`.
+    sq(
+        work,
+        "encrypt",
+        "--for-file",
+        str(cert),
+        "--signer-file",
+        str(key),
+        "--output",
+        str(encrypted),
+        str(message),
+    )
+    decrypted = sq(
+        work,
+        "decrypt",
+        "--recipient-file",
+        str(key),
+        "--signer-file",
+        str(cert),
+        "--output",
+        "-",
+        str(encrypted),
+    )
+
+    if decrypted.stdout != MESSAGE:
+        raise Failed("decrypted message differs from what was encrypted")
+
+    return "message encrypted and decrypted"
+
+
+def sqop_material(work: Path) -> tuple[Path, Path]:
+    """`sqop` is stateless by design, so its material needs no home to isolate."""
+    key, cert = work / "sqop-key", work / "sqop-cert"
+
+    if not key.exists():
+        key.write_bytes(
+            run(["sqop", "generate-key", "--no-armor", "cryptid selftest"]).stdout
+        )
+        cert.write_bytes(
+            run(["sqop", "extract-cert", "--no-armor"], stdin=key.read_bytes()).stdout
+        )
+
+    return key, cert
+
+
+def check_sqop_sign_verify(work: Path) -> str:
+    key, cert = sqop_material(work)
+    signature = work / "sqop-signature"
+    signature.write_bytes(
+        run(["sqop", "sign", "--no-armor", str(key)], stdin=MESSAGE).stdout
+    )
+
+    verification = run(
+        ["sqop", "verify", str(signature), str(cert)], stdin=MESSAGE
+    ).stdout.decode(errors="replace")
+
+    # A VERIFICATIONS line ends in a JSON object: the one machine-readable shape the
+    # OpenPGP toolchain offers cryptid, and the reason `sqop` is in the pinned set.
+    _, _, trailing = verification.partition("{")
+    try:
+        signers = json.loads("{" + trailing)["signers"]
+    except (json.JSONDecodeError, KeyError) as error:
+        raise Failed(
+            f"unparseable verification line: {verification.strip()}"
+        ) from error
+
+    if not signers:
+        raise Failed("verification named no signer")
+
+    return "detached signature verified, verification JSON parsed"
+
+
+def check_sqop_encrypt_decrypt(work: Path) -> str:
+    key, cert = sqop_material(work)
+    ciphertext = run(["sqop", "encrypt", "--no-armor", str(cert)], stdin=MESSAGE).stdout
+    plaintext = run(["sqop", "decrypt", str(key)], stdin=ciphertext).stdout
+
+    if plaintext != MESSAGE:
+        raise Failed("decrypted message differs from what was encrypted")
+
+    return "message encrypted and decrypted"
+
+
+def check_oct_output_version(_: Path) -> str:
+    offered = run(["oct", "output-versions"]).stdout.decode(errors="replace")
+
+    if OCT_OUTPUT_VERSION not in offered:
+        raise Failed(
+            f"`oct` no longer offers output version {OCT_OUTPUT_VERSION}: {offered.split()}"
+        )
+
+    return f"`oct` still offers JSON output version {OCT_OUTPUT_VERSION}"
+
+
+def check_oct_card_list(_: Path) -> str:
+    try:
+        listed = run(
+            [
+                "oct",
+                "--output-format",
+                "json",
+                "--output-version",
+                OCT_OUTPUT_VERSION,
+                "list",
+            ]
+        ).stdout
+    except Failed as error:
+        raise Unreachable(f"no card reader available: {error}") from error
+
+    try:
+        cards = json.loads(listed)
+    except json.JSONDecodeError as error:
+        raise Failed(f"unparseable `oct list` JSON: {listed!r}") from error
+
+    if not cards:
+        raise Unreachable("no OpenPGP card attached")
+
+    return f"{len(cards)} OpenPGP card(s) enumerated, JSON parsed"
+
+
+def check_ykman_version(_: Path) -> str:
+    reported = run(["ykman", "--version"]).stdout.decode(errors="replace").strip()
+    return reported or "`ykman` reported no version"
+
+
+def check_ykman_list(_: Path) -> str:
+    try:
+        serials = (
+            run(["ykman", "list", "--serials"]).stdout.decode(errors="replace").split()
+        )
+    except Failed as error:
+        raise Unreachable(f"no card reader available: {error}") from error
+
+    if not serials:
+        raise Unreachable("no YubiKey attached")
+
+    return f"{len(serials)} YubiKey(s) enumerated"
+
+
+CHECKS: dict[str, Callable[[Path], str]] = {
+    "sq.key-generate": check_sq_key_generate,
+    "sq.inspect-fingerprint": check_sq_inspect_fingerprint,
+    "sq.sign-verify": check_sq_sign_verify,
+    "sq.encrypt-decrypt": check_sq_encrypt_decrypt,
+    "sqop.sign-verify": check_sqop_sign_verify,
+    "sqop.encrypt-decrypt": check_sqop_encrypt_decrypt,
+    "oct.output-version": check_oct_output_version,
+    "oct.card-list": check_oct_card_list,
+    "ykman.version": check_ykman_version,
+    "ykman.card-list": check_ykman_list,
+}
+
+
+def run_checks(work: Path) -> list[Result]:
+    results = []
+
+    for name, check in CHECKS.items():
+        try:
+            results.append(Result(name, Status.PASS, check(work)))
+        except Unreachable as reason:
+            results.append(Result(name, Status.UNREACHABLE, str(reason)))
+        except Failed as reason:
+            results.append(Result(name, Status.FAIL, str(reason)))
+
+    return results
+
+
+def main() -> int:
+    with tempfile.TemporaryDirectory(prefix="cryptid-selftest.") as directory:
+        results = run_checks(Path(directory))
+
+    width = max(len(result.name) for result in results)
+    for result in results:
+        # Tools are chatty and multi-line; one check is one line.
+        detail = " ".join(result.detail.split())
+        print(f"{result.status:<12} {result.name:<{width}}  {detail}")
+
+    tally = {status: sum(1 for r in results if r.status is status) for status in Status}
+    print(", ".join(f"{count} {status}" for status, count in tally.items()))
+
+    return 1 if tally[Status.FAIL] else 0

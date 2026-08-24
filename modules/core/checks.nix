@@ -26,6 +26,19 @@
         touch $out
       '';
 
+      # `nix flake check` is the pin-review integration point: bumping flake.lock and not
+      # running this is the failure mode selftest exists to prevent (ADR-0018). Hardware
+      # checks report unreachable in the sandbox, which is the correct result.
+      checks.selftest = pkgs.runCommandLocal "check-selftest" { } ''
+        ${lib.getExe config.packages.cryptid} selftest | tee $out
+      '';
+
+      checks.unit = pkgs.runCommandLocal "check-unit" { } ''
+        cd ${inputs.self}
+        PYTHONPATH=src ${lib.getExe pkgs.python3} -m unittest discover \
+          --start-directory tests --top-level-directory tests 2>&1 | tee $out
+      '';
+
       checks.format = pkgs.runCommandLocal "check-format" { } ''
         cp --recursive --no-preserve=mode ${inputs.self} source
         cd source
