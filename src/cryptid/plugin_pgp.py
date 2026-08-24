@@ -14,8 +14,12 @@ Two things are reused from core rather than reimplemented, and neither is a plug
 `home` and `generations` are the layout and versioning core owns on every plugin's behalf
 (state.md), and `selftest` is the toolchain gate ADR-0018 puts in front of generative work.
 
-`proof` is not implemented. PGP has no break-glass pairing to prove, and the absence of the
-capability is how core knows it does not apply — there is no opt-out flag.
+`proof` is not implemented *yet*, and the reason is scope rather than PGP. PGP's joint
+operation is a primary certifying its subkeys, and each subkey performing the purpose it
+was declared for; a lone certify-only primary has no such pairing to check, and proving one
+node against throwaway material would only be asking whether `sq` works, which is
+`selftest`'s question. The capability lands with card subkeys (ADR-0030). Until then its
+absence is how core knows it does not apply — there is no opt-out flag.
 
 ## The files this plugin owns
 

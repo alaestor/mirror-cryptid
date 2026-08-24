@@ -249,10 +249,15 @@ it with each member of a group, sign and verify, authenticate an SSH key against
 stored public half — confirming a credential and anything derived from it (a merged
 recipients file, an `authorized_keys` entry) actually functions, not just that it
 structurally exists. It's optional per plugin: implemented only where a plugin has a
-meaningful joint operation to prove (age's round-trip clearly qualifies; SSH's break-glass
+meaningful joint operation to prove. Age's round-trip clearly qualifies. SSH's break-glass
 isn't used to jointly decrypt anything with the resident key, so an SSH plugin may
-implement nothing here; PGP has no break-glass pairing to prove at all). Presence of the
-capability is what determines applicability — no separate opt-in flag on a group.
+implement nothing here. PGP's joint operation is not a break-glass pairing at all — it's
+the primary certifying its subkeys, and each subkey performing the purpose it was declared
+for — which is a sharper case than age's, because card binding fails silently: a subkey can
+be structurally present and correctly declared while carrying a certification from the
+wrong primary, and `verify` reports that as healthy. Presence of the capability is what
+determines applicability — no separate opt-in flag on a group. See
+[ADR-0030](adr/0030-pgps-proof-is-subkey-certification-not-a-break-glass-pairing.md).
 
 `proof` climbs a declared composition: proving `my-host` proves its declared children, then
 proves whatever merge/derived artifacts consume them.

@@ -38,10 +38,14 @@ path, atomic commit, and generation versioning without a token in the loop. Hard
 the next segment, and it is the right second case precisely because it stresses
 `requires:` resolution rather than re-treading the graph.
 
-**`proof`.** [artifact-model.md](../../docs/artifact-model.md#proof) is explicit that PGP
-has no break-glass pairing to prove, so the PGP plugin implements nothing here and core
-has no aggregation to do over a one-node graph. `proof` arrives with `age`, which is the
-credential type that actually motivated it.
+**`proof`.** PGP does have a joint operation worth proving — a primary certifying its
+subkeys, and each subkey performing its declared purpose
+([ADR-0030](../../docs/adr/0030-pgps-proof-is-subkey-certification-not-a-break-glass-pairing.md))
+— but this segment's scope is a lone certify-only primary, which has no pairing of its own
+to check, and core has no aggregation to do over a one-node graph. So the PGP plugin
+implements nothing here yet. `proof`'s machinery arrives with `age`, the credential type
+that actually motivated it, and PGP's own lands with the card subkeys of the hardware
+segment.
 
 **Groups, merged outputs, and mechanism plugins.** A single credential has nothing to
 merge with. `recipients.txt`, `authorized_keys`, QR codes, and paperkey all wait for a

@@ -22,9 +22,11 @@ second segment.
 
 Verbs: `describe`, `plan`, `apply`, `probe`, `export`. `probe` is non-negotiable — it is
 what makes the record a cache rather than an authority, and `verify` is built on it.
-`proof` is **not implemented**: PGP has no break-glass pairing to prove, per
-[artifact-model.md](../../docs/artifact-model.md#proof). Absence of the capability is how
-core knows it doesn't apply; there is no opt-out flag.
+`proof` is **not implemented**, because a lone certify-only primary has no pairing to
+check — not because PGP has nothing to prove. PGP's joint operation is the primary
+certifying its subkeys, and it lands with the card subkeys of the hardware segment
+([ADR-0030](../../docs/adr/0030-pgps-proof-is-subkey-certification-not-a-break-glass-pairing.md)).
+Absence of the capability is how core knows it doesn't apply; there is no opt-out flag.
 
 Tooling is `sq`, and every invocation points at an **explicit, ephemeral** home. No
 operation may depend on a tool's implicit default. The danger isn't the live ISO, where
