@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/core/vault
-status: todo
+status: done
 blocked-by:
   - "[[plan/02-walking-skeleton/04-app-home-and-generations]]"
 ---
@@ -35,8 +35,29 @@ scripts' `constants.nix`. Once open, a vault is just a folder path to the rest o
 > is legible when it happens rather than silently confusing.
 
 # Tasks
-- [ ] Backend interface: `init`, `open`, `close`, `status`, `rekey`
-- [ ] LUKS file container implementation (`luksFormat`, loop-attached `open`, mount)
-- [ ] Passphrase-only enforced, with no path that accepts a keyfile
-- [ ] `close` provably leaves nothing decrypted
-- [ ] No mountpoint assumption anywhere above the backend
+- [x] Backend interface: `init`, `open`, `close`, `status`, `rekey` -- `cryptid.vault`, an
+      ABC whose abstract method set is asserted to be exactly those five. A backend runs
+      inside core rather than as a subprocess
+      ([ADR-0027](../../docs/adr/0027-a-vault-backend-runs-inside-core-not-as-a-subprocess.md)),
+      because the unlock passphrase should not cross a process boundary.
+- [x] LUKS file container implementation (`luksFormat`, loop-attached `open`, mount) --
+      `cryptid.luks`. `mkfs.ext4`, `mount`, and `umount` joined the pinned toolchain; a
+      container with no filesystem in it is not a vault.
+- [x] Passphrase-only enforced, with no path that accepts a keyfile -- the passphrase
+      reaches `cryptsetup` on stdin via `--key-file -` and never through argv. Verified
+      against the pinned version: those bytes are taken as typed, so a trailing newline
+      produces key material the interactive prompt will never reproduce, which would have
+      broken RECOVERY.md's instruction silently. Recorded in tooling.md.
+- [x] `close` provably leaves nothing decrypted -- teardown re-reads the mount table and
+      `/dev/mapper` afterwards and refuses to claim success otherwise, and it tears down a
+      vault left attached but unmounted rather than ignoring it.
+- [x] No mountpoint assumption anywhere above the backend -- `status` reports where
+      `private/` is, and the backend is the only thing that knows a mount exists.
+
+> [!CAUTION]
+> The device path is **unexercised**: device-mapper and mount need root, which the
+> development environment does not have, so `tests/test_vault.py` drives the backend
+> against a fake kernel. What that pins is the argv and stdin contract, the refusals, and
+> the teardown logic. The `cryptsetup` flag surface itself was verified by hand against
+> the pinned binary. A real root-privileged `init`/`open`/`close`/`rekey` round trip is
+> still owed, and `08-pgp-primary` is the first task that cannot proceed without one.
