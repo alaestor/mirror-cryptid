@@ -1,0 +1,220 @@
+# The top level of the declaration language, and the checks that need to see more than one
+# credential at a time. Plugins layer their own top-level blocks onto this.
+#
+# The module system refuses an attribute no module declares, and that is kept on purpose:
+# the `extension.<name>` escape hatch parked in docs/unplanned-feature-ideas.md is refused
+# rather than merely unbuilt. An undeclared attribute is a typo far more often than it is
+# an extension, and a schema that silently carries attributes core ignores is a schema that
+# lies about what cryptid will do.
+{
+  lib,
+  config,
+  credentials,
+  vaultProviders,
+  ...
+}:
+let
+  # Ordered by how much of the world can reach the secret material.
+  exposureRank = {
+    offline = 0;
+    hardware = 1;
+    host-resident = 2;
+  };
+
+  memberTypes = group: lib.unique (map (member: credentials.${member}.type) group.members);
+
+  declared = name: credentials ? ${name} || config.groups ? ${name} || config.outputs ? ${name};
+
+  producers = name: lib.filter (input: config.outputs ? ${input}) config.outputs.${name}.inputs;
+
+  reachable =
+    seen: name:
+    if lib.elem name seen then seen else lib.foldl' reachable (seen ++ [ name ]) (producers name);
+
+  cyclic = name: lib.any (start: lib.elem name (reachable [ ] start)) (producers name);
+
+  groupAssertions = lib.concatLists (
+    lib.mapAttrsToList (name: group: [
+      {
+        assertion = lib.all (member: credentials ? ${member}) group.members;
+        message = "group '${name}' names credentials that are not declared: ${
+          toString (lib.filter (member: !(credentials ? ${member})) group.members)
+        }";
+      }
+      {
+        # The materialization lives in one plugin's box, so it cannot merge two plugins.
+        assertion =
+          !(lib.all (member: credentials ? ${member}) group.members) || lib.length (memberTypes group) <= 1;
+        message = "group '${name}' mixes credential types: ${toString (memberTypes group)}";
+      }
+      {
+        assertion =
+          !(lib.all (member: credentials ? ${member}) group.members)
+          || group.policy.max-exposure == null
+          || lib.all (
+            member: exposureRank.${credentials.${member}.exposure} <= exposureRank.${group.policy.max-exposure}
+          ) group.members;
+        message = "group '${name}' allows at most '${toString group.policy.max-exposure}' exposure, but a member exceeds it";
+      }
+      {
+        assertion =
+          !(lib.all (member: credentials ? ${member}) group.members)
+          || !group.policy.mutually-encryptable
+          || lib.length (lib.unique (map (member: credentials.${member}.algorithm) group.members)) <= 1;
+        message = "group '${name}' requires mutual encryptability, but its members record incompatible algorithms: ${
+          toString (lib.unique (map (member: credentials.${member}.algorithm) group.members))
+        }";
+      }
+    ]) config.groups
+  );
+
+  outputAssertions = lib.concatLists (
+    lib.mapAttrsToList (name: output: [
+      {
+        assertion = lib.all declared output.inputs;
+        message = "output '${name}' takes inputs that are not declared: ${
+          toString (lib.filter (input: !declared input) output.inputs)
+        }";
+      }
+      {
+        assertion = !cyclic name;
+        message = "output '${name}' is part of a dependency cycle";
+      }
+    ]) config.outputs
+  );
+
+  credentialAssertions = lib.concatLists (
+    lib.mapAttrsToList (name: credential: [
+      {
+        assertion = credential.recovery == null || credentials ? ${credential.recovery};
+        message = "credential '${name}' names recovery credential '${toString credential.recovery}', which is not declared";
+      }
+    ]) credentials
+  );
+in
+{
+  options = {
+    schemaVersion = lib.mkOption {
+      type = lib.types.ints.positive;
+      description = ''
+        The schema's version. Mandatory with no default; migration is deliberately not
+        designed until a second version exists to migrate from.
+      '';
+    };
+
+    vault.provider = lib.mkOption {
+      type = lib.types.enum vaultProviders;
+      description = ''
+        Which vault backend holds the secret material. The enum is the set of backends this
+        build was composed with (ADR-0016).
+      '';
+    };
+
+    devices = lib.mkOption {
+      default = { };
+      description = "Hardware tokens credentials may name. Nothing is inferred from a device's name.";
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options.meta.description = lib.mkOption {
+            type = lib.types.str;
+            default = "";
+          };
+        }
+      );
+    };
+
+    groups = lib.mkOption {
+      default = { };
+      description = "Sets of credentials that materialize into one artifact.";
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options = {
+            members = lib.mkOption {
+              type = lib.types.listOf lib.types.str;
+              description = "Credential names. Membership is never implicit.";
+            };
+
+            output = lib.mkOption {
+              type = lib.types.str;
+              description = ''
+                The filename the materialization is written as. Only the filename: the
+                directory follows from `class` and the members' type.
+              '';
+            };
+
+            class = lib.mkOption {
+              type = lib.types.enum [
+                "secret"
+                "public"
+              ];
+              description = "Which half of the app home the materialization lives in.";
+            };
+
+            policy = {
+              max-exposure = lib.mkOption {
+                type = lib.types.nullOr (
+                  lib.types.enum [
+                    "offline"
+                    "hardware"
+                    "host-resident"
+                  ]
+                );
+                default = null;
+                description = "Refuses a member whose exposure is looser than this.";
+              };
+
+              mutually-encryptable = lib.mkOption {
+                type = lib.types.bool;
+                default = false;
+                description = ''
+                  Requires every member to be usable as a recipient alongside every other,
+                  which core checks as agreement on `algorithm`. This is the check the live
+                  post-quantum break-glass bug would have failed.
+                '';
+              };
+            };
+          };
+        }
+      );
+    };
+
+    outputs = lib.mkOption {
+      default = { };
+      description = ''
+        Transformations of declared artifacts. A separate block rather than an attribute on
+        a credential, because an output's input may be another output.
+      '';
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options = {
+            mechanism = lib.mkOption {
+              type = lib.types.str;
+              description = "The transformation: `paperkey`, `qrencode`, `export-cert`, ...";
+            };
+
+            inputs = lib.mkOption {
+              type = lib.types.listOf lib.types.str;
+              description = "Artifact references: credentials, groups, or other outputs.";
+            };
+
+            class = lib.mkOption {
+              type = lib.types.enum [
+                "secret"
+                "public"
+              ];
+              description = "Which half of the app home the artifact lives in.";
+            };
+          };
+        }
+      );
+    };
+
+    assertions = lib.mkOption {
+      type = lib.types.listOf lib.types.attrs;
+      internal = true;
+      default = [ ];
+    };
+  };
+
+  config.assertions = credentialAssertions ++ groupAssertions ++ outputAssertions;
+}

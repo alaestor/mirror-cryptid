@@ -1,6 +1,6 @@
 # Checks beyond the ones flake-parts and nucleus contribute on their own. `cryptid
 # selftest` joins this file in 02-selftest.
-{ inputs, ... }:
+top@{ inputs, ... }:
 {
   perSystem =
     {
@@ -32,6 +32,19 @@
       checks.selftest = pkgs.runCommandLocal "check-selftest" { } ''
         ${lib.getExe config.packages.cryptid} selftest | tee $out
       '';
+
+      checks.schema =
+        let
+          corpus = import ../../tests/schema {
+            inherit lib;
+            inherit (top.config.flake.lib) evalSchema;
+            plugins = top.config.flake.modules.cryptidPlugin;
+            backends = top.config.flake.modules.cryptidBackend;
+          };
+        in
+        pkgs.runCommandLocal "check-schema" { } ''
+          printf '%s\n' ${lib.escapeShellArg corpus} > $out
+        '';
 
       checks.unit = pkgs.runCommandLocal "check-unit" { } ''
         cd ${inputs.self}
