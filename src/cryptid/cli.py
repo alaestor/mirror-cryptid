@@ -116,7 +116,8 @@ def report(answers: list[plugins.Answer], budget: session.Budget) -> None:
 def run_plan(home: Home, targets: list[str]) -> int:
     manifest = Manifest.read(home)
     answers = [
-        plugins.ask("plan", target, home) for target in manifest.resolve_all(targets)
+        plugins.ask("plan", target, manifest, home)
+        for target in manifest.resolve_all(targets)
     ]
 
     report(answers, session.Budget.of(answers))
@@ -130,7 +131,7 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
 
     # `plan` first, always: it is the verb that cannot mutate, and its answer is where the
     # interaction budget and the refusal that gates everything else come from.
-    answers = [plugins.ask("plan", target, home) for target in resolved]
+    answers = [plugins.ask("plan", target, manifest, home) for target in resolved]
     budget = session.Budget.of(answers)
 
     report(answers, budget)
@@ -149,7 +150,9 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
         interaction.prepare(budget)
 
         for answer in answers:
-            applied = plugins.ask("apply", answer.target, home, **interaction.secrets)
+            applied = plugins.ask(
+                "apply", answer.target, manifest, home, **interaction.secrets
+            )
             for action in applied.actions:
                 print(f"{answer.target.name}: {action.summary}")
 

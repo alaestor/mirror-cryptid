@@ -11,10 +11,15 @@ from pathlib import Path
 
 from cryptid import plugins
 from cryptid.home import Home
-from cryptid.manifest import Target
+from cryptid.manifest import Manifest, Target
 from fakes import Plugged
 
 PIN = b"471134"
+
+# The whole manifest rides along in every request, so these calls need one. What it says is
+# beside the point here: the fake plugin only logs it, and what it means to a plugin that
+# reads it is `test_plugin_pgp.py`'s business.
+SCHEMA = Manifest({"schemaVersion": 1, "credentials": {}})
 
 
 def target(name: str = "alice/primary") -> Target:
@@ -36,7 +41,7 @@ class Contract(unittest.TestCase):
 
     def test_a_verb_core_does_not_have_is_refused_before_anything_is_spawned(self):
         with self.assertRaises(plugins.PluginError):
-            plugins.call("rotate", target(), Home(Path("/nonexistent")))
+            plugins.call("rotate", target(), SCHEMA, Home(Path("/nonexistent")))
 
 
 class Invocation(Plugged):
@@ -48,7 +53,7 @@ class Invocation(Plugged):
     def test_a_plugin_is_told_the_target_and_where_the_home_is(self):
         self.answers(actions=[{"kind": "derived", "summary": "regenerate"}])
 
-        answer = plugins.ask("plan", target(), self.home)
+        answer = plugins.ask("plan", target(), SCHEMA, self.home)
 
         [call] = self.calls()
         self.assertEqual(call["verb"], "plan")
@@ -59,12 +64,12 @@ class Invocation(Plugged):
     def test_a_closed_vault_is_reported_as_no_private_tree_rather_than_a_path(self):
         self.answers()
 
-        plugins.ask("plan", target(), self.home)
+        plugins.ask("plan", target(), SCHEMA, self.home)
 
         self.assertIsNone(self.calls()[0]["request"]["home"]["private"])
 
         self.home.private.mkdir(mode=0o700)
-        plugins.ask("plan", target(), self.home)
+        plugins.ask("plan", target(), SCHEMA, self.home)
 
         self.assertEqual(
             self.calls()[1]["request"]["home"]["private"], str(self.home.private)
@@ -73,7 +78,7 @@ class Invocation(Plugged):
     def test_a_secret_reaches_the_plugin_as_a_descriptor_and_nowhere_else(self):
         self.answers()
 
-        plugins.ask("apply", target(), self.home, pin=PIN)
+        plugins.ask("apply", target(), SCHEMA, self.home, pin=PIN)
 
         [call] = self.calls()
         self.assertEqual(call["secrets"]["pin"], PIN.decode())
@@ -85,7 +90,7 @@ class Invocation(Plugged):
         self.answers()
 
         before = len(list(Path("/proc/self/fd").iterdir()))
-        plugins.ask("apply", target(), self.home, pin=PIN)
+        plugins.ask("apply", target(), SCHEMA, self.home, pin=PIN)
 
         self.assertEqual(len(list(Path("/proc/self/fd").iterdir())), before)
 
@@ -93,7 +98,7 @@ class Invocation(Plugged):
         self.answers(fail="apply")
 
         with self.assertRaises(plugins.PluginError) as failure:
-            plugins.ask("apply", target(), self.home)
+            plugins.ask("apply", target(), SCHEMA, self.home)
 
         self.assertIn("the plugin refused", str(failure.exception))
 
@@ -101,13 +106,13 @@ class Invocation(Plugged):
         self.answers(gibberish="plan")
 
         with self.assertRaises(plugins.PluginError):
-            plugins.ask("plan", target(), self.home)
+            plugins.ask("plan", target(), SCHEMA, self.home)
 
     def test_a_plugin_that_is_not_installed_names_what_was_missing(self):
         missing = Target("x", "credentials", "absent", {"type": "absent"})
 
         with self.assertRaises(plugins.PluginError) as failure:
-            plugins.ask("plan", missing, self.home)
+            plugins.ask("plan", missing, SCHEMA, self.home)
 
         self.assertIn("cryptid-plugin-absent", str(failure.exception))
 

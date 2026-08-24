@@ -163,9 +163,18 @@ A plugin is one executable per credential type, named `cryptid-plugin-<type>` an
 an ordinary `$PATH` lookup — derived from the type the schema already commits to, so a
 plugin that composes into the `type` enum is a plugin core knows how to call. The verb is
 `argv[1]`, where it is legible in `ps` and is not a secret. Everything else is one JSON
-object on stdin: the resolved target and its attributes, the app home's paths, and
-`private/` as `null` rather than a path when the vault is closed. The answer is one JSON
-object on stdout.
+object on stdin: the resolved target and its attributes, **the whole evaluated manifest**,
+the app home's paths, and `private/` as `null` rather than a path when the vault is closed.
+The answer is one JSON object on stdout.
+
+The manifest travels in full rather than the target's own attributes alone, because a
+plugin may own a *top-level* schema block. PGP's `identity` is the worked example: the user
+IDs a primary key is minted under live there, not on the credential, so a request carrying
+only the credential could not say who the key is for. Core has no way to know which
+top-level keys belong to which plugin, so it hands over all of them rather than guessing.
+This costs nothing in confidentiality — the manifest is public by design, being
+fingerprints, public keys, and structure — and it is a widening of what a plugin may read
+about the *schema*, never about the vault.
 
 Secret material is never in that object. Each delivered secret is written into a pipe and
 named in the request by the *descriptor number* the child inherits, so the material exists
@@ -173,8 +182,10 @@ in the plugin's address space and nowhere a process listing or a filesystem coul
 
 The shapes of `requires:` and of what `plan` returns are v0 and expected to move: ADR-0021
 settled the encoding and deliberately left the shapes to be discovered against real
-plugins. The transport, the verb set, and the descriptor delivery are the parts meant to
-hold still.
+plugins. The first real plugin left them alone — a certify-only PGP primary needs
+`vault-unlocked` and declares one generative action, which the existing shapes say exactly
+— and taught the manifest-delivery point above instead. The transport, the verb set, and
+the descriptor delivery are the parts meant to hold still.
 
 ## Backend verb contract
 

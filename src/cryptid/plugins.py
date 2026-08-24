@@ -10,9 +10,10 @@ tmpfs (plugins.md). Core's obligation ends at delivery: what the plugin does wit
 descriptor is its own business, and cryptid runs no agent that would outlive the operation.
 
 > The message *shapes* below are provisional on purpose. ADR-0021 settled the encoding and
-> deliberately parked the shapes until real plugins could teach them; the first real plugin
-> arrives with 08-pgp-primary. Treat `requires`/`actions` as v0: the transport, the verb
-> set, and the fd delivery are the parts meant to hold still.
+> deliberately parked the shapes until real plugins could teach them. The first real plugin
+> taught one thing already: a plugin owning a top-level schema block needs to see it, so the
+> whole manifest rides along in the request. `requires`/`actions` survived PGP unchanged and
+> are still v0; the transport, the verb set, and the fd delivery are meant to hold still.
 """
 
 import json
@@ -22,7 +23,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .home import Home
-from .manifest import Target
+from .manifest import Manifest, Target
 
 # The executable a credential type resolves to. Derived from the type rather than declared
 # anywhere, so a plugin that composes into the enum is a plugin core knows how to call.
@@ -97,8 +98,22 @@ class Answer:
         return any(action.kind == GENERATIVE for action in self.actions)
 
 
-def request(verb: str, target: Target, home: Home, secrets: dict[str, int]) -> bytes:
-    """The message a plugin is handed. Paths, never file contents; fds, never secrets."""
+def request(
+    verb: str,
+    target: Target,
+    manifest: Manifest,
+    home: Home,
+    secrets: dict[str, int],
+) -> bytes:
+    """The message a plugin is handed. Paths, never file contents; fds, never secrets.
+
+    The whole manifest travels with the target, not only the target's own attributes. A
+    plugin may own a top-level schema block — `identity` is PGP's, and is where the user
+    IDs a primary key is minted under actually live — and there is no way for core to know
+    which top-level keys belong to which plugin, so it hands over all of them rather than
+    guessing. The manifest is public by design (manifest.py), so this widens what a plugin
+    can read about the schema and nothing about what it can read of the secrets.
+    """
     return json.dumps(
         {
             "verb": verb,
@@ -108,6 +123,7 @@ def request(verb: str, target: Target, home: Home, secrets: dict[str, int]) -> b
                 "type": target.type,
                 "attributes": target.attributes,
             },
+            "schema": manifest.data,
             "home": {
                 "root": str(home.root),
                 "public": str(home.public),
@@ -140,6 +156,7 @@ def deliver(secrets: dict[str, bytes]) -> tuple[dict[str, int], list[int]]:
 def call(
     verb: str,
     target: Target,
+    manifest: Manifest,
     home: Home,
     secrets: dict[str, bytes] | None = None,
 ) -> dict[str, Any]:
@@ -153,7 +170,7 @@ def call(
     try:
         completed = subprocess.run(
             [executable, verb],
-            input=request(verb, target, home, named),
+            input=request(verb, target, manifest, home, named),
             capture_output=True,
             pass_fds=descriptors,
         )
@@ -183,9 +200,11 @@ def call(
     return answered
 
 
-def ask(verb: str, target: Target, home: Home, **secrets: bytes) -> Answer:
+def ask(
+    verb: str, target: Target, manifest: Manifest, home: Home, **secrets: bytes
+) -> Answer:
     """Call a verb and read the parts of the answer core acts on."""
-    answered = call(verb, target, home, secrets or None)
+    answered = call(verb, target, manifest, home, secrets or None)
 
     return Answer(
         target=target,
