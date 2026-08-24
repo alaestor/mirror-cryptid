@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/core
-status: todo
+status: done
 blocked-by:
   - "[[plan/02-walking-skeleton/03-schema-core]]"
   - "[[plan/02-walking-skeleton/04-app-home-and-generations]]"
@@ -51,12 +51,19 @@ needing recovery machinery.
 > arrives with the device plugin.
 
 # Tasks
-- [ ] CLI surface: `vault`, `plan`, `apply`, `verify`, `explain`, `selftest`
-- [ ] Manifest reading and target-name resolution to plugin plus attributes
-- [ ] Multi-target resolution accepting exact declared names only
-- [ ] `requires:` union across resolved targets, computed per verb
-- [ ] Fail-before-mutation precheck on the union
-- [ ] Single passphrase prompt; session-held credentials discarded at the end
-- [ ] Secret delivery over file descriptor, with the tmpfs fallback documented
-- [ ] Plugin subprocess invocation over JSON on stdio
-- [ ] `plan` output distinguishing routine derived work from consequential generative work
+- [x] CLI surface: `vault`, `plan`, `apply`, `verify`, `explain`, `selftest` -- `verify`
+      and `explain` are surface only, filled in by `09` and `10`
+- [x] Manifest reading and target-name resolution to plugin plus attributes. The manifest
+      is evaluated from the app home's schema on every invocation rather than frozen into
+      the build, so editing a schema rebuilds nothing
+      ([ADR-0029](../../docs/adr/0029-the-schema-is-evaluated-at-runtime-not-frozen-into-the-build.md))
+- [x] Multi-target resolution accepting exact declared names only
+- [x] `requires:` union across resolved targets, computed per verb. A requirement core
+      cannot yet satisfy -- `card-present`, `pin` -- fails the precheck rather than being
+      passed over
+- [x] Fail-before-mutation precheck on the union
+- [x] Single passphrase prompt; session-held credentials discarded at the end
+- [x] Secret delivery over file descriptor; the tmpfs fallback stays documented in
+      plugins.md and unbuilt, since no pinned tool yet needs it
+- [x] Plugin subprocess invocation over JSON on stdio
+- [x] `plan` output distinguishing routine derived work from consequential generative work
