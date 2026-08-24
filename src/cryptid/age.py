@@ -1,0 +1,222 @@
+"""The age-encrypted-tarball backend: no root, and recovery is one pipeline.
+
+`age -d vault.age | tar x` is the whole recovery story, which is the reason this backend
+exists alongside LUKS: no loop device, no device-mapper, no privilege, nothing to attach
+and forget to detach. Open extracts the tarball into `private/`; close tars it back up,
+encrypts it, and renames the result over `vault.age`. Once open, a vault is just a folder
+path, exactly as it is for LUKS.
+
+Passphrases reach `age` through a pty and never in argv. `age -p` has no non-interactive
+passphrase path at all — it reads from stdin only when stdin is a terminal, and otherwise
+falls back to `/dev/tty` — so cryptid allocates a pty and types at it, the way an operator
+would. That prompt is a line-buffered tty read, so the passphrase is written **with a
+trailing newline**, which the tty driver strips before `age` ever sees it. That is the
+opposite rule from luks.py's `--key-file -`, where a trailing newline would become part of
+the key material; both spellings mean the same passphrase, and the difference is in who
+delimits it. Encrypting prompts twice (age asks for confirmation), decrypting once.
+
+Passphrase mode is exclusive by construction: `age -p` refuses to combine an scrypt
+recipient with any `-r` recipient, which is the passphrase-only invariant enforced by the
+tool rather than by cryptid's discipline. `selftest` asserts that refusal against the
+pinned version rather than trusting it.
+
+> RISK, accepted not solved: this backend puts real plaintext on disk. `private/` holds
+> extracted files for as long as the vault is open, and sealing writes a plaintext tarball
+> into a temporary directory beside the container before encrypting it. There is no
+> dm-crypt-style opacity to lose here — `age -d | tar x` *is* plaintext on disk, and that
+> is the trade the recovery story buys. See docs/threat-model.md on plaintext exposure
+> during operation.
+
+> RISK, accepted not solved: close needs the unlock passphrase, because sealing is
+> encryption. It is remembered from `open` for exactly the process that opened the vault,
+> so a vault left open outlives the only process that can close it. Such a vault is not
+> lost — the material is sitting in `private/` in the clear — but returning it to the
+> container means opening a fresh vault and moving it, and cryptid says so rather than
+> pretending. That is a real cost of this backend, and LUKS does not pay it.
+"""
+
+import os
+import pty
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+
+from .home import Home
+from .vault import Status, Vault, VaultError
+
+CONTAINER = "vault.age"
+
+# How many times each `age` mode asks for the passphrase. Encryption asks twice because it
+# wants the typo caught before the material is unreachable.
+PROMPTS = {"encrypt": 2, "decrypt": 1}
+
+
+class AgeTarball(Vault):
+    provider = "age-tarball"
+
+    def __init__(self, home: Home):
+        super().__init__(home)
+        # Only ever set between this process's own `open` and `close`. See the docstring.
+        self._passphrase: str | None = None
+
+    @property
+    def container(self) -> Path:
+        return self.home.root / CONTAINER
+
+    def run(self, argv: list[str]) -> subprocess.CompletedProcess:
+        """Invoke a pinned tool that has no passphrase to be told."""
+        try:
+            completed = subprocess.run(argv, capture_output=True)
+        except OSError as error:
+            raise VaultError(f"{argv[0]}: {error}") from error
+
+        if completed.returncode != 0:
+            detail = completed.stderr.decode(errors="replace").strip()
+            raise VaultError(f"{argv[0]}: {detail or completed.returncode}")
+
+        return completed
+
+    def age(self, argv: list[str], passphrase: str, prompts: int) -> None:
+        """Invoke `age`, typing the passphrase at a pty rather than putting it in argv."""
+        if "\n" in passphrase:
+            raise VaultError("a passphrase may not contain a newline")
+
+        controlling, terminal = pty.openpty()
+
+        try:
+            process = subprocess.Popen(
+                argv,
+                stdin=terminal,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+        except OSError as error:
+            os.close(controlling)
+            raise VaultError(f"{argv[0]}: {error}") from error
+        finally:
+            # The child holds its own copy; keeping ours open would hold the line up.
+            os.close(terminal)
+
+        try:
+            # Canonical mode queues these whether or not `age` has reached its prompt yet,
+            # so there is nothing to synchronize against.
+            os.write(controlling, (f"{passphrase}\n" * prompts).encode())
+            _, stderr = process.communicate()
+        finally:
+            os.close(controlling)
+
+        if process.returncode != 0:
+            detail = stderr.decode(errors="replace").strip()
+            raise VaultError(f"age: {detail or process.returncode}")
+
+    def work(self) -> tempfile.TemporaryDirectory:
+        """Scratch beside the container, so the commit at the end is a rename."""
+        return tempfile.TemporaryDirectory(dir=self.home.root, prefix=".vault-work.")
+
+    def seal(self, contents: Path, passphrase: str) -> None:
+        """Tar `contents`, encrypt it, and commit it over the container atomically."""
+        with self.work() as directory:
+            work = Path(directory)
+            tarball, sealed = work / "vault.tar", work / "vault.age"
+
+            self.run(["tar", "-cf", str(tarball), "-C", str(contents), "."])
+            self.age(
+                ["age", "--passphrase", "-o", str(sealed), str(tarball)],
+                passphrase,
+                PROMPTS["encrypt"],
+            )
+
+            # Everything above can fail without the previous vault noticing. This is the
+            # only step that touches it, and it either happened or it did not.
+            os.replace(sealed, self.container)
+
+    def unseal(self, contents: Path, passphrase: str) -> None:
+        """Decrypt the container and extract it into `contents`, which must exist."""
+        with self.work() as directory:
+            work = Path(directory)
+            tarball = work / "vault.tar"
+
+            self.age(
+                ["age", "--decrypt", "-o", str(tarball), str(self.container)],
+                passphrase,
+                PROMPTS["decrypt"],
+            )
+            # `-p` because the archive's modes are the point: an unprivileged extract would
+            # otherwise put the umask's opinion on material that was written 0600.
+            self.run(["tar", "-xpf", str(tarball), "-C", str(contents)])
+
+    def init(self, passphrase: str) -> None:
+        if self.container.exists():
+            raise VaultError(
+                f"{self.container} already exists; nothing was overwritten"
+            )
+
+        # An empty vault is an empty tarball, so there is no format-specific empty case.
+        with self.work() as empty:
+            self.seal(Path(empty), passphrase)
+
+    def open(self, passphrase: str) -> None:
+        if not self.container.exists():
+            raise VaultError(
+                f"{self.container} does not exist; there is no vault to open"
+            )
+
+        if self.status().is_open:
+            raise VaultError("the vault is already open")
+
+        self.home.private.mkdir(mode=0o700)
+
+        try:
+            self.unseal(self.home.private, passphrase)
+        except BaseException:
+            # A wrong passphrase must not leave a `private/` behind that every later
+            # `vault_is_open` check would read as an open vault.
+            shutil.rmtree(self.home.private, ignore_errors=True)
+            raise
+
+        self._passphrase = passphrase
+
+    def close(self) -> None:
+        if not self.status().is_open:
+            return
+
+        if self._passphrase is None:
+            raise VaultError(
+                f"this process did not open {self.container} and has no passphrase to "
+                f"seal it with; {self.home.private} still holds the material in the clear"
+            )
+
+        self.seal(self.home.private, self._passphrase)
+
+        # Only once the material is committed to the container is deleting it safe.
+        shutil.rmtree(self.home.private)
+        self._passphrase = None
+
+    def status(self) -> Status:
+        # `private/` arrives with the vault and leaves with it, so the directory is the
+        # observation rather than anything this object remembers.
+        is_open = self.home.vault_is_open
+
+        return Status(
+            provider=self.provider,
+            is_open=is_open,
+            container=self.container,
+            private=self.home.private if is_open else None,
+        )
+
+    def rekey(self, passphrase: str, replacement: str) -> None:
+        if not self.container.exists():
+            raise VaultError(
+                f"{self.container} does not exist; there is no vault to rekey"
+            )
+
+        # Rekeying an open vault would leave `close` holding the passphrase it was opened
+        # with, and seal the contents back under a key the operator has already replaced.
+        if self.status().is_open:
+            raise VaultError("close the vault before changing its passphrase")
+
+        with self.work() as directory:
+            contents = Path(directory)
+            self.unseal(contents, passphrase)
+            self.seal(contents, replacement)

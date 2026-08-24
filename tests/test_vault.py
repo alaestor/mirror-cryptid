@@ -100,7 +100,7 @@ class Interface(unittest.TestCase):
 
     def test_an_unimplemented_provider_says_so(self):
         with self.assertRaises(vault.VaultError):
-            vault.backend("age-tarball", Home(Path("/nonexistent")))
+            vault.backend("tomb", Home(Path("/nonexistent")))
 
     def test_the_provider_name_selects_the_backend(self):
         chosen = vault.backend("luks", Home(Path("/nonexistent")))

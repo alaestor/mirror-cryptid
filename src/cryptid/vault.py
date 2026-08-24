@@ -85,9 +85,12 @@ def backend(provider: str, home: Home) -> Vault:
     that enum, so an unknown one is a build that shipped a backend module without an
     implementation rather than an operator's typo.
     """
-    from . import luks
+    from . import age, luks
 
-    backends = {luks.Luks.provider: luks.Luks}
+    backends = {
+        luks.Luks.provider: luks.Luks,
+        age.AgeTarball.provider: age.AgeTarball,
+    }
 
     if provider not in backends:
         raise VaultError(f"no implementation for vault provider '{provider}'")

@@ -1,0 +1,201 @@
+"""The age-tarball backend, exercised against the real `age` and `tar`.
+
+Nothing here is faked: this backend needs no privilege, so the tests encrypt and decrypt
+real containers rather than assert against a recorded argv. That is the point of the
+backend, and a mock would only re-state cryptid's assumptions back to it. What the mocks
+that remain are for is failure injection — an interrupted close is not something the tools
+will do on request.
+"""
+
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from cryptid import age, vault
+from cryptid.home import Home
+
+PASSPHRASE = "morning tide, seven crows"
+REPLACEMENT = "seven crows, morning tide"
+
+
+@unittest.skipUnless(shutil.which("age"), "the pinned `age` is not on PATH")
+class Backed(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+
+        self.home = Home(Path(directory.name) / "home")
+        self.home.create()
+        self.vault = age.AgeTarball(self.home)
+
+    def with_material(self) -> Path:
+        """An initialized, open vault holding one secret file."""
+        self.vault.init(PASSPHRASE)
+        self.vault.open(PASSPHRASE)
+
+        secret = self.home.private / "sub" / "key"
+        secret.parent.mkdir(mode=0o700)
+        secret.write_text("material")
+        secret.chmod(0o600)
+
+        return secret
+
+
+class Registration(Backed):
+    def test_the_provider_name_selects_the_backend(self):
+        chosen = vault.backend("age-tarball", self.home)
+
+        self.assertIsInstance(chosen, age.AgeTarball)
+        self.assertEqual(chosen.provider, "age-tarball")
+
+
+class Lifecycle(Backed):
+    def test_a_new_vault_is_an_encrypted_empty_tarball(self):
+        self.vault.init(PASSPHRASE)
+
+        self.assertTrue(self.vault.container.exists())
+        self.assertTrue(self.vault.container.read_bytes().startswith(b"age-encryption"))
+        self.assertFalse(self.vault.status().is_open)
+
+    def test_init_never_overwrites_an_existing_container(self):
+        self.vault.container.write_bytes(b"age")
+
+        with self.assertRaises(vault.VaultError):
+            self.vault.init(PASSPHRASE)
+
+        self.assertEqual(self.vault.container.read_bytes(), b"age")
+
+    def test_material_survives_a_close_and_reopen_with_its_modes(self):
+        self.with_material()
+        self.vault.close()
+
+        self.assertFalse(self.home.private.exists())
+
+        self.vault.open(PASSPHRASE)
+        restored = self.home.private / "sub" / "key"
+
+        self.assertEqual(restored.read_text(), "material")
+        self.assertEqual(restored.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(self.home.private.stat().st_mode & 0o777, 0o700)
+
+    def test_opening_a_vault_that_does_not_exist_is_refused(self):
+        with self.assertRaises(vault.VaultError):
+            self.vault.open(PASSPHRASE)
+
+    def test_opening_an_open_vault_is_refused(self):
+        self.with_material()
+
+        with self.assertRaises(vault.VaultError):
+            self.vault.open(PASSPHRASE)
+
+    def test_close_on_a_closed_vault_does_nothing(self):
+        self.vault.init(PASSPHRASE)
+        before = self.vault.container.read_bytes()
+
+        self.vault.close()
+
+        self.assertEqual(self.vault.container.read_bytes(), before)
+
+
+class Passphrases(Backed):
+    def test_a_passphrase_never_reaches_argv(self):
+        seen: list[list[str]] = []
+
+        def record(argv, **kwargs):
+            seen.append(argv)
+            return original(argv, **kwargs)
+
+        original = age.subprocess.Popen
+        with patch("cryptid.age.subprocess.Popen", record):
+            self.with_material()
+            self.vault.close()
+            self.vault.rekey(PASSPHRASE, REPLACEMENT)
+
+        self.assertTrue(seen)
+        for argv in seen:
+            self.assertNotIn(PASSPHRASE, argv)
+            self.assertNotIn(REPLACEMENT, argv)
+
+    def test_a_wrong_passphrase_opens_nothing_and_leaves_no_private(self):
+        self.vault.init(PASSPHRASE)
+
+        with self.assertRaises(vault.VaultError):
+            self.vault.open("not the passphrase")
+
+        self.assertFalse(self.home.private.exists())
+        self.assertFalse(self.vault.status().is_open)
+
+    def test_a_passphrase_may_not_contain_a_newline(self):
+        with self.assertRaises(vault.VaultError):
+            self.vault.init("two\nlines")
+
+    def test_a_corrupt_container_says_so_rather_than_extracting(self):
+        self.vault.container.write_bytes(b"not an age file")
+
+        with self.assertRaises(vault.VaultError):
+            self.vault.open(PASSPHRASE)
+
+        self.assertFalse(self.home.private.exists())
+
+
+class Rekey(Backed):
+    def test_rekey_replaces_the_passphrase_without_touching_the_contents(self):
+        self.with_material()
+        self.vault.close()
+
+        self.vault.rekey(PASSPHRASE, REPLACEMENT)
+
+        with self.assertRaises(vault.VaultError):
+            self.vault.open(PASSPHRASE)
+
+        self.vault.open(REPLACEMENT)
+        self.assertEqual((self.home.private / "sub" / "key").read_text(), "material")
+
+    def test_rekeying_an_open_vault_is_refused(self):
+        self.with_material()
+
+        with self.assertRaises(vault.VaultError):
+            self.vault.rekey(PASSPHRASE, REPLACEMENT)
+
+    def test_rekeying_a_vault_that_does_not_exist_is_refused(self):
+        with self.assertRaises(vault.VaultError):
+            self.vault.rekey(PASSPHRASE, REPLACEMENT)
+
+
+class Interruption(Backed):
+    def test_an_interrupted_close_leaves_the_previous_container_intact(self):
+        self.with_material()
+        before = self.vault.container.read_bytes()
+
+        # The machine dies somewhere between tarring and committing the result.
+        with patch.object(age.AgeTarball, "age", side_effect=OSError("power cut")):
+            with self.assertRaises(OSError):
+                self.vault.close()
+
+        self.assertEqual(self.vault.container.read_bytes(), before)
+        self.assertTrue((self.home.private / "sub" / "key").exists())
+        self.assertTrue(self.vault.status().is_open)
+
+    def test_an_interrupted_close_leaves_no_plaintext_tarball_behind(self):
+        self.with_material()
+
+        with patch.object(age.AgeTarball, "age", side_effect=OSError("power cut")):
+            with self.assertRaises(OSError):
+                self.vault.close()
+
+        self.assertEqual(
+            sorted(path.name for path in self.home.root.iterdir()),
+            ["private", "public", "schema", "vault.age"],
+        )
+
+    def test_a_close_the_process_did_not_open_says_so_and_keeps_the_material(self):
+        self.with_material()
+        stranger = age.AgeTarball(self.home)
+
+        with self.assertRaises(vault.VaultError) as refusal:
+            stranger.close()
+
+        self.assertIn("no passphrase", str(refusal.exception))
+        self.assertTrue((self.home.private / "sub" / "key").exists())

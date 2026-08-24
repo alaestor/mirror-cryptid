@@ -46,8 +46,12 @@ top@{ inputs, ... }:
           printf '%s\n' ${lib.escapeShellArg corpus} > $out
         '';
 
+      # The pinned toolchain is on PATH because the age-tarball backend's tests drive the
+      # real `age` and `tar` rather than a fake: it needs no privilege, so there is nothing
+      # to pretend about. Without this they would skip, silently, forever.
       checks.unit = pkgs.runCommandLocal "check-unit" { } ''
         cd ${inputs.self}
+        export PATH=${lib.makeBinPath (lib.attrValues config.cryptid.tools)}:$PATH
         PYTHONPATH=src ${lib.getExe pkgs.python3} -m unittest discover \
           --start-directory tests --top-level-directory tests 2>&1 | tee $out
       '';

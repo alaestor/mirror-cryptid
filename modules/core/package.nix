@@ -31,6 +31,9 @@
           umount = pkgs.util-linux;
           age = pkgs.age;
           age-plugin-yubikey = pkgs.age-plugin-yubikey;
+          # The age-tarball backend's container is a tarball, so `tar` is its toolchain
+          # for the same reason `mkfs.ext4` is the LUKS backend's.
+          tar = pkgs.gnutar;
           ssh-keygen = pkgs.openssh;
           ykman = pkgs.yubikey-manager;
           paperkey = pkgs.paperkey;
