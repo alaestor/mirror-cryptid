@@ -3,7 +3,6 @@ tags:
   - type/plan/task
   - scope/nix
 status: todo
-spec: []
 blocked-by: []
 ---
 

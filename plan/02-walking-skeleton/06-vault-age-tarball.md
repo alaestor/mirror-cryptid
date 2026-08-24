@@ -3,7 +3,6 @@ tags:
   - type/plan/task
   - scope/core/vault
 status: todo
-spec: []
 blocked-by:
   - "[[plan/02-walking-skeleton/05-vault-interface-and-luks]]"
 ---

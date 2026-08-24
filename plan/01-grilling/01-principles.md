@@ -3,7 +3,6 @@ tags:
   - type/plan/task
   - scope/design
 status: done
-spec: []
 blocked-by: []
 ---
 

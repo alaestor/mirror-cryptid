@@ -83,16 +83,11 @@ Not tasks, and not designed. Recorded so the ordering argument isn't re-derived 
    satisfaction against a real token, touch batching and the "touch 3 of 7" drumbeat.
 2. **Coverage.** `age` (and with it `proof`, groups, `policy.mutually-encryptable`, the
    merged recipients file), then `ssh`. Extract the plugin contract only where the third
-   one fights the shape, per [plugins.md](../../docs/plugins.md)'s YAGNI warning.
+   one fights the shape, per [plugins.md](../../docs/plugins.md)'s YAGNI warning — and
+   write it up then, as the conformance harness `plan/README.md` describes.
 3. **Cutover.** Host signing subkeys, the mechanism plugins, garbage collection's command
    surface, and retiring the legacy script catalog against the migration table in
    [tooling.md](../../docs/tooling.md#migrating-the-legacy-scripts).
-
-> [!NOTE]
-> Every task here carries `spec: []`. `plan/README.md` describes a `spec/` directory and
-> calls an unspecified feature-work task a smell, but no `spec/` exists in this repo and
-> `docs/` currently plays that role. Either wire `spec/` up or amend `plan/README.md` —
-> flagged during the synthesis pass, not resolved by it.
 
 > [!NOTE]
 > Carried from [[plan/01-grilling/README]]: a top-level usage guide advertising cryptid's

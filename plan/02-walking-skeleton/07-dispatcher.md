@@ -3,7 +3,6 @@ tags:
   - type/plan/task
   - scope/core
 status: todo
-spec: []
 blocked-by:
   - "[[plan/02-walking-skeleton/03-schema-core]]"
   - "[[plan/02-walking-skeleton/04-app-home-and-generations]]"

@@ -3,7 +3,6 @@ tags:
   - type/plan/task
   - scope/core
 status: todo
-spec: []
 blocked-by:
   - "[[plan/02-walking-skeleton/08-pgp-primary]]"
 ---

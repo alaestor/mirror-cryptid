@@ -3,7 +3,6 @@ tags:
   - type/plan/task
   - scope/core/state
 status: todo
-spec: []
 blocked-by:
   - "[[plan/02-walking-skeleton/01-flake-and-devshell]]"
 ---

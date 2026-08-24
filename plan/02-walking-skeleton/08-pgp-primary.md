@@ -3,7 +3,6 @@ tags:
   - type/plan/task
   - scope/plugin/pgp
 status: todo
-spec: []
 blocked-by:
   - "[[plan/02-walking-skeleton/02-selftest]]"
   - "[[plan/02-walking-skeleton/07-dispatcher]]"

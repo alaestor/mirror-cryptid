@@ -51,8 +51,6 @@ tags:
   - type/plan/task
   - scope/nix
 status: todo           # todo | doing | done | dropped
-spec:                  # links into spec/; zero or more
-  - "[[spec/rendering.spec]]"
 blocked-by: []         # links to tasks or segments
 ---
 ```
@@ -69,7 +67,6 @@ The checklist is the working state; nothing in the frontmatter duplicates it.
 | ----------- | ------------------- | ------------ | ---------------------------------------- |
 | `tags`      | list                | both         | exactly one `type/plan/*`, plus `scope/*` |
 | `status`    | enum                | task         | `todo`, `doing`, `done`, `dropped`       |
-| `spec`      | list of links       | task         | the contracts this task realises         |
 | `blocked-by`| list of links       | both         | hard dependencies only                   |
 
 The rule generally: a field is authored only if it cannot be derived. Derived
@@ -108,6 +105,27 @@ This is distinct from `blocked-by`, which is whole-task and hard; a deferred
 checklist item is often the only unfinished thing in an otherwise `done` or
 `doing` task.
 
+## On specification
+
+There is no `spec/` directory and tasks carry no `spec` field. `docs/` is this project's
+specification -- `protocol.md` owns the credential inventory, `artifact-model.md` the
+semantics, `schema.md` the syntax and every refusal, `state.md` the on-disk layout,
+`plugins.md` the verb contracts. A second hand-written tier would split authority, and
+prose drifting away from the thing it describes is the failure this whole redesign exists
+to correct. ADR-0004 answers it the other way: documentation is *generated* from the
+definitions it documents. The schema reference follows from the module options the same
+way `RECOVERY.md` follows from the rules.
+
+One specification is planned, and it is not a per-task or per-plugin artifact. The plugin
+interface is a wire protocol between independently-versioned executables, and third-party
+plugins may be written in any language -- so a plugin author has neither the operator
+framing of `docs/` nor the ability to read cryptid's own Python. That contract needs
+writing down.
+It ships as a **conformance harness**: point it at any plugin executable, and passing is
+what conformant means, with prose beside it for the reasoning. It gets written after the
+third plugin, when `plugins.md`'s YAGNI warning says the shape is finally known -- writing
+it sooner would invent the thing that warning tells us to discover.
+
 ## Invariants
 
 - Empty link lists are `[]`, not a bare `-`. A bare `-` parses as `[null]` and
@@ -116,15 +134,13 @@ checklist item is often the only unfinished thing in an otherwise `done` or
 - `blocked-by` points only at segment or task notes.
 - A segment is done when every task in it is `done` or `dropped`; it is blocked
   when any unfinished task is blocked. Neither is written down.
-- Task `spec` links point at files that exist. A task with no spec link is
-  either not yet specified or not spec-bearing (chores, build work); that is
-  allowed, but for feature work it is a smell -- `spec/README.md` puts the
-  specification first.
 - Completed segments move to `00-archive/` intact. Task notes are not deleted;
   history is the point.
 
 ## Scopes
 
-`scope/*` tags share their vocabulary with conventional-commit scopes, listed in
-`AGENTS.md`. A tag that is not a valid scope is a mistake in one place or the
-other.
+`scope/*` tags share one vocabulary with conventional-commit scopes, listed in
+`AGENTS.md`, but not one spelling: frontmatter tags may nest into a path for Obsidian's
+benefit (`scope/core/schema`), while commit scopes stay flat (`schema`). See AGENTS.md for
+the rule connecting them. A tag whose segments contain no valid scope is a mistake in one
+place or the other.
