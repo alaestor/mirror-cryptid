@@ -49,8 +49,12 @@ What Nix does:
 - Validate the schema at evaluation time — unknown plugins, policy violations,
   misclassified artifacts, dependency cycles. Catching these before touching hardware is
   most of the value.
-- Resolve defaults and produce a **frozen manifest** (JSON) pinning the exact tool
-  versions tested. The resulting build wraps cryptid's `$PATH` with those exact store
+- Evaluate the app home's schema into the **frozen manifest** (JSON) core reads, on
+  every invocation rather than once at build time
+  ([ADR-0029](adr/0029-the-schema-is-evaluated-at-runtime-not-frozen-into-the-build.md)):
+  what a build settles is the composed plugin set, not the operator's declarations. Nix is
+  therefore a runtime dependency, and `nix-instantiate` is pinned like any other tool.
+- Pin the exact tool versions tested. The resulting build wraps cryptid's `$PATH` with those exact store
   paths, so cryptid's own code performs ordinary `$PATH` lookups by name rather than
   hardcoding store paths itself — pinning lives in how the build composes `$PATH`, not in
   cryptid's logic.
@@ -63,13 +67,17 @@ What Nix does **not** do:
 - Touch secret material. **Nothing generative ever enters the Nix store.**
 - Hold state. See [state.md](state.md).
 
-So `cryptid age rotate alice/laptop` resolves as: dispatcher reads manifest, looks up the
-name, finds `type = age`, execs the age plugin's `rotate` with the credential's
-attributes as JSON. Plugins number in the dozens, not the hundreds.
+So `cryptid apply alice/laptop` resolves as: the dispatcher evaluates the schema into the
+manifest, looks the name up, finds `type = age`, and execs the age plugin with the
+credential's attributes as JSON. The verb is cryptid's own (`plan`, `apply`, `verify`), not
+the plugin's — there is no `cryptid age rotate` layer above `plan`/`apply`, because a
+workflow layer is exactly what plugins.md declines to build. Plugins number in the dozens,
+not the hundreds.
 
 ### Store visibility
 
-The schema and manifest land in `/nix/store`, which is world-readable. For this project
+The manifest is evaluated from a schema in the app home and the evaluator itself lands in
+`/nix/store`, which is world-readable. For this project
 that is largely moot: the ISO is read-only, the protocol is public, and only public
 material (fingerprints, public keys, structure) is in the manifest. Worth stating
 explicitly so it stays a deliberate choice: **the manifest is public by design, so

@@ -73,8 +73,9 @@ already commits the schema to a module-system shape, and a directory leaves room
 plugin to colocate its own schema fragment later without a breaking migration.
 
 The ISO's app home directory is just *one possible* root. Running cryptid elsewhere is a
-matter of pointing it at a different root, which is what makes "runnable anywhere" true
-rather than aspirational — the intended use remains the offline ISO.
+matter of pointing it at a different root — `--home`, else `$CRYPTID_HOME`, else
+`$XDG_STATE_HOME/cryptid` — which is what makes "runnable anywhere" true rather than
+aspirational. The intended use remains the offline ISO, which sets one.
 
 ## Every artifact is a versioned, plugin-owned output
 

@@ -157,6 +157,25 @@ plugin are Python, standard library only, because
 be *read on the recovery medium it ships on* — which a compiled binary cannot be. See
 [ADR-0020](adr/0020-core-and-first-party-plugins-are-python.md).
 
+### How core calls one
+
+A plugin is one executable per credential type, named `cryptid-plugin-<type>` and found by
+an ordinary `$PATH` lookup — derived from the type the schema already commits to, so a
+plugin that composes into the `type` enum is a plugin core knows how to call. The verb is
+`argv[1]`, where it is legible in `ps` and is not a secret. Everything else is one JSON
+object on stdin: the resolved target and its attributes, the app home's paths, and
+`private/` as `null` rather than a path when the vault is closed. The answer is one JSON
+object on stdout.
+
+Secret material is never in that object. Each delivered secret is written into a pipe and
+named in the request by the *descriptor number* the child inherits, so the material exists
+in the plugin's address space and nowhere a process listing or a filesystem could reach.
+
+The shapes of `requires:` and of what `plan` returns are v0 and expected to move: ADR-0021
+settled the encoding and deliberately left the shapes to be discovered against real
+plugins. The transport, the verb set, and the descriptor delivery are the parts meant to
+hold still.
+
 ## Backend verb contract
 
 A backend's verb set is distinct from a plugin's — it produces no artifact and isn't
@@ -242,6 +261,10 @@ A multi-target invocation can then:
 3. prompt once for everything: passphrase, PINs
 4. hold credentials for the session, then discard them
 5. batch and *announce* touches: `touch 3 of 7`
+
+A requirement core does not yet know how to satisfy fails the precheck rather than being
+passed over: "fail before any mutation" has to mean failing on the requirement core cannot
+check, not only on the one it can.
 
 This converts "twenty scattered prompts you cannot anticipate" into "one unlock and a
 predictable drumbeat of touches." It is the single largest UX improvement over the legacy
