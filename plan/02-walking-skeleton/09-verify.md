@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/core
-status: todo
+status: done
 blocked-by:
   - "[[plan/02-walking-skeleton/08-pgp-primary]]"
 ---
@@ -35,11 +35,11 @@ Build the checks that apply to one credential and leave the rest as the natural 
 belong in; don't stub them into something a later segment has to unpick.
 
 # Tasks
-- [ ] Three-way declared/recorded/observed diff over `probe`
-- [ ] Record self-heals on recorded-vs-observed drift
-- [ ] Declared-vs-observed drift reported, never healed
-- [ ] Every declared artifact exists
-- [ ] No `secret` artifact exists outside the vault
-- [ ] No expiry closer than its warning threshold
-- [ ] Deleted-records recovery test
-- [ ] Touchless and promptless, asserted
+- [x] Three-way declared/recorded/observed diff over `probe`
+- [x] Record self-heals on recorded-vs-observed drift
+- [x] Declared-vs-observed drift reported, never healed
+- [x] Every declared artifact exists
+- [x] No `secret` artifact exists outside the vault
+- [x] No expiry closer than its warning threshold
+- [x] Deleted-records recovery test
+- [x] Touchless and promptless, asserted
