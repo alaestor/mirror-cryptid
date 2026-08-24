@@ -1,0 +1,134 @@
+"""The frozen manifest: the schema as core reads it, evaluated where it lies.
+
+The schema is a Nix expression in the app home and it is cryptid's sole operating source
+of truth (ADR-0013), so the manifest is produced at runtime rather than carried in the
+build. What a build settles is the *composed plugin set* — the enums, the option layering,
+the refusals — and that is exactly what the generated evaluator in the store holds.
+Adding or removing a plugin is a rebuild; editing a schema is not, and an operator who
+changes a declaration sees the change on the next command rather than after a rebuild
+nobody told them to run.
+
+Nix's value here is refusal, so a schema that fails to evaluate fails here, in Nix's own
+words, before anything touches hardware. Core does not second-guess those messages.
+
+The manifest is public by design — fingerprints, public keys, and structure — so nothing
+in this module treats it as sensitive.
+"""
+
+import json
+import os
+import subprocess
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from .home import Home
+
+# The environment variable the package's wrapper sets. Not a default path: an unwrapped
+# cryptid should say so rather than guess at a store path that may not exist.
+EVALUATOR = "CRYPTID_SCHEMA_EVALUATOR"
+
+SCHEMA = "default.nix"
+
+# Where a name can be declared. Order is resolution order, and the three are disjoint by
+# construction: the schema refuses a name declared twice.
+KINDS = ("credentials", "groups", "outputs")
+
+
+class SchemaError(Exception):
+    """The schema could not be evaluated, or does not say what was asked of it."""
+
+
+@dataclass(frozen=True)
+class Target:
+    """One declared name, resolved to the plugin that owns it."""
+
+    name: str
+    kind: str
+    type: str
+    attributes: dict[str, Any]
+
+    def describe(self) -> str:
+        return f"{self.name} ({self.kind[:-1]}, {self.type})"
+
+
+def evaluate(schema: Path) -> dict[str, Any]:
+    """Evaluate a schema file into the manifest, by asking Nix."""
+    evaluator = os.environ.get(EVALUATOR)
+
+    if not evaluator:
+        raise SchemaError(
+            f"{EVALUATOR} is unset: this cryptid was not built with a schema evaluator"
+        )
+
+    if not schema.is_file():
+        raise SchemaError(f"{schema} does not exist; there is no schema to read")
+
+    argv = [
+        "nix-instantiate",
+        "--eval",
+        "--strict",
+        "--json",
+        "--argstr",
+        "file",
+        str(schema.resolve()),
+        evaluator,
+    ]
+
+    try:
+        completed = subprocess.run(argv, capture_output=True)
+    except OSError as error:
+        raise SchemaError(f"nix-instantiate: {error}") from error
+
+    if completed.returncode != 0:
+        # Nix's refusals are the product, not an implementation detail to be summarized.
+        raise SchemaError(completed.stderr.decode(errors="replace").strip())
+
+    try:
+        return json.loads(completed.stdout)
+    except json.JSONDecodeError as error:
+        raise SchemaError(f"the evaluator emitted no usable JSON: {error}") from error
+
+
+@dataclass(frozen=True)
+class Manifest:
+    """What the schema evaluated to, and name resolution over it."""
+
+    data: dict[str, Any]
+
+    @classmethod
+    def read(cls, home: Home) -> "Manifest":
+        return cls(evaluate(home.schema / SCHEMA))
+
+    @property
+    def provider(self) -> str:
+        return self.data["vault"]["provider"]
+
+    def resolve(self, name: str) -> Target:
+        """A declared name, and nothing else.
+
+        Exact names only: no glob, no property filter, no fuzzy suggestion. The schema is
+        already Nix, so anything resembling a query is an external script's job and passes
+        cryptid the resulting name list (plugins.md, multi-target invocation).
+        """
+        for kind in KINDS:
+            declared = self.data.get(kind, {})
+
+            if name in declared:
+                attributes = declared[name]
+                return Target(name, kind, attributes["type"], attributes)
+
+        raise SchemaError(f"'{name}' is not declared in the schema")
+
+    def resolve_all(self, names: list[str]) -> tuple[Target, ...]:
+        """A multi-target invocation's list, in the order it was given."""
+        if not names:
+            raise SchemaError("no target was named")
+
+        seen: set[str] = set()
+        for name in names:
+            if name in seen:
+                raise SchemaError(f"'{name}' was named twice in one invocation")
+            seen.add(name)
+
+        return tuple(self.resolve(name) for name in names)
