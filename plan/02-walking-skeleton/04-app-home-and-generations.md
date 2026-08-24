@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/core/state
-status: todo
+status: done
 blocked-by:
   - "[[plan/02-walking-skeleton/01-flake-and-devshell]]"
 ---
@@ -43,10 +43,25 @@ needs to know versioning exists.
 > [unplanned-feature-ideas.md](../../docs/unplanned-feature-ideas.md) and is not built here.
 
 # Tasks
-- [ ] Create and inspect the app home layout; `schema/` as a directory, not a file
-- [ ] Class/type path placement, with a `secret` artifact outside the vault as a failure
-- [ ] `@N` assignment and write-timestamp naming, newest-timestamp-is-current discovery
-- [ ] Per-generation metadata file: creation timestamp and deployment target, nothing else
-- [ ] Temp-area-then-commit, leaving zero trace on failure
-- [ ] Retention with retired-but-referenced generations pinned; no automatic secret deletion
-- [ ] Hand-built generation round-trip test
+- [x] Create and inspect the app home layout; `schema/` as a directory, not a file --
+      `cryptid.home.Home` creates `schema/` and `public/`, and leaves `private/` to the
+      vault, since state.md has it exist only while the vault is open.
+- [x] Class/type path placement, with a `secret` artifact outside the vault as a failure --
+      `private/` being absent *is* the vault being closed, so asking for a secret box
+      while it is closed is refused rather than caught later.
+- [x] `@N` assignment and write-timestamp naming, newest-timestamp-is-current discovery --
+      a generation is a directory named `<timestamp>@<N>`
+      ([ADR-0026](../../docs/adr/0026-a-generation-is-a-directory-named-timestamp-then-number.md)),
+      timestamp first so listing and sorting is the discovery.
+- [x] Per-generation metadata file: creation timestamp and deployment target, nothing else
+      -- plain `key: value` lines, with an unknown key refused rather than ignored.
+- [x] Temp-area-then-commit, leaving zero trace on failure -- `<timestamp>@<N>.staging`
+      beside the destination, so the commit is one rename and secret material never leaves
+      the vault, not even in passing.
+- [x] Retention with retired-but-referenced generations pinned; no automatic secret
+      deletion -- `prunable` returns nothing at all for `secret`, keeps the newest N
+      otherwise, and takes pinned numbers from the caller. Retirement is not recorded yet:
+      state.md fixes the metadata file's fields at two, and a `retired` mark has no
+      producer until rotation exists. `pinned` is the seam it will use.
+- [x] Hand-built generation round-trip test -- `tests/test_generations.py::HandBuilt`
+      builds one with `mkdir` and a text editor, then reads it back as cryptid's own.
