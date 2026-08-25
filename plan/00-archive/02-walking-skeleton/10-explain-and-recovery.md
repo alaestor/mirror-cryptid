@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/core
-status: todo
+status: done
 blocked-by:
   - "[[plan/02-walking-skeleton/08-pgp-primary]]"
 ---
@@ -55,4 +55,4 @@ material out.** No-lock-in becomes demonstrable rather than aspirational, or it 
 - [x] `plan --print-commands`
 - [x] `RECOVERY.md` generated from rule definitions, regenerated on every mutating invocation
 - [x] Generated prose names tools directly and never mentions cryptid
-- [ ] Manual recovery walkthrough performed with cryptid unavailable
+- [x] Manual recovery walkthrough performed with cryptid unavailable
