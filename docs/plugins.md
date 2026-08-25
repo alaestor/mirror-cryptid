@@ -50,8 +50,16 @@ Pure transformations: inputs in, outputs out. QR encoding, paperkey, merging pub
 extracting a certificate from a key, importing into a tool keystore, host-material
 rekeying.
 
-These are the *normal* case: deterministic, produce derived artifacts, need no consent,
-freely re-run. Nothing about them is special-cased.
+These are the *normal* case: deterministic, consuming only inputs that can be read again,
+so they need no consent and re-run freely. Nothing about them is special-cased.
+
+> [!NOTE]
+> Mechanisms are a closed set today — each one is a plugin, so a transformation cryptid
+> doesn't ship has no expression short of writing one. Whether that stays true is open:
+> an escape hatch that lets a mechanism be an operator-supplied command, and the
+> `export`-shaped cases that motivate wanting one, are unexplored. Deliberately left for
+> after the artifact model has settled in practice, since the answer likely depends on how
+> often the gap is actually hit.
 
 Host-material export/rekeying — re-encrypting private material for delivery to a
 specific host, or an agenix-style rekey — belongs here rather than as a separate
@@ -399,6 +407,11 @@ cryptid plan alice/laptop-age alice/laptop-age-bg
 cryptid apply alice/laptop-age alice/laptop-age-bg
 ```
 
-`plan` output is the natural place to surface the derived/generative split — derived work
-listed as routine, generative work called out as consequential and requiring
-confirmation.
+`plan` output is the natural place to separate routine work from consequential work. The
+line to draw it on is what each step consumes, not any category the artifact belongs to:
+a step whose inputs are all re-readable is a rebuild and lists as routine, while a step
+consuming entropy, a hardware touch, or a decision produces something that can never be
+reproduced and is called out as consequential and requiring confirmation. A step's
+`requires:` block already states this, so `plan` reads it off rather than consulting a
+separate classification — see
+[ADR-0034](adr/0034-artifacts-are-outputs-with-declared-inputs.md).

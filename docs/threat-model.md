@@ -83,15 +83,35 @@ Every artifact is exactly one of:
 - **`secret`** — must reside inside the encrypted vault. Private key material,
   break-glass keys, PINs and reset codes.
 - **`public`** — may reside in the plaintext state of the app home directory.
-  Certificates, public keys, revocation certificates, merged recipient files.
+  Certificates, public keys, merged recipient files.
 
 This is enforceable: *a secret artifact appearing outside the vault is a verify failure.*
 Today this is a path convention scattered across the scripts, which makes it a bug waiting
 to happen. Declaring it makes the worst possible mistake mechanically detectable.
 
-> [!NOTE]
-> Revocation certificates are deliberately `public`. They are useless to an attacker and
-> priceless if the vault is destroyed.
+A revocation certificate is the worked example of why this is a declaration rather than
+something cryptid infers. It is not implicit: one exists only where the operator has
+declared an output for it, and that declaration answers `class` explicitly, because
+neither answer is mechanically correct.
+
+`public` is the usual choice, and the reasoning behind it is a policy judgement about which
+failure the operator would rather live with. A revocation certificate an attacker obtains
+is a real availability attack — OpenPGP revocation is monotonic, so anyone holding the file
+can retire the identity permanently and nobody can undo it. That is recoverable in the
+sense that matters: a new identity can be built and re-attested. Being unable to revoke is
+not. Kept `public`, the certificate stays usable when the vault's contents are unreachable
+but the medium survives — a forgotten passphrase, a corrupt container — and, more to the
+point, usable by someone who is not the operator: an estate, a colleague, anyone who must
+retire the identity after the only person who knew the passphrase is gone. Kept `secret`,
+it is close to inert, since anyone who can open the vault can reach the primary key and
+revoke directly.
+
+That trade is the operator's to make, not cryptid's to assume, per
+[principles.md](principles.md)'s "rules may resolve, not decide". Cryptid holds no opinion
+about whether a revocation certificate ought to exist, and never warns about its absence,
+any more than it warns about a credential the operator chose not to declare. Once one *is*
+declared, its absence is ordinary declared-vs-observed drift and `verify` reports it like
+anything else.
 
 ### Exposure tier
 

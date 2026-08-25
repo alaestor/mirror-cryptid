@@ -10,8 +10,8 @@ The conceptual core. Everything else is a projection of this.
 
 ## Surface
 
-**Owns:** what an artifact is, the derived/generative split, generations, rules, groups,
-composition/addressing, and what `verify` and `proof` each mean.
+**Owns:** what an artifact is, how outputs depend on their inputs, generations, rules,
+groups, composition/addressing, and what `verify` and `proof` each mean.
 
 **Defers:** concrete syntax → [schema.md](schema.md). Where artifacts physically live →
 [state.md](state.md). Who implements a rule, and the `probe`/`proof` plugin capabilities →
@@ -46,60 +46,93 @@ mechanism:
 
 None of these need special cases. They are all *rules with inputs and outputs*.
 
-## The critical split: derived vs generative
+## Outputs and their inputs
 
-This is the most load-bearing distinction in the design.
+There is one structural fact about an artifact, and everything else is declared separately:
 
-### Derived artifacts
+> An output must be reproduced when its inputs change.
 
-Deterministic. Reproducible from their inputs. Freely regenerable at any time.
+That is the whole model. Every artifact is an output, every output names the inputs it
+consumes, and the graph resolves the rest. Nothing is classified into safe and dangerous
+tiers; there is no taxonomy of artifact kinds to place a new artifact into.
 
-Examples: public key from private key; SSH pubkey read off the card; merged
-`authorized_keys`; merged `recipients.txt`; QR encodings; paperkey output; the imported
-tool keystore.
+### Inputs are not only files
 
-Properties:
-- No confirmation required. No touch budget. No versioning needed.
-- Can be rebuilt on demand. A `rebuild` operation reconstructs **the entire public half of
-  the app home directory** from the secret half.
-- If one is missing or stale, that is a *cache miss*, and the fix is automatic.
+The word does more work than a build system's version of it. An input is anything a
+production step consumes that determines the result:
 
-### Generative artifacts
+- **Files** — a secret key, a public certificate, another output.
+- **Entropy** — what key generation consumes. Freshly drawn every time.
+- **A hardware event** — a touch, a card in a slot, a PIN entered.
+- **An operator's decision** — the expiry date being signed in, a revocation's reason code.
 
-Random, irreversible, requiring hardware and human consent.
+Treating the last three as inputs rather than as evidence of a special kind of artifact is
+what collapses the old special cases. Key generation has no *file* inputs, but it has
+entropy, and entropy read twice is not the same value — so re-running it does not rebuild
+the key, it produces a different one. Signing a new expiry has file inputs and a decision
+input; when the decision changes, the output re-derives. Neither needs a category. Both are
+the one rule applied to inputs of different kinds.
 
-Examples: key generation; on-card provisioning; PIN assignment; signing a new expiry into
-a certificate; generating a revocation certificate.
+### The only question worth asking
 
-Properties:
-- Require explicit intent, a dry-run gate, and a touch budget.
-- Must be versioned as generations; producing one never overwrites its predecessor.
-- If one is missing, that is a **decision**, not a cache miss. The system must ask, never
-  silently regenerate.
-- **Committed atomically.** The rule builds its output in a temporary area; nothing
-  touches the app home directory or vault until the plugin's `proof` step (below), where
-  implemented, succeeds. A failed proof leaves **zero trace** in state — no partial
-  generation, no half-written record — because a directory that doesn't fully explain
-  itself violates no-lock-in's hand-writable, self-describing guarantee. A hardware touch
-  spent on a failed attempt isn't recoverable, but that's a logging/audit concern, not
-  app-home-directory state.
+Because inputs differ in whether they survive, the model asks exactly one thing of each:
+
+> **Can this input be read again at the moment the output needs rebuilding?**
+
+- **Re-readable.** Rebuild freely; a missing output is a cache miss, and the fix is
+  automatic. A public key from a secret key, merged `recipients.txt`, the imported tool
+  keystore. A `rebuild` operation reconstructs the public half of the app home directory
+  from the secret half on this basis.
+- **Never re-readable.** Entropy, a touch, a decision made once. The output cannot be
+  rebuilt, only created anew as a different artifact, so producing one is deliberate and
+  its absence is a decision the operator makes, never something cryptid resolves.
+- **Re-readable now, but destructible.** The input still exists, and the output's entire
+  purpose is the window after it stops existing. A revocation certificate and a paperkey
+  backup are both this: derived from a secret key, valuable exactly when that secret key is
+  gone. They must be produced in advance, and — the operative consequence — **must never be
+  deleted on the assumption they can be remade**, because the assumption is false precisely
+  when it is load-bearing. See
+  [ADR-0035](adr/0035-garbage-collection-keys-off-reproducibility-not-class.md).
 
 > [!IMPORTANT]
-> This single distinction gives the system a safe/automatic tier and a
-> dangerous/deliberate tier for free, and it tells you exactly where the confirmation gate
-> belongs. Almost every UX question — "should this prompt?", "can this run
-> unattended?", "does this need a plan step?" — is answered by which side of the line an
-> artifact falls on.
+> This question answers regenerability and deliberately nothing else. It does not tell you
+> where an artifact is stored (`class`), how reachable its private material is
+> (`exposure`), or whether producing it prompts the operator (a verb's `requires:` block).
+> Those are three separate declarations that already exist, and an earlier version of this
+> doc claimed a single derived/generative split answered all of them. It does not, and the
+> attempt to make it do so is what put a false regenerability premise into garbage
+> collection.
+
+### Derived and generative, as vocabulary
+
+The two words remain accurate English and stay in use throughout these docs: a public key
+*is* derived from a private key, and minting a credential *is* generative. What they are
+not is a structural classification an artifact carries, and no schema field has ever
+recorded one. Read them as shorthand for the two common ends of the question above, not as
+a binary every artifact must be sorted into. See
+[ADR-0034](adr/0034-artifacts-are-outputs-with-declared-inputs.md).
+
+### Committing irreversibly
+
+Where a production step is irreversible or costs a hardware touch, it commits atomically:
+the rule builds its output in a temporary area, and nothing touches the app home directory
+or vault until the plugin's `proof` step (below), where implemented, succeeds. A failed
+proof leaves **zero trace** in state — no partial generation, no half-written record —
+because a directory that doesn't fully explain itself violates no-lock-in's hand-writable,
+self-describing guarantee. A hardware touch spent on a failed attempt isn't recoverable,
+but that's a logging/audit concern, not app-home-directory state. See
+[ADR-0011](adr/0011-generative-operations-commit-atomically.md), whose decision this
+restates in the vocabulary above without changing it.
 
 ### Where the build-system analogy breaks
 
-Generative artifacts are **not reproducible**. You cannot rebuild them; you can only
-create them anew, which produces a *different* artifact. Therefore:
+An output whose inputs cannot all be read again is **not reproducible**. You cannot rebuild
+it; you can only create it anew, which produces a *different* artifact. Therefore:
 
 > The graph is **create-once-then-verify**, not rebuild-on-demand.
 
-Say this out loud in any implementation, because the instinct to "just re-run the build"
-is exactly wrong for half the graph and would silently destroy key material.
+Say this out loud in any implementation, because the instinct to "just re-run the build" is
+exactly wrong for part of the graph and would silently destroy key material.
 
 ## Generations
 
@@ -181,6 +214,19 @@ materialization, and drift is a verify failure. Groups are also where exposure-t
 is enforced: *"no `host-resident` member may join `may-login-to-hosts`"* is checkable. See
 [threat-model.md](threat-model.md#exposure-tier).
 
+> [!NOTE]
+> `groups.nix` doesn't exist yet — only the credential schema module has been built
+> (segment 02). [ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md) already
+> settles that members must share one `type`, which is how "which plugin materializes and
+> exercises this group" avoids being inferred: it's read off the members' declared type,
+> never guessed from what the key material is capable of. That rule has a real gap,
+> deliberately unsolved here: genuine crossover — an SSH key usable as an age recipient,
+> say — has no expression under the current single-type-group model, and the type-sharing
+> rule forbids it outright rather than accommodating it. If that needs solving, it likely
+> isn't an extension of groups as specified above but a different, more pipeline-shaped
+> concept: multiple typed inputs, a convergence step, multiple typed outputs, each tested
+> by its own plugin. Worth deciding when `groups.nix` actually gets written, not before.
+
 ## Rules
 
 A rule declares:
@@ -189,7 +235,12 @@ A rule declares:
 - **outputs** — artifacts it produces
 - **requirements** — what human interaction it needs (vault open, card present, admin PIN,
   N touches) — see [plugins.md](plugins.md)
-- **class** — derived or generative
+
+Note what a rule does *not* declare: any classification of what kind of artifact it makes.
+An earlier version of this list carried a fourth entry, `class`, holding "derived or
+generative" — which both collided with the confidentiality `class` an artifact actually
+declares (`secret` or `public`) and recorded a distinction no schema field ever kept. A
+rule's inputs already say everything the graph needs.
 
 Rules are the unit that plugins implement. "Mechanism" transformations like QR encoding
 are not a special plugin kind — they are the *ordinary* case. Credential plugins are the
@@ -259,21 +310,53 @@ wrong primary, and `verify` reports that as healthy. Presence of the capability 
 determines applicability — no separate opt-in flag on a group. See
 [ADR-0030](adr/0030-pgps-proof-is-subkey-certification-not-a-break-glass-pairing.md).
 
+### Known gaps, and a future rework of `verify`
+
+Found during the manual recovery walkthrough (2026-08-25), reasoning through what `verify`
+actually buys once the vault is closed:
+
+- **`verify` is not well-defined as a single level.** Its real justification isn't
+  cheapness (`sq inspect` vs. an actual sign/verify round-trip cost about the same once a
+  vault happens to be open) — it's that it demands *nothing* from the operator, ever: no
+  passphrase, no vault, no hardware touch, under any circumstance, so it stays safe to run
+  unattended and constantly. Conflating "structural-only" with "cheap" in one verb is
+  muddled and worth splitting into distinct, named levels rather than one `verify`:
+  - **glance** — today's `verify`: public-facing only, valid with the vault closed.
+  - **gaze** — deeper: vault open, reconciles public against private, cheap functional
+    checks (no hardware touch spent).
+  - **audit** — `proof`, run against every item, touch budget and all.
+
+  This is an off-the-cuff split, not a committed design — recorded so it isn't
+  rediscovered from scratch, not to be implemented as specified here.
+- **`probe` gap:** `plugin_pgp.py`'s `probe()` already collects `observed["key"]`
+  (whether the secret key file exists, vault open) but core's `verify.check()` never reads
+  it — none of `declared_exists`/`algorithm_agrees`/`expiry_is_not_imminent`/
+  `no_secret_outside_the_vault` consume it. A fully missing secret key currently passes
+  `verify` silently even with the vault open, because the one fact that could catch it is
+  gathered and then dropped.
+- **`apply` should `proof` before committing, and currently doesn't.** Minting consumes
+  entropy and so can never be reproduced, and atomic-commit is the model's own invariant;
+  an `apply` that commits material without confirming it works is committing on faith.
+  `run_apply` (`cli.py`) does not call `proof` today. Distinct from the
+  `glance`/`gaze`/`audit` idea above — this one is a straightforward correctness gap in
+  `apply` itself, not a redesign.
+
 `proof` climbs a declared composition: proving `my-host` proves its declared children, then
 proves whatever merge/derived artifacts consume them.
 
-Because it costs a hardware touch, `proof` shares generative operations' posture —
-deliberately invoked, never automatic — even though it produces no artifact and isn't
-itself generative. It's a third posture the derived/generative split doesn't capture:
-*touches hardware, produces nothing, therefore still gated*. It's also purely ephemeral:
+Because it costs a hardware touch, `proof` is deliberately invoked and never automatic,
+even though it produces no artifact at all. The gate follows from what it consumes rather
+than from what it makes: *touches hardware, produces nothing, therefore still gated*. This
+is the ordinary reading of a `requires:` block, and it is one of the cases the old
+derived/generative split had no room for. It's also purely ephemeral:
 no recorded "last proven" anywhere, because re-running it is always cheap enough to serve
 as its own record. Output from cryptid is the confirmation. The only way a previously-passing
 proof later fails is if something changed the credential outside cryptid — which no-lock-in
 explicitly allows, and is exactly the case `proof` exists to catch.
 
-`proof` is also baked into generative rules themselves: minting or rotating a credential
-generates it into a temporary area, proves it, and only then commits — see
-[Generative artifacts](#generative-artifacts) above. See
+`proof` is also baked into minting and rotation themselves: the rule generates into a
+temporary area, proves it, and only then commits — see
+[Committing irreversibly](#committing-irreversibly) above. See
 [ADR-0010](adr/0010-proof-is-a-distinct-operation.md) and
 [ADR-0011](adr/0011-generative-operations-commit-atomically.md).
 

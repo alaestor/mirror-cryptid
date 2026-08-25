@@ -141,20 +141,51 @@ _Avoid_: workflow, porcelain (both considered and rejected as core concepts at t
 level; "porcelain vs. plumbing" still applies *within* a plugin's own implementation, but
 not to cryptid's own command surface)
 
-**Derived artifact**:
-Deterministic, reproducible from its inputs, freely regenerable — a cache miss, not a
-decision. Contrast [[Generative artifact]].
+**Output**:
+Any artifact, named by what it is rather than how it was made — every artifact is the
+output of some rule, and declares the [[Input]]s it consumes. The one structural fact the
+model asserts is that an output must be reproduced when its inputs change. Outputs carry no
+kind or category; storage is `class`, reachability is `exposure`, and prompting is a verb's
+`requires:` block, each declared separately. See
+[ADR-0034](docs/adr/0034-artifacts-are-outputs-with-declared-inputs.md).
+_Avoid_: derived artifact, generative artifact (as *categories* — see below)
 
-**Generative artifact**:
-Random, irreversible, requiring hardware and human consent to produce. Missing one is a
-decision the system must ask about, never silently resolve. Committed atomically: built in
-a temporary area, written into state only after the plugin's `proof` step succeeds (where
-implemented).
+**Input**:
+Anything a rule consumes that determines its output, which is broader than files: a secret
+key or another output, but equally the **entropy** key generation draws, a **hardware
+event** (a touch, a card present, a PIN), or an **operator's decision** (the expiry being
+signed in, a revocation's reason code). Inputs differ in whether they can be read again
+when the output needs rebuilding, and that difference — not any property of the artifact —
+is what makes some outputs freely regenerable and others impossible to reproduce.
+
+**Reproducible**:
+Of an output: every input it was produced from can still be read at the moment it would
+need rebuilding. The only thing the input question answers, and the test garbage collection
+uses to decide what it may delete without confirmation
+([ADR-0035](docs/adr/0035-garbage-collection-keys-off-reproducibility-not-class.md)). Three
+cases matter: inputs re-readable (a public key from a secret key — a cache miss, fixed
+automatically); inputs never re-readable (entropy, a touch — cannot be rebuilt, only
+created anew as a different artifact); and inputs readable now but destructible, where the
+output exists precisely for the window after they are gone (a revocation certificate, a
+paperkey backup — must be produced in advance and must never be deleted on the assumption
+it can be remade).
+
+**Derived** / **generative**:
+Descriptive English, retained throughout the docs — a public key *is* derived from a
+private key, minting a credential *is* generative — but **not** a classification an
+artifact carries. No schema field ever recorded one. An earlier model treated the pair as a
+load-bearing binary answering storage, prompting, versioning and regenerability at once; it
+answered only the last, and did so wrongly for artifacts like revocation certificates that
+consume no entropy yet cannot be regenerated.
 
 **Generation**:
 One immutable, dated instance of a logical artifact's name (`alice/laptop-age@2`),
-created only alongside an actual generative or rebuild event — cryptid never produces
-two generations with identical content. Rotation appends a generation; nothing is
+created only alongside an actual production event — a mint, a rotation, a rebuild;
+cryptid never produces two generations with identical content. Generations belong to
+[[Output]]s, never to a credential as a whole: each of a credential's artifacts carries its
+own `@N` under its own path and they advance at different rates, since extending an expiry
+signs a new public certificate while leaving the secret key where it was, and only rotation
+moves both. Rotation appends a generation; nothing is
 overwritten. Cryptid's own bookkeeping about a generation is never destructive by
 choice — where the underlying credential type is itself physically destructive to
 rotate (e.g. overwriting a hardware token's resident-key slot), that's a property of the

@@ -91,10 +91,18 @@ Two identifiers travel with a generation, and they answer different questions:
 - **A write-timestamp** — the physical detail of when that generation's file(s) were
   last written, in the legacy scripts' `20250714T093000` shape.
 
-A generation exists only alongside an actual generative or rebuild event. Nothing
-forces `@1`, `@2`, `@3` to hold identical content at different times, because cryptid
-never creates one without new material behind it — the counter and the timestamp stay
-in lockstep with real events by construction, not by convention.
+A generation exists only alongside an actual production event — a mint, a rotation, a
+rebuild. Nothing forces `@1`, `@2`, `@3` to hold identical content at different times,
+because cryptid never creates one without new material behind it — the counter and the
+timestamp stay in lockstep with real events by construction, not by convention.
+
+Generations belong to outputs, not to credentials. Each of a credential's artifacts carries
+its own `@N` under its own path, and they advance at different rates: extending an expiry
+signs a new *public* certificate and leaves the secret key at the generation it already
+had, because expiry is carried by the certificate and the secret key is only the thing that
+signs it. Rotation moves both, since new key material forces a new certificate. Read
+`alice/laptop-age@2` as naming a generation of one artifact, never a version of the
+credential as a whole.
 
 There is no separate "current" pointer file. The newest write-timestamp among a
 generation's files *is* current, discoverable the same way the legacy scripts read it:
@@ -213,12 +221,23 @@ configurable per artifact class, with retired-but-still-referenced generations p
 an age key that existing ciphertext depends on must never be collected regardless of
 age.
 
-**INVARIANT: garbage collection is never automatic on `secret` material.** Deleting
-anything the vault holds requires an explicit, confirmed operation, no exceptions.
-Silent deletion of key material is the one thing this system exists to prevent.
-Public/derived artifacts remain freely regenerable regardless of now being versioned,
-so they're the only things GC may prune without confirmation — versioning is a storage
-discipline, not an exemption from garbage collection.
+**INVARIANT: garbage collection may delete only what cryptid can rebuild.** Silent
+deletion of irreplaceable material is the one thing this system exists to prevent, so the
+test is reproducibility: an artifact may be pruned without confirmation exactly when every
+input it was produced from can still be read at the moment it would need rebuilding.
+Anything else requires an explicit, confirmed operation, no exceptions. Versioning is a
+storage discipline, not an exemption from garbage collection.
+
+Confidentiality class is the wrong axis for this, and an earlier version of this invariant
+used it — reasoning that `secret` meant irreplaceable and `public` meant freely
+regenerable. It fails in both directions. An imported tool keystore is `secret` and rebuilds
+from vault key material on demand. A declared revocation certificate is `public` and cannot
+be rebuilt once the key it revokes is gone, which is the exact circumstance it exists for;
+pruning it silently would destroy the operator's only remaining way to retire the identity.
+`secret` was standing in for "produced from an input that cannot be read again", and now
+that the model states that property directly, GC keys off it directly. See
+[artifact-model.md](artifact-model.md#the-only-question-worth-asking) and
+[ADR-0035](adr/0035-garbage-collection-keys-off-reproducibility-not-class.md).
 
 No prune command is designed here; the invariant above is state.md's whole
 contribution. The command surface belongs with the rest of cryptid's tooling, not the

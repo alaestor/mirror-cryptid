@@ -175,6 +175,11 @@ here.
       inputs = [ "paper-primary" ];   # an output can be another output's input
       class = "secret";
     };
+    "revoke-primary" = {
+      mechanism = "revocation-cert";
+      inputs = [ "alice/primary" ];
+      class = "public";               # a policy choice; see threat-model.md
+    };
   };
 }
 ```
@@ -224,6 +229,21 @@ under one owning credential would require picking an arbitrary owner where none 
 | `mechanism` | The transformation: `qrencode`, `paperkey`, `merge`, `export-cert`. |
 | `inputs` | Artifact references — credentials, groups, or other outputs. Always a list, even of one. |
 | `class` | `secret` or `public`. Mandatory. Picks the tree; the box beneath it follows from the artifact being transformed. |
+
+`class` has no default here, unlike a credential's, and the difference is deliberate. A
+credential's class is mechanically forced — hardware-resident material cannot land on disk,
+so there is nothing to ask. An output's rarely is: a revocation certificate is the standard
+example, where `public` keeps it usable when the vault's contents are unreachable and by
+someone who is not the operator, and `secret` keeps it away from anyone who would publish
+it, and neither answer is derivable from anything cryptid knows. Making it mandatory forces
+the judgement to be stated rather than inherited from a default nobody chose. See
+[threat-model.md](threat-model.md#confidentiality-class).
+
+Nothing in this block is implicit. A revocation certificate, a paperkey backup, an exported
+certificate — none exist unless declared, and cryptid never produces one because it seemed
+advisable, nor warns that one is absent. That is
+[principles.md](principles.md)'s "rules may resolve, not decide" applied to the artifact
+graph.
 
 ## Algorithm compatibility
 
@@ -324,3 +344,18 @@ but that is entirely outside cryptid's scope. See
   [ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md) gives the top two
   levels to state.md's layout and derives them, leaving each plugin the filenames inside
   its own box. Vault-internal naming is still the vault backend's business.
+
+- **OPEN:** `purpose` is a single enum value per credential —
+  `certification | signing | encryption | authentication` — one declaration, one
+  capability. Real OpenPGP subkeys can carry more than one key flag at once (e.g. a
+  subkey that both signs and authenticates), and nothing here or in the `pgp` plugin
+  addresses that yet; `plugin_pgp.py` is explicitly scoped to the single-purpose
+  certification primary so far, not a rejection of the multi-capability case, just not
+  reached. If a plugin needs to express it, the shape floated in discussion was a
+  `capability.{certify,sign,encrypt,authenticate}` set of booleans replacing the scalar
+  `purpose` for plugins that need it — but this raises its own question before it can be
+  built: `algorithm`, `exposure`, and the identity/`recovery` reference machinery all
+  assume a credential has exactly one `purpose` to check against (e.g. an identity's
+  `primary` must be `purpose == "certification"`), so multi-capability isn't just an
+  additional field, it touches every place `purpose` is currently compared as a scalar.
+  No shape committed; recording the gap so it isn't rediscovered from scratch.
