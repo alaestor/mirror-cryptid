@@ -15,7 +15,7 @@ from cryptid import cli, plugins, session
 from cryptid.home import Home
 from cryptid.manifest import Manifest, Target
 from cryptid.manual import Command, Step
-from cryptid.vault import Status, Vault
+from cryptid.vault import Recovery, Status, Vault
 from fakes import Plugged
 
 MANIFEST = {
@@ -62,13 +62,22 @@ class Container(Vault):
         self.passphrases.append(replacement)
 
     def recovery(self):
-        return [
-            Step(
-                title="Open the fake container",
-                body="It is not a real container.",
-                commands=(Command(("pretend", "open", str(self.container))),),
-            )
-        ]
+        return Recovery(
+            opening=[
+                Step(
+                    title="Open the fake container",
+                    body="It is not a real container.",
+                    commands=(Command(("pretend", "open", str(self.container))),),
+                )
+            ],
+            closing=[
+                Step(
+                    title="Put the fake container away",
+                    body="It is not a real container.",
+                    commands=(Command(("pretend", "close", str(self.container))),),
+                )
+            ],
+        )
 
 
 def answer(name, requires=(), actions=()):

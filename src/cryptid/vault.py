@@ -42,6 +42,24 @@ class Status:
         return f"{self.provider}: closed ({self.container})"
 
 
+@dataclass(frozen=True)
+class Recovery:
+    """How a backend's container is opened and put away by hand, kept apart at the seam.
+
+    `opening` is rendered before any plugin's own recovery steps and `closing` after all of
+    them, because `recovery.py` interleaves `## The container` around `## What is inside`
+    rather than emitting one after the other. A plugin's `use` step (importing a secret key
+    out of `private/`, say) has to run while the container is still open, so the backend's
+    own teardown — deleting `private/`, re-sealing it — cannot be handed over as a single
+    undifferentiated block ahead of the plugins; the human-todo age-tarball walkthrough
+    (2026-08-25) found exactly that: the container's cleanup deleted the key before the
+    document ever told anyone to import it.
+    """
+
+    opening: list[Step]
+    closing: list[Step]
+
+
 class Vault(ABC):
     """One vault container, behind the five verbs every backend shares.
 
@@ -82,13 +100,15 @@ class Vault(ABC):
         """Change the unlock passphrase without touching the contents."""
 
     @abstractmethod
-    def recovery(self) -> list[Step]:
+    def recovery(self) -> Recovery:
         """Opening this container by hand, with none of this code available.
 
         Part of the interface rather than an afterthought: a backend that cannot say how a
         person opens its container is a backend that fails the recovery floor
         (ADR-0017), and the abstract method is what makes that impossible to ship by
-        omission. What it returns ends up in `RECOVERY.md` verbatim (recovery.py).
+        omission. What it returns ends up in `RECOVERY.md` verbatim (recovery.py), split at
+        `Recovery.opening`/`Recovery.closing` so a plugin's own steps can be rendered
+        between the two rather than after both.
         """
 
 

@@ -43,12 +43,20 @@ def render(manifest: Manifest, home: Home, container: Vault) -> str:
     this invocation is operating through and a second instance of it would be a second
     answer to which container is in front of us.
     """
+    plan = container.recovery()
+
     sections = [f"# Recovery\n\n{PREAMBLE}", "## The container\n"]
-    sections += [section(step) for step in container.recovery()]
+    sections += [section(step) for step in plan.opening]
     sections.append("## What is inside\n")
 
     for target in manifest.declared():
         sections += [section(step) for step in plugins.steps(target, manifest, home)]
+
+    # `closing` is deliberately last: a plugin above may still need the container open
+    # (e.g. importing a secret key out of `private/`), so the backend's own teardown
+    # cannot be rendered as part of `## The container` ahead of that.
+    sections.append("## Put the container away\n")
+    sections += [section(step) for step in plan.closing]
 
     return "\n".join(sections).rstrip() + "\n"
 

@@ -23,7 +23,7 @@ from pathlib import Path
 
 from .home import Home
 from .manual import Command, Step
-from .vault import Status, Vault, VaultError
+from .vault import Recovery, Status, Vault, VaultError
 
 CONTAINER = "vault.img"
 
@@ -208,51 +208,57 @@ class Luks(Vault):
             f"{passphrase}\n{replacement}",
         )
 
-    def recovery(self) -> list[Step]:
+    def recovery(self) -> Recovery:
         """`cryptsetup open`, a mount, and the reverse. The same thing cryptid does."""
-        return [
-            Step(
-                title="Open the encrypted container",
-                body=(
-                    f"{self.container} is a LUKS2 container in a plain file. Attaching it "
-                    "and mounting it needs root, and asks for the vault passphrase at the "
-                    "prompt; nothing else unlocks it, and there is no key file to find."
-                ),
-                commands=(
-                    Command(
-                        (
-                            "sudo",
-                            "cryptsetup",
-                            "open",
-                            str(self.container),
-                            self.mapper,
+        return Recovery(
+            opening=[
+                Step(
+                    title="Open the encrypted container",
+                    body=(
+                        f"{self.container} is a LUKS2 container in a plain file. "
+                        "Attaching it and mounting it needs root, and asks for the vault "
+                        "passphrase at the prompt; nothing else unlocks it, and there is "
+                        "no key file to find."
+                    ),
+                    commands=(
+                        Command(
+                            (
+                                "sudo",
+                                "cryptsetup",
+                                "open",
+                                str(self.container),
+                                self.mapper,
+                            ),
+                            "attach it, typing the passphrase when asked",
                         ),
-                        "attach it, typing the passphrase when asked",
-                    ),
-                    Command(
-                        ("sudo", "mkdir", "-p", str(self.home.private)),
-                        "somewhere to mount it",
-                    ),
-                    Command(
-                        (
-                            "sudo",
-                            "mount",
-                            str(self.device),
-                            str(self.home.private),
+                        Command(
+                            ("sudo", "mkdir", "-p", str(self.home.private)),
+                            "somewhere to mount it",
                         ),
-                        "mount the decrypted filesystem",
+                        Command(
+                            (
+                                "sudo",
+                                "mount",
+                                str(self.device),
+                                str(self.home.private),
+                            ),
+                            "mount the decrypted filesystem",
+                        ),
                     ),
                 ),
-            ),
-            Step(
-                title="Put it away again",
-                body=(
-                    "Unmount before detaching, or the filesystem is torn out from under "
-                    "itself. Neither step asks for the passphrase."
+            ],
+            closing=[
+                Step(
+                    title="Put it away again",
+                    body=(
+                        "Unmount before detaching, or the filesystem is torn out from "
+                        "under itself. Neither step asks for the passphrase. Do this only "
+                        "once whatever is inside no longer needs the container open."
+                    ),
+                    commands=(
+                        Command(("sudo", "umount", str(self.home.private))),
+                        Command(("sudo", "cryptsetup", "close", self.mapper)),
+                    ),
                 ),
-                commands=(
-                    Command(("sudo", "umount", str(self.home.private))),
-                    Command(("sudo", "cryptsetup", "close", self.mapper)),
-                ),
-            ),
-        ]
+            ],
+        )
