@@ -21,12 +21,30 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__, plugins, selftest, session, vault, verify
+from . import __version__, explain, plugins, recovery, selftest, session, vault, verify
 from .home import Home, Refused
 from .manifest import Manifest, SchemaError
 from .plugins import GENERATIVE, PluginError
 
-FAILURES = (SchemaError, PluginError, Refused, session.Refused, vault.VaultError)
+FAILURES = (
+    SchemaError,
+    PluginError,
+    Refused,
+    session.Refused,
+    vault.VaultError,
+    explain.Unexplainable,
+)
+
+
+# What `explain` explains when nobody says. The operation that brings a credential into
+# existence is the one an operator is asking about when they have not thought about which.
+DEFAULT_OPERATION = "apply"
+
+# The verbs after which `RECOVERY.md` is rewritten. `close` is deliberately not among them:
+# it changes no declaration and no material, and regenerating with the vault shut would
+# replace exact paths to the secret half with the directory they sit in — a strictly worse
+# document, written at the moment the operator is least able to fix it.
+REGENERATES = ("init", "open", "rekey")
 
 
 def default_home() -> Path:
@@ -53,7 +71,6 @@ def parser() -> argparse.ArgumentParser:
         ("plan", "report what would be done, without doing it"),
         ("apply", "do it"),
         ("verify", "check declared artifacts against observed reality"),
-        ("explain", "explain what an artifact is and how it got there"),
     ):
         command = commands.add_parser(name, help=help_text)
         command.add_argument("targets", nargs="+", metavar="TARGET")
@@ -64,6 +81,23 @@ def parser() -> argparse.ArgumentParser:
                 action="store_true",
                 help="do not ask before generative work",
             )
+
+        if name == "plan":
+            command.add_argument(
+                "--print-commands",
+                action="store_true",
+                help="print the literal commands the plan would run",
+            )
+
+    # One target and one operation, because the answer is prose about a rule rather than a
+    # list of work: explaining several at once would bury the thing that was asked about.
+    told = commands.add_parser(
+        "explain", help="print a rule, its inputs and outputs, and the commands it runs"
+    )
+    told.add_argument("target", metavar="TARGET")
+    told.add_argument(
+        "operation", metavar="OPERATION", nargs="?", default=DEFAULT_OPERATION
+    )
 
     commands.add_parser("selftest", help="exercise the pinned toolchain")
 
@@ -76,6 +110,21 @@ def parser() -> argparse.ArgumentParser:
 def open_vault(home: Home) -> vault.Vault:
     """The backend the schema names. Which one is a property of this deployment."""
     return vault.backend(Manifest.read(home).provider, home)
+
+
+def refresh(home: Home, container: vault.Vault) -> None:
+    """Rewrite `RECOVERY.md`, because something that it describes has just changed.
+
+    A failure here is reported and does not fail the operation. The material was written;
+    saying so and leaving the operator with a stale runbook beats claiming an apply failed
+    after it succeeded, and the staleness is the risk ADR-0004 already accepts.
+    """
+    try:
+        recovery.write(Manifest.read(home), home, container)
+    except (*FAILURES, OSError) as failure:
+        print(
+            f"cryptid: {home.recovery} was not regenerated: {failure}", file=sys.stderr
+        )
 
 
 def run_vault(home: Home, verb: str) -> int:
@@ -100,27 +149,40 @@ def run_vault(home: Home, verb: str) -> int:
             )
             print(f"rekeyed {container.container}")
 
+    if verb in REGENERATES:
+        refresh(home, container)
+
     return 0
 
 
-def report(answers: list[plugins.Answer], budget: session.Budget) -> None:
+def report(
+    answers: list[plugins.Answer], budget: session.Budget, commands: bool = False
+) -> None:
     """The derived/generative split, which is what plan output exists to surface."""
     for answer in answers:
         for action in answer.actions:
             mark = "!" if action.kind == GENERATIVE else "-"
             print(f"{mark} {answer.target.name}: {action.summary}")
 
+            if not commands:
+                continue
+
+            for command in action.commands:
+                if command.summary:
+                    print(f"    # {command.summary}")
+                print(f"    {command.render()}")
+
     print(f"requires {budget.describe()}")
 
 
-def run_plan(home: Home, targets: list[str]) -> int:
+def run_plan(home: Home, targets: list[str], print_commands: bool = False) -> int:
     manifest = Manifest.read(home)
     answers = [
         plugins.ask("plan", target, manifest, home)
         for target in manifest.resolve_all(targets)
     ]
 
-    report(answers, session.Budget.of(answers))
+    report(answers, session.Budget.of(answers), print_commands)
 
     return 0
 
@@ -146,7 +208,9 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
             print("nothing was applied", file=sys.stderr)
             return 1
 
-    with session.Session(home, open_vault(home)) as interaction:
+    container = open_vault(home)
+
+    with session.Session(home, container) as interaction:
         interaction.prepare(budget)
 
         for answer in answers:
@@ -155,6 +219,20 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
             )
             for action in applied.actions:
                 print(f"{answer.target.name}: {action.summary}")
+
+        # Inside the session, while the vault is still open: that is what lets the runbook
+        # name the secret material exactly rather than describe where to look for it.
+        refresh(home, container)
+
+    return 0
+
+
+def run_explain(home: Home, target: str, operation: str) -> int:
+    """A thing to read. Touchless, so asking what would happen never makes it happen."""
+    manifest = Manifest.read(home)
+
+    for line in explain.explain(manifest.resolve(target), operation, manifest, home):
+        print(line)
 
     return 0
 
@@ -180,15 +258,13 @@ def main(argv: list[str] | None = None) -> int:
             case "vault":
                 return run_vault(home, arguments.verb)
             case "plan":
-                return run_plan(home, arguments.targets)
+                return run_plan(home, arguments.targets, arguments.print_commands)
             case "apply":
                 return run_apply(home, arguments.targets, arguments.yes)
             case "verify":
                 return run_verify(home, arguments.targets)
             case "explain":
-                # The surface exists; 10-explain-and-recovery fills it in.
-                print("explain is not built yet", file=sys.stderr)
-                return 2
+                return run_explain(home, arguments.target, arguments.operation)
     except FAILURES as failure:
         print(f"cryptid: {failure}", file=sys.stderr)
         return 1

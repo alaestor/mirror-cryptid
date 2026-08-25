@@ -41,6 +41,8 @@ if os.environ.get("FAKE_GIBBERISH") == verb:
 print(json.dumps({
     "requires": json.loads(os.environ.get("FAKE_REQUIRES", "[]")),
     "actions": json.loads(os.environ.get("FAKE_ACTIONS", "[]")),
+    "steps": json.loads(os.environ.get("FAKE_STEPS", "[]")),
+    "operations": json.loads(os.environ.get("FAKE_OPERATIONS", "[]")),
 }))
 """
 
@@ -72,11 +74,22 @@ class Plugged(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def answers(self, *, requires=None, actions=None, fail=None, gibberish=None):
+    def answers(
+        self,
+        *,
+        requires=None,
+        actions=None,
+        steps=None,
+        operations=None,
+        fail=None,
+        gibberish=None,
+    ):
         """Tell the fake what to say next."""
         settings = {
             "FAKE_REQUIRES": json.dumps(requires or []),
             "FAKE_ACTIONS": json.dumps(actions or []),
+            "FAKE_STEPS": json.dumps(steps or []),
+            "FAKE_OPERATIONS": json.dumps(operations or []),
         }
 
         if fail:

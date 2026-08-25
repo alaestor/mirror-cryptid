@@ -14,6 +14,7 @@ from unittest.mock import patch
 from cryptid import cli, plugins, session
 from cryptid.home import Home
 from cryptid.manifest import Manifest, Target
+from cryptid.manual import Command, Step
 from cryptid.vault import Status, Vault
 from fakes import Plugged
 
@@ -59,6 +60,15 @@ class Container(Vault):
 
     def rekey(self, passphrase, replacement):
         self.passphrases.append(replacement)
+
+    def recovery(self):
+        return [
+            Step(
+                title="Open the fake container",
+                body="It is not a real container.",
+                commands=(Command(("pretend", "open", str(self.container))),),
+            )
+        ]
 
 
 def answer(name, requires=(), actions=()):
@@ -189,9 +199,11 @@ class Surface(Plugged):
         code, _ = self.invoke("apply", "alice/primary", "alice/laptop")
 
         self.assertEqual(code, 0)
-        self.assertEqual(
-            [call["verb"] for call in self.calls()], ["plan", "plan", "apply", "apply"]
-        )
+        # `recover` follows, for the runbook; what this pins is that no target is
+        # applied until every target has been planned.
+        called = [call["verb"] for call in self.calls()]
+
+        self.assertEqual(called[:4], ["plan", "plan", "apply", "apply"])
 
     def test_generative_work_is_not_applied_without_an_answer(self):
         self.answers(actions=GENERATIVE)
@@ -223,9 +235,98 @@ class Surface(Plugged):
         self.assertEqual(code, 0)
         self.assertIn("fake", printed)
 
-    def test_the_unbuilt_verb_is_present_and_says_it_is_unbuilt(self):
-        # `verify` left this group with 09; `explain` waits for 10.
-        self.assertEqual(self.invoke("explain", "alice/primary")[0], 2)
+    def test_plan_prints_the_commands_only_when_asked(self):
+        self.answers(
+            actions=[
+                {
+                    "kind": "generative",
+                    "summary": "mint a new key",
+                    "commands": [{"argv": ["true", "--mint"], "summary": "mint it"}],
+                }
+            ]
+        )
+
+        _, quiet = self.invoke("plan", "alice/primary")
+        _, loud = self.invoke("plan", "--print-commands", "alice/primary")
+
+        self.assertNotIn("true --mint", quiet)
+        self.assertIn("true --mint", loud)
+
+    def test_explain_prints_the_rule_and_the_commands_it_would_run(self):
+        self.answers(
+            operations=["apply"],
+            actions=[
+                {
+                    "kind": "generative",
+                    "summary": "mint a new key",
+                    "commands": [{"argv": ["true", "--mint"]}],
+                }
+            ],
+        )
+
+        code, printed = self.invoke("explain", "alice/primary", "apply")
+
+        self.assertEqual(code, 0)
+        self.assertIn("mint a new key", printed)
+        self.assertIn("true --mint", printed)
+
+    def test_explain_calls_no_verb_that_could_mutate(self):
+        self.answers(operations=["apply"])
+
+        self.invoke("explain", "alice/primary", "apply")
+
+        self.assertEqual(
+            sorted({call["verb"] for call in self.calls()}), ["describe", "plan"]
+        )
+
+    def test_an_operation_the_plugin_does_not_have_is_refused_rather_than_guessed(self):
+        self.answers(operations=["apply"])
+
+        code, printed = self.invoke("explain", "alice/primary", "rotate")
+
+        self.assertEqual(code, 1)
+        self.assertNotIn("rotate", printed)
+
+    def test_applying_rewrites_the_runbook(self):
+        self.answers(
+            actions=DERIVED,
+            steps=[
+                {
+                    "title": "alice/primary: use it",
+                    "body": "with an ordinary tool",
+                    "commands": [{"argv": ["pretend", "sign"]}],
+                }
+            ],
+        )
+
+        code, _ = self.invoke("apply", "alice/primary")
+        written = self.home.recovery.read_text()
+
+        self.assertEqual(code, 0)
+        self.assertIn("pretend open", written)
+        self.assertIn("alice/primary: use it", written)
+        self.assertIn("pretend sign", written)
+
+    def test_the_runbook_covers_every_declared_name_not_only_the_named_ones(self):
+        self.answers(actions=DERIVED, steps=[{"title": "a step"}])
+
+        self.invoke("apply", "alice/primary")
+
+        recovered = [
+            call["request"]["target"]["name"]
+            for call in self.calls()
+            if call["verb"] == "recover"
+        ]
+
+        self.assertEqual(sorted(recovered), ["alice/laptop", "alice/primary"])
+
+    def test_a_runbook_that_cannot_be_written_does_not_fail_the_apply(self):
+        self.answers(actions=DERIVED, fail="recover")
+
+        code, _ = self.invoke("apply", "alice/primary")
+
+        self.assertEqual(code, 0)
+        self.assertFalse(self.home.recovery.exists())
 
 
 if __name__ == "__main__":

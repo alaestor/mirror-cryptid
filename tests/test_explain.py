@@ -1,0 +1,244 @@
+"""What gets printed, against the real plugin and the real `sq`.
+
+Two claims here are the segment's whole point, and neither survives being tested against a
+fake. The first: the commands `explain` prints are the commands `apply` runs, which is only
+demonstrable by running both and comparing the words. The second: `RECOVERY.md` names
+ordinary tools and never cryptid, which is only demonstrable by generating one from real
+material and reading what came out.
+
+`explain` being touchless is pinned too. A question about what would happen that quietly
+made it happen would be worse than no answer at all.
+"""
+
+import re
+import unittest
+
+from cryptid import explain, generations, luks, plugin_pgp, recovery
+from cryptid.age import AgeTarball
+from test_plugin_pgp import TARGET, Plugin, have_sq
+
+# A generation directory, which is the one part of a printed path that cannot match between
+# a plan and the apply that follows it: the name carries the second it was written in, and
+# `apply` writes into the `.staging` name it renames from. That suffix is cryptid's
+# atomic-commit mechanism rather than a step in the procedure, which is exactly why the
+# printed sequence does not have it (ADR-0011, plugin_pgp.prospective).
+GENERATION = re.compile(r"\d{8}T\d{6}@\d+(\.staging)?")
+
+# What a recovery instruction is allowed to be. Not a lint — the point is that every command
+# in the document is a tool with a manual page, reachable by its ordinary name, rather than
+# anything that only means something inside cryptid (ADR-0017).
+ORDINARY = {
+    "age",
+    "cryptsetup",
+    "gpg",
+    "ls",
+    "mkdir",
+    "mount",
+    "mv",
+    "rm",
+    "sq",
+    "sudo",
+    "tar",
+    "umount",
+}
+
+
+@unittest.skipUnless(have_sq(), "sq is not on PATH")
+class Explains(Plugin):
+    def setUp(self):
+        super().setUp()
+        self.open_vault()
+        self.on_path()
+
+    def explained(self, operation="apply"):
+        return explain.explain(
+            self.manifest.resolve(TARGET), operation, self.manifest, self.home
+        )
+
+    def printed(self, operation="apply"):
+        return "\n".join(self.explained(operation))
+
+    def test_it_prints_the_rule_its_inputs_and_its_outputs(self):
+        printed = self.printed()
+
+        self.assertIn("credentials pgp", printed)
+        self.assertIn("algorithm=ed25519", printed)
+        self.assertIn(str(self.home.schema), printed)
+        self.assertIn(plugin_pgp.KEY, printed)
+        self.assertIn(plugin_pgp.REVOCATION, printed)
+
+    def test_it_prints_the_literal_commands_with_real_paths_substituted_in(self):
+        printed = self.printed()
+
+        self.assertIn("sq --home", printed)
+        self.assertIn("key generate", printed)
+        self.assertIn("--cipher-suite cv25519", printed)
+        self.assertIn("Alice Adams <alice@example.org>", printed)
+        self.assertIn(str(self.home.private / "pgp" / "alice" / "primary"), printed)
+
+    def test_it_shows_one_sequence_and_never_an_alternative(self):
+        # ADR-0003's payoff: a rule that resolves rather than decides has one sequence for
+        # the state at hand, so nothing printed here may hedge about which branch was taken.
+        printed = self.printed().lower()
+
+        for hedge in ("depending on", "otherwise", "either", "if the"):
+            self.assertNotIn(hedge, printed)
+
+    def test_asking_what_would_happen_does_not_make_it_happen(self):
+        self.explained()
+
+        self.assertIsNone(
+            generations.current(self.home.artifact("secret", "pgp", TARGET))
+        )
+        self.assertIsNone(
+            generations.current(self.home.artifact("public", "pgp", TARGET))
+        )
+
+    def test_an_operation_the_plugin_does_not_offer_is_refused(self):
+        with self.assertRaises(explain.Unexplainable) as refusal:
+            self.explained("rotate")
+
+        self.assertIn("apply", str(refusal.exception))
+
+
+@unittest.skipUnless(have_sq(), "sq is not on PATH")
+class PrintedIsRun(Plugin):
+    """The printed sequence is the performed one, or the whole mechanism is decoration."""
+
+    def setUp(self):
+        super().setUp()
+        self.open_vault()
+
+    def normalize(self, argv: list[str]) -> list[str]:
+        """Everything but the two words nobody could have predicted at plan time.
+
+        The generation directory carries the second it was written in, and `apply`'s `sq`
+        home is a temporary directory. Every other word has to match exactly.
+        """
+        homes = (str(plugin_pgp.PRINTED_HOME), self.tool_home)
+
+        return [
+            GENERATION.sub("GENERATION", word)
+            .replace(homes[0], "TOOLHOME")
+            .replace(homes[1] or "\0", "TOOLHOME")
+            for word in argv
+        ]
+
+    def minting(self, action: dict) -> list[list[str]]:
+        return [
+            command["argv"]
+            for command in action["commands"]
+            if command["argv"][0] == "sq"
+        ]
+
+    def test_apply_runs_the_words_plan_printed(self):
+        self.tool_home = ""
+        planned = plugin_pgp.plan(self.request("plan"))
+        printed = [
+            argv for action in planned["actions"] for argv in self.minting(action)
+        ]
+
+        performed: list[list[str]] = []
+        original = plugin_pgp.run
+
+        def record(argv):
+            if argv[0] == "sq" and "inspect" not in argv:
+                performed.append(argv)
+                self.tool_home = argv[2]
+            return original(argv)
+
+        with unittest.mock.patch.object(plugin_pgp, "run", record):
+            plugin_pgp.apply(self.request("apply"))
+
+        self.assertEqual(len(printed), 2)
+        self.assertEqual(
+            [self.normalize(argv) for argv in printed],
+            [self.normalize(argv) for argv in performed],
+        )
+
+    def test_what_it_prints_first_is_where_the_material_lands(self):
+        self.tool_home = ""
+        planned = plugin_pgp.plan(self.request("plan"))
+        plugin_pgp.apply(self.request("apply"))
+
+        secret = generations.current(self.home.artifact("secret", "pgp", TARGET))
+        created = planned["actions"][0]["commands"][0]["argv"]
+
+        self.assertEqual(created[:2], ["mkdir", "-p"])
+        self.assertTrue(
+            any(word.startswith(str(secret.path.parent)) for word in created), created
+        )
+
+
+@unittest.skipUnless(have_sq(), "sq is not on PATH")
+class Runbook(Plugin):
+    """`RECOVERY.md`, generated from a real minted key."""
+
+    def setUp(self):
+        super().setUp()
+        self.open_vault()
+        self.run_verb("apply")
+        self.on_path()
+        self.container = AgeTarball(self.home)
+        self.document = recovery.render(self.manifest, self.home, self.container)
+
+    def commands(self, text: str) -> list[str]:
+        inside = False
+        found = []
+
+        for line in text.splitlines():
+            if line.startswith("```"):
+                inside = not inside
+            elif inside and not line.startswith("#"):
+                found.append(line)
+
+        return found
+
+    def test_it_says_how_to_open_the_container(self):
+        self.assertIn(str(self.container.container), self.document)
+        self.assertIn("age --decrypt", self.document)
+
+    def test_it_names_the_material_that_actually_exists(self):
+        secret = generations.current(self.home.artifact("secret", "pgp", TARGET))
+        public = generations.current(self.home.artifact("public", "pgp", TARGET))
+
+        self.assertIn(str(secret.path / plugin_pgp.KEY), self.document)
+        self.assertIn(str(public.path / plugin_pgp.REVOCATION), self.document)
+
+    def test_every_instruction_is_an_ordinary_tool(self):
+        for command in self.commands(self.document):
+            self.assertIn(command.split()[0], ORDINARY, command)
+
+    def test_it_never_tells_anyone_to_run_cryptid(self):
+        # The floor from ADR-0017: a recovery document that assumes the thing it is
+        # recovering from is not a recovery document.
+        for verb in ("plan", "apply", "verify", "explain", "vault"):
+            self.assertNotIn(f"cryptid {verb}", self.document)
+
+        for command in self.commands(self.document):
+            self.assertNotIn("cryptid", command.split()[0])
+
+    def test_a_luks_deployment_says_what_a_luks_deployment_needs(self):
+        # The backend is what knows how its own container opens, so a document generated
+        # for one says nothing the other's would.
+        document = recovery.render(self.manifest, self.home, luks.Luks(self.home))
+
+        self.assertIn("cryptsetup open", document)
+        self.assertNotIn("age --decrypt", document)
+
+
+@unittest.skipUnless(have_sq(), "sq is not on PATH")
+class EmptyRunbook(Plugin):
+    """A declared name with nothing behind it yet, which is what `vault init` generates."""
+
+    def test_it_says_nothing_is_there_rather_than_inventing_a_path(self):
+        self.on_path()
+        document = recovery.render(self.manifest, self.home, AgeTarball(self.home))
+
+        self.assertIn(TARGET, document)
+        self.assertIn("never been created", document)
+        self.assertNotIn(plugin_pgp.KEY, document)
+
+
+if __name__ == "__main__":
+    unittest.main()

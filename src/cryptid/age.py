@@ -43,6 +43,7 @@ import tempfile
 from pathlib import Path
 
 from .home import Home
+from .manual import Command, Step
 from .vault import Status, Vault, VaultError
 
 CONTAINER = "vault.age"
@@ -220,3 +221,66 @@ class AgeTarball(Vault):
             contents = Path(directory)
             self.unseal(contents, passphrase)
             self.seal(contents, replacement)
+
+    def recovery(self) -> list[Step]:
+        """Decrypt, extract, and the reverse. No root, no loop device, no mapper."""
+        tarball = self.home.root / "vault.tar"
+
+        return [
+            Step(
+                title="Decrypt and unpack the container",
+                body=(
+                    f"{self.container} is an age file holding a tar archive. Both steps "
+                    "run unprivileged, and the first asks for the vault passphrase at the "
+                    "prompt; nothing else unlocks it, and there is no key file to find. "
+                    "`-p` keeps the file modes the archive recorded, which is what keeps "
+                    "the extracted key material readable only by you."
+                ),
+                commands=(
+                    Command(
+                        (
+                            "age",
+                            "--decrypt",
+                            "-o",
+                            str(tarball),
+                            str(self.container),
+                        ),
+                        "decrypt it, typing the passphrase when asked",
+                    ),
+                    Command(
+                        ("mkdir", "-p", str(self.home.private)),
+                        "somewhere to unpack it",
+                    ),
+                    Command(
+                        ("tar", "-xpf", str(tarball), "-C", str(self.home.private)),
+                        "unpack it",
+                    ),
+                ),
+            ),
+            Step(
+                title="Put it away again",
+                body=(
+                    "Packing it back up asks for the new passphrase twice, and the last "
+                    "step is what replaces the container — written beside it and moved "
+                    "over it, so a failure halfway through leaves the old container "
+                    f"intact. Delete the plaintext tar and {self.home.private} "
+                    "afterwards: both hold the key material in the clear."
+                ),
+                commands=(
+                    Command(
+                        ("tar", "-cf", str(tarball), "-C", str(self.home.private), "."),
+                    ),
+                    Command(
+                        (
+                            "age",
+                            "--passphrase",
+                            "-o",
+                            f"{self.container}.new",
+                            str(tarball),
+                        ),
+                    ),
+                    Command(("mv", f"{self.container}.new", str(self.container))),
+                    Command(("rm", "-rf", str(tarball), str(self.home.private))),
+                ),
+            ),
+        ]

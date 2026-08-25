@@ -120,6 +120,20 @@ class Manifest:
 
         raise SchemaError(f"'{name}' is not declared in the schema")
 
+    def declared(self) -> tuple[Target, ...]:
+        """Every declared name, in the schema's own order.
+
+        Not a query — there is nothing to ask it, and no way to narrow it. It exists for
+        the one caller that is *about* everything rather than about a target somebody
+        named: `RECOVERY.md` describes the whole directory or it is not a recovery
+        document (recovery.py).
+        """
+        return tuple(
+            Target(name, kind, attributes["type"], attributes)
+            for kind in KINDS
+            for name, attributes in self.data.get(kind, {}).items()
+        )
+
     def resolve_all(self, names: list[str]) -> tuple[Target, ...]:
         """A multi-target invocation's list, in the order it was given."""
         if not names:

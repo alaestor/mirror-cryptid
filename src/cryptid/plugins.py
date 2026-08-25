@@ -13,7 +13,11 @@ descriptor is its own business, and cryptid runs no agent that would outlive the
 > deliberately parked the shapes until real plugins could teach them. The first real plugin
 > taught one thing already: a plugin owning a top-level schema block needs to see it, so the
 > whole manifest rides along in the request. `requires`/`actions` survived PGP unchanged and
-> are still v0; the transport, the verb set, and the fd delivery are meant to hold still.
+> are still v0; the transport and the fd delivery are meant to hold still.
+>
+> The verb set grew once, deliberately: `recover` (ADR-0032). A plugin's tools are the only
+> thing that knows how its material is used without cryptid, and there was no existing verb
+> that could be asked for it without making that verb answer two questions.
 """
 
 import json
@@ -24,13 +28,16 @@ from typing import Any
 
 from .home import Home
 from .manifest import Manifest, Target
+from .manual import Command, Step
 
 # The executable a credential type resolves to. Derived from the type rather than declared
 # anywhere, so a plugin that composes into the enum is a plugin core knows how to call.
 EXECUTABLE = "cryptid-plugin-{type}"
 
-# What core may ask of a plugin. `probe` is mandatory, since `verify` depends on it.
-VERBS = ("describe", "plan", "apply", "probe", "export")
+# What core may ask of a plugin. `probe` is mandatory, since `verify` depends on it, and
+# so is `recover`: a credential type whose material nobody could use without cryptid would
+# break the no-lock-in floor the moment it shipped (ADR-0032).
+VERBS = ("describe", "plan", "apply", "probe", "export", "recover")
 
 # Work a plan may contain. The split is what `plan` output exists to surface: routine
 # regeneration reads differently from minting something irreplaceable.
@@ -67,10 +74,16 @@ class Requirement:
 
 @dataclass(frozen=True)
 class Action:
-    """One thing a plugin would do, or did."""
+    """One thing a plugin would do, or did, and the commands that do it.
+
+    The commands come from the plugin because the plugin is what runs them, which is the
+    only arrangement in which the printed sequence cannot drift from the performed one
+    (ADR-0031). Core renders them and never composes them.
+    """
 
     kind: str
     summary: str
+    commands: tuple[Command, ...] = ()
 
     @classmethod
     def parse(cls, entry: Any) -> "Action":
@@ -82,7 +95,12 @@ class Action:
                 f"'{entry['kind']}' is neither {DERIVED} nor {GENERATIVE}"
             )
 
-        return cls(entry["kind"], str(entry.get("summary", "")))
+        try:
+            commands = tuple(Command.parse(item) for item in entry.get("commands", []))
+        except ValueError as error:
+            raise PluginError(f"{error}") from error
+
+        return cls(entry["kind"], str(entry.get("summary", "")), commands)
 
 
 @dataclass(frozen=True)
@@ -92,6 +110,10 @@ class Answer:
     target: Target
     requires: tuple[Requirement, ...]
     actions: tuple[Action, ...]
+
+    @property
+    def commands(self) -> tuple[Command, ...]:
+        return tuple(command for action in self.actions for command in action.commands)
 
     @property
     def is_generative(self) -> bool:
@@ -198,6 +220,20 @@ def call(
         )
 
     return answered
+
+
+def steps(target: Target, manifest: Manifest, home: Home) -> tuple[Step, ...]:
+    """A plugin's `recover` answer: how to use this credential with cryptid gone.
+
+    Core asks and formats; what the steps say is the plugin's, because the tools are the
+    plugin's. See recovery.py for what is done with them.
+    """
+    answered = call("recover", target, manifest, home)
+
+    try:
+        return tuple(Step.parse(entry) for entry in answered.get("steps", []))
+    except ValueError as error:
+        raise PluginError(f"recover {target.name}: {error}") from error
 
 
 def ask(

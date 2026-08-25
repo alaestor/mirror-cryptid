@@ -42,6 +42,7 @@ wrong way. Every `sq` invocation points at an explicit, ephemeral home (tooling.
 
 import json
 import re
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -51,6 +52,7 @@ from typing import Any
 from . import generations, selftest
 from .home import Home
 from .home import Refused as LayoutRefused
+from .manual import Command, Step
 
 # The credential shapes this segment implements. Anything else is refused rather than
 # approximated: a `hardware` PGP credential needs a card, and pretending otherwise would
@@ -89,6 +91,17 @@ FIELDS = {
 
 USERID = re.compile(r"^\s*UserID:\s*(.+?)\s*$", re.MULTILINE)
 
+# Where the printed sequence tells a person to put `sq`'s scratch home. `apply` uses a
+# temporary directory whose name nobody could predict, and a printed command has to be one
+# somebody can actually type, so this is the single word that differs between the sequence
+# `plan` shows and the one `apply` runs. Everything else is the same words.
+PRINTED_HOME = Path("/tmp/pgp-work/sq-home")
+
+# The operations this plugin can be asked to explain. One, so far, and it is the one that
+# creates the key: `rotate` and the rest arrive with the segments that implement them,
+# rather than being listed here as something `explain` would have to invent an answer for.
+OPERATIONS = ("apply",)
+
 # `sq` reports an expiry as a local-looking timestamp with a parenthetical duration after
 # it. Core diffs `facts`, so the date is normalized here rather than leaving core to learn
 # one tool's prose.
@@ -99,15 +112,25 @@ class Refused(Exception):
     """This plugin will not do what was asked, and has changed nothing."""
 
 
-def sq(home: Path, *args: str) -> str:
-    """`sq` with an explicit, ephemeral home — never the tool's implicit default state.
+def invocation(home: Path, *args: str) -> list[str]:
+    """One `sq` argv, with an explicit, ephemeral home — never the implicit default state.
 
     The danger is not the live ISO, where tool state vanishes at reboot anyway. It is code
     that quietly comes to depend on a cert store during one session and then behaves
     differently on a machine where that store is empty.
-    """
-    argv = ["sq", "--home", str(home), *args]
 
+    Built rather than run, because `plan` prints these and `apply` executes them, and they
+    have to be the same words (ADR-0031).
+    """
+    return ["sq", "--home", str(home), *args]
+
+
+def sq(home: Path, *args: str) -> str:
+    return run(invocation(home, *args))
+
+
+def run(argv: list[str]) -> str:
+    """Run one built invocation, and hand back what it printed."""
     try:
         completed = subprocess.run(argv, capture_output=True)
     except OSError as error:
@@ -115,7 +138,7 @@ def sq(home: Path, *args: str) -> str:
 
     if completed.returncode != 0:
         detail = completed.stderr.decode(errors="replace").strip()
-        raise Refused(f"{' '.join(argv)} failed: {detail}")
+        raise Refused(f"{shlex.join(argv)} failed: {detail}")
 
     return completed.stdout.decode(errors="replace")
 
@@ -212,6 +235,117 @@ def gate(work: Path) -> None:
         raise Refused(f"selftest failed, so nothing was minted: {named}")
 
 
+def mint(
+    tool_home: Path,
+    key: Path,
+    certificate: Path,
+    revocation: Path,
+    attributes: dict[str, Any],
+    identities: list[str],
+) -> list[list[str]]:
+    """The `sq` invocations that mint a certify-only primary. Written once, here.
+
+    `apply` runs these and `plan` prints them, from this one function, because two
+    spellings of the same sequence is exactly the drift ADR-0004 is about. There is no
+    branch in it: the same state produces the same words every time, which is what makes
+    the printed sequence a promise rather than an illustration (ADR-0003).
+    """
+    generate = [
+        "key",
+        "generate",
+        "--own-key",
+        "--without-password",
+        # A certify-only primary: no subkeys at all. `sq` adds signing, authentication,
+        # and encryption subkeys unless each is refused by name.
+        "--cannot-sign",
+        "--cannot-authenticate",
+        "--cannot-encrypt",
+        "--cipher-suite",
+        CIPHER_SUITES[attributes["algorithm"]],
+        "--output",
+        str(key),
+        # Written straight into the public directory: the revocation certificate is never
+        # secret and never needs to pass through the vault.
+        "--rev-cert",
+        str(revocation),
+    ]
+
+    for identity in identities:
+        generate += ["--userid", identity]
+
+    if attributes.get("expiry") is not None:
+        generate += ["--expiration", attributes["expiry"]]
+
+    return [
+        invocation(tool_home, *generate),
+        # `key delete` is how `sq` 1.4 strips secret material: it removes the secret halves
+        # and writes what remains, which is the certificate.
+        invocation(
+            tool_home,
+            "key",
+            "delete",
+            f"--cert-file={key}",
+            f"--output={certificate}",
+        ),
+    ]
+
+
+def prospective(home: Home, name: str) -> tuple[Path, Path]:
+    """Where the next generation of each half would land, named as it would be named.
+
+    `apply` builds its generation in a `.staging` directory and renames it into place, and
+    that suffix is absent here on purpose: staging is cryptid's atomic-commit mechanism
+    (ADR-0011), not a step in the procedure. A person following the printed commands writes
+    straight to the final directory, because for them there is no half-finished state a
+    later invocation could trip over.
+    """
+    secret = home.prospective("secret", "pgp", name)
+    public = home.prospective("public", "pgp", name)
+    written = generations.now()
+
+    return (
+        secret / f"{written}@{generations.next_number(secret)}",
+        public / f"{written}@{generations.next_number(public)}",
+    )
+
+
+def mint_commands(
+    home: Home, name: str, attributes: dict[str, Any], identities: list[str]
+) -> list[dict[str, Any]]:
+    """The mint sequence as `plan` prints it: the real one, plus its scaffolding.
+
+    The two `sq` invocations come from `mint`, unchanged, so they are the words `apply`
+    runs. Around them sit the directory creation and the cleanup that cryptid does in
+    Python and a person does in the shell — and `sq`'s scratch home is the one thing that
+    differs, since `apply`'s is a temporary directory nobody could type.
+    """
+    secret, public = prospective(home, name)
+    generate, strip = mint(
+        PRINTED_HOME,
+        secret / KEY,
+        public / CERT,
+        public / REVOCATION,
+        attributes,
+        identities,
+    )
+
+    return [
+        {
+            "argv": ["mkdir", "-p", str(PRINTED_HOME), str(secret), str(public)],
+            "summary": "a scratch home for sq, and the directories the material lands in",
+        },
+        {
+            "argv": generate,
+            "summary": "mint the primary and its revocation certificate",
+        },
+        {"argv": strip, "summary": "strip the secret halves, leaving the certificate"},
+        {
+            "argv": ["rm", "-rf", str(PRINTED_HOME.parent)],
+            "summary": "sq's scratch home holds a copy of the key; it does not survive",
+        },
+    ]
+
+
 def describe(_request: dict[str, Any]) -> dict[str, Any]:
     """What this plugin can do — the answer core can trust without running anything."""
     return {
@@ -219,7 +353,8 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
         "exposures": [EXPOSURE],
         "algorithms": sorted(CIPHER_SUITES),
         "attributes": ["algorithm", "expiry", "purpose", "exposure"],
-        "verbs": ["describe", "plan", "apply", "probe", "export"],
+        "verbs": sorted(VERBS),
+        "operations": list(OPERATIONS),
         "artifacts": {
             "secret": [KEY],
             "public": [CERT, REVOCATION],
@@ -254,6 +389,9 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                         f"{', '.join(identities)} (the vault is closed, so whether one "
                         "already exists cannot be read from here)"
                     ),
+                    "commands": mint_commands(
+                        home, target["name"], attributes, identities
+                    ),
                 }
             ],
         }
@@ -270,6 +408,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                     f"mint a certify-only {attributes['algorithm']} primary for "
                     f"{', '.join(identities)}, with its revocation certificate"
                 ),
+                "commands": mint_commands(home, target["name"], attributes, identities),
             }
         ],
     }
@@ -320,43 +459,10 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
             revocation = staged_public.path / REVOCATION
             certificate = staged_public.path / CERT
 
-            arguments = [
-                "key",
-                "generate",
-                "--own-key",
-                "--without-password",
-                # A certify-only primary: no subkeys at all. `sq` adds signing,
-                # authentication, and encryption subkeys unless each is refused by name.
-                "--cannot-sign",
-                "--cannot-authenticate",
-                "--cannot-encrypt",
-                "--cipher-suite",
-                CIPHER_SUITES[attributes["algorithm"]],
-                "--output",
-                str(key),
-                # Written straight into the public staging directory: the revocation
-                # certificate is never secret and never needs to pass through the vault.
-                "--rev-cert",
-                str(revocation),
-            ]
-
-            for identity in identities:
-                arguments += ["--userid", identity]
-
-            if attributes.get("expiry") is not None:
-                arguments += ["--expiration", attributes["expiry"]]
-
-            sq(tool_home, *arguments)
-
-            # `key delete` is how `sq` 1.4 strips secret material: it removes the secret
-            # halves and writes what remains, which is the certificate.
-            sq(
-                tool_home,
-                "key",
-                "delete",
-                f"--cert-file={key}",
-                f"--output={certificate}",
-            )
+            for argv in mint(
+                tool_home, key, certificate, revocation, attributes, identities
+            ):
+                run(argv)
 
             if certificate.read_bytes() == key.read_bytes():
                 raise Refused("the extracted certificate still carries the secret key")
@@ -487,12 +593,103 @@ def export(request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def recover(request: dict[str, Any]) -> dict[str, Any]:
+    """How to use this key with cryptid gone: where it is, and what `sq` and `gpg` do.
+
+    Core cannot write this, because the tools are this plugin's and so is the meaning of
+    the files in its box (ADR-0032). Nothing here names cryptid or any of its verbs — the
+    audience is a person with a shell, the container already open, and no reason to know
+    what produced any of it.
+
+    The secret half is named exactly when the vault is open, and described by its directory
+    when it is not. In practice it is exact: `RECOVERY.md` regenerates after `apply`, and
+    minting a key needs the vault open anyway.
+    """
+    target = request["target"]
+    name = target["name"]
+    home = Home(Path(request["home"]["root"]))
+
+    secret_box = home.prospective("secret", "pgp", name)
+    public_box = home.prospective("public", "pgp", name)
+    public = generations.current(public_box)
+    secret = generations.current(secret_box) if home.vault_is_open else None
+
+    where = Step(
+        title=f"{name}: where the material is",
+        body=(
+            f"Every version of this key is a directory named `<when>@<n>`, newest last. "
+            f"The secret key is `{KEY}`, under {secret_box}, which only exists while the "
+            f"container is open. The certificate `{CERT}` and the pre-made revocation "
+            f"certificate `{REVOCATION}` are under {public_box} and are never encrypted."
+        ),
+        commands=(
+            Command(("ls", "-1", str(secret_box)), "the versions of the secret key"),
+            Command(("ls", "-1", str(public_box)), "and of the public material"),
+        ),
+    )
+
+    if public is None:
+        return {
+            "steps": [
+                Step(
+                    title=f"{name}: nothing has been made yet",
+                    body=(
+                        "This key is declared but has never been created, so there is "
+                        "nothing here to recover."
+                    ),
+                ).emit()
+            ]
+        }
+
+    certificate = public.path / CERT
+    revocation = public.path / REVOCATION
+
+    read = Step(
+        title=f"{name}: read what it is",
+        body=(
+            "The certificate is the public half: fingerprint, algorithm, user IDs, and "
+            "expiry. It is a file, and `sq` reads it without importing anything anywhere."
+        ),
+        commands=(Command(("sq", "inspect", str(certificate))),),
+    )
+
+    use = Step(
+        title=f"{name}: use it",
+        body=(
+            "The secret key file is a transferable secret key in the standard OpenPGP "
+            "format, so any implementation takes it. This one certifies — it signs other "
+            "keys and user IDs, and it is not a key for signing documents or encrypting."
+        ),
+        commands=(
+            (Command(("gpg", "--import", str(secret.path / KEY)), "into GnuPG"),)
+            if secret is not None
+            else ()
+        ),
+    )
+
+    revoke = Step(
+        title=f"{name}: turn it off",
+        body=(
+            "The revocation certificate was made at the same time as the key and needs "
+            "neither the key nor the container. Importing it and publishing the result "
+            "retires the key permanently; there is no undo, which is why it lives beside "
+            "the certificate rather than inside the container."
+        ),
+        commands=(
+            Command(("gpg", "--import", str(revocation)), "revoke it, irreversibly"),
+        ),
+    )
+
+    return {"steps": [step.emit() for step in (where, read, use, revoke)]}
+
+
 VERBS = {
     "describe": describe,
     "plan": plan,
     "apply": apply,
     "probe": probe,
     "export": export,
+    "recover": recover,
 }
 
 

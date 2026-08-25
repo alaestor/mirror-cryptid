@@ -89,11 +89,20 @@ class Backed(unittest.TestCase):
 
 
 class Interface(unittest.TestCase):
+    VERBS = frozenset({"init", "open", "close", "status", "rekey"})
+
     def test_every_backend_answers_exactly_five_verbs(self):
         self.assertEqual(
-            vault.Vault.__abstractmethods__,
-            frozenset({"init", "open", "close", "status", "rekey"}),
+            vault.Vault.__abstractmethods__ - {"recovery"},
+            self.VERBS,
         )
+
+    def test_recovery_is_required_of_every_backend_without_being_a_verb(self):
+        # `recovery` performs nothing on the vault, so it is not one of the five. It is
+        # abstract anyway: a backend that cannot say how a person opens its container by
+        # hand fails the recovery floor, and this is what stops one shipping by omission.
+        self.assertIn("recovery", vault.Vault.__abstractmethods__)
+        self.assertNotIn("recovery", self.VERBS)
 
     def test_destroy_is_not_a_verb(self):
         self.assertFalse(hasattr(vault.Vault, "destroy"))

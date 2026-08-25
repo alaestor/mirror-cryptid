@@ -91,4 +91,31 @@ class Home:
 
     def artifact(self, artifact_class: str, artifact_type: str, name: str) -> Path:
         """Where one logical name's generations live."""
-        return self.box(artifact_class, artifact_type).joinpath(*artifact_name(name))
+        # For the refusal: secret material with the vault shut has nowhere to go.
+        self.box(artifact_class, artifact_type)
+
+        return self.prospective(artifact_class, artifact_type, name)
+
+    def prospective(self, artifact_class: str, artifact_type: str, name: str) -> Path:
+        """The same path, derived for printing rather than for writing.
+
+        `explain` and `RECOVERY.md` have to name where secret material lives while the
+        vault is shut — a path is not secret, and a recovery document that could only be
+        written with the vault open would be useless exactly when it is needed. So the
+        derivation is shared and the *refusal* is not: `artifact` still declines to hand
+        back a secret path there is nowhere to write to.
+        """
+        if artifact_class not in TREES:
+            raise Refused(f"unknown artifact class '{artifact_class}'")
+
+        if not artifact_type or "/" in artifact_type:
+            raise Refused(f"'{artifact_type}' is not a plugin name")
+
+        tree = self.root / TREES[artifact_class]
+
+        return tree.joinpath(artifact_type, *artifact_name(name))
+
+    @property
+    def recovery(self) -> Path:
+        """The generated runbook, in the clear, beside the container it opens."""
+        return self.root / "RECOVERY.md"

@@ -1,10 +1,14 @@
-"""The vault backend interface: five verbs, one folder path.
+"""The vault backend interface: five verbs, one folder path, and one thing to say.
 
 The vault is part of cryptid's state, not an external precondition, so cryptid manages its
 lifecycle the way the legacy `vault-init`/`vault-open`/`vault-close` scripts did. Every
 backend implements exactly `init`, `open`, `close`, `status`, and `rekey` — variation lives
 underneath the verbs, never in which verbs exist. `destroy` is deliberately absent:
 deleting `vault.img` is an operation on a file, not on the vault abstraction.
+
+`recovery` is required of every backend too, and is not a sixth verb: it performs nothing
+and changes nothing, it says how a person opens the container without any of this code.
+Requiring it here is what stops a backend shipping without an answer (ADR-0017).
 
 Defining the interface at all is what stops the rest of cryptid from assuming a mountpoint,
 which is the assumption tangled through every path the legacy scripts touched. Once open, a
@@ -16,6 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .home import Home
+from .manual import Step
 
 
 class VaultError(Exception):
@@ -75,6 +80,16 @@ class Vault(ABC):
     @abstractmethod
     def rekey(self, passphrase: str, replacement: str) -> None:
         """Change the unlock passphrase without touching the contents."""
+
+    @abstractmethod
+    def recovery(self) -> list[Step]:
+        """Opening this container by hand, with none of this code available.
+
+        Part of the interface rather than an afterthought: a backend that cannot say how a
+        person opens its container is a backend that fails the recovery floor
+        (ADR-0017), and the abstract method is what makes that impossible to ship by
+        omission. What it returns ends up in `RECOVERY.md` verbatim (recovery.py).
+        """
 
 
 def backend(provider: str, home: Home) -> Vault:
