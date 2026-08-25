@@ -51,8 +51,8 @@ material out.** No-lock-in becomes demonstrable rather than aspirational, or it 
 > Detecting that drift would mean cryptid noticing edits it is supposed to tolerate.
 
 # Tasks
-- [ ] `cryptid explain <target> <operation>` printing rule, inputs, outputs, literal commands
-- [ ] `plan --print-commands`
-- [ ] `RECOVERY.md` generated from rule definitions, regenerated on every mutating invocation
-- [ ] Generated prose names tools directly and never mentions cryptid
+- [x] `cryptid explain <target> <operation>` printing rule, inputs, outputs, literal commands
+- [x] `plan --print-commands`
+- [x] `RECOVERY.md` generated from rule definitions, regenerated on every mutating invocation
+- [x] Generated prose names tools directly and never mentions cryptid
 - [ ] Manual recovery walkthrough performed with cryptid unavailable
