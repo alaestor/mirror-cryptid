@@ -62,8 +62,11 @@ on top, the same way a NixOS service module layers type-specific options onto a 
 _Avoid_: flat schema, one big attrset (the earlier, rejected shape)
 
 **Rule**:
-Declares the inputs it consumes, the artifacts it outputs, what human/hardware interaction
-it requires, and whether it's derived or generative. The unit plugins implement.
+Declares the inputs it consumes, the artifacts it outputs, and what human/hardware
+interaction it requires. The unit plugins implement. It declares no classification of the
+artifact it makes: an earlier version listed a `class` of "derived or generative", which
+both collided with [[Confidentiality class]] — the `class` an artifact actually declares —
+and recorded a distinction no schema field ever kept.
 
 **Plugin**:
 An extension: a separate executable adding a credential or mechanism capability, invoked
@@ -106,15 +109,16 @@ name; it doesn't restate the token's facts. Public, unlike [[Device secret]].
 The vault-resident PIN/PUK/management-key material for a physical token, produced by the
 device plugin's own provisioning step the first time a token is set up. The private
 counterpart to Device inventory: inventory is the public record of a token's identity,
-a device secret is the secret-class material needed to administer it. Generative in the
-ordinary sense (hardware, consent, irreversible, versioned as a generation), and
+a device secret is the secret-class material needed to administer it. Produced from
+entropy and a hardware interaction, so it can never be reproduced and is versioned as a
+generation like anything else in that position, and
 delivered to a dependent credential plugin's `requires:` block by resolving it from the
 open vault rather than re-prompting the operator every session. Not a `Credential` — it
 authenticates the operator to the device, not on anyone's behalf, and can't be `verify`d
 for content-correctness since PINs and PUKs aren't readable off hardware, only whether
 one is set. Not schema-declared, keeping secret material out of Nix source. Lives at
 `private/yubikey/<device-name>/`, per [state.md](docs/state.md). See
-[ADR-0019](docs/adr/0019-device-secrets-are-vault-resident-generative-artifacts.md).
+[ADR-0019](docs/adr/0019-device-secrets-are-vault-resident-artifacts.md).
 _Avoid_: credential (this isn't one), PIN file
 
 **Requires block**:

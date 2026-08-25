@@ -25,7 +25,7 @@ scripts did.
 
 Cryptid, not the plugin, moves an artifact into its versioned home, following the
 build-in-a-temporary-area-then-commit sequence from
-[ADR-0011](../../docs/adr/0011-generative-operations-commit-atomically.md). A plugin never
+[ADR-0011](../../docs/adr/0011-irreversible-operations-commit-atomically.md). A plugin never
 needs to know versioning exists.
 
 > [!CAUTION]

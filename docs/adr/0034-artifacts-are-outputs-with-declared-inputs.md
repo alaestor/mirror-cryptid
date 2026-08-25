@@ -27,7 +27,9 @@ so the taxonomy would have been splitting on a property orthogonal to how the th
 produced, and because `principles.md`'s legibility invariant warns against abstractions
 introduced before the concrete cases demand them. The words "derived" and "generative"
 remain accurate English and stay in the docs; they are no longer a classification anything
-is sorted into. [ADR-0011](0011-generative-operations-commit-atomically.md) and
-[ADR-0019](0019-device-secrets-are-vault-resident-generative-artifacts.md) keep their
-decisions intact under this reframing — only the vocabulary they are phrased in changes,
-so neither is superseded.
+is sorted into. [ADR-0011](0011-irreversible-operations-commit-atomically.md) and
+[ADR-0019](0019-device-secrets-are-vault-resident-artifacts.md) keep their decisions intact
+under this reframing and are neither superseded nor reversed; both were amended in place —
+retitled, and their prose rewritten — to remove terminology this decision retires, on the
+grounds that an ADR carrying vocabulary the project no longer uses is a defect in the
+record rather than a faithful account of it.

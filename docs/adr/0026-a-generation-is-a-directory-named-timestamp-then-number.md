@@ -18,7 +18,7 @@ UTC, so listing and sorting stays chronological across machines rather than only
 
 A directory rather than a filename prefix, because a plugin produces however many files it
 wants inside its own box and the metadata file has to sit beside them. That also gives the
-atomic commit [ADR-0011](0011-generative-operations-commit-atomically.md) requires a place
+atomic commit [ADR-0011](0011-irreversible-operations-commit-atomically.md) requires a place
 to land: the material is built in `<timestamp>@<N>.staging` next to its destination and
 renamed into place in one step, which is atomic within a directory in a way a
 cross-filesystem copy is not. Beside, not in `/tmp`, since secret material must never be

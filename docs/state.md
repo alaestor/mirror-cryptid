@@ -127,8 +127,8 @@ next number comes from the directory rather than a counter file.
 Cryptid, not the plugin, enforces this. A plugin answers "here is the artifact" with a
 path; cryptid is the one that moves it into its versioned, class/type-correct home,
 following the same build-in-a-temporary-area-then-commit sequence
-[ADR-0011](adr/0011-generative-operations-commit-atomically.md) already established for
-generative operations — a plugin never needs to know versioning exists.
+[ADR-0011](adr/0011-irreversible-operations-commit-atomically.md) already established for
+irreversible ones — a plugin never needs to know versioning exists.
 
 > [!NOTE]
 > This makes the app home directory conceptually a private, versioned artifact store —

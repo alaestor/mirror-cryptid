@@ -40,7 +40,7 @@ A plugin verb call is atomic from core's point of view: it succeeds or it fails.
 tracks no partial state within a call and there is no resumption. Re-running after a
 failure naturally skips already-committed work, because generative artifacts commit
 atomically and `plan` always recomputes from current state — that falls out of
-[ADR-0011](../../docs/adr/0011-generative-operations-commit-atomically.md) rather than
+[ADR-0011](../../docs/adr/0011-irreversible-operations-commit-atomically.md) rather than
 needing recovery machinery.
 
 > [!NOTE]

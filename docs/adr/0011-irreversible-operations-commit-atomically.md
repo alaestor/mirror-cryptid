@@ -1,4 +1,4 @@
-# Generative operations commit atomically: build in temp, proof-gate, then write
+# Irreversible operations commit atomically: build in temp, proof-gate, then write
 
 Minting or rotating a credential builds its output in a temporary area and only commits it
 into the app home directory or vault after the plugin's `proof` step (where implemented)

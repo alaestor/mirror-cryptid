@@ -63,7 +63,7 @@ Carries two corrections from [[plan/01-grilling/07-plugins]]:
 >    carry-forward note for a future session, it was folded directly into those
 >    already-crystallized docs in a follow-up commit (`docs: extend plugins/state with
 >    device secrets`) plus
->    [ADR-0019](../../docs/adr/0019-device-secrets-are-vault-resident-generative-artifacts.md),
+>    [ADR-0019](../../docs/adr/0019-device-secrets-are-vault-resident-artifacts.md),
 >    since the resolution was already coherent enough not to defer.
 >
 > This closes `01-grilling` — all eight docs in `docs/brainstorming/README.md`'s

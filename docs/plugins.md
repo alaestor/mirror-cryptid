@@ -76,8 +76,9 @@ changes, the same dependency-graph mechanism that already re-derives a group's m
 
 ### Credential plugins — the unusual case
 
-`pgp`, `age`, `ssh`. Unusual because they consume entropy and touch hardware, and so
-produce generative artifacts.
+`pgp`, `age`, `ssh`. Unusual because they consume entropy and touch hardware — inputs that
+can never be read a second time — so what they produce can never be reproduced, only
+created anew.
 
 Each owns its credential type end to end, **including how it lands on a token** — because
 each uses a different applet (OpenPGP, PIV, FIDO2) with genuinely different mechanics that
@@ -117,9 +118,9 @@ material in Nix source, which no-lock-in already rules out for cryptid's own sta
 
 A **device secret** is the vault-resident answer: an artifact owned by the device
 plugin, produced by that plugin's own provisioning step the first time a token is set
-up. Setting a management key or PIN is generative in exactly the artifact-model sense
-(hardware, consent, irreversible), so it gets the same treatment as any other generative
-artifact — versioned as a generation, committed only after the plugin's own checks pass.
+up. Setting a management key or PIN consumes entropy and a hardware interaction, so it can
+never be reproduced and gets exactly the treatment anything else in that position does —
+versioned as a generation, committed only after the plugin's own checks pass.
 It lives at `private/yubikey/<device-name>/...`, keyed by the device plugin's own name,
 the same convention every credential-type subdirectory already follows
 ([state.md](state.md#layout)).
@@ -128,10 +129,10 @@ Once provisioned, a credential plugin that declares `pin: admin` or similar in i
 `requires:` block gets that material resolved from the open vault automatically, not by
 re-prompting the operator every session — the vault already holds it, so there's nothing
 to ask for after the first time. A missing device secret is a decision the same way a
-missing generative credential is (the operator provisions it), never something silently
+missing minted credential is (the operator provisions it), never something silently
 regenerated. See [tooling.md](tooling.md#pin-puk-and-management-key-handling) for how
 `oct`/`ykman` actually receive this material once resolved, and
-[ADR-0019](adr/0019-device-secrets-are-vault-resident-generative-artifacts.md).
+[ADR-0019](adr/0019-device-secrets-are-vault-resident-artifacts.md).
 
 ## Plugin verb contract
 
@@ -335,8 +336,8 @@ fails, full stop. Core does not track partial-touch state within a call — if t
 7 times out inside one invocation, that invocation failed; there is no resumption from
 touch 5. Any internal retry (e.g. "wrong PIN, try again") is the plugin's own
 prerogative, invisible to core. Nothing new needs designing beyond stating this
-explicitly: because generative artifacts are committed atomically
-([ADR-0011](adr/0011-generative-operations-commit-atomically.md)) and `plan` always
+explicitly: because irreversible operations commit atomically
+([ADR-0011](adr/0011-irreversible-operations-commit-atomically.md)) and `plan` always
 recomputes from current state, re-running a multi-target invocation after a failure
 naturally skips already-committed work — that's a consequence of the existing
 atomic-commit invariant, not new recovery machinery.

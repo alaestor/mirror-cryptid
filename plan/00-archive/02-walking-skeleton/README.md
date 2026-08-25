@@ -75,7 +75,7 @@ implementation. In particular:
   [ADR-0022](../../docs/adr/0022-composed-plugin-set-derives-the-type-enum.md),
   [ADR-0016](../../docs/adr/0016-vault-provider-enum-derived-from-build-composition.md).
 - Generative work commits atomically —
-  [ADR-0011](../../docs/adr/0011-generative-operations-commit-atomically.md).
+  [ADR-0011](../../docs/adr/0011-irreversible-operations-commit-atomically.md).
 - `selftest` gates generative `apply` —
   [ADR-0018](../../docs/adr/0018-selftest-gates-generative-apply-and-is-a-flake-check.md).
 

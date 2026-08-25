@@ -121,7 +121,7 @@ proof leaves **zero trace** in state — no partial generation, no half-written 
 because a directory that doesn't fully explain itself violates no-lock-in's hand-writable,
 self-describing guarantee. A hardware touch spent on a failed attempt isn't recoverable,
 but that's a logging/audit concern, not app-home-directory state. See
-[ADR-0011](adr/0011-generative-operations-commit-atomically.md), whose decision this
+[ADR-0011](adr/0011-irreversible-operations-commit-atomically.md), whose decision this
 restates in the vocabulary above without changing it.
 
 ### Where the build-system analogy breaks
@@ -358,7 +358,7 @@ explicitly allows, and is exactly the case `proof` exists to catch.
 temporary area, proves it, and only then commits — see
 [Committing irreversibly](#committing-irreversibly) above. See
 [ADR-0010](adr/0010-proof-is-a-distinct-operation.md) and
-[ADR-0011](adr/0011-generative-operations-commit-atomically.md).
+[ADR-0011](adr/0011-irreversible-operations-commit-atomically.md).
 
 ## What this buys, concretely
 

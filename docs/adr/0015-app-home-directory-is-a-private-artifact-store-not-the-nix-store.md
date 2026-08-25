@@ -11,6 +11,6 @@ property. Secrets also have no business anywhere near `/nix/store`, even concept
 and an ephemeral host has no store to persist into regardless. The app home directory
 instead serves as cryptid's own separate, non-Nix store: cryptid owns versioning
 (generation number plus write-timestamp, committed atomically per
-[ADR-0011](0011-generative-operations-commit-atomically.md)) and the class/type path
+[ADR-0011](0011-irreversible-operations-commit-atomically.md)) and the class/type path
 split; each plugin owns the specific artifact structure and filenames within its own
 box.
