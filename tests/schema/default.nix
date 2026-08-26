@@ -18,6 +18,21 @@ let
           options.algorithm = lib.mkOption { type = lib.types.str; };
         };
     };
+
+    # A minimal stand-in for PGP's future `certifiedBy`, so `references` (ADR-0040) has
+    # a fixture exercising it without waiting on subkeys to land.
+    linking = {
+      purposes = [ "signing" ];
+      references = [ [ "next" ] ];
+      credential =
+        { lib, ... }:
+        {
+          options.next = lib.mkOption {
+            type = lib.types.nullOr lib.types.str;
+            default = null;
+          };
+        };
+    };
   };
 
   fixtures =

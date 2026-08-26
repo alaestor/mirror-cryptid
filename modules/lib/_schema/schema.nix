@@ -11,6 +11,7 @@
   config,
   credentials,
   vaultProviders,
+  credentialEdges,
   ...
 }:
 let
@@ -25,7 +26,20 @@ let
 
   declared = name: credentials ? ${name} || config.groups ? ${name} || config.outputs ? ${name};
 
-  producers = name: lib.filter (input: config.outputs ? ${input}) config.outputs.${name}.inputs;
+  # An output's edges are its declared inputs; a credential's are whatever its plugin's
+  # `references` resolved to (ADR-0040). Nothing else in the graph has outgoing edges, so
+  # everything else is a leaf the walk stops at.
+  edgesOf =
+    name:
+    if config.outputs ? ${name} then
+      config.outputs.${name}.inputs
+    else if credentialEdges ? ${name} then
+      credentialEdges.${name}
+    else
+      [ ];
+
+  producers =
+    name: lib.filter (input: config.outputs ? ${input} || credentialEdges ? ${input}) (edgesOf name);
 
   reachable =
     seen: name:
@@ -81,6 +95,23 @@ let
         message = "credential '${name}' names recovery credential '${toString credential.recovery}', which is not declared";
       }
     ]) credentials
+  );
+
+  # Folded into the same graph `outputAssertions` walks, so a cycle through a credential
+  # reference is refused exactly like a cycle through outputs (ADR-0040).
+  referenceAssertions = lib.concatLists (
+    lib.mapAttrsToList (name: edges: [
+      {
+        assertion = lib.all declared edges;
+        message = "credential '${name}' has a reference naming an artifact that is not declared: ${
+          toString (lib.filter (edge: !declared edge) edges)
+        }";
+      }
+      {
+        assertion = !cyclic name;
+        message = "credential '${name}' is part of a dependency cycle";
+      }
+    ]) credentialEdges
   );
 in
 {
@@ -226,5 +257,6 @@ in
     };
   };
 
-  config.assertions = credentialAssertions ++ groupAssertions ++ outputAssertions;
+  config.assertions =
+    credentialAssertions ++ groupAssertions ++ outputAssertions ++ referenceAssertions;
 }

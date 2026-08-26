@@ -326,7 +326,9 @@ pinning. The schema should refuse to evaluate when:
 - a group policy is violated by a declared member
 - a group mixes credential types, since its one materialization has only one plugin box
   to land in (see [ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md))
-- a mechanism's input doesn't exist, or the dependency graph has a cycle
+- a mechanism's input doesn't exist, or the dependency graph has a cycle — reachable
+  through a credential's plugin reference exactly as it is through an output's `inputs`
+  ([ADR-0040](adr/0040-credential-references-are-typed-edges-a-plugin-declares.md))
 - a credential requiring hardware names a device that isn't declared
 - a group requires mutual encryptability and its members' algorithms are incompatible
 - a credential omits `rotationCadence` or `algorithm`, or the schema omits `schemaVersion`

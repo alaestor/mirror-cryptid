@@ -61,9 +61,35 @@ let
     }).config
   ) (raw.credentials or { });
 
+  # A reference's value shape decides its cardinality; the path itself is resolved
+  # against the credential's own `config`, where the plugin's options actually live.
+  referenceNames =
+    value:
+    if value == null then
+      [ ]
+    else if lib.isString value then
+      [ value ]
+    else if lib.isList value then
+      value
+    else if lib.isAttrs value then
+      lib.attrNames value
+    else
+      throw "credential reference resolved to a value of unsupported shape: ${toString value}";
+
+  credentialEdges = lib.filterAttrs (_: edges: edges != [ ]) (
+    lib.mapAttrs (
+      _: credential:
+      let
+        plugin = composed.${credential.type or ""} or null;
+        references = if plugin == null then [ ] else plugin.references;
+      in
+      lib.concatMap (path: referenceNames (lib.attrByPath path null credential.config)) references
+    ) credentials
+  );
+
   top =
     (lib.evalModules {
-      specialArgs = { inherit credentials vaultProviders; };
+      specialArgs = { inherit credentials vaultProviders credentialEdges; };
       modules = [
         ./schema.nix
         { config = builtins.removeAttrs raw [ "credentials" ]; }

@@ -29,6 +29,21 @@
       '';
     };
 
+    references = lib.mkOption {
+      type = lib.types.listOf (lib.types.listOf lib.types.str);
+      default = [ ];
+      description = ''
+        Attribute paths into this plugin's `config` block that name another declared
+        credential -- PGP's future `certifiedBy` on a subkey, naming the primary that
+        certifies it, is the motivating case. Core resolves each path against the value it
+        finds there and validates the result with the same `declared` predicate
+        `outputs.inputs` uses, folding the edges into the one dependency graph so cycle
+        refusal reaches credentials too. Cardinality is read from the value's shape --
+        `null` contributes no edge, a string one, a list or attribute set many -- nothing
+        is declared about it. Core never learns what the relation means (ADR-0040).
+      '';
+    };
+
     schema = lib.mkOption {
       type = lib.types.deferredModule;
       default = { };

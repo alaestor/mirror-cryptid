@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/nix
-status: todo
+status: done
 blocked-by: "[[plan/04-schema-namespacing/01-config-block-and-shared-base]]"
 ---
 
@@ -24,8 +24,30 @@ way `credentials` does today.
 > delivers the mechanism and at least one refused fixture exercising it.
 
 # Tasks
-- [ ] `plugin.nix`: `references` option, list of attribute paths
-- [ ] `eval.nix`: assert each path resolves to a declared option; collect edges by value shape
-- [ ] `schema.nix`: credential edges join the graph; dangling and cyclic both refuse
-- [ ] `tests/schema/refused/`: a dangling plugin reference, and a credential cycle
-- [ ] `docs/schema.md`'s validation list gains no new entry it does not have a fixture for
+- [x] `plugin.nix`: `references` option, list of attribute paths
+- [x] `eval.nix`: assert each path resolves to a declared option; collect edges by value shape
+- [x] `schema.nix`: credential edges join the graph; dangling and cyclic both refuse
+- [x] `tests/schema/refused/`: a dangling plugin reference, and a credential cycle
+- [x] `docs/schema.md`'s validation list gains no new entry it does not have a fixture for
+
+`nix flake check` green. `plugin.nix` gained `references`, `listOf (listOf str)` — each
+entry an attribute path resolved with `lib.attrByPath` against the credential's own
+`config`, where a plugin's options actually live. `eval.nix` computes `credentialEdges`
+(name → resolved names, cardinality read from the value's shape per ADR-0040) once,
+alongside `composed`, and threads it into `schema.nix` as a `specialArg` beside
+`credentials`/`vaultProviders`. `schema.nix`'s `producers` generalized from "an output's
+declared inputs" to `edgesOf`, which also answers for a credential with edges, so
+`reachable`/`cyclic` walk through credentials and outputs indifferently — no change to
+either function's own body. A new `referenceAssertions` block mirrors `outputAssertions`'
+shape (dangling via `declared`, cycle via `cyclic name`) rather than merging into it, since
+the two iterate different attrsets (`config.outputs` vs `credentialEdges`).
+
+No real plugin declares a reference yet — `certifiedBy` is still out of scope (per the
+note above) — so the fixture corpus needed its own minimal plugin. Added `linking` to
+`tests/schema/default.nix`'s `testPlugins`: one nullable `config.next` option, declared as
+its only reference, enough to exercise both a dangling reference
+(`refused/dangling-plugin-reference.nix`) and a two-credential cycle
+(`refused/credential-reference-cycle.nix`) without waiting on subkeys. `docs/schema.md`'s
+existing cycle bullet was generic over "the dependency graph" already; reworded in place to
+say a credential reference reaches it too, rather than adding a new bullet with no fixture
+of its own.
