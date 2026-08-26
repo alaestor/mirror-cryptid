@@ -43,6 +43,31 @@ class Contract(unittest.TestCase):
         with self.assertRaises(plugins.PluginError):
             plugins.call("rotate", target(), SCHEMA, Home(Path("/nonexistent")))
 
+    def test_a_proof_result_is_one_of_the_tri_state(self):
+        parsed = plugins.Proof.parse(
+            target(), {"result": "proved", "reason": "the round trip succeeded"}
+        )
+
+        self.assertEqual(parsed.result, "proved")
+        self.assertEqual(parsed.reason, "the round trip succeeded")
+        self.assertFalse(parsed.failed)
+
+    def test_not_applicable_is_a_real_answer_and_not_a_failure(self):
+        parsed = plugins.Proof.parse(
+            target(), {"result": "not-applicable", "reason": "nothing to prove"}
+        )
+
+        self.assertFalse(parsed.failed)
+
+    def test_failed_is_the_only_result_that_fails(self):
+        self.assertTrue(
+            plugins.Proof.parse(target(), {"result": "failed", "reason": "no"}).failed
+        )
+
+    def test_anything_else_is_refused_rather_than_guessed_at(self):
+        with self.assertRaises(plugins.PluginError):
+            plugins.Proof.parse(target(), {"result": "maybe"})
+
 
 class Invocation(Plugged):
     def setUp(self):
@@ -115,6 +140,21 @@ class Invocation(Plugged):
             plugins.ask("plan", missing, SCHEMA, self.home)
 
         self.assertIn("cryptid-plugin-absent", str(failure.exception))
+
+    def test_prove_asks_the_plugin_and_parses_the_tri_state(self):
+        self.answers(proof="proved", reason="the round trip succeeded")
+
+        proved = plugins.prove(target(), SCHEMA, self.home)
+
+        self.assertEqual(proved.result, "proved")
+        self.assertEqual(proved.reason, "the round trip succeeded")
+        self.assertEqual(self.calls()[0]["verb"], "proof")
+
+    def test_a_malformed_proof_answer_is_a_plugin_error_not_a_crash(self):
+        self.answers(proof="maybe")
+
+        with self.assertRaises(plugins.PluginError):
+            plugins.prove(target(), SCHEMA, self.home)
 
 
 if __name__ == "__main__":

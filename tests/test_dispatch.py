@@ -15,7 +15,7 @@ from cryptid import cli, plugins, session
 from cryptid.home import Home
 from cryptid.manifest import Manifest, Target
 from cryptid.manual import Command, Step
-from cryptid.vault import Recovery, Status, Vault
+from cryptid.vault import Recovery, Status, Vault, VaultError
 from fakes import Plugged
 
 MANIFEST = {
@@ -26,6 +26,23 @@ MANIFEST = {
         "alice/primary": {"type": "fake", "class": "secret", "identity": "alice"},
         "alice/laptop": {"type": "fake", "class": "secret", "identity": "alice"},
     },
+}
+
+MANIFEST_WITH_GROUP = {
+    "schemaVersion": 1,
+    "vault": {"provider": "fake"},
+    "identities": {},
+    "credentials": {
+        "alice/one": {"type": "fake", "class": "secret"},
+        "alice/two": {"type": "fake", "class": "secret"},
+    },
+    "groups": {
+        "alice/pair": {
+            "materializedBy": "fake",
+            "members": ["alice/one", "alice/two"],
+        }
+    },
+    "outputs": {},
 }
 
 DERIVED = [{"kind": "derived", "summary": "regenerate recipients.txt"}]
@@ -348,6 +365,97 @@ class Surface(Plugged):
 
         self.assertEqual(code, 0)
         self.assertFalse(self.home.recovery.exists())
+
+
+class Prove(Plugged):
+    def setUp(self):
+        super().setUp()
+        self.home = Home(self.root / "home")
+        self.home.create()
+        self.vault = Container(self.home, is_open=True)
+
+        for target, replacement in (
+            ("Manifest.read", lambda _: Manifest(MANIFEST_WITH_GROUP)),
+            ("open_vault", lambda _: self.vault),
+        ):
+            patcher = patch(f"cryptid.cli.{target}", replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def invoke(self, *argv):
+        output = io.StringIO()
+        with redirect_stdout(output), redirect_stderr(io.StringIO()):
+            code = cli.main(["--home", str(self.home.root), *argv])
+
+        return code, output.getvalue()
+
+    def test_a_member_is_proved_before_the_group_that_names_it(self):
+        self.answers(proof="proved", reason="ok")
+
+        self.invoke("proof", "alice/pair")
+
+        proved = [call["verb"] for call in self.calls() if call["verb"] == "proof"]
+        targets = [
+            call["request"]["target"]["name"]
+            for call in self.calls()
+            if call["verb"] == "proof"
+        ]
+
+        self.assertEqual(proved, ["proof", "proof", "proof"])
+        self.assertEqual(targets, ["alice/one", "alice/two", "alice/pair"])
+
+    def test_plans_every_walked_target_before_proving_any(self):
+        self.answers(proof="proved", reason="ok")
+
+        self.invoke("proof", "alice/pair")
+
+        called = [call["verb"] for call in self.calls()]
+
+        self.assertEqual(called[:3], ["plan", "plan", "plan"])
+        self.assertEqual(called[3:], ["proof", "proof", "proof"])
+
+    def test_not_applicable_does_not_fail_the_invocation(self):
+        self.answers(proof="not-applicable", reason="nothing to prove")
+
+        code, printed = self.invoke("proof", "alice/one")
+
+        self.assertEqual(code, 0)
+        self.assertIn("not-applicable", printed)
+
+    def test_a_failed_proof_is_a_nonzero_exit(self):
+        self.answers(proof="failed", reason="the round trip did not come back")
+
+        code, printed = self.invoke("proof", "alice/one")
+
+        self.assertEqual(code, 1)
+        self.assertIn("failed", printed)
+
+    def test_no_yes_flag_exists_because_nothing_here_mutates(self):
+        with self.assertRaises(SystemExit):
+            self.invoke("proof", "--yes", "alice/one")
+
+    def test_a_vault_that_cannot_be_opened_refuses_the_proof(self):
+        # `getpass.getpass` is `Session.prompt`'s bound default, so it cannot be patched
+        # after the fact; standing in for the whole session, prompt included, is what a
+        # test that never touches a real tty is left with.
+        self.vault.is_open = False
+
+        def refuse(passphrase):
+            raise VaultError("wrong passphrase")
+
+        self.vault.open = refuse
+        self.answers(proof="proved", reason="ok", requires=["vault-unlocked"])
+
+        real_session = session.Session
+
+        def prompted(home, vault):
+            return real_session(home, vault, prompt=lambda _: "hunter2")
+
+        with patch("cryptid.session.Session", prompted):
+            code, printed = self.invoke("proof", "alice/one")
+
+        self.assertEqual(code, 1)
+        self.assertNotIn("proof", [call["verb"] for call in self.calls()])
 
 
 if __name__ == "__main__":

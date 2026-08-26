@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/core
-status: todo
+status: done
 blocked-by:
   - "[[plan/05-age-and-joint-operations/02-groups-as-targets]]"
 ---
@@ -29,13 +29,13 @@ members out of the manifest is not recursion.
 > named cost the conformance harness picks up after the third plugin.
 
 # Tasks
-- [ ] `VERBS` grows to seven; `plugins.py`'s docstring records the second deliberate growth
+- [x] `VERBS` grows to seven; `plugins.py`'s docstring records the second deliberate growth
       and its reason
-- [ ] A `Proof` result type parsing the tri-state and its reason, refusing anything else
-- [ ] Core's graph walk: proving a group proves its members first, then the group
-- [ ] `cryptid proof TARGET...` — `plan` first for the budget, then a `Session`, no
+- [x] A `Proof` result type parsing the tri-state and its reason, refusing anything else
+- [x] Core's graph walk: proving a group proves its members first, then the group
+- [x] `cryptid proof TARGET...` — `plan` first for the budget, then a `Session`, no
       `--yes`, non-zero exit on `failed` only
-- [ ] `plugin_pgp.proof()` answering `not-applicable`, and its `plan` unchanged
-- [ ] Tests: tri-state parsing; a malformed answer is a `PluginError`; traversal order;
+- [x] `plugin_pgp.proof()` answering `not-applicable`, and its `plan` unchanged
+- [x] Tests: tri-state parsing; a malformed answer is a `PluginError`; traversal order;
       `not-applicable` does not fail the invocation; `proof` refuses when the vault cannot
       be opened

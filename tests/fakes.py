@@ -43,6 +43,8 @@ print(json.dumps({
     "actions": json.loads(os.environ.get("FAKE_ACTIONS", "[]")),
     "steps": json.loads(os.environ.get("FAKE_STEPS", "[]")),
     "operations": json.loads(os.environ.get("FAKE_OPERATIONS", "[]")),
+    "result": os.environ.get("FAKE_PROOF_RESULT"),
+    "reason": os.environ.get("FAKE_PROOF_REASON", ""),
 }))
 """
 
@@ -81,6 +83,8 @@ class Plugged(unittest.TestCase):
         actions=None,
         steps=None,
         operations=None,
+        proof=None,
+        reason="",
         fail=None,
         gibberish=None,
     ):
@@ -91,6 +95,10 @@ class Plugged(unittest.TestCase):
             "FAKE_STEPS": json.dumps(steps or []),
             "FAKE_OPERATIONS": json.dumps(operations or []),
         }
+
+        if proof is not None:
+            settings["FAKE_PROOF_RESULT"] = proof
+            settings["FAKE_PROOF_REASON"] = reason
 
         if fail:
             settings["FAKE_FAIL"] = fail

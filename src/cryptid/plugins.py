@@ -15,9 +15,12 @@ descriptor is its own business, and cryptid runs no agent that would outlive the
 > whole manifest rides along in the request. `requires`/`actions` survived PGP unchanged and
 > are still v0; the transport and the fd delivery are meant to hold still.
 >
-> The verb set grew once, deliberately: `recover` (ADR-0032). A plugin's tools are the only
-> thing that knows how its material is used without cryptid, and there was no existing verb
-> that could be asked for it without making that verb answer two questions.
+> The verb set has grown twice, deliberately. First `recover` (ADR-0032): a plugin's tools
+> are the only thing that knows how its material is used without cryptid, and there was no
+> existing verb that could be asked for it without making that verb answer two questions.
+> Second `proof` (ADR-0043): applicability is a target's property, not a plugin's, and an
+> exit code cannot tell core a plugin declined from a plugin broken — so every plugin
+> answers `proof` for every target it is handed, tri-state, with a reason.
 """
 
 import json
@@ -34,15 +37,22 @@ from .manual import Command, Step
 # anywhere, so a plugin that composes into the enum is a plugin core knows how to call.
 EXECUTABLE = "cryptid-plugin-{type}"
 
-# What core may ask of a plugin. `probe` is mandatory, since `verify` depends on it, and
-# so is `recover`: a credential type whose material nobody could use without cryptid would
-# break the no-lock-in floor the moment it shipped (ADR-0032).
-VERBS = ("describe", "plan", "apply", "probe", "export", "recover")
+# What core may ask of a plugin. `probe` is mandatory, since `verify` depends on it; so is
+# `recover` (ADR-0032), for the no-lock-in floor; and so is `proof` (ADR-0043) — a plugin
+# declines by answering, never by omission.
+VERBS = ("describe", "plan", "apply", "probe", "export", "recover", "proof")
 
 # Work a plan may contain. The split is what `plan` output exists to surface: routine
 # regeneration reads differently from minting something irreplaceable.
 DERIVED = "derived"
 GENERATIVE = "generative"
+
+# `proof`'s tri-state (ADR-0043). Applicability is the target's to say, so `not-applicable`
+# is a real, expected answer and never a failure; only `failed` is.
+PROVED = "proved"
+FAILED = "failed"
+NOT_APPLICABLE = "not-applicable"
+RESULTS = (PROVED, FAILED, NOT_APPLICABLE)
 
 
 class PluginError(Exception):
@@ -118,6 +128,36 @@ class Answer:
     @property
     def is_generative(self) -> bool:
         return any(action.kind == GENERATIVE for action in self.actions)
+
+
+@dataclass(frozen=True)
+class Proof:
+    """What a plugin said about proving one target: tri-state, always with a reason.
+
+    `not-applicable` is not a failure — it is the answer PGP gives for every target it is
+    ever handed (ADR-0043) — so only `failed` is worth a caller checking for.
+    """
+
+    target: Target
+    result: str
+    reason: str
+
+    @classmethod
+    def parse(cls, target: Target, answered: dict[str, Any]) -> "Proof":
+        result = answered.get("result")
+
+        if result not in RESULTS:
+            known = ", ".join(RESULTS)
+            raise PluginError(f"'{result}' is not a proof result; expected {known}")
+
+        return cls(target, result, str(answered.get("reason", "")))
+
+    @property
+    def failed(self) -> bool:
+        return self.result == FAILED
+
+    def describe(self) -> str:
+        return f"{self.result:<13} {self.target.name}: {self.reason}"
 
 
 def request(
@@ -249,3 +289,10 @@ def ask(
         ),
         actions=tuple(Action.parse(entry) for entry in answered.get("actions", [])),
     )
+
+
+def prove(target: Target, manifest: Manifest, home: Home, **secrets: bytes) -> Proof:
+    """Ask a plugin to prove one target, and parse the tri-state it answers."""
+    answered = call("proof", target, manifest, home, secrets or None)
+
+    return Proof.parse(target, answered)

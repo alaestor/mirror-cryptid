@@ -21,7 +21,17 @@ import os
 import sys
 from pathlib import Path
 
-from . import __version__, explain, plugins, recovery, selftest, session, vault, verify
+from . import (
+    __version__,
+    explain,
+    plugins,
+    proof,
+    recovery,
+    selftest,
+    session,
+    vault,
+    verify,
+)
 from .home import Home, Refused
 from .manifest import Manifest, SchemaError
 from .plugins import GENERATIVE, PluginError
@@ -71,6 +81,7 @@ def parser() -> argparse.ArgumentParser:
         ("plan", "report what would be done, without doing it"),
         ("apply", "do it"),
         ("verify", "check declared artifacts against observed reality"),
+        ("proof", "ask whether a target's joint operation actually works"),
     ):
         command = commands.add_parser(name, help=help_text)
         command.add_argument("targets", nargs="+", metavar="TARGET")
@@ -263,6 +274,34 @@ def run_verify(home: Home, targets: list[str]) -> int:
     return 1 if verify.failed(findings) else 0
 
 
+def run_proof(home: Home, targets: list[str]) -> int:
+    """`plan` first for the budget, then a `Session` — never `--yes`, since nothing mutates.
+
+    A member is proved before the group that names it (proof.walk), and `not-applicable`
+    is not a failure: only a plugin that actually answered `failed` makes the exit non-zero.
+    """
+    manifest = Manifest.read(home)
+    resolved = proof.walk(targets, manifest)
+
+    answers = [plugins.ask("plan", target, manifest, home) for target in resolved]
+    budget = session.Budget.of(answers)
+
+    container = open_vault(home)
+
+    with session.Session(home, container) as interaction:
+        interaction.prepare(budget)
+
+        proved = [
+            plugins.prove(target, manifest, home, **interaction.secrets)
+            for target in resolved
+        ]
+
+    for result in proved:
+        print(result.describe())
+
+    return 1 if any(result.failed for result in proved) else 0
+
+
 def main(argv: list[str] | None = None) -> int:
     arguments = parser().parse_args(sys.argv[1:] if argv is None else argv)
     home = Home(arguments.home or default_home())
@@ -279,6 +318,8 @@ def main(argv: list[str] | None = None) -> int:
                 return run_apply(home, arguments.targets, arguments.yes)
             case "verify":
                 return run_verify(home, arguments.targets)
+            case "proof":
+                return run_proof(home, arguments.targets)
             case "explain":
                 return run_explain(home, arguments.target, arguments.operation)
     except FAILURES as failure:
