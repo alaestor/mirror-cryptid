@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/ssh
-status: todo
+status: done
 blocked-by: []
 ---
 
@@ -27,6 +27,6 @@ Runs in parallel with [[plan/06-ssh-and-the-plugin-contract/01-split-the-plugin-
 neither blocks the other. Both should be back before the SSH attempt begins.
 
 # Tasks
-- [ ] Run the commission; the agent's search budget is limited, so expect pointers rather
+- [x] Run the commission; the agent's search budget is limited, so expect pointers rather
       than exhaustive answers
-- [ ] Land the JSON transcript where the grilling can read it
+- [x] Land the JSON transcript where the grilling can read it
