@@ -1,8 +1,11 @@
 # `mutually-encryptable` asked of a credential type with no encryption mode. An
 # `authorized_keys` file grants each member access on its own and no operation involves two
-# of them at once, so the policy is not false here -- it is unanswerable, and the ssh
-# plugin's own `schema` module refuses it rather than letting a schema claim a guarantee
-# nothing checks.
+# of them at once, so this is not the ssh plugin's own written refusal (ADR-0048 retired
+# that) -- `mutually-encryptable` is simply not on ssh's published menu, so naming it here
+# is refused the same generic way any unpublished recipe name would be
+# (tests/schema/refused/group-unpublished-recipe.nix). What ssh publishes instead is
+# `grant-usable`, for the property it actually can answer for: every grant in the file is
+# one its member can use.
 {
   schemaVersion = 1;
   vault.provider = "luks";
@@ -29,6 +32,6 @@
     ];
     output = "authorized_keys";
     class = "public";
-    policy.mutually-encryptable = true;
+    recipe = "mutually-encryptable";
   };
 }

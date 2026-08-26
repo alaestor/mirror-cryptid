@@ -225,10 +225,12 @@ decision. Its plugin-facing consequences:
   [ADR-0044](adr/0044-a-plugin-proof-gates-its-own-irreversible-apply.md) with one
   vocabulary instead of two:
   [ADR-0046](adr/0046-mutually-encryptable-gates-a-groups-apply-on-a-proof.md)'s
-  `mutually-encryptable` becomes one `age` recipe rather than a property core understands.
-  The `ssh` plugin cannot be asked it — `authorized_keys` is a disjunction of grants, so
-  "usable as a recipient alongside every other" is unanswerable there rather than false —
-  and its schema module refuses it at evaluation time.
+  `mutually-encryptable` becomes a recipe both `age` and `pgp` publish, rather than a
+  property core understands. The `ssh` plugin cannot be asked it — `authorized_keys` is a
+  disjunction of grants, so "usable as a recipient alongside every other" is unanswerable
+  there rather than false — so `ssh` publishes a different recipe, `grant-usable`, and
+  naming `mutually-encryptable` on an `ssh` group is refused generically, the same way any
+  unpublished recipe name is, rather than by a hand-written assertion.
 
 ### What a verb is called about
 

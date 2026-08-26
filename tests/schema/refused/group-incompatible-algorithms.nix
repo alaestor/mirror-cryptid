@@ -26,6 +26,6 @@
     ];
     output = "recipients.asc";
     class = "public";
-    policy.mutually-encryptable = true;
+    recipe = "mutually-encryptable";
   };
 }

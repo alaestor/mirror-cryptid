@@ -13,6 +13,17 @@ from .constants import CERT, FINGERPRINT, PRINTED_HOME
 from .errors import Refused
 
 
+def member_names(members: list[dict[str, Any]]) -> list[str]:
+    """Ingredient entries (ADR-0048) to the bare names this plugin's own work still uses.
+
+    `pgp`'s one recipe, `mutually-encryptable`, qualifies nothing -- there is no per-member
+    argument for a keyring member -- so every ingredient this plugin ever sees carries just
+    the `name` a bare-name entry always did, and unwrapping it here is the whole of the
+    work recipes ask of this file.
+    """
+    return [member["name"] for member in members]
+
+
 def group_certificates(home: Home, members: list[str]) -> list[Path]:
     """Each member's current certificate, in declaration order.
 
@@ -92,7 +103,7 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     """
     target = request["target"]
     home = Home(Path(request["home"]["root"]))
-    certificates = group_certificates(home, target["attributes"]["members"])
+    certificates = group_certificates(home, member_names(target["attributes"]["members"]))
 
     return {
         "requires": [],
@@ -119,7 +130,7 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
     target = request["target"]
     attributes = target["attributes"]
     home = Home(Path(request["home"]["root"]))
-    certificates = group_certificates(home, attributes["members"])
+    certificates = group_certificates(home, member_names(attributes["members"]))
 
     box = home.artifact(attributes["class"], "pgp", target["name"])
 
@@ -178,7 +189,7 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
 
     if observed["fingerprints"] is not None:
         try:
-            certificates = group_certificates(home, attributes["members"])
+            certificates = group_certificates(home, member_names(attributes["members"]))
         except Refused as error:
             findings.append({"level": "problem", "message": str(error)})
         else:

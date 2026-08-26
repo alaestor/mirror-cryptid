@@ -255,7 +255,7 @@ to the credentials that name it, uniformly for every command
 | `recipe` | The published recipe (see [Recipes](#recipes)) this group materializes by. `null` (the default) is a group with no proof to gate its `apply` on beyond the plugin's own default. |
 | `output` | Filename of the materialization artifact, not a path. The directory follows from `class` and the members' type ([ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md)). |
 | `class` | `secret` or `public`. Mandatory here — a group has no `exposure` to infer it from. |
-| `policy` | Constraints checked at eval and at verify (e.g. `max-exposure`). `mutually-encryptable` here is the pre-recipe flag, still load-bearing for plugins that have not migrated to a recipe of their own — see [Recipes](#recipes). |
+| `policy` | Constraints checked at eval and at verify: `max-exposure`. |
 
 A group carries one attribute nobody writes: `materializedBy`, the plugin that builds its
 file, derived by the evaluator from the members' shared `type`. It is what core dispatches a
@@ -274,17 +274,19 @@ resolve to, is refused at evaluation — the menu lives in the plugin's own sche
 nowhere else, which is what makes the refusal unrepresentable rather than checked, the same
 argument [ADR-0022](adr/0022-composed-plugin-set-derives-the-type-enum.md) makes for the
 `type` enum one level down. A recipe's own module may contribute extra options an ingredient
-carries — `age`'s `mutually-encryptable` needs none, so a bare credential name is a complete
-ingredient for it. `proof` dispatches on the selected recipe; a target with no recipe — a
-lone minted credential, or a group that names none — still uses the plugin's own, and a
-recipe's `apply` commits only if that recipe's own proof succeeds
+carries — `age`'s and `pgp`'s `mutually-encryptable` need none, so a bare credential name is
+a complete ingredient for either. `proof` dispatches on the selected recipe; a target with no
+recipe — a lone minted credential, or a group that names none — still uses the plugin's own,
+and a recipe's `apply` commits only if that recipe's own proof succeeds
 ([ADR-0044](adr/0044-a-plugin-proof-gates-its-own-irreversible-apply.md)).
 
-`age` is migrated: `policy.mutually-encryptable` does nothing for it, and `recipe =
-"mutually-encryptable"` is how a group asks for the guarantee instead. `pgp` and `ssh` are
-not yet migrated (see plan/06-ssh-and-the-plugin-contract/06-migrate-the-plugins-to-recipes)
-and still read `policy.mutually-encryptable`, `pgp` acting on it and `ssh` refusing it as
-unanswerable for a credential type with no encryption mode.
+All three plugins are migrated: there is no `policy.mutually-encryptable` boolean left
+anywhere in the schema. `age` and `pgp` each publish a `mutually-encryptable` recipe;
+`recipe = "mutually-encryptable"` is how a group asks either for the guarantee. `ssh`
+publishes a *different* recipe, `grant-usable`, because "are these members mutually
+encryptable" is unanswerable for a credential type with no encryption mode — not merely
+false — so naming `mutually-encryptable` on an `ssh` group is refused the same way any
+unpublished recipe name is, generically, rather than by a hand-written assertion.
 
 ### Output / mechanism
 

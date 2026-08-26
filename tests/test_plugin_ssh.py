@@ -97,12 +97,13 @@ def credential() -> dict:
     }
 
 
-def group_schema() -> dict:
+def group_schema(*, gated: bool = False) -> dict:
     """A group of SSH keys, which is an `authorized_keys` file and nothing more.
 
-    No `gated` variant, unlike `test_plugin_age.py`'s: `mutually-encryptable` is refused
-    for this plugin at eval time (tests/schema/refused/ssh-group-mutually-encryptable.nix),
-    so there is no gated shape for a runtime test to exercise.
+    `mutually-encryptable` is still refused for this plugin at eval time
+    (tests/schema/refused/ssh-group-mutually-encryptable.nix) -- it is not on this
+    plugin's menu. `gated` instead selects its own published recipe, `grant-usable`
+    (ADR-0048): every grant in the file proved usable before `apply` commits.
     """
     return {
         "schemaVersion": 1,
@@ -112,10 +113,11 @@ def group_schema() -> dict:
         "groups": {
             "builders": {
                 "materializedBy": "ssh",
-                "members": list(GROUP_MEMBERS),
+                "members": [{"name": name} for name in GROUP_MEMBERS],
                 "output": "authorized_keys",
                 "class": "public",
-                "policy": {"max-exposure": None, "mutually-encryptable": False},
+                "recipe": "grant-usable" if gated else None,
+                "policy": {"max-exposure": None},
             }
         },
         "outputs": {},
@@ -682,7 +684,7 @@ class Group(Plugin):
         self.run_verb("apply", "builders")
         first = self.merged().name
 
-        self.schema["groups"]["builders"]["members"] = [GROUP_MEMBERS[0]]
+        self.schema["groups"]["builders"]["members"] = [{"name": GROUP_MEMBERS[0]}]
         self.manifest = manifest.Manifest(self.schema)
 
         answer = self.run_verb("probe", "builders")
@@ -738,6 +740,44 @@ class Group(Plugin):
 
         self.assertNotIn("cryptid", rendered)
         self.assertIn("authorized_keys", rendered)
+
+
+@unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+class GatedGroup(Plugin):
+    """A `grant-usable` group: `apply` commits only if every member's own proof passes."""
+
+    def setUp(self):
+        super().setUp()
+        self.schema = group_schema(gated=True)
+        self.manifest = manifest.Manifest(self.schema)
+        self.open_vault()
+
+    def mint_members(self) -> None:
+        for member in GROUP_MEMBERS:
+            self.run_verb("apply", member)
+
+    def merged(self):
+        return generations.current(self.home.artifact("public", "ssh", "builders"))
+
+    def test_apply_gates_its_commit_on_every_members_own_proof(self):
+        self.mint_members()
+        applied = self.run_verb("apply", "builders")
+
+        self.assertIn("proved by each member's signature", applied["actions"][0]["summary"])
+        self.assertEqual(self.run_verb("proof", "builders")["result"], "proved")
+
+    def test_a_members_lost_private_key_fails_the_gate_and_leaves_no_trace(self):
+        self.mint_members()
+
+        secret = generations.current(
+            self.home.artifact("secret", "ssh", GROUP_MEMBERS[0])
+        )
+        (secret.path / "key").unlink()
+
+        with self.assertRaises(plugin_ssh.errors.Refused):
+            self.run_verb("apply", "builders")
+
+        self.assertIsNone(self.merged())
 
 
 class NoExpect(unittest.TestCase):

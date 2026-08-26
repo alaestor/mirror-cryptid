@@ -31,40 +31,17 @@
   # the CA that signed it -- which is one of the things certificates would change here, and
   # is why they are not implemented yet.
 
-  schema =
-    {
-      lib,
-      config,
-      credentials,
-      ...
-    }:
-    {
-      config.assertions = lib.concatLists (
-        lib.mapAttrsToList (
-          name: group:
-          let
-            members = lib.filter (member: credentials ? ${member.name}) group.members;
-            sshMembers = lib.all (member: credentials.${member.name}.type == "ssh") members;
-          in
-          [
-            {
-              # `mutually-encryptable` asks whether every member can be a recipient
-              # alongside every other. An SSH authentication key has no encryption mode at
-              # all, and the file this plugin materializes is `authorized_keys` -- a list
-              # of independent grants, where no operation involves two members at once. So
-              # the policy is not false here, it is unanswerable, and refusing it is
-              # honest where quietly ignoring it would let a schema claim a guarantee
-              # nothing checks. Untouched by ADR-0048/recipes here -- this plugin is not
-              # migrated in this task, see
-              # plan/06-ssh-and-the-plugin-contract/06-migrate-the-plugins-to-recipes. What
-              # an SSH group *would* want to gate on -- every grant in the file still being
-              # one a member can use -- has no way to be declared yet; see
-              # plan/06-ssh-and-the-plugin-contract/04-grilling-what-ssh-breaks.
-              assertion = members != group.members || !sshMembers || !group.policy.mutually-encryptable;
-              message = "group '${name}' requires mutual encryptability, which SSH keys cannot be asked for: they have no encryption mode, and an authorized_keys file grants each member access on its own";
-            }
-          ]
-        ) config.groups
-      );
-    };
+  # `grant-usable` (ADR-0048): a group that selects it materializes an `authorized_keys`
+  # file whose every grant is one its member can actually use, proved by each member's own
+  # signature round trip rather than a joint operation. Deliberately not named
+  # `mutually-encryptable` -- an SSH authentication key has no encryption mode at all, so
+  # that question is unanswerable here rather than false, and naming a different recipe is
+  # what makes `recipe = "mutually-encryptable"` refused at evaluation time for this
+  # plugin: `mutually-encryptable` simply is not on this menu. Takes its members
+  # unqualified -- there is nothing to qualify a grant with yet (the `authorized_keys`
+  # option vocabulary -- `command=`, `restrict`, `from=` -- is its own task, per
+  # ADR-0048's caveat) -- so the module is empty.
+  recipes.grant-usable = { };
+
+  schema = { };
 }

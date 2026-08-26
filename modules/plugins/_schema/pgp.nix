@@ -44,6 +44,12 @@
       };
     };
 
+  # `mutually-encryptable` (ADR-0048, retiring ADR-0046's boolean policy): a group that
+  # selects it materializes a keyring every member can be a recipient of. Takes its members
+  # unqualified -- there is nothing to qualify a pgp certificate with -- so the module is
+  # empty.
+  recipes.mutually-encryptable = { };
+
   schema =
     {
       lib,
@@ -68,7 +74,7 @@
               assertion =
                 members != group.members
                 || !pgpMembers
-                || !group.policy.mutually-encryptable
+                || group.recipe != "mutually-encryptable"
                 || lib.length algorithms <= 1;
               message = "group '${name}' requires mutual encryptability, but its members record incompatible algorithms: ${toString algorithms}";
             }

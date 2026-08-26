@@ -108,7 +108,7 @@ def group_schema(*, gated: bool = False) -> dict:
                 "output": "recipients.txt",
                 "class": "public",
                 "recipe": "mutually-encryptable" if gated else None,
-                "policy": {"max-exposure": None, "mutually-encryptable": False},
+                "policy": {"max-exposure": None},
             }
         },
         "outputs": {},

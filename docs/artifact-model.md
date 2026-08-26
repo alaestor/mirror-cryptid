@@ -370,20 +370,23 @@ is something a plugin says, not something core infers from a missing implementat
 there is still no opt-in flag anywhere in the schema
 ([ADR-0043](adr/0043-proof-is-mandatory-and-answers-per-target.md)).
 
-One group policy makes proof mandatory rather than deliberate.
-`policy.mutually-encryptable` asserts that every member is usable as a recipient alongside
-every other, which is a claim about what works and not about what was declared, so a group
-that sets it commits its materialization only if a proof against that materialization
-succeeds ([ADR-0046](adr/0046-mutually-encryptable-gates-a-groups-apply-on-a-proof.md)). For
-age this asks the tool rather than re-implementing its rules: age's stanza labels already
-forbid a post-quantum recipient from sharing a file with a conventional one, and the client
-refuses the mismatch. The live break-glass bug was never "encrypted but undecryptable" —
-age would have declined to encrypt.
+A published recipe makes proof mandatory rather than deliberate.
+`recipe = "mutually-encryptable"` asserts that every member is usable as a recipient
+alongside every other, which is a claim about what works and not about what was declared, so
+a group that names it commits its materialization only if a proof against that
+materialization succeeds ([ADR-0046](adr/0046-mutually-encryptable-gates-a-groups-apply-on-a-proof.md),
+[ADR-0048](adr/0048-a-plugin-publishes-recipes-and-a-recipe-owns-its-proof.md)). For age this
+asks the tool rather than re-implementing its rules: age's stanza labels already forbid a
+post-quantum recipient from sharing a file with a conventional one, and the client refuses
+the mismatch. The live break-glass bug was never "encrypted but undecryptable" — age would
+have declined to encrypt.
 
-`age` has since migrated this from the policy boolean to a published recipe,
-`recipe = "mutually-encryptable"` ([ADR-0048](adr/0048-a-plugin-publishes-recipes-and-a-recipe-owns-its-proof.md));
-`pgp` and `ssh` still read the boolean and have not migrated. See [Recipes](schema.md#recipes)
-in the schema reference for the current vocabulary.
+There is no `policy.mutually-encryptable` boolean anymore; both `age` and `pgp` publish
+`mutually-encryptable` as a recipe instead. `ssh` publishes a different recipe,
+`grant-usable`, because the underlying question is unanswerable for a credential type with
+no encryption mode, not merely false — naming `mutually-encryptable` on an `ssh` group is
+refused generically, the same way any unpublished recipe name is. See
+[Recipes](schema.md#recipes) in the schema reference for the current vocabulary.
 
 ### Known gaps, and a future rework of `verify`
 

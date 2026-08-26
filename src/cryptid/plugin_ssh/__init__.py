@@ -29,8 +29,10 @@ Two things are reused from core rather than reimplemented, and neither is a plug
   against the public one (`ssh-keygen -Y sign` / `-Y verify`), needing no server.
 - **A group is a disjunction, not a joint operation.** `authorized_keys` is a list of
   independent grants; there is no operation two members take part in together. So a
-  group's proof is every member's own proof against the line the file carries, and
-  `policy.mutually-encryptable` is a question this credential type cannot be asked.
+  group's proof is every member's own proof against the line the file carries, published
+  as this plugin's own recipe, `grant-usable` (ADR-0048) — `mutually-encryptable` is not on
+  this plugin's menu at all, because that question is unanswerable for a credential type
+  with no encryption mode, not merely false.
 - **The public half is a line, and its consumer is elsewhere.** Everything cryptid has
   produced so far is read back by cryptid or by its operator. An `authorized_keys` file
   exists to be installed on a host, and this plugin stops at producing it.

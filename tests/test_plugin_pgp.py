@@ -106,10 +106,11 @@ def group_schema() -> dict:
         "groups": {
             "signers": {
                 "materializedBy": "pgp",
-                "members": list(GROUP_MEMBERS),
+                "members": [{"name": name} for name in GROUP_MEMBERS],
                 "output": "signers.asc",
                 "class": "public",
-                "policy": {"max-exposure": None, "mutually-encryptable": False},
+                "recipe": None,
+                "policy": {"max-exposure": None},
             }
         },
         "outputs": {},
@@ -677,7 +678,10 @@ class Group(Plugin):
         self.schema["credentials"]["group/three"] = credential(
             "Three <three@example.org>"
         )
-        self.schema["groups"]["signers"]["members"] = [*GROUP_MEMBERS, "group/three"]
+        self.schema["groups"]["signers"]["members"] = [
+            *({"name": name} for name in GROUP_MEMBERS),
+            {"name": "group/three"},
+        ]
         self.manifest = manifest.Manifest(self.schema)
 
         with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
@@ -703,7 +707,10 @@ class Group(Plugin):
         self.schema["credentials"]["group/three"] = credential(
             "Three <three@example.org>"
         )
-        self.schema["groups"]["signers"]["members"] = [*GROUP_MEMBERS, "group/three"]
+        self.schema["groups"]["signers"]["members"] = [
+            *({"name": name} for name in GROUP_MEMBERS),
+            {"name": "group/three"},
+        ]
         self.manifest = manifest.Manifest(self.schema)
         self.run_verb("apply", "group/three")
 

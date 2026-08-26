@@ -279,21 +279,6 @@ in
                   description = "Refuses a member whose exposure is looser than this.";
                 };
 
-                mutually-encryptable = lib.mkOption {
-                  type = lib.types.bool;
-                  default = false;
-                  description = ''
-                    Requires every member to be usable as a recipient alongside every
-                    other. How that is judged is the owning plugin's own vocabulary
-                    (ADR-0038) -- for `pgp`, agreement on `algorithm` -- enforced in the
-                    plugin's own `schema` module.
-
-                    Superseded by `recipe` for plugins that have migrated (ADR-0048):
-                    `age` selects `recipe = "mutually-encryptable"` instead and this flag
-                    does nothing for it. Still load-bearing for plugins that have not --
-                    see plan/06-ssh-and-the-plugin-contract/06-migrate-the-plugins-to-recipes.
-                  '';
-                };
               };
             };
           }

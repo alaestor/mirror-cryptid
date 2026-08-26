@@ -19,6 +19,17 @@ from .constants import PUBLIC
 from .errors import Refused
 
 
+def member_names(members: list[dict[str, Any]]) -> list[str]:
+    """Ingredient entries (ADR-0048) to the bare names this plugin's own work still uses.
+
+    `ssh`'s one recipe, `grant-usable`, qualifies nothing yet -- the `authorized_keys`
+    option vocabulary (`command=`, `restrict`, `from=`) is its own task, not this one's --
+    so every ingredient this plugin ever sees carries just the `name` a bare-name entry
+    always did, and unwrapping it here is the whole of the work recipes ask of this file.
+    """
+    return [member["name"] for member in members]
+
+
 def member_lines(home: Home, members: list[str]) -> dict[str, str]:
     """Each member's current public line, in declaration order.
 
@@ -79,8 +90,9 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     target = request["target"]
     attributes = target["attributes"]
     home = Home(Path(request["home"]["root"]))
+    members = member_names(attributes["members"])
 
-    content = merged_text(member_lines(home, attributes["members"]))
+    content = merged_text(member_lines(home, members))
     current = generations.current(group_box(home, target))
 
     if (
@@ -90,14 +102,17 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     ):
         return {"requires": [], "actions": []}
 
+    gated = attributes.get("recipe") == "grant-usable"
+
     return {
         "requires": [],
         "actions": [
             {
                 "kind": "derived",
                 "summary": (
-                    f"merge {len(attributes['members'])} member key(s) into "
+                    f"merge {len(members)} member key(s) into "
                     f"{attributes['output']}"
+                    + (", proved by each member's signature before it commits" if gated else "")
                 ),
             }
         ],
@@ -107,18 +122,19 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
 def group_apply(request: dict[str, Any]) -> dict[str, Any]:
     """Materialize the group: merge every member's current public line into one file.
 
-    Never generative — nothing here is minted, so it spends no touch and needs no vault.
-    Unlike `plugin_age`'s group, this commits without proving anything first: the policy
-    that would ask for a proof (`mutually-encryptable`) states a property SSH keys have no
-    mode for, and the property that *would* be worth gating on here — every grant in the
-    file is live — has no way to be declared. `proof` still answers it on demand; what is
-    missing is the schema's word for asking that `apply` gate on it.
+    Never generative — nothing here is minted, so it spends no touch and needs no vault. A
+    `grant-usable` group commits only if every member's own signature round trip passes,
+    inside the same `generations.stage()` window the merge runs in (ADR-0044, ADR-0048) —
+    a failed proof leaves the previous generation exactly as it was. Ungated, this still
+    commits without proving anything first, the same way it always has.
     """
     target = request["target"]
     attributes = target["attributes"]
     home = Home(Path(request["home"]["root"]))
+    members = member_names(attributes["members"])
 
-    content = merged_text(member_lines(home, attributes["members"]))
+    lines = member_lines(home, members)
+    content = merged_text(lines)
 
     box = home.artifact(attributes["class"], "ssh", target["name"])
     existing = generations.current(box)
@@ -134,8 +150,16 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
             "summary": f"{target['name']} is already current as {existing.name}",
         }
 
+    gated = attributes.get("recipe") == "grant-usable"
+
     with generations.stage(box) as staged:
         (staged.path / attributes["output"]).write_text(content)
+
+        if gated:
+            proved, reason = sign.round_trip_members(lines, home)
+            if not proved:
+                raise Refused(f"materialization failed its own proof: {reason}")
+
         committed = staged.commit()
 
     return {
@@ -144,8 +168,9 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
             {
                 "kind": "derived",
                 "summary": (
-                    f"merged {len(attributes['members'])} member key(s) into "
+                    f"merged {len(members)} member key(s) into "
                     f"{committed.name}/{attributes['output']}"
+                    + (", proved by each member's signature" if gated else "")
                 ),
             }
         ],
@@ -182,7 +207,9 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
 
     if observed["keys"] is not None:
         try:
-            expected = list(member_lines(home, attributes["members"]).values())
+            expected = list(
+                member_lines(home, member_names(attributes["members"])).values()
+            )
         except Refused as error:
             findings.append({"level": "problem", "message": str(error)})
         else:
@@ -243,7 +270,7 @@ def group_proof(request: dict[str, Any]) -> dict[str, Any]:
         for line in output.read_text().splitlines()
         if line and not line.startswith("#")
     ]
-    members = attributes["members"]
+    members = member_names(attributes["members"])
 
     if len(written) != len(members):
         return {
