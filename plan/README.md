@@ -126,6 +126,26 @@ what conformant means, with prose beside it for the reasoning. It gets written a
 third plugin, when `plugins.md`'s YAGNI warning says the shape is finally known -- writing
 it sooner would invent the thing that warning tells us to discover.
 
+## Grilling tasks
+
+A segment that changes a contract, or that builds against an unfamiliar external
+ecosystem, opens with a **grilling task**: settle the design first, write the ADR,
+patch the `docs/` file that owns the subject, and only then write the implementation
+tasks the grilling turns out to need. Those implementation tasks are therefore absent
+when the segment is opened -- that is intended, not an oversight. The pattern is
+established in [[plan/03-plugin-distribution/01-grilling-plugins-as-packages]].
+
+Grilling is an interview, and the interviewer is allowed to be under-informed. Where a
+question turns on the state of an external ecosystem rather than on cryptid's own
+design -- what tools exist, what they can and cannot simulate, what a protocol actually
+requires -- **ask the user to run a web-search agent and drop its transcript, as JSON,
+into the git-ignored scratch folder.** The precedent is
+`__git-ignored-legacy-files/YubiKey Mocking and Simulation Tools.json`. The point is a
+broad survey to argue from, not an answer: the agent maps the option space and names the
+tools, and grilling proceeds from that jumping-off point with the specifics verified
+against the tree and the tools themselves. Asking is cheap; guessing at an ecosystem and
+designing around the guess is not.
+
 ## Invariants
 
 - Empty link lists are `[]`, not a bare `-`. A bare `-` parses as `[null]` and
