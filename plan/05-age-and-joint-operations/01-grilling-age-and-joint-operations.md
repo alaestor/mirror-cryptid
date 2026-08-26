@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/age
   - scope/core
-status: todo
+status: done
 blocked-by: []
 ---
 
@@ -70,16 +70,38 @@ Contract extraction. Two plugins is not three.
 > [[plan/README]]'s grilling-task convention: ask for a search-agent transcript rather
 > than guessing.
 
+## What it settled
+
+Three questions turned out to rest on defects in the tree rather than on open design.
+Nothing could resolve a group at all -- `manifest.resolve()` reads a `type` the `groups`
+submodule never declared -- so the group half of this segment was blocked on a `KeyError`,
+not on a decision. ADR-0023's worked path had no artifact name and no generation directory
+in it, which would have made a group's materialization the one artifact in the tree that
+cannot be rolled back. And the `probe` gap was misdiagnosed: core is not dropping evidence,
+nobody is forming the judgment, and under ADR-0038 the plugin is the one that may.
+
+The external-ecosystem answer changed one thing materially. Age constrains recipients with
+**stanza labels**, so the live break-glass bug was never undecryptable ciphertext -- age
+refuses to encrypt to the pair. That makes `proof` an appeal to the tool rather than a
+compatibility table cryptid would have to maintain, and it makes equality between algorithm
+strings a faithful model of age's rule rather than the blunt conservative instrument
+ADR-0024 described. Transcript: `Age Encryption Protocol and Plugin Mechanics.json`.
+
 # Tasks
-- [ ] Read `docs/artifact-model.md` (Groups, Verify and proof, Known gaps),
+- [x] Read `docs/artifact-model.md` (Groups, Verify and proof, Known gaps),
       `docs/protocol.md`'s age inventory, ADR-0010, ADR-0024, and
       [ADR-0006](../../docs/adr/0006-algorithm-choice-is-policy-compatibility-is-protocol.md)
-- [ ] Settle `proof`'s place in the verb contract and what core passes it
-- [ ] Settle whether `apply` proves before committing, and resolve
-      `artifact-model.md`'s known-gaps entry either way
-- [ ] Settle the group output artifact: owner, location, and what re-derives it
-- [ ] Settle what `policy.mutually-encryptable` enforces at apply time
-- [ ] Decide whether the `probe` gap closes in this segment or gets its own
-- [ ] ADR for anything hard to reverse -- the verb addition almost certainly is
-- [ ] Patch `docs/plugins.md` and `docs/artifact-model.md` to match what was settled
-- [ ] Write the implementation task(s) this grilling turns out to need
+- [x] Settle `proof`'s place in the verb contract and what core passes it -- ADR-0043:
+      mandatory, tri-state, per target; ADR-0042: a group is a target
+- [x] Settle whether `apply` proves before committing, and resolve
+      `artifact-model.md`'s known-gaps entry either way -- ADR-0044: the gate is the
+      plugin's, because the staging area is
+- [x] Settle the group output artifact: owner, location, and what re-derives it --
+      ADR-0042 and ADR-0045; ADR-0023 corrected in place
+- [x] Settle what `policy.mutually-encryptable` enforces at apply time -- ADR-0046
+- [x] Decide whether the `probe` gap closes in this segment or gets its own -- closes here,
+      in [[plan/05-age-and-joint-operations/02-groups-as-targets]]
+- [x] ADR for anything hard to reverse -- ADR-0042 through ADR-0046, one decision each
+- [x] Patch `docs/plugins.md` and `docs/artifact-model.md` to match what was settled, plus
+      `schema.md`, `state.md`, `protocol.md`, and `CONTEXT.md`
+- [x] Write the implementation task(s) this grilling turns out to need -- tasks 02 to 05

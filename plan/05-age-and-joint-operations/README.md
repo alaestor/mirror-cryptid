@@ -31,12 +31,24 @@ Software-only. Age on a YubiKey goes through the PIV applet via `age-plugin-yubi
 that is [[plan/09-hardware-credentials]]'s problem; a `hardware`-tier age credential is
 refused here the same way `plugin_pgp.py` refuses one today.
 
-`docs/artifact-model.md` records three known gaps under
-[Known gaps](../../docs/artifact-model.md#known-gaps-and-a-future-rework-of-verify). Two of
-them are `proof`-shaped and this is the moment they stop being theoretical: `apply` commits
-minted material without proving it works, and core's `verify.check()` gathers a plugin's
-`probe` observations and then drops them. The grilling decides whether they close here or
-get their own task.
+`docs/artifact-model.md` recorded three known gaps under
+[Known gaps](../../docs/artifact-model.md#known-gaps-and-a-future-rework-of-verify). The
+grilling resolved two of them and rewrote the third. `apply` now proof-gates its own commit,
+inside the plugin, because that is where the staging area lives; the `probe` gap turned out
+to be a missing judgment rather than discarded evidence, and closes as a plugin `Finding`;
+the `glance`/`gaze`/`audit` sketch stays unbuilt, narrowed to the one rung that has not
+arrived on its own.
+
+The grilling also found that nothing could resolve a group at all -- `manifest.resolve()`
+reads a `type` the `groups` submodule never declared -- so the first implementation task is
+that dispatch gap and not age.
+
+Seven verbs after this segment, not six. `proof` is mandatory and answers per target
+([ADR-0043](../../docs/adr/0043-proof-is-mandatory-and-answers-per-target.md)); a group is
+an ordinary target
+([ADR-0042](../../docs/adr/0042-any-declared-artifact-is-a-verb-target.md)); `plan` reports
+a downstream closure the operator did not name
+([ADR-0045](../../docs/adr/0045-apply-re-derives-the-downstream-closure.md)).
 
 # Associated Tasks
 
