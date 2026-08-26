@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/nix
-status: todo
+status: done
 blocked-by: []
 ---
 
@@ -74,16 +74,16 @@ if still present, or re-derive from `checks.unit`/`checks.schema`)
   this is a build-time packaging change, not a schema-shape change).
 
 # Tasks
-- [ ] Write `mkCryptidPlugin` and confirm it makes a malformed plugin output
+- [x] Write `mkCryptidPlugin` and confirm it makes a malformed plugin output
       unrepresentable, per ADR-0041
-- [ ] Add `official-plugins`/`thirdparty-plugins` to `modules/core/schema.nix`, including
+- [x] Add `official-plugins`/`thirdparty-plugins` to `modules/core/schema.nix`, including
       the name-collision assertion; leave `cryptid.plugins` in place, untouched
-- [ ] Update `modules/core/package.nix`'s evaluator generation to read from the composed
+- [x] Update `modules/core/package.nix`'s evaluator generation to read from the composed
       package set; confirm no IFD is introduced; expose the evaluator via `config`
-- [ ] Split `pgp` into its own package built with `mkCryptidPlugin`, keeping its
+- [x] Split `pgp` into its own package built with `mkCryptidPlugin`, keeping its
       `cryptid.plugins.pgp` devtool registration alongside it
-- [ ] Move `checks.unit`'s manifest generation to `nix-instantiate` against the exposed
+- [x] Move `checks.unit`'s manifest generation to `nix-instantiate` against the exposed
       evaluator, run inside its own builder
-- [ ] Update `tests/schema/valid/{full,skeleton}.nix` and the standalone Python test
+- [x] Update `tests/schema/valid/{full,skeleton}.nix` and the standalone Python test
       fixtures
-- [ ] `nix fmt` and `nix flake check` green
+- [x] `nix fmt` and `nix flake check` green
