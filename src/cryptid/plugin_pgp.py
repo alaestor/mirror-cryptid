@@ -14,12 +14,14 @@ Two things are reused from core rather than reimplemented, and neither is a plug
 `home` and `generations` are the layout and versioning core owns on every plugin's behalf
 (state.md), and `selftest` is the toolchain gate ADR-0018 puts in front of generative work.
 
-`proof` is not implemented *yet*, and the reason is scope rather than PGP. PGP's joint
-operation is a primary certifying its subkeys, and each subkey performing the purpose it
-was declared for; a lone certify-only primary has no such pairing to check, and proving one
-node against throwaway material would only be asking whether `sq` works, which is
-`selftest`'s question. The capability lands with card subkeys (ADR-0030). Until then its
-absence is how core knows it does not apply — there is no opt-out flag.
+`proof` answers `not-applicable` for every target this plugin is ever handed (ADR-0043),
+and the reason is scope rather than PGP. PGP's joint operation is a primary certifying its
+subkeys, and each subkey performing the purpose it was declared for; a lone certify-only
+primary has no such pairing to check, and a group here is a merge of certificates rather
+than a pairing either. Proving one node against throwaway material would only be asking
+whether `sq` works, which is `selftest`'s question. The capability lands with card subkeys
+(ADR-0030); until then the plugin says so in the answer rather than declining to ship the
+verb.
 
 ## The files this plugin owns
 
@@ -615,6 +617,24 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def proof(_request: dict[str, Any]) -> dict[str, Any]:
+    """This plugin's answer is always `not-applicable`: see the module docstring.
+
+    A lone certify-only primary has no subkey pairing to check, and a group here is a merge
+    of certificates rather than a joint operation to re-verify. Card subkeys are where this
+    capability lands (ADR-0030); until then every target gets the same answer, which is what
+    makes it an honest answer rather than a stub.
+    """
+    return {
+        "result": "not-applicable",
+        "reason": (
+            "this plugin mints a certify-only primary with no subkey pairing to check, "
+            "and a group is a merge of certificates rather than a joint operation; proof "
+            "lands with card subkeys (ADR-0030)"
+        ),
+    }
+
+
 def plan(request: dict[str, Any]) -> dict[str, Any]:
     """What `apply` would do. Never mutates, and never opens the vault to find out.
 
@@ -1040,6 +1060,7 @@ VERBS = {
     "probe": probe,
     "export": export,
     "recover": recover,
+    "proof": proof,
 }
 
 

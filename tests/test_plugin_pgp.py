@@ -185,11 +185,11 @@ class Describe(Plugin):
         self.assertEqual(described["exposures"], ["offline"])
         self.assertIn("ed25519", described["algorithms"])
 
-    def test_does_not_offer_proof(self):
-        # PGP has no break-glass pairing to prove; absence of the capability is how core
-        # knows it does not apply, so an opt-out flag would be the wrong shape.
-        self.assertNotIn("proof", plugin_pgp.describe({})["verbs"])
-        self.assertNotIn("proof", plugin_pgp.VERBS)
+    def test_offers_proof_like_every_plugin(self):
+        # `proof` is mandatory (ADR-0043): declining is something PGP says in the answer,
+        # not something core infers from a missing verb.
+        self.assertIn("proof", plugin_pgp.describe({})["verbs"])
+        self.assertIn("proof", plugin_pgp.VERBS)
 
     def test_names_the_files_it_owns(self):
         artifacts = plugin_pgp.describe({})["artifacts"]
@@ -542,6 +542,23 @@ class Export(Plugin):
             self.run_verb("export")
 
 
+class Proof(Plugin):
+    """PGP answers `not-applicable` for every target it is handed (ADR-0043)."""
+
+    def test_a_credential_is_not_applicable(self):
+        answered = plugin_pgp.proof({})
+
+        self.assertEqual(answered["result"], "not-applicable")
+        self.assertIn("card subkeys", answered["reason"])
+
+    def test_plan_is_unchanged(self):
+        # `proof` is a new verb, not a new precondition on an old one.
+        self.open_vault()
+        planned = self.run_verb("plan")
+
+        self.assertEqual(planned["requires"], ["vault-unlocked"])
+
+
 class NoExpect(unittest.TestCase):
     def test_the_plugin_drives_no_pseudo_terminal(self):
         # Sequoia's design is the opposite of GnuPG's: every input explicit on the command
@@ -693,6 +710,13 @@ class Group(Plugin):
 
         self.assertIn("signers.asc", document)
         self.assertNotIn("cryptid", document)
+
+    def test_proof_is_not_applicable_for_a_group_too(self):
+        # A group here is a merge of certificates, not a joint operation to re-verify —
+        # `proof` gives the same answer core's dispatcher never needs to special-case for.
+        answered = self.run_verb("proof", "signers")
+
+        self.assertEqual(answered["result"], "not-applicable")
 
     def test_core_resolves_and_dispatches_a_group(self):
         # The whole loop: core's own `resolve`, its dispatcher, a real executable.
