@@ -53,7 +53,10 @@
       {
         options.cryptid.official-plugins = lib.mkOption {
           type = lib.types.listOf lib.types.package;
-          default = [ config.packages.cryptid-plugin-pgp ];
+          default = [
+            config.packages.cryptid-plugin-pgp
+            config.packages.cryptid-plugin-age
+          ];
           description = ''
             First-party plugin packages, each carrying both halves — executable and schema
             module — per ADR-0041. Composed with `thirdparty-plugins`; the split between

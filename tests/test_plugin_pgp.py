@@ -24,7 +24,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
-from cryptid import generations, manifest, plugin_pgp, plugins
+from cryptid import generations, manifest, plugin_age, plugin_pgp, plugins
 from cryptid.home import Home
 
 TARGET = "alice/primary"
@@ -119,8 +119,11 @@ def have_sq() -> bool:
     return shutil.which("sq") is not None
 
 
-def install(root: Path) -> Path:
-    """Put a real `cryptid-plugin-pgp` on `$PATH`, the way core expects to find one.
+PLUGIN_MODULES = {"pgp": plugin_pgp, "age": plugin_age}
+
+
+def install(root: Path, kind: str, module) -> Path:
+    """Put a real `cryptid-plugin-<kind>` on `$PATH`, the way core expects to find one.
 
     Core finds a plugin by an ordinary `$PATH` lookup for `cryptid-plugin-<type>`. Nothing
     installs that name during a unit run, so any test driving core rather than the verb
@@ -129,13 +132,13 @@ def install(root: Path) -> Path:
     """
     binaries = root / "bin"
     binaries.mkdir(exist_ok=True)
-    executable = binaries / "cryptid-plugin-pgp"
+    executable = binaries / f"cryptid-plugin-{kind}"
     # The interpreter by path, not by `env`: a build sandbox has no /usr/bin/env.
     executable.write_text(
         f"#!{sys.executable}\n"
         "import sys\n"
-        f"sys.path.insert(0, {str(Path(plugin_pgp.__file__).parent.parent)!r})\n"
-        "from cryptid.plugin_pgp import main\n"
+        f"sys.path.insert(0, {str(Path(module.__file__).parent.parent)!r})\n"
+        f"from {module.__name__} import main\n"
         "raise SystemExit(main())\n"
     )
     executable.chmod(executable.stat().st_mode | stat.S_IEXEC)
@@ -161,8 +164,17 @@ class Plugin(unittest.TestCase):
         self.home.private.mkdir(exist_ok=True)
 
     def on_path(self) -> None:
-        """For tests that drive core, which spawns the plugin rather than importing it."""
-        binaries = install(self.root)
+        """For tests that drive core, which spawns the plugin rather than importing it.
+
+        Installs a shim for every plugin type actually named in the schema under test, not
+        just `pgp` — `full.nix`'s shared fixture now carries both a pgp and an age
+        credential, and anything iterating every declared credential (e.g. `recovery.render`)
+        needs both reachable.
+        """
+        binaries = self.root / "bin"
+        types = {c["type"] for c in self.schema.get("credentials", {}).values()}
+        for kind in types & PLUGIN_MODULES.keys():
+            binaries = install(self.root, kind, PLUGIN_MODULES[kind])
         patcher = patch.dict(os.environ, {"PATH": f"{binaries}:{os.environ['PATH']}"})
         patcher.start()
         self.addCleanup(patcher.stop)

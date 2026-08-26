@@ -244,6 +244,68 @@ def check_sqop_encrypt_decrypt(work: Path) -> str:
     return "message encrypted and decrypted"
 
 
+def age_material(work: Path, *, postquantum: bool = False) -> tuple[Path, str]:
+    """A throwaway age identity and its recipient, generated once per run."""
+    identity = work / ("age-keygen-pq.txt" if postquantum else "age-keygen.txt")
+
+    if not identity.exists():
+        args = ["age-keygen"]
+        if postquantum:
+            args.append("-pq")
+        args += ["-o", str(identity)]
+        run(args)
+
+    recipient = run(["age-keygen", "-y", str(identity)]).stdout.decode().strip()
+    return identity, recipient
+
+
+def check_age_keygen(work: Path) -> str:
+    identity, recipient = age_material(work)
+
+    if identity.stat().st_size == 0:
+        raise Failed("age-keygen wrote an empty identity file")
+
+    if not recipient.startswith("age1") or recipient.startswith("age1pq1"):
+        raise Failed(f"unexpected shape for an x25519 recipient: {recipient}")
+
+    return f"generated an x25519 identity, derived its recipient: {recipient}"
+
+
+def check_age_keygen_postquantum(work: Path) -> str:
+    """The prefix `plugin_age.py`'s `probe` reads the algorithm off, made load-bearing.
+
+    `age1pq1…` versus plain `age1…` is the whole of how this plugin tells a post-quantum
+    recipient from a conventional one with the vault shut (ADR-0018): a release that
+    changes the prefix fails here instead of silently mis-reporting every group's algorithm.
+    """
+    identity, recipient = age_material(work, postquantum=True)
+
+    if identity.stat().st_size == 0:
+        raise Failed("age-keygen -pq wrote an empty identity file")
+
+    if not recipient.startswith("age1pq1"):
+        raise Failed(
+            f"post-quantum recipient does not carry the 'age1pq1' prefix this "
+            f"plugin's `probe` reads the algorithm from: {recipient}"
+        )
+
+    return f"generated a post-quantum identity; recipient carries the expected prefix"
+
+
+def check_age_encrypt_decrypt(work: Path) -> str:
+    identity, recipient = age_material(work)
+
+    ciphertext = run(["age", "-r", recipient, "-o", "-"], stdin=MESSAGE).stdout
+    plaintext = run(
+        ["age", "-d", "-i", str(identity), "-o", "-"], stdin=ciphertext
+    ).stdout
+
+    if plaintext != MESSAGE:
+        raise Failed("decrypted message differs from what was encrypted")
+
+    return "message encrypted and decrypted with a throwaway identity"
+
+
 def check_age_passphrase_exclusive(work: Path) -> str:
     """age's passphrase mode must stay exclusive of every other recipient.
 
@@ -345,6 +407,9 @@ CHECKS: dict[str, Callable[[Path], str]] = {
     "sq.encrypt-decrypt": check_sq_encrypt_decrypt,
     "sqop.sign-verify": check_sqop_sign_verify,
     "sqop.encrypt-decrypt": check_sqop_encrypt_decrypt,
+    "age.keygen": check_age_keygen,
+    "age.keygen-postquantum": check_age_keygen_postquantum,
+    "age.encrypt-decrypt": check_age_encrypt_decrypt,
     "age.passphrase-exclusive": check_age_passphrase_exclusive,
     "oct.output-version": check_oct_output_version,
     "oct.card-list": check_oct_card_list,

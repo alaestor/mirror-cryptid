@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/age
-status: todo
+status: done
 blocked-by:
   - "[[plan/05-age-and-joint-operations/03-the-proof-verb]]"
 ---
@@ -43,18 +43,18 @@ The payload is random per invocation, held in memory, piped. No file. See
 [plugins.md](../../docs/plugins.md#where-the-plaintext-goes).
 
 # Tasks
-- [ ] `modules/plugins/_schema/age.nix`: `purposes = [ "encryption" ]`, the `algorithm`
+- [x] `modules/plugins/_schema/age.nix`: `purposes = [ "encryption" ]`, the `algorithm`
       enum, no `references`
-- [ ] `modules/plugins/age.nix` and the package, mirroring the `pgp` pair
-- [ ] `src/cryptid/plugin_age.py`: `describe`, `plan`, `apply`, `probe`, `proof`, `export`,
+- [x] `modules/plugins/age.nix` and the package, mirroring the `pgp` pair
+- [x] `src/cryptid/plugin_age.py`: `describe`, `plan`, `apply`, `probe`, `proof`, `export`,
       `recover`
-- [ ] `apply` proof-gates its own commit, inside the `generations.stage()` window, and
+- [x] `apply` proof-gates its own commit, inside the `generations.stage()` window, and
       counts proof in its `plan`'s `requires:`
-- [ ] `probe` returns the algorithm read off the recipient prefix, and a `Finding` when the
+- [x] `probe` returns the algorithm read off the recipient prefix, and a `Finding` when the
       vault is open and `identity.txt` is absent
-- [ ] `recover` steps: what `identity.txt` is, and the literal `age -d -i` that reads it
-- [ ] `selftest` gains the `age` checks that make prefix-reading load-bearing rather than
+- [x] `recover` steps: what `identity.txt` is, and the literal `age -d -i` that reads it
+- [x] `selftest` gains the `age` checks that make prefix-reading load-bearing rather than
       incidental ([ADR-0018](../../docs/adr/0018-selftest-gates-generative-apply-and-is-a-flake-check.md))
-- [ ] Refusal fixtures: a `hardware` age credential, a `signing` age credential, an
+- [x] Refusal fixtures: a `hardware` age credential, a `signing` age credential, an
       algorithm outside the enum
-- [ ] Tests: mint, probe, self round trip, a failed proof leaves zero trace
+- [x] Tests: mint, probe, self round trip, a failed proof leaves zero trace

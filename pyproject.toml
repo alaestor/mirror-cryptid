@@ -11,6 +11,7 @@ dependencies = []
 cryptid = "cryptid.cli:main"
 # Found by core on $PATH as `cryptid-plugin-<type>`, derived from the schema's `type`.
 "cryptid-plugin-pgp" = "cryptid.plugin_pgp:main"
+"cryptid-plugin-age" = "cryptid.plugin_age:main"
 
 [build-system]
 requires = ["setuptools>=77"]

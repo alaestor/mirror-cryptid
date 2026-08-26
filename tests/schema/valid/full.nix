@@ -31,6 +31,15 @@
       recovery = "alice/primary";
       config.algorithm = "ed25519";
     };
+
+    "alice/laptop-age" = {
+      type = "age";
+      identity = "alice";
+      purpose = "encryption";
+      exposure = "offline";
+      rotationCadence = "1y";
+      config.algorithm = "x25519";
+    };
   };
 
   groups.signers = {

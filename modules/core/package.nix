@@ -114,12 +114,13 @@ top@{ ... }:
           # decision, not a convenience: this list staying empty is the point.
           dependencies = [ ];
 
-          # `cryptid-plugin-pgp` ships as its own package now (ADR-0041), built by
-          # `modules/plugins/pgp.nix` from this same source tree; the shared
-          # pyproject.toml still declares its script, but that entry point belongs to
-          # that package, not this one.
+          # `cryptid-plugin-pgp` and `cryptid-plugin-age` ship as their own packages now
+          # (ADR-0041), built by `modules/plugins/pgp.nix` and `modules/plugins/age.nix`
+          # from this same source tree; the shared pyproject.toml still declares their
+          # scripts, but those entry points belong to those packages, not this one.
           postInstall = ''
             rm -f "$out/bin/cryptid-plugin-pgp"
+            rm -f "$out/bin/cryptid-plugin-age"
           '';
 
           makeWrapperArgs = [
