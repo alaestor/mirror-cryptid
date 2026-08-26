@@ -24,6 +24,7 @@ import os
 import shlex
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -34,6 +35,7 @@ import cryptid
 from cryptid import generations, manifest, plugin_ssh, plugins
 from cryptid.home import Home
 from cryptid.home import Refused as HomeRefused
+from cryptid.manual import Command
 
 TARGET = "alice/laptop-ssh"
 
@@ -245,6 +247,38 @@ class Plan(Plugin):
 
         self.assertIsNone(self.secret())
         self.assertIsNone(self.public())
+
+    def test_the_derive_step_declares_a_capture(self):
+        # ADR-0051: `-y` prints to stdout and has no `-o`, so the printed sequence is only
+        # honest if the disposition is structural rather than left to the summary's prose.
+        self.open_vault()
+        commands = self.run_verb("plan")["actions"][0]["commands"]
+        derive = [
+            command for command in commands if command["argv"][:2] == ["ssh-keygen", "-y"]
+        ]
+
+        self.assertEqual(len(derive), 1)
+        self.assertTrue(derive[0]["capture"].endswith("key.pub"))
+
+    @unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+    def test_the_printed_sequence_is_executable_as_printed(self):
+        # The property `explain` exists for: a person copying these lines verbatim into a
+        # shell gets the same result `apply` would have produced, capture and all.
+        self.open_vault()
+        commands = self.run_verb("plan")["actions"][0]["commands"]
+
+        for entry in commands:
+            subprocess.run(Command.parse(entry).render(), shell=True, check=True)
+
+        secret = self.secret()
+        public = self.public()
+
+        self.assertIsNotNone(secret)
+        self.assertIsNotNone(public)
+        self.assertTrue((secret.path / "key").is_file())
+        self.assertTrue((public.path / "key.pub").is_file())
+        self.assertFalse((secret.path / "key.pub").exists())
+        self.assertTrue((public.path / "key.pub").read_text().startswith("ssh-"))
 
 
 class Scope(Plugin):

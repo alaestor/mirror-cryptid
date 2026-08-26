@@ -22,10 +22,19 @@ from typing import Any
 
 @dataclass(frozen=True)
 class Command:
-    """One argv, and why it is being run."""
+    """One argv, why it is being run, and what happens to its output.
+
+    An operation is argv plus a disposition for what the tool prints (ADR-0051): most
+    commands need none, because a flag like `-o` already tells the tool where to write, but
+    a tool like `ssh-keygen -y` has no such flag and prints to stdout instead. `capture`
+    names the path that stdout is written to when this is run for real, and rendering turns
+    it into the redirect a person would type to get the same result — the only way the
+    printed sequence stays something a person can actually run.
+    """
 
     argv: tuple[str, ...]
     summary: str = ""
+    capture: str | None = None
 
     @classmethod
     def parse(cls, entry: Any) -> "Command":
@@ -35,11 +44,17 @@ class Command:
         return cls(
             argv=tuple(str(word) for word in entry["argv"]),
             summary=str(entry.get("summary", "")),
+            capture=entry.get("capture"),
         )
 
     def render(self) -> str:
-        """The argv as a shell would need it written."""
-        return shlex.join(self.argv)
+        """The argv as a shell would need it written, redirected if it captures output."""
+        rendered = shlex.join(self.argv)
+
+        if self.capture is None:
+            return rendered
+
+        return f"{rendered} > {shlex.quote(self.capture)}"
 
 
 @dataclass(frozen=True)
@@ -67,7 +82,11 @@ class Step:
             "title": self.title,
             "body": self.body,
             "commands": [
-                {"argv": list(command.argv), "summary": command.summary}
+                {
+                    "argv": list(command.argv),
+                    "summary": command.summary,
+                    "capture": command.capture,
+                }
                 for command in self.commands
             ],
         }
