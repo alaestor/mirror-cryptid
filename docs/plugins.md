@@ -138,20 +138,41 @@ regenerated. See [tooling.md](tooling.md#pin-puk-and-management-key-handling) fo
 
 ## Plugin verb contract
 
-| Verb | Class | Purpose |
-|---|---|---|
-| `describe` | — | Capabilities, supported purposes, schema attributes understood |
-| `plan` | — | Given desired state, report what would be done. Never mutates. |
-| `apply` | — | Perform the rule. Produces declared outputs. |
-| `probe` | — | Report observed reality. **Mandatory** — `verify` depends on it. |
-| `export` | derived | Emit public material |
+| Verb | Purpose |
+|---|---|
+| `describe` | Capabilities, supported purposes, schema attributes understood |
+| `plan` | Given desired state, report what would be done. Never mutates. |
+| `apply` | Perform the rule. Produces declared outputs. |
+| `probe` | Report observed reality. **Mandatory** — `verify` depends on it. |
+| `proof` | Prove one target functions. **Mandatory** — the answer may be `not-applicable`. |
+| `export` | Emit public material |
+| `recover` | The steps for using this material with cryptid gone. **Mandatory.** |
 
 These verbs are the interface *between* a plugin executable and cryptid core — cryptid
 core invokes them; nothing about them appears in the schema, which only declares what
 exists, not how it's operated on.
 
-`probe` is non-negotiable: it is what makes the record a cache rather than an authority,
-per [artifact-model.md](artifact-model.md#verify).
+Three are non-negotiable, each for its own reason. `probe` is what makes the record a cache
+rather than an authority, per [artifact-model.md](artifact-model.md#verify). `recover` is
+what keeps no-lock-in from being a per-plugin courtesy
+([ADR-0032](adr/0032-recover-is-a-mandatory-plugin-verb.md)). `proof` is mandatory because
+whether there is anything to prove varies by *target*, not by plugin, so declining has to be
+something a plugin says rather than something core infers from a missing implementation
+([ADR-0043](adr/0043-proof-is-mandatory-and-answers-per-target.md)).
+
+### What a verb is called about
+
+A verb's target is any declared name core can resolve: a credential, or a group. Credentials
+resolve through their `type`; a group resolves through `materializedBy`, derived by the
+evaluator from the one type its members share and never written down by the operator
+([ADR-0042](adr/0042-any-declared-artifact-is-a-verb-target.md)). `outputs` are deliberately
+not resolvable yet — mechanism plugins do not exist, and a mechanism-to-plugin mapping
+invented against nothing would be untestable.
+
+A group is an ordinary target, not a second kind of thing: `apply` materializes it, `probe`
+reports whether the file on disk still matches the members, `proof` round-trips it,
+`recover` explains what the file is to a person holding a shell. Core never parses the
+file — its format is the plugin's, the same way a credential's filenames are.
 
 ### What `probe` answers
 
@@ -348,27 +369,46 @@ atomic-commit invariant, not new recovery machinery.
 
 ## Proof's plugin contract
 
-`proof` is optional per plugin — see [artifact-model.md](artifact-model.md#proof) for
-what it means and why it's a distinct operation from `verify`. Its plugin-facing
-contract is deliberately narrow:
+See [artifact-model.md](artifact-model.md#proof) for what `proof` means and why it's a
+distinct operation from `verify`. Its plugin-facing contract:
 
-- A plugin's `proof` implementation proves **one artifact** and returns pass, fail, or a
-  reason. It knows nothing about composition, merges, or groups.
+- A plugin's `proof` implementation proves **one target** and answers `proved`, `failed`,
+  or `not-applicable`, each with a reason. `not-applicable` is a real answer about that
+  target, not a failure and not silence: `pgp` answers it for a lone certify-only primary,
+  `age` answers it for a group of signing keys.
 - **Cryptid core walks the composition graph**, calling `proof` per node and aggregating
   results — proving `my-host` means core calls `proof` on its declared children first,
   then on whatever merges consume them. A plugin never recurses into a subtree itself.
+- A target may be a group, and for some plugins that is the only target worth proving. Age's
+  round trip is irreducibly a set operation: encrypt to the merged recipients, decrypt with
+  each member's identity. The plugin reads the members out of the manifest it already
+  receives in full. What a plugin must not do is *traverse* — reading a group's declared
+  members is not recursion, and core still decides what gets proved and in what order.
 
-This keeps a plugin's `proof` contract exactly as simple as `plan`/`apply`/`probe`
-already are: operate on one artifact, let core own graph traversal.
+An earlier version of this section said a plugin "knows nothing about composition, merges,
+or groups." That conflated two things. Not recursing is the real rule and it stands; never
+seeing a set is neither implementable nor what anyone wanted.
+
+### Where the plaintext goes
+
+A round trip needs something to round-trip. It is freshly drawn random bytes per
+invocation, never a fixed payload — a constant makes a passing proof forgeable by a stale
+ciphertext lying around, and randomness costs nothing. It lives in the plugin's address
+space and reaches the tool through pipes. **A proof that needs the filesystem is usually a
+proof implemented wrong**, and `age` needs none. The documented exception is a tool that
+insists on a home directory of its own, which gets a tmpfs the same way
+[PIN delivery](#pin-delivery) does, removed on the way out either way.
+[ADR-0011](adr/0011-irreversible-operations-commit-atomically.md)'s zero-trace rule covers
+the payload as much as the material: a failed proof leaves nothing behind.
 
 ### Touch-budget accounting
 
-`plan --print-commands`/`explain`'s touch count includes `proof`'s touches automatically
-whenever a generative rule is in the plan — proof is unconditionally baked in as that
-rule's atomic-commit gate (see [artifact-model.md](artifact-model.md#proof)), so its
-touches are part of the rule's own total, not optional. A standalone `cryptid <plugin>
-proof <target>` invocation is accounted for like any other plumbing command, with its own
-`requires:` block.
+A plugin proof-gates its own irreversible `apply`
+([ADR-0044](adr/0044-a-plugin-proof-gates-its-own-irreversible-apply.md)), so proof is not a
+step core schedules and its touches are not core's to add. The plugin's `plan` counts them
+inside its own `requires:`, along with everything else that `apply` will spend. A standalone
+`cryptid proof <target>` invocation is budgeted the ordinary way, from the `requires:` its
+own `plan` reports.
 
 ## Multi-target invocation
 
@@ -379,7 +419,25 @@ already would:
 ```
 cryptid plan alice/card-sign alice/builder-sign alice/laptop-age
 cryptid apply alice/card-sign alice/builder-sign alice/laptop-age
+cryptid proof may-decrypt-my-files
 ```
+
+`proof` takes no `--yes`: confirmation exists to gate irreversibility, and proof produces
+nothing. It does open the vault, because an age identity is secret, so unlike `verify` it may
+prompt. It exits non-zero if any target answered `failed`; `not-applicable` is not a failure.
+
+### The downstream closure
+
+`plan` also reports work the operator did not name. Rotating a group member leaves that
+group's materialization stale, so `plan` walks the declared edges downstream of every named
+target and includes any step whose inputs can all be read again; `apply` then does what
+`plan` printed. Nothing generative ever enters the closure, so a cascaded step cannot mint,
+cannot consume entropy, cannot spend a touch, and cannot prompt
+([ADR-0045](adr/0045-apply-re-derives-the-downstream-closure.md)).
+
+This is not the query language "exact declared names only" refuses. The edges are declared,
+the walk is deterministic, the extra names are printed before anything runs, and none of them
+is a name the schema had not already connected to one the operator typed.
 
 This is cryptid's entire answer to what the legacy scripts called a batch operation
 (`extend-keys`: unlock once, run one operation across a known set of targets, batch the

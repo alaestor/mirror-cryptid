@@ -5,13 +5,24 @@
 type picks the box beneath it. Those two levels are cryptid's alone to decide, so the
 schema does not let an operator write them down. A group declares a filename and a class
 — `output = "signers.asc"` with `class = "public"` — and evaluation derives
-`public/pgp/signers.asc` from the members' type. An output declares only its class;
-its directory follows from the artifact it transforms.
+`public/pgp/signs-on-my-behalf/<generation>/signers.asc` from the members' type. An output
+declares only its class; its directory follows from the artifact it transforms.
+
+> **Corrected in place.** This paragraph originally derived `public/pgp/signers.asc`, with
+> no artifact name and no generation directory. That path is not reachable:
+> [state.md](../state.md#every-artifact-is-a-versioned-plugin-owned-output) versions derived
+> artifacts like every other output, `home.artifact()` derives `<class>/<type>/<name>/`, and
+> `generations.stage()` puts a generation beneath it. Left uncorrected it would have made a
+> group's materialization the one artifact in the tree that cannot be rolled back, which is
+> a poor property for the file every piece of ciphertext depends on. The decision this ADR
+> records is unchanged; the worked example was wrong.
 
 That makes `class` mandatory on groups and outputs, where a credential's `class` can
 still default from `exposure`. It also makes group members share a `type`: one
 materialization lands in one plugin's box, and a group mixing `pgp` and `age` members
 has no box to land in. That is a new refusal, with a fixture.
+[ADR-0042](0042-any-declared-artifact-is-a-verb-target.md) later gives that derivation a
+name, `materializedBy`, so core can dispatch a group to the plugin that builds its file.
 
 A consequence worth naming, in the same shape
 [ADR-0022](0022-composed-plugin-set-derives-the-type-enum.md) named one: `schema.md`'s

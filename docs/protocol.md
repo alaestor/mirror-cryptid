@@ -159,6 +159,12 @@ The existing age break-glass key was generated post-quantum while the resident k
 referendum on post-quantum itself. Fix: regenerate the break-glass key as conventional to
 match the resident key.
 
+The mechanism is age's own, which is worth knowing before writing a check for it: age
+constrains recipients with **stanza labels**, and a post-quantum stanza may not share a file
+with an unlabeled one. So the failure is not silent ciphertext nobody can open — age refuses
+to encrypt to the pair at all. `age-plugin-yubikey` is P-256 and emits no `postquantum`
+label, so it can never be a recipient alongside one that does.
+
 > [!NOTE]
 > This gap persisted unnoticed because nothing was in a position to check it. Under the
 > new design, incompatible pairing is caught by a plugin-defined `proof` round-trip — see

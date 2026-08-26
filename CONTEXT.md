@@ -230,7 +230,22 @@ _Avoid_: bundling (early, looser name for the same idea)
 A named set of credentials interchangeable for some purpose (e.g. `may-decrypt-my-files`),
 materialized into a derived artifact (a merged `recipients.txt`). Cross-credential
 invariants — algorithm compatibility, exposure-tier policy — are checked against a group's
-membership, not tracked per-pair.
+membership, not tracked per-pair. A group is an ordinary [[Target]]: verbs are called on it
+directly, and it carries a derived [[MaterializedBy]] naming the plugin that builds its
+file.
+
+**Target**:
+A declared name a verb is called about. Credentials and groups both qualify; an
+an identity never does, since naming one expands to the credentials that declare it.
+`outputs` are declared but not yet resolvable, because mechanism plugins do not exist.
+
+**MaterializedBy**:
+The plugin that builds a group's output artifact, derived by the evaluator from the one
+`type` its members share and never written by the operator. Named for the work rather than
+for the members, so that relaxing the shared-type rule later — genuine crossover, an SSH key
+usable as an age recipient — would be an argument about membership rather than a
+contradiction of the attribute's own name.
+_Avoid_: a group's "type" (it has none; its members do)
 
 **Hard relation**:
 A relationship between artifacts that a plugin itself enforces or defines structurally —
@@ -256,8 +271,18 @@ _Avoid_: proof, check (reserve "proof" for the distinct operation below)
 **Proof**:
 A plugin-defined functional round-trip check (encrypt/decrypt, sign/verify, SSH auth)
 confirming a credential and anything derived from it actually works — distinct from
-verify's structural diff. Optional per plugin, costs a hardware touch so it's deliberately
-invoked rather than automatic, and is purely ephemeral: no recorded outcome.
+verify's structural diff. Costs a hardware touch so it's deliberately invoked rather than
+automatic, and is purely ephemeral: no recorded outcome. Every plugin implements it, and the
+answer is per [[Target]]: `proved`, `failed`, or **not-applicable**, the last being a real
+answer about a target with no joint operation to perform, distinguishable from a failure.
+_Avoid_: "optional per plugin" (applicability is the target's property, not the plugin's)
+
+**Downstream closure**:
+The set of steps `plan` adds beyond the names the operator typed: every declared artifact
+downstream of a target whose own inputs can all be read again. Printed before anything runs,
+and never generative, so a cascaded step cannot mint, prompt, or spend a touch. Distinct from
+a filter or query, which core does not have — the edges are declared and the walk is
+deterministic.
 
 > **Note:** "cryptid protocol" (an operator's own deployment policy — e.g. a specific
 > choice of cloneable USB plus ephemeral NixOS) and "cryptid host" (a bootable live-USB

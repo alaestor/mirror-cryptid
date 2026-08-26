@@ -84,6 +84,21 @@ Every artifact cryptid manages is versioned, including derived and composed ones
 reconstructable from other artifacts. They live under their owning plugin's path
 (`public/age/`, `public/ssh/`) and get the same generation treatment as any credential.
 
+Concretely, a group's materialization sits exactly where a credential's artifacts do, keyed
+by the group's own declared name:
+
+```
+public/age/may-decrypt-my-files/20250714T093000@1/
+├── recipients.txt
+└── metadata
+```
+
+The group declares the filename (`output = "recipients.txt"`) and the class; the rest is
+derived, from `materializedBy` and the layout rules above. A rebuild that would produce
+identical bytes commits no generation and says so, which keeps the counter in lockstep with
+real production events even though the downstream closure re-derives this file often
+([ADR-0045](adr/0045-apply-re-derives-the-downstream-closure.md)).
+
 Two identifiers travel with a generation, and they answer different questions:
 
 - **`@N`** — the stable, operator-facing generation number, assigned once at creation
@@ -333,6 +348,14 @@ speculatively.
   not — is not uniformly available. Nothing is built here; retention takes a pinned set
   from its caller in the meantime. Settle it when rotation is designed, since rotation is
   what first produces a retired generation.
+
+  Now load-bearing rather than theoretical: `recipients.txt` is the first artifact that
+  consumes a *set*, and with no mark to read it consumes the current generation of each
+  member only. That is narrower than
+  [artifact-model.md](artifact-model.md#generations) promises and deliberately so — the
+  alternative, treating an absent mark as "nothing is retired", makes the recipients file
+  grow without bound and keeps rotated-out material a valid recipient forever. Wrong in the
+  safe direction, and visibly.
 
 - **OPEN, carried forward from schema.md and 05-schema:** whether host-material
   export/rekeying (re-encrypting private material for delivery to a specific host, or

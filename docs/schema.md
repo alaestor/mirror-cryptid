@@ -250,10 +250,17 @@ to the credentials that name it, uniformly for every command
 
 | Attribute | Notes |
 |---|---|
-| `members` | Credential names. No implicit membership — break-glass credentials join a group only if explicitly listed, per [Nothing is inferred](#nothing-is-inferred). Members share a `type`: one materialization lands in one plugin's box. |
+| `members` | Credential names. No implicit membership — break-glass credentials join a group only if explicitly listed, per [Nothing is inferred](#nothing-is-inferred). Members share a `type`, because the materializer has to be unambiguous and that is the only thing today that makes it so. |
 | `output` | Filename of the materialization artifact, not a path. The directory follows from `class` and the members' type ([ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md)). |
 | `class` | `secret` or `public`. Mandatory here — a group has no `exposure` to infer it from. |
-| `policy` | Constraints checked at eval and at verify (e.g. `max-exposure`, `mutually-encryptable`). |
+| `policy` | Constraints checked at eval and at verify (e.g. `max-exposure`, `mutually-encryptable`). `mutually-encryptable` also gates the group's `apply` on a passing `proof` ([ADR-0046](adr/0046-mutually-encryptable-gates-a-groups-apply-on-a-proof.md)). |
+
+A group carries one attribute nobody writes: `materializedBy`, the plugin that builds its
+file, derived by the evaluator from the members' shared `type`. It is what core dispatches a
+verb on, the same way a credential's `type` is
+([ADR-0042](adr/0042-any-declared-artifact-is-a-verb-target.md)). The file lands at
+`<class>/<materializedBy>/<group-name>/<generation>/<output>` — `output` names the filename
+and nothing more.
 
 ### Output / mechanism
 
@@ -313,6 +320,21 @@ before anything is encrypted to a set that cannot actually be decrypted by all o
 functional round-trip — is why this stays a **soft** relation rather than a schema-level
 hard link between the paired credentials: see
 [Hard relations vs. soft relations](#hard-relations-vs-soft-relations).
+
+The evaluation-time check is the cheap pre-refusal, not the whole enforcement. A group that
+sets the flag also commits its materialization only if a `proof` against it passes
+([ADR-0046](adr/0046-mutually-encryptable-gates-a-groups-apply-on-a-proof.md)), because the
+option's wording is a claim about what works rather than about what was declared.
+
+For `age`, equality between algorithm strings is not the blunt approximation
+[ADR-0024](adr/0024-algorithm-is-a-mandatory-shared-base-field.md) described. Age constrains
+which recipients may share a file using stanza labels, and the rule is exact agreement with
+no partial overlap: a `postquantum`-labeled stanza may not co-exist with an unlabeled one,
+and the client refuses. Equality models that faithfully. The age plugin's `algorithm` is
+therefore an enum of the format's own values (`x25519`, `mlkem768x25519`, growing when
+hardware recipients arrive) rather than the free string `pgp` uses — the values belong to
+the age spec, so recording them as an enum records a fact rather than a preference, and a
+typo becomes a Nix refusal instead of a runtime error with the vault already open.
 
 ## Validation
 

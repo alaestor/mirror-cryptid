@@ -207,6 +207,31 @@ A group's **output artifact** is its materialization: `recipients.txt`,
 `authorized_keys`, a published keyring. The legacy `mergepubs` scripts already implement
 this; groups simply give it a name.
 
+The materialization is an ordinary output and the group is an ordinary target: `apply`
+builds the file, `probe` reports whether it still matches the members, `proof` round-trips
+it. Which plugin does that work is `materializedBy`, derived by the evaluator from the one
+type the members share
+([ADR-0042](adr/0042-any-declared-artifact-is-a-verb-target.md)), and it lands at
+`<class>/<materializedBy>/<group-name>/<generation>/<output>` like everything else
+([state.md](state.md#every-artifact-is-a-versioned-plugin-owned-output)).
+
+It re-derives on its own. Changing a member leaves it stale, so `plan` includes it in the
+downstream closure of whatever the operator named, and `apply` rebuilds it — a step whose
+inputs are all re-readable, so it never mints, never prompts, and never spends a touch
+([ADR-0045](adr/0045-apply-re-derives-the-downstream-closure.md)). A rebuild that would
+produce identical bytes commits nothing and says so, because a generation exists only
+alongside a real production event. Staleness that survives, because the operator ran
+`verify` rather than `apply`, is a `verify` finding: `verify` heals records, never
+artifacts.
+
+One deliberate shortfall for now. The merge consumes the **current** generation of each
+member and no other, where this doc's [Generations](#generations) section promises "all
+generations not marked retired". The retired mark does not exist on disk
+([state.md](state.md#open-questions)), and reading its absence as "nothing is retired" would
+mean the recipients file only ever grows and old material stays a recipient forever — wrong
+in the dangerous direction rather than the safe one. Rotation is what first produces a
+generation anyone would retire, and rotation is not designed yet.
+
 Groups are where cross-credential invariants live. "Anything encrypted to the resident key
 must also be encrypted to break-glass" stops being a rule the operator remembers and
 becomes a property of the set — both are members, the recipients file is the
@@ -219,7 +244,10 @@ is enforced: *"no `host-resident` member may join `may-login-to-hosts`"* is chec
 > (segment 02). [ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md) already
 > settles that members must share one `type`, which is how "which plugin materializes and
 > exercises this group" avoids being inferred: it's read off the members' declared type,
-> never guessed from what the key material is capable of. That rule has a real gap,
+> never guessed from what the key material is capable of, and surfaces to core as the
+> derived `materializedBy` (ADR-0042). That attribute is named for the work rather than for
+> the members precisely so the gap below can be closed later without contradicting it.
+> That rule has a real gap,
 > deliberately unsolved here: genuine crossover — an SSH key usable as an age recipient,
 > say — has no expression under the current single-type-group model, and the type-sharing
 > rule forbids it outright rather than accommodating it. If that needs solving, it likely
@@ -256,7 +284,7 @@ Two distinct checking operations, deliberately not merged into one:
 | Cost | Cheap, touchless | Costs a hardware touch (where hardware is involved) |
 | When it runs | Automatic, run freely and often | Deliberate — an explicit, separately-invoked operation |
 | Produces | Nothing (a report; recorded-vs-observed drift self-heals) | Nothing (a report only; purely ephemeral) |
-| Plugin support | Every plugin implements `probe` | Optional — implemented only where a joint operation exists to prove |
+| Plugin support | Every plugin implements `probe` | Every plugin implements `proof`; the answer is `not-applicable` where a target has no joint operation |
 
 ### Verify
 
@@ -303,16 +331,33 @@ could.
 it with each member of a group, sign and verify, authenticate an SSH key against its
 stored public half — confirming a credential and anything derived from it (a merged
 recipients file, an `authorized_keys` entry) actually functions, not just that it
-structurally exists. It's optional per plugin: implemented only where a plugin has a
-meaningful joint operation to prove. Age's round-trip clearly qualifies. SSH's break-glass
-isn't used to jointly decrypt anything with the resident key, so an SSH plugin may
-implement nothing here. PGP's joint operation is not a break-glass pairing at all — it's
+structurally exists. It applies wherever there is a meaningful joint operation to prove.
+Age's round-trip clearly qualifies. SSH's break-glass isn't used to jointly decrypt anything
+with the resident key, so an SSH plugin may have nothing to prove for any target it is
+handed. PGP's joint operation is not a break-glass pairing at all — it's
 the primary certifying its subkeys, and each subkey performing the purpose it was declared
 for — which is a sharper case than age's, because card binding fails silently: a subkey can
 be structurally present and correctly declared while carrying a certification from the
-wrong primary, and `verify` reports that as healthy. Presence of the capability is what
-determines applicability — no separate opt-in flag on a group. See
+wrong primary, and `verify` reports that as healthy. See
 [ADR-0030](adr/0030-pgps-proof-is-subkey-certification-not-a-break-glass-pairing.md).
+
+Applicability is a property of the **target**, not of the plugin. `age` proves an encryption
+group and has nothing to say about a group of signing keys; `pgp` proves a certified subkey
+and has nothing to say about a lone certify-only primary. So every plugin implements
+`proof`, and the answer is `proved`, `failed`, or `not-applicable` with a reason. Declining
+is something a plugin says, not something core infers from a missing implementation, and
+there is still no opt-in flag anywhere in the schema
+([ADR-0043](adr/0043-proof-is-mandatory-and-answers-per-target.md)).
+
+One group policy makes proof mandatory rather than deliberate.
+`policy.mutually-encryptable` asserts that every member is usable as a recipient alongside
+every other, which is a claim about what works and not about what was declared, so a group
+that sets it commits its materialization only if a proof against that materialization
+succeeds ([ADR-0046](adr/0046-mutually-encryptable-gates-a-groups-apply-on-a-proof.md)). For
+age this asks the tool rather than re-implementing its rules: age's stanza labels already
+forbid a post-quantum recipient from sharing a file with a conventional one, and the client
+refuses the mismatch. The live break-glass bug was never "encrypted but undecryptable" —
+age would have declined to encrypt.
 
 ### Known gaps, and a future rework of `verify`
 
@@ -331,19 +376,27 @@ actually buys once the vault is closed:
   - **audit** — `proof`, run against every item, touch budget and all.
 
   This is an off-the-cuff split, not a committed design — recorded so it isn't
-  rediscovered from scratch, not to be implemented as specified here.
-- **`probe` gap:** `plugin_pgp.py`'s `probe()` already collects `observed["key"]`
-  (whether the secret key file exists, vault open) but core's `verify.check()` never reads
-  it — none of `declared_exists`/`algorithm_agrees`/`expiry_is_not_imminent`/
-  `no_secret_outside_the_vault` consume it. A fully missing secret key currently passes
-  `verify` silently even with the vault open, because the one fact that could catch it is
-  gathered and then dropped.
-- **`apply` should `proof` before committing, and currently doesn't.** Minting consumes
-  entropy and so can never be reproduced, and atomic-commit is the model's own invariant;
-  an `apply` that commits material without confirming it works is committing on faith.
-  `run_apply` (`cli.py`) does not call `proof` today. Distinct from the
-  `glance`/`gaze`/`audit` idea above — this one is a straightforward correctness gap in
-  `apply` itself, not a redesign.
+  rediscovered from scratch, not to be implemented as specified here. Part of it has since
+  arrived on its own terms rather than as a level: `proof` is built, deliberately invoked,
+  and `verify` is still touchless. What remains unresolved is only the middle rung, a
+  vault-open reconciliation of public against private that spends no touch. Two plugins is
+  not enough evidence to design a level nobody has yet needed.
+- **RESOLVED — the `probe` gap was a missing judgment, not discarded evidence.** This
+  entry originally said core's `verify.check()` gathers `observed["key"]` and drops it. The
+  framing predates [ADR-0038](adr/0038-judgment-follows-scope.md): core may judge only the
+  flat shared base, and whether a plugin's own secret files are present inside its own box
+  is the plugin's claim to make. Nobody was forming the judgment, and the plugin was the one
+  with the fact in hand. The fix is a `Finding` returned by `probe` when the vault is open
+  and the declared secret material is absent, which is the channel
+  [ADR-0036](adr/0036-verify-severity-is-an-operator-setting-not-a-property-of-a-finding.md)
+  already provides.
+- **RESOLVED — `apply` proves before committing, and the gate lives in the plugin.** The
+  reason it did not was structural rather than an oversight: the temporary area is
+  `generations.stage()`, driven by the plugin inside its own `apply`, and core sees one
+  atomic call with no handle on staged state. So the plugin proves what it built before it
+  commits, and core is not the enforcer — a cost named rather than hidden, with the
+  conformance harness as the place it becomes checkable. See
+  [ADR-0044](adr/0044-a-plugin-proof-gates-its-own-irreversible-apply.md).
 
 `proof` climbs a declared composition: proving `my-host` proves its declared children, then
 proves whatever merge/derived artifacts consume them.
@@ -360,9 +413,17 @@ explicitly allows, and is exactly the case `proof` exists to catch.
 
 `proof` is also baked into minting and rotation themselves: the rule generates into a
 temporary area, proves it, and only then commits — see
-[Committing irreversibly](#committing-irreversibly) above. See
-[ADR-0010](adr/0010-proof-is-a-distinct-operation.md) and
-[ADR-0011](adr/0011-irreversible-operations-commit-atomically.md).
+[Committing irreversibly](#committing-irreversibly) above. The gate is inside the plugin,
+because the temporary area is, so proof's touches are counted in the plugin's own
+`requires:` rather than added by core. See
+[ADR-0010](adr/0010-proof-is-a-distinct-operation.md),
+[ADR-0011](adr/0011-irreversible-operations-commit-atomically.md), and
+[ADR-0044](adr/0044-a-plugin-proof-gates-its-own-irreversible-apply.md).
+
+Atomicity reaches one plugin call and no further. An invocation that mints a credential and
+then re-derives a group consuming it can leave the first committed and the second not; that
+is correct, since minted material cannot be un-minted, and re-running `plan` reports exactly
+the work that remains.
 
 ## What this buys, concretely
 
@@ -374,7 +435,7 @@ subkey:
 3. The graph now has a stale derived artifact (the group's materialization) and a missing
    generative artifact (the subkey itself).
 4. `plan` reports exactly that, including the touch count for certifying with the primary.
-5. `apply` mints the subkey into a temporary area, proves it (where the plugin implements
-   proof), commits it, and regenerates every derived artifact downstream.
+5. `apply` mints the subkey into a temporary area, the plugin proves it, commits it, and
+   every derived artifact downstream regenerates in the same invocation.
 
 No script was edited.
