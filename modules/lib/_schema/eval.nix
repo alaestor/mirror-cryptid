@@ -135,8 +135,10 @@ let
         group
         // {
           # The owning plugin, derived once here rather than by every reader walking
-          # members and inputs back to a credential.
-          type = artifactType name;
+          # members and inputs back to a credential. Named `materializedBy` rather than
+          # `type` on purpose (ADR-0042): this is a claim about the work, not about what
+          # the group is.
+          materializedBy = artifactType name;
           path = "${tree group.class}/${artifactType name}/${group.output}";
         }
       ) top.groups;

@@ -30,7 +30,7 @@ FALLBACK = {
             "identity": "alice",
         }
     },
-    "groups": {"signers": {"type": "pgp", "members": ["alice/primary"]}},
+    "groups": {"signers": {"materializedBy": "pgp", "members": ["alice/primary"]}},
     "outputs": {"paper-primary": {"type": "pgp", "mechanism": "paperkey"}},
 }
 
@@ -53,11 +53,21 @@ class Resolution(unittest.TestCase):
         self.assertEqual(target.kind, "credentials")
         self.assertEqual(target.type, "pgp")
 
-    def test_a_group_and_an_output_resolve_to_a_plugin_too(self):
-        # Neither declares a `type`; the manifest derives the owning plugin from what they
-        # are made of, so core never walks members or inputs itself.
-        self.assertEqual(self.manifest.resolve("signers").type, "pgp")
-        self.assertEqual(self.manifest.resolve("paper-primary").type, "pgp")
+    def test_a_group_resolves_through_its_derived_materializer(self):
+        # A group never declares `type`; the manifest derives `materializedBy` from what
+        # its members are made of, so core never walks members itself.
+        target = self.manifest.resolve("signers")
+
+        self.assertEqual(target.kind, "groups")
+        self.assertEqual(target.type, "pgp")
+
+    def test_an_output_target_is_refused_legibly(self):
+        # Mechanism plugins do not exist, so an output is not a dispatchable target yet.
+        with self.assertRaises(manifest.SchemaError) as refusal:
+            self.manifest.resolve("paper-primary")
+
+        self.assertIn("paper-primary", str(refusal.exception))
+        self.assertIn("output", str(refusal.exception))
 
     def test_an_undeclared_name_is_refused_without_a_suggestion(self):
         with self.assertRaises(manifest.SchemaError) as refusal:

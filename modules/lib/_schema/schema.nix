@@ -56,10 +56,11 @@ let
         }";
       }
       {
-        # The materialization lives in one plugin's box, so it cannot merge two plugins.
+        # `materializedBy` (ADR-0042) is derived from the one type the members share, so
+        # the members must agree on a type or there is nothing unambiguous to derive.
         assertion =
           !(lib.all (member: credentials ? ${member}) group.members) || lib.length (memberTypes group) <= 1;
-        message = "group '${name}' mixes credential types: ${toString (memberTypes group)}";
+        message = "group '${name}' has no unambiguous materializer: its members mix credential types: ${toString (memberTypes group)}";
       }
       {
         assertion =

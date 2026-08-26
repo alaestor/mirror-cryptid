@@ -34,6 +34,13 @@ SCHEMA = "default.nix"
 # construction: the schema refuses a name declared twice.
 KINDS = ("credentials", "groups", "outputs")
 
+# The attribute that names the plugin a kind dispatches to. A credential declares `type`;
+# a group never does (ADR-0042) — the evaluator derives `materializedBy` from the one type
+# its members share, so core reads that instead. `declared()` still walks `outputs` with
+# `type`, the attribute the evaluator gives every kind for path derivation (ADR-0023); only
+# `resolve()` refuses to hand one back, since outputs are not yet dispatchable.
+TYPE_FIELD = {"credentials": "type", "groups": "materializedBy", "outputs": "type"}
+
 
 class SchemaError(Exception):
     """The schema could not be evaluated, or does not say what was asked of it."""
@@ -115,8 +122,17 @@ class Manifest:
             declared = self.data.get(kind, {})
 
             if name in declared:
+                if kind == "outputs":
+                    # Mechanism plugins do not exist, so there is no plugin to dispatch
+                    # to. Failing loudly here beats inventing a mapping this segment
+                    # cannot test (ADR-0042).
+                    raise SchemaError(
+                        f"'{name}' is an output; outputs are not resolvable targets "
+                        "yet, since no mechanism plugin exists to materialize them"
+                    )
+
                 attributes = declared[name]
-                return Target(name, kind, attributes["type"], attributes)
+                return Target(name, kind, attributes[TYPE_FIELD[kind]], attributes)
 
         raise SchemaError(f"'{name}' is not declared in the schema")
 
@@ -129,7 +145,7 @@ class Manifest:
         document (recovery.py).
         """
         return tuple(
-            Target(name, kind, attributes["type"], attributes)
+            Target(name, kind, attributes[TYPE_FIELD[kind]], attributes)
             for kind in KINDS
             for name, attributes in self.data.get(kind, {}).items()
         )
