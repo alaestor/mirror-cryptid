@@ -156,17 +156,18 @@ per [artifact-model.md](artifact-model.md#verify).
 `probe` answers twice, because it has two audiences. `observed` is the plugin's own
 vocabulary — whatever detail that credential type finds worth reporting, which for PGP is
 key flags, user IDs, and which generations exist on each side of the vault boundary.
-`facts` is the small shared set core diffs: `exists`, `algorithm`, and `expires` as an
-ISO 8601 instant.
+`facts` is the shared set core diffs, and it is exactly one field: `exists`.
 
-The split follows the schema's. `verify` is a three-way diff that has to work for every
-plugin, so it can only compare fields every plugin can be asked for, and those are exactly
-the ones the shared credential base already declares
-([ADR-0012](adr/0012-schema-is-a-nix-module-system-with-a-shared-base.md)). Core compares
-`algorithm` for equality and never interprets it, the same posture
-[schema.md](schema.md)'s "Algorithm compatibility" gives the declared one. Everything a
-plugin knows beyond that stays in `observed`, where it is `explain`'s material rather than
-something core is tempted to reason about.
+The split follows the schema's, and so does the shrinking. `verify` is a three-way diff
+that has to work for every plugin, so core may only judge fields it declared itself — the
+flat shared base — while everything under a credential's `config` is judged by the plugin
+that owns it ([ADR-0038](adr/0038-judgment-follows-scope.md)). `algorithm` and `expiry`
+both moved there, taking their checks with them: a plugin that wants an opinion about
+either returns it as a `Finding`, the channel
+[ADR-0036](adr/0036-verify-severity-is-an-operator-setting-not-a-property-of-a-finding.md)
+already requires. `exists` stays core's because the artifact's `class` and path are core's.
+Everything else a plugin knows stays in `observed`, where it is `explain`'s material rather
+than something core is tempted to reason about.
 
 Normalizing is the plugin's job, not core's. `sq` reports an expiry as prose with a
 parenthetical duration after it; teaching core to read one tool's prose would make core
@@ -198,11 +199,12 @@ the app home's paths, and `private/` as `null` rather than a path when the vault
 The answer is one JSON object on stdout.
 
 The manifest travels in full rather than the target's own attributes alone, because a
-plugin may own a *top-level* schema block. PGP's `identity` is the worked example: the user
-IDs a primary key is minted under live there, not on the credential, so a request carrying
-only the credential could not say who the key is for. Core has no way to know which
-top-level keys belong to which plugin, so it hands over all of them rather than guessing.
-This costs nothing in confidentiality — the manifest is public by design, being
+plugin's work routinely reaches past its own credential: `certifiedBy` names another
+credential, a group's members are elsewhere, and a plugin asked to materialize a group has
+to read all of them. The schema's top level is core's vocabulary alone — no plugin
+contributes a block to it ([ADR-0039](adr/0039-identity-is-a-core-entity-and-a-selector.md))
+— so this is no longer core handing over keys it cannot attribute, but core declining to
+predict which declared artifacts a plugin will need. This costs nothing in confidentiality — the manifest is public by design, being
 fingerprints, public keys, and structure — and it is a widening of what a plugin may read
 about the *schema*, never about the vault.
 

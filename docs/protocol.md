@@ -131,6 +131,11 @@ per-deployment choice:
 | age resident + break-glass | `rotate`, together | Distinct material rotated as a pair |
 | SSH resident + break-glass | `rotate`, together | Distinct material rotated as a pair |
 
+`extend` is a PGP-native operation on a PGP-native field — it extends the certificate's
+`expiry`, which lives in the pgp plugin's `config`. It is not part of `rotationCadence`,
+whose value is a bare duration and nothing else
+([ADR-0033](adr/0033-rotation-cadence-is-a-flat-cryptid-scope-field.md)).
+
 *When* — the cadence — is not a protocol value. It is declared explicitly per credential
 in the schema, with **no default**: an operator who hasn't decided a cadence hasn't
 finished declaring the credential. See [ADR-0005](adr/0005-no-protocol-level-defaults.md).
@@ -164,9 +169,12 @@ match the resident key.
 
 ## Multiple identities
 
-The schema supports more than one PGP identity as a natural consequence of the same
+The schema supports more than one identity as a natural consequence of the same
 multiplicity every other credential type already has — no special-casing "the one
-identity." See [ADR-0007](adr/0007-multiple-identities-are-first-class.md).
+identity." See [ADR-0007](adr/0007-multiple-identities-are-first-class.md). An identity is
+core's rather than the pgp plugin's, so this holds for every credential type and not only
+for PGP, and it doubles as the operator's selector: naming one expands to the credentials
+that declare it ([ADR-0039](adr/0039-identity-is-a-core-entity-and-a-selector.md)).
 
 ## Hardware token identity
 

@@ -284,8 +284,12 @@ Verify also checks the properties the model makes checkable:
 - Every declared artifact exists.
 - No `secret` artifact exists outside the vault.
 - Every group's materialization matches its members.
-- No expiry is closer than its warning threshold.
 - No exposure-tier policy is violated.
+
+Expiry is checked too, but by the plugin rather than by core: it is a property of the
+certificate, enforced by every consumer that reads the key and by no mechanism of
+cryptid's, so the plugin returns it as a finding of its own
+([ADR-0038](adr/0038-judgment-follows-scope.md)).
 
 ### Proof
 

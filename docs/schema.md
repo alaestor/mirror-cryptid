@@ -46,16 +46,29 @@ adequate one.
 
 The schema is not one flat, ever-growing attribute set owned entirely by core. Core
 defines a small, genuinely type-agnostic **shared base** — fields true of *every*
-credential regardless of type. Each plugin then contributes its own `options`/`config`
-layered on top of that base, the same shape a NixOS service module uses to layer
-type-specific options onto a common `enable`/`package` base. `type` selects which
-plugin's module applies to a given credential declaration.
+credential regardless of type, and they sit flat on the credential. Each plugin then
+contributes its own options under that credential's **`config`** block, the same shape a
+NixOS service module uses to layer type-specific options onto a common `enable`/`package`
+base. `type` selects which plugin's module applies, and a credential is exactly one
+plugin's, which is why the block is keyed by the fixed word `config` rather than by the
+plugin's name (ADR-0037).
 
-This keeps core honest about what's actually universal. PGP's `identity` block (a
-primary key certifying its subkeys) and PGP's native `expiry` field are **PGP-plugin
-concepts**, not core ones — age and SSH credentials have neither. Promoting them to core
-would either force every other plugin to carry meaningless fields, or force core to grow
-a special case per plugin as new ones ship. See [ADR-0012](adr/0012-schema-is-a-nix-module-system-with-a-shared-base.md).
+Which bucket a field belongs to is decided by **who consumes it**, never by whose
+vocabulary its value is drawn from. PGP's native `expiry`, its `userids`, and even
+`algorithm` are read only by the plugin that understands them, so all three live in
+`config`; `algorithm`'s value being plugin vocabulary is not what puts it there, core's
+inability to interpret it is (ADR-0038). Promoting them to core would either force every
+other plugin to carry meaningless fields, or force core to grow a special case per plugin
+as new ones ship. See [ADR-0012](adr/0012-schema-is-a-nix-module-system-with-a-shared-base.md).
+
+A plugin's schema module declares four things, and nothing else: the `purposes` it can
+implement, the `credential` options it contributes under `config`, any assertions it
+contributes at `schema` level, and the `references` — attribute paths into its own `config`
+— naming which of its options point at another declared artifact. That last one is the
+whole of what core learns about a plugin's relations. Core resolves those references,
+refuses a dangling one, and refuses a cycle; what the relation *means* stays the plugin's,
+and core never learns the word "subkey"
+([ADR-0040](adr/0040-credential-references-are-typed-edges-a-plugin-declares.md)).
 
 ### Hard relations vs. soft relations
 
@@ -65,7 +78,9 @@ Two, deliberately different, kinds of relationship exist between credentials:
   PGP's primary-certifies-subkey relationship is the concrete instance in this codebase;
   a plugin without a structural mechanism (SSH, age) simply has none. Hard relations are
   scoped entirely to the plugin that defines them — core never invents one on a plugin's
-  behalf.
+  behalf. A plugin *states* one by declaring which of its `config` options are credential
+  references, which core resolves and refuses cycles in without ever learning what the
+  relation means (ADR-0040).
 - **Soft relation**: a relationship expressed only by naming convention (`alice/`,
   `pc/`), carrying zero enforced meaning. Purely for the operator's own legibility; an
   external tool may key off these names, but cryptid attaches no semantics to them.
@@ -90,61 +105,69 @@ here.
 
   devices.yubikey-primary.meta.description = "Daily-driver token.";
 
-  identity.alice = {
-    # PGP-plugin-owned concept: identity has no meaning outside pgp's own module.
-    userids = [ "Alice Adams <alice@example.org>" ];
-    primary = "alice/primary";    # a reference; every credential is declared once
-  };
+  identities.alice.meta.description = "Personal identity.";
 
   credentials = {
     "alice/primary" = {
       type = "pgp";
+      identity = "alice";
       purpose = "certification";
       exposure = "offline";
-      algorithm = "ed25519";
-      expiry = "13mo";              # PGP-native field, not core
-      rotationCadence = "extend/13mo";
+      rotationCadence = "13mo";     # cryptid's policy vocabulary; diagnostic only
+      config = {                    # everything the pgp plugin owns
+        algorithm = "ed25519";
+        userids = [ "Alice Adams <alice@example.org>" ];
+        expiry = "13mo";            # PGP-native: enforced by consumers, not by cryptid
+      };
     };
 
     "alice/card-sign" = {
       type = "pgp";
+      identity = "alice";
       purpose = "signing";
       exposure = "hardware";
       device = "yubikey-primary";
-      algorithm = "ed25519";
-      expiry = "13mo";
       rotationCadence = "13mo";
       meta.description = "Card-resident PGP signing subkey, daily-driver.";
+      config = {
+        algorithm = "ed25519";
+        expiry = "13mo";
+      };
     };
 
     "alice/builder-sign" = {
       type = "pgp";
+      identity = "alice";
       purpose = "signing";
       exposure = "host-resident";
       host = "builder";
-      algorithm = "ed25519";
-      expiry = "3mo";
       rotationCadence = "3mo";
       meta.description = "Autonomous signing subkey for the builder host.";
+      config = {
+        algorithm = "ed25519";
+        expiry = "3mo";
+      };
     };
 
     "alice/laptop-age" = {
       type = "age";
+      identity = "alice";
       purpose = "encryption";
       exposure = "hardware";
       device = "yubikey-primary";
-      algorithm = "x25519";
       recovery = "alice/laptop-age-bg";   # explicit link, not implicit creation
       rotationCadence = "1y";
+      config.algorithm = "x25519";
     };
 
     "alice/laptop-age-bg" = {
       type = "age";
+      identity = "alice";
       purpose = "encryption";
       exposure = "offline";
-      algorithm = "x25519";         # agreeing with its pair is the point; see below
       rotationCadence = "1y";
       meta.description = "Break-glass pair for alice/laptop-age.";
+      config.algorithm = "x25519";        # agreeing with its pair is the point; see below
     };
   };
 
@@ -195,18 +218,33 @@ here.
 | `exposure` | `offline` \| `hardware` \| `host-resident`. See [threat-model.md](threat-model.md#exposure-tier). |
 | `device` / `host` | Where it lives — two separate attributes, not one polymorphic field, since `exposure` already discriminates the tier. |
 | `recovery` | Explicit reference to another credential's name (or absent), never a keyword. Nothing is inferred; see [Nothing is inferred](#nothing-is-inferred) below. |
-| `algorithm` | The concrete algorithm or recipient type, in the plugin's own vocabulary. Mandatory, no default. Core compares it for equality and never interprets it; see [Algorithm compatibility](#algorithm-compatibility) and [ADR-0024](adr/0024-algorithm-is-a-mandatory-shared-base-field.md). |
+| `identity` | Explicit reference to a declared identity, or absent — a device secret belongs to no person. Also the operator's selector: `verify alice` expands to every credential naming Alice ([ADR-0039](adr/0039-identity-is-a-core-entity-and-a-selector.md)). |
 | `class` | `secret` or `public`. Defaults to `public` for `hardware` exposure (the secret half never lands on disk) and `secret` otherwise; overridable. Picks the tree the credential's artifacts live in — see [ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md). |
-| `rotationCadence` | Duration, mandatory, **no default** — carried from [protocol.md](protocol.md#rotation-and-expiry) and [ADR-0005](adr/0005-no-protocol-level-defaults.md). Universal: every credential has a rotation policy even if it has no native cryptographic expiry to set. |
-| `meta.description` | Free text. Inspectable documentation in place of ad-hoc comments. |
+| `rotationCadence` | A bare duration, mandatory, **no default** — carried from [protocol.md](protocol.md#rotation-and-expiry) and [ADR-0005](adr/0005-no-protocol-level-defaults.md). `"never"` is legitimate and says something the field's absence does not. Universal: every credential has a rotation policy even if it has no native cryptographic expiry to set. Purely diagnostic ([ADR-0033](adr/0033-rotation-cadence-is-a-flat-cryptid-scope-field.md)). |
+| `config` | The owning plugin's own options. Core validates the block's shape through the plugin's module and reads nothing inside it, except the references the plugin declares. |
+| `meta.description` | Free text, for exposition only. Inspectable documentation in place of ad-hoc comments; nothing reads it to decide anything. |
 
-### Plugin-owned extensions (examples, not exhaustive)
+### Plugin-owned extensions, under `config` (examples, not exhaustive)
 
-| Plugin | Extra options |
+| Plugin | Options under `config` |
 |---|---|
-| `pgp` | `identity` (hard relation: primary certifies subkeys), `expiry` (native field) |
-| `age` | plugin-specific recipient handling; the recipient type itself is the shared `algorithm` |
-| `ssh` | authorized-principal and certificate concepts; the key type is the shared `algorithm` |
+| `pgp` | `algorithm`, `expiry` (native field), `userids` on a certification primary, and `certifiedBy` when subkeys land (hard relation: primary certifies subkeys) |
+| `age` | `algorithm` as the recipient type, plus plugin-specific recipient handling |
+| `ssh` | `algorithm` as the key type, plus authorized-principal and certificate concepts |
+
+### Identity
+
+A person or role credentials belong to, declared once at the top level and named by the
+`identity` field on each credential. Core owns it — an identity spans plugins — while
+whatever a plugin needs to *mint* under that identity, such as PGP's `userids`, stays in
+the credential's `config`. An identity is a **selector, never a target**: it has no
+artifacts, no directory, and no plugin acts on it. Naming one on the command line expands
+to the credentials that name it, uniformly for every command
+([ADR-0039](adr/0039-identity-is-a-core-entity-and-a-selector.md)).
+
+| Attribute | Notes |
+|---|---|
+| `meta.description` | Free text. An identity carries nothing else; nothing is inferred from its name. |
 
 ### Group
 
@@ -250,8 +288,10 @@ graph.
 Credentials must record their **concrete algorithm / recipient type**, not merely their
 purpose. This is not bookkeeping — it is load-bearing, and there is a live example. The
 field is `algorithm`, mandatory on every credential, written in the plugin's own
-vocabulary; core compares it for equality and never interprets it, per
-[ADR-0024](adr/0024-algorithm-is-a-mandatory-shared-base-field.md).
+vocabulary and declared under that plugin's `config`. Core neither reads nor compares it:
+equality across two spellings of a curve name is not compatibility, and only the plugin
+that issued the vocabulary can judge it, per
+[ADR-0038](adr/0038-judgment-follows-scope.md).
 
 The current age break-glass key was generated as post-quantum, while `age-plugin-yubikey`
 supports only conventional recipients. The two therefore **cannot be encrypted to
@@ -265,8 +305,11 @@ policy.mutually-encryptable = true
 ```
 
 *"Every member of this group must be usable as a recipient in a single operation alongside
-every other member."* Violations are caught at evaluation time, before anything is
-encrypted to a set that cannot actually be decrypted by all of it. This — plus `proof`'s
+every other member."* The option is core's, because how strict a group must be is the
+operator's policy in cryptid's vocabulary; the enforcement belongs to the plugin, whose own
+schema module contributes the assertion. Violations are still caught at evaluation time,
+before anything is encrypted to a set that cannot actually be decrypted by all of it. This
+— plus `proof`'s
 functional round-trip — is why this stays a **soft** relation rather than a schema-level
 hard link between the paired credentials: see
 [Hard relations vs. soft relations](#hard-relations-vs-soft-relations).
@@ -286,9 +329,12 @@ pinning. The schema should refuse to evaluate when:
 - a mechanism's input doesn't exist, or the dependency graph has a cycle
 - a credential requiring hardware names a device that isn't declared
 - a group requires mutual encryptability and its members' algorithms are incompatible
-- a credential omits `rotationCadence`, `algorithm`, or the schema omits `schemaVersion`
-- a reference dangles: a `recovery`, a group member, or an `identity`'s `primary`
-- an identity's `primary` is not a certification-purpose PGP credential
+- a credential omits `rotationCadence` or `algorithm`, or the schema omits `schemaVersion`
+- a reference dangles: a `recovery`, a group member, a credential's `identity`, or any
+  reference a plugin declared among its `config` options
+  ([ADR-0040](adr/0040-credential-references-are-typed-edges-a-plugin-declares.md))
+- a plugin's own assertion fails — that a certifying primary is a certification-purpose
+  credential of its own type, for instance
 - a declaration carries an attribute no module declares, which is the module system's
   own default and is accepted deliberately (the parked `extension.<name>` escape hatch in
   [unplanned-feature-ideas.md](unplanned-feature-ideas.md) is refused, not merely unbuilt)
@@ -300,7 +346,9 @@ disk is `verify`'s job.
 
 Catching these at eval — before touching hardware — is most of the point. Every entry
 here has a fixture under `tests/schema/refused/` that must fail to evaluate; a validator
-with no failing test proves nothing.
+with no failing test proves nothing. The fixtures still speak the pre-`config` language:
+they are inputs to `checks.schema`, so they change with the evaluator that reads them, not
+with this document.
 
 ## Nothing is inferred
 
@@ -353,9 +401,10 @@ but that is entirely outside cryptid's scope. See
   certification primary so far, not a rejection of the multi-capability case, just not
   reached. If a plugin needs to express it, the shape floated in discussion was a
   `capability.{certify,sign,encrypt,authenticate}` set of booleans replacing the scalar
-  `purpose` for plugins that need it — but this raises its own question before it can be
+  `purpose` for plugins that need it (in the plugin's `config`, since a plugin needing it
+  is exactly what would make it not universal) — but this raises its own question before it can be
   built: `algorithm`, `exposure`, and the identity/`recovery` reference machinery all
-  assume a credential has exactly one `purpose` to check against (e.g. an identity's
-  `primary` must be `purpose == "certification"`), so multi-capability isn't just an
+  assume a credential has exactly one `purpose` to check against (a certifying primary
+  must be `purpose == "certification"`), so multi-capability isn't just an
   additional field, it touches every place `purpose` is currently compared as a scalar.
   No shape committed; recording the gap so it isn't rediscovered from scratch.
