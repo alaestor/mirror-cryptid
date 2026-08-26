@@ -15,7 +15,14 @@ from .errors import Refused
 
 
 def describe(_request: dict[str, Any]) -> dict[str, Any]:
-    """What this plugin can do — the answer core can trust without running anything."""
+    """What this plugin can do — the answer core can trust without running anything.
+
+    `requires` is a per-verb ceiling (ADR-0049): the most that verb could ever need, over
+    any target. `plan` and `apply` can mint, so both may need the vault; `proof` reads a
+    secret identity for both a lone credential's own round trip and a group's joint one,
+    so it needs the vault too. `describe`, `probe`, `export`, and `recover` are all
+    touchless and read only what a closed vault already exposes.
+    """
     return {
         "purposes": [PURPOSE],
         "exposures": [EXPOSURE],
@@ -26,6 +33,11 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
         "artifacts": {
             "secret": [IDENTITY],
             "public": [RECIPIENT],
+        },
+        "requires": {
+            "plan": ["vault-unlocked"],
+            "apply": ["vault-unlocked"],
+            "proof": ["vault-unlocked"],
         },
     }
 

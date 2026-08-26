@@ -157,5 +157,43 @@ class Invocation(Plugged):
             plugins.prove(target(), SCHEMA, self.home)
 
 
+class Ceiling(Plugged):
+    def setUp(self):
+        super().setUp()
+        self.home = Home(self.root / "home")
+        self.home.create()
+
+    def test_describes_ceiling_is_read_per_verb(self):
+        self.answers(requires=["vault-unlocked"])
+
+        ceiling = plugins.ceiling("fake", self.home)
+
+        self.assertEqual(
+            [requirement.kind for requirement in ceiling["plan"]], ["vault-unlocked"]
+        )
+        self.assertEqual(self.calls()[0]["verb"], "describe")
+
+    def test_a_plan_within_its_own_ceiling_prechecks_clean(self):
+        self.answers(requires=["vault-unlocked"])
+
+        answer = plugins.ask("plan", target(), SCHEMA, self.home)
+
+        plugins.precheck("plan", answer, "fake", self.home)  # does not raise
+
+    def test_a_ceiling_that_under_declares_its_own_plan_is_a_plugin_error(self):
+        # `describe`'s ceiling is fetched once, cached, then the fake is told to answer
+        # `plan` with something its own `describe` never claimed for that verb.
+        self.answers(requires=[])
+        plugins.ceiling("fake", self.home)
+
+        self.answers(requires=["vault-unlocked"])
+        answer = plugins.ask("plan", target(), SCHEMA, self.home)
+
+        with self.assertRaises(plugins.PluginError) as failure:
+            plugins.precheck("plan", answer, "fake", self.home)
+
+        self.assertIn("beyond its own describe ceiling", str(failure.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -23,6 +23,7 @@ descriptor is its own business, and cryptid runs no agent that would outlive the
 > answers `proof` for every target it is handed, tri-state, with a reason.
 """
 
+import functools
 import json
 import os
 import subprocess
@@ -262,6 +263,27 @@ def call(
     return answered
 
 
+@functools.lru_cache(maxsize=None)
+def ceiling(target_type: str, home: Home) -> dict[str, tuple[Requirement, ...]]:
+    """`describe`'s per-verb requirement ceiling (ADR-0049): the most a verb could ever
+    need, over any target. Core prechecks capability against this before it has resolved
+    a target, and it is what the conformance harness reads to decide which tier a verb is
+    eligible for.
+
+    `describe` needs no resolved target and no schema to answer, so a bare synthetic
+    target and an empty manifest are enough to ask it — this adds one call per plugin
+    `type` actually touched, cached for the life of the process, never one per target or
+    per verb.
+    """
+    target = Target(name="", kind="credentials", type=target_type, attributes={})
+    described = call("describe", target, Manifest({}), home)
+
+    return {
+        verb: tuple(Requirement.parse(entry) for entry in entries)
+        for verb, entries in described.get("requires", {}).items()
+    }
+
+
 def steps(target: Target, manifest: Manifest, home: Home) -> tuple[Step, ...]:
     """A plugin's `recover` answer: how to use this credential with cryptid gone.
 
@@ -289,6 +311,33 @@ def ask(
         ),
         actions=tuple(Action.parse(entry) for entry in answered.get("actions", [])),
     )
+
+
+def precheck(verb: str, answer: Answer, target_type: str, home: Home) -> None:
+    """Confirm a verb's answer stayed within its own declared ceiling (ADR-0049).
+
+    `describe`'s per-verb `requires:` is the most that verb could ever need, over any
+    target; `plan`'s is binding, computed against the resolved target. If `plan` names a
+    requirement kind `describe` never claimed for it, the plugin under-declared its own
+    ceiling — a protocol violation core did not cause and cannot proceed past guessing.
+
+    Deliberately not called from `ask` itself: `ask` is the hot path, run once per
+    resolved target, and `describe` needs no target at all — a caller that already knows
+    it wants this precheck fetches the ceiling once per plugin `type` actually touched
+    (`ceiling` is cached for exactly that reason) rather than this function adding a
+    `describe` round trip to every single `ask`.
+    """
+    allowed = {requirement.kind for requirement in ceiling(target_type, home).get(verb, ())}
+    exceeded = [
+        requirement for requirement in answer.requires if requirement.kind not in allowed
+    ]
+
+    if exceeded:
+        named = ", ".join(requirement.describe() for requirement in exceeded)
+        raise PluginError(
+            f"{target_type} {verb} for '{answer.target.name}' answered requires beyond "
+            f"its own describe ceiling: {named}"
+        )
 
 
 def prove(target: Target, manifest: Manifest, home: Home, **secrets: bytes) -> Proof:

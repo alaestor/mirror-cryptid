@@ -22,7 +22,15 @@ from .errors import Refused
 
 
 def describe(_request: dict[str, Any]) -> dict[str, Any]:
-    """What this plugin can do — the answer core can trust without running anything."""
+    """What this plugin can do — the answer core can trust without running anything.
+
+    `requires` is a per-verb ceiling (ADR-0049): the most that verb could ever need, over
+    any target. `plan` and `apply` can mint, so both may need the vault; `proof` signs
+    with the private half — for a lone credential or every member of a group — so it
+    needs the vault too (this plugin no longer answers `not-applicable` for a closed
+    vault; see `proof` below). `describe`, `probe`, `export`, and `recover` are all
+    touchless.
+    """
     return {
         "purposes": [PURPOSE],
         "exposures": [EXPOSURE],
@@ -33,6 +41,11 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
         "artifacts": {
             "secret": [PRIVATE],
             "public": [PUBLIC],
+        },
+        "requires": {
+            "plan": ["vault-unlocked"],
+            "apply": ["vault-unlocked"],
+            "proof": ["vault-unlocked"],
         },
     }
 
@@ -68,15 +81,9 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
             "reason": f"'{name}' has not been minted yet; there is nothing to prove",
         }
 
-    if not home.vault_is_open:
-        # Not a failure: an SSH key signs, and signing needs the private half. With the
-        # vault shut the question cannot be asked at all, which is different from asking
-        # it and getting a bad answer.
-        return {
-            "result": "not-applicable",
-            "reason": "this key proves itself by signing, and the vault is closed",
-        }
-
+    # `secret_artifact` raises `Refused` if the vault is shut (ADR-0049): the vault being
+    # closed is not a fact about this target to answer `not-applicable` over, it is this
+    # verb being called without its own declared `vault-unlocked` requirement met.
     secret = generations.current(scope.secret_artifact(home, name))
 
     if secret is None or not (secret.path / PRIVATE).is_file():

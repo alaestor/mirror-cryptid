@@ -33,6 +33,7 @@ from unittest.mock import patch
 import cryptid
 from cryptid import generations, manifest, plugin_ssh, plugins
 from cryptid.home import Home
+from cryptid.home import Refused as HomeRefused
 
 TARGET = "alice/laptop-ssh"
 
@@ -502,15 +503,16 @@ class Proof(Plugin):
 
         self.assertEqual(self.run_verb("proof")["result"], "failed")
 
-    def test_a_closed_vault_is_not_applicable_rather_than_failed(self):
+    def test_a_closed_vault_raises_rather_than_answers(self):
         # An SSH key proves itself by signing, which needs the private half. With the vault
-        # shut the question cannot be asked at all, and that is not the same answer as
-        # asking it and getting a bad one.
+        # shut, `proof` was called without its own declared `vault-unlocked` requirement
+        # met (ADR-0049) — a wrong call, not a fact about the target to answer over.
         self.open_vault()
         self.run_verb("apply")
         shutil.rmtree(self.home.private)
 
-        self.assertEqual(self.run_verb("proof")["result"], "not-applicable")
+        with self.assertRaises(HomeRefused):
+            self.run_verb("proof")
 
     def test_a_corrupted_private_key_fails_proof(self):
         self.open_vault()
@@ -686,12 +688,13 @@ class Group(Plugin):
         self.assertEqual(answer["result"], "failed")
         self.assertIn(GROUP_MEMBERS[0], answer["reason"])
 
-    def test_proof_with_the_vault_closed_declines_rather_than_fails(self):
+    def test_proof_with_the_vault_closed_raises_rather_than_answers(self):
         self.mint_members()
         self.run_verb("apply", "builders")
         shutil.rmtree(self.home.private)
 
-        self.assertEqual(self.run_verb("proof", "builders")["result"], "not-applicable")
+        with self.assertRaises(HomeRefused):
+            self.run_verb("proof", "builders")
 
     def test_recover_describes_the_file_without_naming_cryptid(self):
         self.mint_members()

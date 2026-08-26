@@ -38,8 +38,18 @@ if os.environ.get("FAKE_GIBBERISH") == verb:
     print("not json")
     raise SystemExit(0)
 
+requires = json.loads(os.environ.get("FAKE_REQUIRES", "[]"))
+
+# `describe`'s `requires` is a per-verb ceiling (ADR-0049), shaped as a dict rather than
+# the flat list every other verb's answer carries. Whatever this run is told to require,
+# the fake declares as the ceiling for every verb, so core's precheck against it never
+# trips over a fixture that never claimed otherwise.
+VERBS = ("describe", "plan", "apply", "probe", "export", "recover", "proof")
+
 print(json.dumps({
-    "requires": json.loads(os.environ.get("FAKE_REQUIRES", "[]")),
+    "requires": (
+        {verb: requires for verb in VERBS} if verb == "describe" else requires
+    ),
     "actions": json.loads(os.environ.get("FAKE_ACTIONS", "[]")),
     "steps": json.loads(os.environ.get("FAKE_STEPS", "[]")),
     "operations": json.loads(os.environ.get("FAKE_OPERATIONS", "[]")),

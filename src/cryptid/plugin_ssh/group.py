@@ -219,8 +219,10 @@ def group_proof(request: dict[str, Any]) -> dict[str, Any]:
 
     Not a joint operation, because SSH has none to run (see `sign`'s docstring). The
     private halves are read, so unlike this group's `plan`, `apply`, and `probe` this needs
-    the vault open — which is why it declines rather than fails when the vault is shut: a
-    closed vault is not a failed proof.
+    the vault open — and `round_trip_members` reaches each member's secret through
+    `scope.secret_artifact`, which raises `Refused` on its own if the vault is shut
+    (ADR-0049): that is this verb being called without its own declared `vault-unlocked`
+    requirement met, not a fact about the target to answer `not-applicable` over.
     """
     target = request["target"]
     attributes = target["attributes"]
@@ -233,15 +235,6 @@ def group_proof(request: dict[str, Any]) -> dict[str, Any]:
             "result": "failed",
             "reason": f"'{target['name']}' has not been materialized yet; there is "
             "nothing to prove",
-        }
-
-    if not home.vault_is_open:
-        return {
-            "result": "not-applicable",
-            "reason": (
-                "every grant in this file is proved by its own member's private key, "
-                "and the vault is closed"
-            ),
         }
 
     output = current.path / attributes["output"]
