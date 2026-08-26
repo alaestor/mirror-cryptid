@@ -1,5 +1,9 @@
 # Every credential records its algorithm, and core compares it without interpreting it
 
+> **Superseded by [ADR-0038](0038-judgment-follows-scope.md).** Every credential still
+> records its algorithm, mandatorily and with no default; the field moved out of the
+> shared base into the owning plugin's `config`, and the comparison moved with it.
+
 [schema.md](../schema.md#algorithm-compatibility) argues that a credential must record
 its concrete algorithm or recipient type, and gives the live reason: the age break-glass
 key was generated as post-quantum while `age-plugin-yubikey` handles only conventional
