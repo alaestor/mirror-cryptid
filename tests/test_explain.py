@@ -13,9 +13,9 @@ made it happen would be worse than no answer at all.
 import re
 import unittest
 
-from cryptid import explain, generations, luks, plugin_pgp, recovery
+from cryptid import explain, generations, luks, manifest, plugin_pgp, recovery
 from cryptid.age import AgeTarball
-from test_plugin_pgp import TARGET, Plugin, have_sq
+from test_plugin_pgp import GROUP_MEMBERS, TARGET, Plugin, group_schema, have_sq
 
 # A generation directory, which is the one part of a printed path that cannot match between
 # a plan and the apply that follows it: the name carries the second it was written in, and
@@ -238,6 +238,31 @@ class EmptyRunbook(Plugin):
         self.assertIn(TARGET, document)
         self.assertIn("never been created", document)
         self.assertNotIn(plugin_pgp.KEY, document)
+
+
+@unittest.skipUnless(have_sq(), "sq is not on PATH")
+class GroupRunbook(Plugin):
+    """`RECOVERY.md` walks `manifest.declared()`, which now includes groups."""
+
+    def setUp(self):
+        super().setUp()
+        self.schema = group_schema()
+        self.manifest = manifest.Manifest(self.schema)
+        self.open_vault()
+
+        for member in GROUP_MEMBERS:
+            self.run_verb("apply", member)
+
+        self.run_verb("apply", "signers")
+        self.on_path()
+        self.document = recovery.render(self.manifest, self.home, AgeTarball(self.home))
+
+    def test_it_describes_the_materialized_group(self):
+        self.assertIn("signers.asc", self.document)
+
+    def test_it_never_tells_anyone_to_run_cryptid(self):
+        for verb in ("plan", "apply", "verify", "explain", "vault"):
+            self.assertNotIn(f"cryptid {verb}", self.document)
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/core
   - scope/schema
-status: todo
+status: done
 blocked-by: []
 ---
 
@@ -26,17 +26,17 @@ would be inventing against nothing.
 > plugin that has never been asked. Handle it in this task or the runbook breaks.
 
 # Tasks
-- [ ] Derive `materializedBy` on each group in `modules/lib/_schema/schema.nix`, read-only
+- [x] Derive `materializedBy` on each group in `modules/lib/_schema/schema.nix`, read-only
       to the operator, and restate the mixed-type assertion's message as being about the
       materializer being unambiguous
-- [ ] Teach `Target`/`Manifest.resolve` to read `materializedBy` for groups and `type` for
+- [x] Teach `Target`/`Manifest.resolve` to read `materializedBy` for groups and `type` for
       credentials, and to refuse an `outputs` target with a message that names why
-- [ ] `plugin_pgp` answers every verb for a group target: `describe`, `plan`, `probe`,
+- [x] `plugin_pgp` answers every verb for a group target: `describe`, `plan`, `probe`,
       `recover`, and a materializing `apply` for `signers.asc`
-- [ ] `verify` on a group: the plugin's `probe` compares the file against the members and
+- [x] `verify` on a group: the plugin's `probe` compares the file against the members and
       returns a `Finding` on drift. Core never parses the file
-- [ ] Close the `probe` gap in `plugin_pgp.probe()`: a `Finding` when the vault is open and
+- [x] Close the `probe` gap in `plugin_pgp.probe()`: a `Finding` when the vault is open and
       `key.pgp` is absent
       ([artifact-model.md](../../docs/artifact-model.md#known-gaps-and-a-future-rework-of-verify))
-- [ ] Tests: a group resolves and dispatches; an `outputs` target refuses legibly;
+- [x] Tests: a group resolves and dispatches; an `outputs` target refuses legibly;
       `RECOVERY.md` describes a group; drift is a finding; a missing secret key is a finding

@@ -97,6 +97,11 @@ FIELDS = {
 
 USERID = re.compile(r"^\s*UserID:\s*(.+?)\s*$", re.MULTILINE)
 
+# `sq keyring list` prints one line per certificate: "<n>. <fingerprint> <primary
+# userid>". A group's `probe` reads a keyring rather than a lone certificate, so it needs
+# this instead of `FIELDS`.
+FINGERPRINT = re.compile(r"^\d+\.\s+([0-9A-Fa-f]{40})\s", re.MULTILINE)
+
 # Where the printed sequence tells a person to put `sq`'s scratch home. `apply` uses a
 # temporary directory whose name nobody could predict, and a printed command has to be one
 # somebody can actually type, so this is the single word that differs between the sequence
@@ -338,6 +343,262 @@ def mint_commands(
     ]
 
 
+def group_certificates(home: Home, members: list[str]) -> list[Path]:
+    """Each member's current certificate, in declaration order.
+
+    Merging reads only the always-public `cert.pgp` half of each member (the file a PGP
+    credential produces regardless of its own exposure), so materializing a group never
+    needs the vault open, unlike minting one.
+    """
+    certificates = []
+
+    for member in members:
+        public = generations.current(public_artifact(home, member))
+
+        if public is None or not (public.path / CERT).is_file():
+            raise Refused(
+                f"group member '{member}' has no certificate to merge yet; mint it first"
+            )
+
+        certificates.append(public.path / CERT)
+
+    return certificates
+
+
+def merge(tool_home: Path, output: Path, certificates: list[Path]) -> list[str]:
+    """The `sq` invocation that materializes a group. Written once, here.
+
+    `apply` runs this and `plan` prints it, from this one function, for the reason `mint`
+    is (ADR-0003/ADR-0031): two spellings of the same sequence is exactly the drift that
+    would let them disagree.
+    """
+    return invocation(
+        tool_home,
+        "keyring",
+        "merge",
+        *(str(certificate) for certificate in certificates),
+        "--output",
+        str(output),
+    )
+
+
+def group_box(home: Home, target: dict[str, Any]) -> Path:
+    """Where this group's own materialization lives, printed rather than written to."""
+    return home.prospective(target["attributes"]["class"], "pgp", target["name"])
+
+
+def merge_commands(
+    home: Home, target: dict[str, Any], certificates: list[Path]
+) -> list[dict[str, Any]]:
+    """The merge sequence as `plan` prints it: the real one, plus its scaffolding."""
+    box = group_box(home, target)
+    written = generations.now()
+    staged = box / f"{written}@{generations.next_number(box)}"
+    output_name = target["attributes"]["output"]
+
+    return [
+        {
+            "argv": ["mkdir", "-p", str(PRINTED_HOME), str(staged)],
+            "summary": "a scratch home for sq, and the directory this generation lands in",
+        },
+        {
+            "argv": merge(PRINTED_HOME, staged / output_name, certificates),
+            "summary": f"merge {len(certificates)} member certificate(s) into {output_name}",
+        },
+        {
+            "argv": ["rm", "-rf", str(PRINTED_HOME.parent)],
+            "summary": "sq's scratch home; it does not survive",
+        },
+    ]
+
+
+def group_plan(request: dict[str, Any]) -> dict[str, Any]:
+    """What materializing this group would do.
+
+    Unlike a credential's `plan`, this never has to declare the vault or guess at the
+    generative case: merging reads only public certificates, so whether they exist is
+    always readable from here, and the answer is always the same shape (ADR-0045 — a
+    group re-derives, it never mints).
+    """
+    target = request["target"]
+    home = Home(Path(request["home"]["root"]))
+    certificates = group_certificates(home, target["attributes"]["members"])
+
+    return {
+        "requires": [],
+        "actions": [
+            {
+                "kind": "derived",
+                "summary": (
+                    f"merge {len(certificates)} member certificate(s) into "
+                    f"{target['attributes']['output']}"
+                ),
+                "commands": merge_commands(home, target, certificates),
+            }
+        ],
+    }
+
+
+def group_apply(request: dict[str, Any]) -> dict[str, Any]:
+    """Materialize the group: merge every member's current certificate into one file.
+
+    Never generative — nothing here is minted, so it never spends a touch and never
+    strictly needs the vault; `home.artifact()` still gates a `secret`-class group's own
+    box on the vault being open, the same way it would for anything else written there.
+    """
+    target = request["target"]
+    attributes = target["attributes"]
+    home = Home(Path(request["home"]["root"]))
+    certificates = group_certificates(home, attributes["members"])
+
+    box = home.artifact(attributes["class"], "pgp", target["name"])
+
+    with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
+        tool_home = Path(scratch) / "sq-home"
+        tool_home.mkdir()
+
+        with generations.stage(box) as staged:
+            output = staged.path / attributes["output"]
+            run(merge(tool_home, output, certificates))
+            committed = staged.commit()
+
+    return {
+        "requires": [],
+        "actions": [
+            {
+                "kind": "derived",
+                "summary": (
+                    f"merged {len(certificates)} member certificate(s) into "
+                    f"{committed.name}/{attributes['output']}"
+                ),
+            }
+        ],
+    }
+
+
+def group_probe(request: dict[str, Any]) -> dict[str, Any]:
+    """Observed reality of a group's materialization: does the file on disk still name
+    exactly the members' current certificates.
+
+    Reads only public halves — the merged file and every member's certificate — so this
+    stays touchless the same way a credential's `probe` does. Core never parses the file
+    itself; this is the plugin's `probe` doing that on core's behalf (plugins.md).
+    """
+    target = request["target"]
+    attributes = target["attributes"]
+    home = Home(Path(request["home"]["root"]))
+
+    current = generations.current(group_box(home, target))
+    output = current.path / attributes["output"] if current else None
+
+    observed: dict[str, Any] = {
+        "generation": current.name if current else None,
+        "fingerprints": None,
+    }
+
+    if output is not None and output.is_file():
+        with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
+            work = Path(scratch) / "sq-home"
+            work.mkdir()
+            observed["fingerprints"] = sorted(
+                FINGERPRINT.findall(sq(work, "keyring", "list", str(output)))
+            )
+
+    findings: list[dict[str, str]] = []
+
+    if observed["fingerprints"] is not None:
+        try:
+            certificates = group_certificates(home, attributes["members"])
+        except Refused as error:
+            findings.append({"level": "problem", "message": str(error)})
+        else:
+            with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
+                work = Path(scratch) / "sq-home"
+                work.mkdir()
+                expected = sorted(
+                    inspect(work, certificate)["fingerprint"]
+                    for certificate in certificates
+                )
+
+            if expected != observed["fingerprints"]:
+                findings.append(
+                    {
+                        "level": "problem",
+                        "message": (
+                            f"{attributes['output']} does not match its declared "
+                            "members; this needs a plan and an apply, and verify will "
+                            "not heal it"
+                        ),
+                    }
+                )
+            else:
+                findings.append(
+                    {
+                        "level": "ok",
+                        "message": f"{attributes['output']} matches its members",
+                    }
+                )
+
+    return {
+        "requires": [],
+        "actions": [],
+        "observed": observed,
+        "facts": {"exists": observed["fingerprints"] is not None},
+        "findings": findings,
+    }
+
+
+def group_recover(request: dict[str, Any]) -> dict[str, Any]:
+    """How to use this group's file with cryptid gone: what it is, and how to read it.
+
+    Core cannot write this, because the meaning of the file is this plugin's the same way
+    a credential's is (ADR-0032). Nothing here names cryptid or any of its verbs.
+    """
+    target = request["target"]
+    attributes = target["attributes"]
+    name = target["name"]
+    home = Home(Path(request["home"]["root"]))
+
+    box = home.prospective(attributes["class"], "pgp", name)
+    current = generations.current(box)
+
+    if current is None:
+        return {
+            "steps": [
+                Step(
+                    title=f"{name}: nothing has been made yet",
+                    body=(
+                        "This group is declared but has never been materialized, so "
+                        "there is nothing here to recover."
+                    ),
+                ).emit()
+            ]
+        }
+
+    output = current.path / attributes["output"]
+
+    where = Step(
+        title=f"{name}: where the material is",
+        body=(
+            f"Every version of this file is a directory named `<when>@<n>`, newest last, "
+            f"under {box}. It holds `{attributes['output']}`, a plain OpenPGP keyring "
+            "with no secret material in it: every member's own certificate, concatenated."
+        ),
+        commands=(Command(("ls", "-1", str(box)), "the versions of this file"),),
+    )
+
+    read = Step(
+        title=f"{name}: read what it is",
+        body=(
+            "The file is a concatenation of the members' certificates. `sq` lists every "
+            "one it holds without importing anything anywhere."
+        ),
+        commands=(Command(("sq", "keyring", "list", str(output))),),
+    )
+
+    return {"steps": [step.emit() for step in (where, read)]}
+
+
 def describe(_request: dict[str, Any]) -> dict[str, Any]:
     """What this plugin can do — the answer core can trust without running anything."""
     return {
@@ -363,6 +624,10 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     here costs a prompt rather than a key.
     """
     target = request["target"]
+
+    if target["kind"] == "groups":
+        return group_plan(request)
+
     attributes = check_scope(target)
     home = Home(Path(request["home"]["root"]))
     identities = attributes["userids"]
@@ -412,6 +677,10 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     than a published certificate with no key, which is a lie.
     """
     target = request["target"]
+
+    if target["kind"] == "groups":
+        return group_apply(request)
+
     attributes = check_scope(target)
     home = Home(Path(request["home"]["root"]))
     identities = attributes["userids"]
@@ -485,6 +754,10 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     enough to run freely, and a probe that demanded an unlock would not be.
     """
     target = request["target"]
+
+    if target["kind"] == "groups":
+        return group_probe(request)
+
     home = Home(Path(request["home"]["root"]))
 
     public = generations.current(public_artifact(home, target["name"]))
@@ -519,6 +792,21 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     if known["exists"]:
         findings += algorithm_agrees(declared.get("algorithm"), known["algorithm"])
         findings += expiry_is_not_imminent(known["expires"])
+
+    if home.vault_is_open and known["exists"] and not observed["key"]:
+        # The certificate exists but the vault is open and `key.pgp` is not there. Whose
+        # judgment this is follows from scope (ADR-0038): the fact came from this plugin's
+        # own box, so the plugin forms the opinion rather than handing the fact to core
+        # and letting it go unread (artifact-model.md#known-gaps-and-a-future-rework-of-verify).
+        findings.append(
+            {
+                "level": "problem",
+                "message": (
+                    f"the certificate exists but {KEY} does not; the secret key is "
+                    "missing or was never produced here"
+                ),
+            }
+        )
 
     return {
         "requires": [],
@@ -664,6 +952,10 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     minting a key needs the vault open anyway.
     """
     target = request["target"]
+
+    if target["kind"] == "groups":
+        return group_recover(request)
+
     name = target["name"]
     home = Home(Path(request["home"]["root"]))
 

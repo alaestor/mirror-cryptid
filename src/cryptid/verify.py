@@ -24,10 +24,10 @@ generation's own directory name, which carries the write timestamp that metadata
 In a system whose entire purpose is redundancy, state that could desync into
 unrecoverability would be an own goal.
 
-Several of `verify`'s declared checks have nothing to diff against in this segment. There
-are no groups to materialize and no exposure-tier policy with a second member to violate,
-so those checks are not written here rather than stubbed into a shape a later segment would
-have to unpick.
+Several of `verify`'s declared checks have nothing to diff against in this segment. Groups
+now materialize and verify through the same dispatcher a credential does, but there is still
+no exposure-tier policy with a second member to violate, so that check is not written here
+rather than stubbed into a shape a later segment would have to unpick.
 """
 
 from dataclasses import dataclass

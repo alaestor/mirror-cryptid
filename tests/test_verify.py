@@ -11,9 +11,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from cryptid import generations, verify
+from cryptid import generations, manifest, verify
 from cryptid.home import Refused
-from test_plugin_pgp import TARGET, Plugin, have_sq
+from test_plugin_pgp import GROUP_MEMBERS, TARGET, Plugin, group_schema, have_sq
 
 
 @unittest.skipUnless(have_sq(), "sq is not on PATH")
@@ -196,6 +196,41 @@ class Reporting(Verify):
         # command, and a typo is not a finding.
         with self.assertRaises(Exception):
             self.verified("alice/nonexistent")
+
+
+@unittest.skipUnless(have_sq(), "sq is not on PATH")
+class GroupVerify(Plugin):
+    """A group target reaches `verify` through the same dispatcher a credential does."""
+
+    def setUp(self):
+        super().setUp()
+        self.schema = group_schema()
+        self.manifest = manifest.Manifest(self.schema)
+        self.open_vault()
+
+        for member in GROUP_MEMBERS:
+            self.run_verb("apply", member)
+
+        self.on_path()
+
+    def verified(self, *names):
+        return verify.run(list(names or ["signers"]), self.manifest, self.home)
+
+    def messages(self, findings):
+        return " | ".join(finding.message for finding in findings)
+
+    def test_a_declared_group_with_nothing_materialized_is_a_problem(self):
+        findings = self.verified()
+
+        self.assertTrue(verify.failed(findings))
+        self.assertIn("nothing was observed", self.messages(findings))
+
+    def test_a_freshly_merged_group_verifies_clean(self):
+        self.run_verb("apply", "signers")
+
+        findings = self.verified()
+
+        self.assertFalse(verify.failed(findings))
 
 
 class Layout(unittest.TestCase):

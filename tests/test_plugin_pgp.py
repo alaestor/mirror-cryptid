@@ -14,6 +14,7 @@ file runnable outside that check and is the same shape by construction.
 import copy
 import json
 import os
+import shlex
 import shutil
 import stat
 import sys
@@ -65,6 +66,53 @@ def evaluated() -> dict:
     # A copy, because the scope tests edit the credential they are handed and a shared
     # fallback would leak those edits into every test that ran after them.
     return copy.deepcopy(FALLBACK)
+
+
+# `full.nix`'s own `signers` group has a `hardware`-exposure second member, which this
+# segment refuses to mint (`Scope`), so a group test needs its own all-offline schema to
+# ever get past `apply` on every member.
+GROUP_MEMBERS = ("group/one", "group/two")
+
+
+def credential(userid: str) -> dict:
+    return {
+        "type": "pgp",
+        "class": "secret",
+        "purpose": "certification",
+        "exposure": "offline",
+        "identity": None,
+        "rotationCadence": "13mo",
+        "device": None,
+        "host": None,
+        "recovery": None,
+        "config": {
+            "algorithm": "ed25519",
+            "expiry": None,
+            "userids": [userid],
+        },
+    }
+
+
+def group_schema() -> dict:
+    return {
+        "schemaVersion": 1,
+        "vault": {"provider": "age-tarball"},
+        "identities": {},
+        "credentials": {
+            name: credential(f"{name} <{name.replace('/', '.')}@example.org>")
+            for name in GROUP_MEMBERS
+        },
+        "groups": {
+            "signers": {
+                "materializedBy": "pgp",
+                "members": list(GROUP_MEMBERS),
+                "output": "signers.asc",
+                "class": "public",
+                "policy": {"max-exposure": None, "mutually-encryptable": False},
+            }
+        },
+        "outputs": {},
+    }
 
 
 def have_sq() -> bool:
@@ -337,6 +385,9 @@ class Probe(Plugin):
         self.open_vault()
         self.run_verb("apply")
 
+    def secret(self):
+        return generations.current(self.home.artifact("secret", "pgp", TARGET))
+
     def test_reports_the_fingerprint_off_the_certificate(self):
         observed = self.run_verb("probe")["observed"]
 
@@ -372,6 +423,33 @@ class Probe(Plugin):
 
         self.assertIsNone(observed["public"])
         self.assertIsNone(observed["certificate"])
+
+    def test_a_missing_secret_key_is_a_finding(self):
+        # The certificate exists but `key.pgp` does not: whether that is a problem is this
+        # plugin's own judgment to form, not a fact `verify` would otherwise let go unread
+        # (ADR-0038, artifact-model.md#known-gaps-and-a-future-rework-of-verify).
+        (self.secret().path / plugin_pgp.KEY).unlink()
+
+        findings = self.run_verb("probe")["findings"]
+
+        self.assertTrue(
+            any(
+                finding["level"] == "problem" and plugin_pgp.KEY in finding["message"]
+                for finding in findings
+            ),
+            findings,
+        )
+
+    def test_a_closed_vault_says_nothing_about_the_secret_key(self):
+        # Not observing is not the same claim as observing an absence: with the vault
+        # shut, this plugin has nothing to say about `key.pgp` either way.
+        shutil.rmtree(self.home.private)
+
+        findings = self.run_verb("probe")["findings"]
+
+        self.assertFalse(
+            any(plugin_pgp.KEY in finding["message"] for finding in findings), findings
+        )
 
 
 @unittest.skipUnless(have_sq(), "sq is not on PATH")
@@ -511,6 +589,122 @@ class ThroughCore(Plugin):
             plugins.ask("plan", target, self.manifest, self.home)
 
         self.assertIn("brainpoolp512", str(failure.exception))
+
+
+@unittest.skipUnless(have_sq(), "sq is not on PATH")
+class Group(Plugin):
+    """A group target: `apply` merges member certificates, `probe` checks the merge.
+
+    A group's own schema (`group_schema`), not `full.nix`'s `signers` — its second member
+    is `hardware`-exposure and this segment cannot mint it, so a group actually reaching
+    `apply` needs every member to be one this plugin can produce.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.schema = group_schema()
+        self.manifest = manifest.Manifest(self.schema)
+        self.open_vault()
+
+        for member in GROUP_MEMBERS:
+            self.run_verb("apply", member)
+
+    def merged(self):
+        return generations.current(self.home.artifact("public", "pgp", "signers"))
+
+    def test_plan_never_requires_the_vault(self):
+        # Merging reads only public certificates, so unlike minting it never has to
+        # declare the vault, closed or not.
+        planned = self.run_verb("plan", "signers")
+
+        self.assertEqual(planned["requires"], [])
+        self.assertEqual(planned["actions"][0]["kind"], "derived")
+
+    def test_apply_merges_every_member_certificate(self):
+        applied = self.run_verb("apply", "signers")
+
+        self.assertEqual(applied["actions"][0]["kind"], "derived")
+        merged = (self.merged().path / "signers.asc").read_text()
+
+        # `sq keyring merge` writes one armored block holding every certificate, not one
+        # block per certificate — the fingerprint count is `probe`'s to report, not text
+        # this test should be parsing.
+        self.assertIn("BEGIN PGP PUBLIC KEY BLOCK", merged)
+        self.assertNotIn("PRIVATE KEY", merged)
+
+        observed = self.run_verb("probe", "signers")["observed"]
+        self.assertEqual(len(observed["fingerprints"]), len(GROUP_MEMBERS))
+
+    def test_apply_refuses_a_member_with_no_certificate_yet(self):
+        self.schema["credentials"]["group/three"] = credential(
+            "Three <three@example.org>"
+        )
+        self.schema["groups"]["signers"]["members"] = [*GROUP_MEMBERS, "group/three"]
+        self.manifest = manifest.Manifest(self.schema)
+
+        with self.assertRaises(plugin_pgp.Refused) as refusal:
+            self.run_verb("apply", "signers")
+
+        self.assertIn("group/three", str(refusal.exception))
+
+    def test_probe_reports_a_fresh_merge_as_matching(self):
+        self.run_verb("apply", "signers")
+        answered = self.run_verb("probe", "signers")
+
+        self.assertEqual(answered["facts"]["exists"], True)
+        self.assertTrue(
+            any(finding["level"] == "ok" for finding in answered["findings"]),
+            answered["findings"],
+        )
+
+    def test_probe_reports_drift_when_membership_changes(self):
+        self.run_verb("apply", "signers")
+
+        # A member declared after the merge, without a re-`apply`, is exactly the
+        # staleness `probe` exists to catch; `verify` never heals it (artifact-model.md).
+        self.schema["credentials"]["group/three"] = credential(
+            "Three <three@example.org>"
+        )
+        self.schema["groups"]["signers"]["members"] = [*GROUP_MEMBERS, "group/three"]
+        self.manifest = manifest.Manifest(self.schema)
+        self.run_verb("apply", "group/three")
+
+        findings = self.run_verb("probe", "signers")["findings"]
+
+        self.assertTrue(
+            any(finding["level"] == "problem" for finding in findings), findings
+        )
+
+    def test_probe_before_anything_is_merged_reports_absence(self):
+        answered = self.run_verb("probe", "signers")
+
+        self.assertEqual(answered["facts"]["exists"], False)
+
+    def test_recover_describes_the_file_without_naming_cryptid(self):
+        self.run_verb("apply", "signers")
+        steps = self.run_verb("recover", "signers")["steps"]
+        document = "\n".join(
+            step["title"]
+            + " "
+            + step["body"]
+            + " ".join(shlex.join(command["argv"]) for command in step["commands"])
+            for step in steps
+        )
+
+        self.assertIn("signers.asc", document)
+        self.assertNotIn("cryptid", document)
+
+    def test_core_resolves_and_dispatches_a_group(self):
+        # The whole loop: core's own `resolve`, its dispatcher, a real executable.
+        self.on_path()
+        target = self.manifest.resolve("signers")
+
+        self.assertEqual(target.kind, "groups")
+
+        applied = plugins.ask("apply", target, self.manifest, self.home)
+
+        self.assertTrue((self.merged().path / "signers.asc").is_file())
+        self.assertFalse(applied.is_generative)
 
 
 if __name__ == "__main__":

@@ -240,20 +240,20 @@ is enforced: *"no `host-resident` member may join `may-login-to-hosts`"* is chec
 [threat-model.md](threat-model.md#exposure-tier).
 
 > [!NOTE]
-> `groups.nix` doesn't exist yet — only the credential schema module has been built
-> (segment 02). [ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md) already
-> settles that members must share one `type`, which is how "which plugin materializes and
-> exercises this group" avoids being inferred: it's read off the members' declared type,
-> never guessed from what the key material is capable of, and surfaces to core as the
-> derived `materializedBy` (ADR-0042). That attribute is named for the work rather than for
-> the members precisely so the gap below can be closed later without contradicting it.
-> That rule has a real gap,
+> The `groups` submodule (there is no separate `groups.nix`; it lives in `schema.nix`
+> alongside `credentials`) and `materializedBy` are both implemented.
+> [ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md) settles that members must
+> share one `type`, which is how "which plugin materializes and exercises this group"
+> avoids being inferred: it's read off the members' declared type, never guessed from what
+> the key material is capable of, and surfaces to core as the derived `materializedBy`
+> (ADR-0042). That attribute is named for the work rather than for the members precisely so
+> the gap below can be closed later without contradicting it. That rule has a real gap,
 > deliberately unsolved here: genuine crossover — an SSH key usable as an age recipient,
 > say — has no expression under the current single-type-group model, and the type-sharing
 > rule forbids it outright rather than accommodating it. If that needs solving, it likely
 > isn't an extension of groups as specified above but a different, more pipeline-shaped
 > concept: multiple typed inputs, a convergence step, multiple typed outputs, each tested
-> by its own plugin. Worth deciding when `groups.nix` actually gets written, not before.
+> by its own plugin. Worth deciding if it's ever needed, not before.
 
 ## Rules
 
