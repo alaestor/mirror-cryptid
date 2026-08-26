@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/nix
-status: todo
+status: done
 blocked-by: []
 ---
 
@@ -84,17 +84,54 @@ this task asks about credential plugins. Read that task's carried decisions befo
 starting; some of this may already have been argued.
 
 # Tasks
-- [ ] Read `docs/plugins.md`, `docs/schema.md`, ADR-0020, ADR-0021, ADR-0022, and
+- [x] Read `docs/plugins.md`, `docs/schema.md`, ADR-0020, ADR-0021, ADR-0022, and
       [[plan/01-grilling/07-plugins]]'s carried decisions
-- [ ] Settle the package layout, including the name's single source of truth
-- [ ] Settle the `official-plugins`/`thirdparty-plugins` interface and write down that
+- [x] Settle the package layout, including the name's single source of truth
+- [x] Settle the `official-plugins`/`thirdparty-plugins` interface and write down that
       the split is ergonomic only
-- [ ] Settle what refuses a malformed or colliding plugin package, and where
-- [ ] Decide whether backends follow, or stay Python-inside-core
-- [ ] Decide whether the conformance harness's gate moves
-- [ ] ADR for the registration channel, if the decision is hard to reverse (it is)
-- [ ] Update whichever of `docs/plugins.md` / `docs/tooling.md` owns distribution
-- [ ] Write the implementation task(s) this grilling turns out to need
+- [x] Settle what refuses a malformed or colliding plugin package, and where
+- [x] Decide whether backends follow, or stay Python-inside-core
+- [x] Decide whether the conformance harness's gate moves
+- [x] ADR for the registration channel, if the decision is hard to reverse (it is)
+- [x] Update whichever of `docs/plugins.md` / `docs/tooling.md` owns distribution
+- [x] Write the implementation task(s) this grilling turns out to need
+
+> [!NOTE]
+> Grilled and settled 2026-08-26, recorded in
+> [ADR-0041](../../docs/adr/0041-a-plugin-is-a-package-carrying-both-halves.md):
+> `official-plugins`/`thirdparty-plugins` (`listOf package`, ergonomic split only,
+> `[ cryptid-plugin-pgp ]` / `[ ]` defaults); the name's single source is `pname`
+> (`cryptid-plugin-<name>`), never a `share/` directory listing (that needs
+> import-from-derivation, which this whole shape avoids — the generated evaluator only
+> ever string-interpolates the schema module's path, exactly as it does today);
+> `mkCryptidPlugin` makes a malformed single package's layout unrepresentable, a
+> name-collision *between* packages is an eval-time assertion over `pname`s; backends do
+> not follow (no `$PATH`-external boundary to fix, per ADR-0027); the conformance
+> harness's third-plugin gate does not move; distribution documentation lives in
+> `docs/tooling.md` (`#plugin-distribution`), not `docs/plugins.md`. Direct consequence:
+> first-party `pgp` splits out of the main `cryptid` derivation into its own package,
+> since its `pname` must become `cryptid-plugin-pgp`. Implementation is
+> [[plan/03-plugin-distribution/02-implement-plugin-packaging]].
+>
+> Not litigated here, flagged for later: the user noted the conformance harness "should
+> happen rather soon" since `age`/`ssh` are core targets — this doesn't move the gate
+> (still after the third plugin) but is a priority signal for sequencing work after this
+> segment, not a design change to this task's own scope.
+>
+> **Amendment, same day, discovered while planning the implementation task:** the
+> original "nothing new reads a plugin's schema module at flake-eval time" claim
+> overclaimed — `checks.schema`'s fixture corpus and `flake.lib.evalSchema` already do,
+> today, as bare in-process Nix evaluation, and moving the schema module into a package's
+> `share/` output would make that IFD (confirmed empirically). Resolved by keeping
+> `cryptid.plugins : attrsOf path` alive as a second, deliberately separate, pure-eval
+> devtool registry alongside the packaged `official-plugins`/`thirdparty-plugins` set —
+> an official plugin now registers twice, pointing at the same underlying file. Recorded
+> as a known wart in ADR-0041 rather than solved outright, per the user's own read: "the
+> dual-registration is a little weird and there may be a better way, but let's do it like
+> that for now." `checks.unit` additionally moves off its own eval-time shortcut to
+> shelling out to the real generated evaluator, matching `manifest.py`'s own runtime
+> invocation. See [[plan/03-plugin-distribution/02-implement-plugin-packaging]] for the
+> resulting task shape.
 
 > [!NOTE]
 > [ADR-0020](../../docs/adr/0020-core-and-first-party-plugins-are-python.md) was amended

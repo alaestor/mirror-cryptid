@@ -50,16 +50,22 @@ top@{ inputs, ... }:
       # real `age` and `tar` rather than a fake: it needs no privilege, so there is nothing
       # to pretend about. Without this they would skip, silently, forever.
       checks.unit = pkgs.runCommandLocal "check-unit" { } ''
-        cd ${inputs.self}
         export PATH=${lib.makeBinPath (lib.attrValues config.cryptid.tools)}:$PATH
-        # A real manifest, evaluated by the real evaluator, so the tests resolve names
-        # against what the schema actually produces rather than a hand-written echo of it.
-        # Nix cannot run inside the sandbox, so it is handed over already evaluated.
-        export CRYPTID_TEST_MANIFEST=${
-          pkgs.writeText "manifest.json" (
-            top.config.flake.lib.schemaManifestJSON { file = ../../tests/schema/valid/full.nix; }
-          )
-        }
+        # A real manifest, evaluated by the real generated evaluator — the same one
+        # `manifest.py` hands to `nix-instantiate` at genuine runtime — so the tests
+        # resolve names against what the schema actually produces rather than a
+        # hand-written echo of it, and the composed plugin set is an ordinary build
+        # dependency of this check instead of something flake evaluation has to force
+        # (ADR-0041).
+        export CRYPTID_TEST_MANIFEST=$TMPDIR/manifest.json
+        # nix-instantiate wants a writable state directory to run at all, even for a
+        # pure --eval, and the sandbox's real /nix/var/nix isn't ours to write to.
+        export HOME=$TMPDIR
+        export NIX_STATE_DIR=$TMPDIR/nix-state
+        nix-instantiate --eval --strict --json \
+          --argstr file ${../../tests/schema/valid/full.nix} \
+          ${config.cryptid.schemaEvaluator} > "$CRYPTID_TEST_MANIFEST"
+        cd ${inputs.self}
         PYTHONPATH=src ${lib.getExe pkgs.python3} -m unittest discover \
           --start-directory tests --top-level-directory tests 2>&1 | tee $out
       '';

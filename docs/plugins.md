@@ -6,7 +6,9 @@
 interaction-requirement declaration, and multi-target invocation.
 
 **Defers:** what rules produce → [artifact-model.md](artifact-model.md). Specific tool
-invocations → [tooling.md](tooling.md). Concrete schema syntax → [schema.md](schema.md).
+invocations, and how a plugin is packaged and composed into a build →
+[tooling.md](tooling.md#plugin-distribution). Concrete schema syntax →
+[schema.md](schema.md).
 
 ---
 

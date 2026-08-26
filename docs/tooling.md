@@ -74,6 +74,31 @@ the plugin's — there is no `cryptid age rotate` layer above `plan`/`apply`, be
 workflow layer is exactly what plugins.md declines to build. Plugins number in the dozens,
 not the hundreds.
 
+### Plugin distribution
+
+A plugin is a Nix package, not a registration in this flake. `cryptid.official-plugins`
+and `cryptid.thirdparty-plugins` (both `listOf package`, defaulting to `[
+cryptid-plugin-pgp ]` and `[ ]` respectively) are where a build composes its plugin set;
+the split is purely ergonomic — it lets a downstream add without clobbering the
+defaults — and both lists meet in exactly one `++`, never told apart after it.
+
+A plugin package's output carries both halves a plugin contributes: the executable in
+`bin/`, found by an ordinary `$PATH` lookup as `cryptid-plugin-<name>`
+([ADR-0021](adr/0021-plugin-wire-format-is-json-on-stdio.md)), and its schema module at
+`share/cryptid/<name>/plugin.nix`, which the generated evaluator references by path the
+same way it always has — only the path's origin changed. `<name>` has exactly one
+source, the package's own `pname`, shaped `cryptid-plugin-<name>`; nothing else names a
+plugin, so the enum entry and the executable's name cannot disagree.
+`mkCryptidPlugin` is the builder every plugin — first-party or third-party — is expected
+to use, and it is what makes a malformed output (a missing or duplicate schema module)
+impossible for anyone using it, rather than a convention to get right by hand. A
+collision between two distinct plugin packages claiming the same name is caught at
+evaluation time instead, since `pname` is known without building anything. See
+[ADR-0041](adr/0041-a-plugin-is-a-package-carrying-both-halves.md).
+
+This is why `docs/plugins.md`'s "the plugin set composes the `type` enum" claim needed no
+change here: distribution is how that composed set is *assembled*, not what it means.
+
 ### Store visibility
 
 The manifest is evaluated from a schema in the app home and the evaluator itself lands in

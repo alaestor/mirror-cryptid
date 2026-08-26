@@ -80,13 +80,35 @@ lands on a token — `pgp`, `age`, `ssh`), and _device_ (owns a physical token's
 lifecycle — reset, PIN/PUK/management-key policy, touch policy, retry counters,
 attestation, serial enumeration — shared across whatever credential types live on it;
 `yubikey`). A credential plugin declares a *dependency* on device capabilities rather
-than the device plugin knowing about credential types. Each plugin is its own Nix package
-with its own dependency closure, so the set a build was composed with derives the valid
-values of a credential's `type`, exactly as backend composition derives
+than the device plugin knowing about credential types. Each plugin is its own Nix
+[[Plugin package]] with its own dependency closure, so the set a build was composed with
+derives the valid values of a credential's `type`, exactly as backend composition derives
 `vault.provider`'s. Plugins speak JSON on stdin/stdout and may be written in any language;
 cryptid's own core and every first-party plugin are Python. Contrast [[Backend]].
 _Avoid_: using "plugin" for the vault backend; "workflow" (considered and rejected as a
 schema-declared concept — see [[Multi-target invocation]])
+
+**Plugin package**:
+The Nix package a plugin ships as: its executable in `bin/`, and its schema module at
+`share/cryptid/<name>/plugin.nix`, both from one output. `<name>` has exactly one source
+— the package's `pname`, shaped `cryptid-plugin-<name>` — since the name is load-bearing
+twice (the `type` enum entry, and the executable's own name) and can't come from two
+places. `mkCryptidPlugin` is the builder that produces this shape and is what makes a
+malformed layout (missing/duplicate schema module) impossible for anyone using it.
+`cryptid.official-plugins`/`cryptid.thirdparty-plugins` (both `listOf package`) are where
+a build composes its set; the split is purely ergonomic, never mechanical — nothing
+downstream can tell which list a given plugin package arrived through. First-party `pgp`
+is one of these packages too, not an entry point of the main `cryptid` derivation, per
+[ADR-0041](docs/adr/0041-a-plugin-is-a-package-carrying-both-halves.md). An official
+plugin is registered twice, not once: once as a package (above), and once more in the
+older `cryptid.plugins : attrsOf path` — kept alive on purpose as a pure-eval devtool
+registry for `checks.schema`'s fixture corpus, which merges in synthetic test-only
+plugins and can't tolerate a package's `share/` output without forcing a build during
+evaluation. A known wart (ADR-0041), not a settled shape. Does not extend to
+[[Backend]] — a backend has no `$PATH`-external boundary to cross, so it stays an
+in-tree flake module.
+_Avoid_: discovering a plugin's name or layout by reading its `share/` directory —
+that needs import-from-derivation, which this shape specifically avoids
 
 **Backend**:
 An infrastructural dependency cryptid's core relies on, not an extension — currently only
