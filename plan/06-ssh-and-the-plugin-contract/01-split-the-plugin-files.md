@@ -15,7 +15,7 @@ implementation run exhausted its context, and these two files are the likeliest 
 > **Hoist nothing.** No code moves between the two plugins, and no shared module is
 > created. The duplication between `pgp` and `age` is evidence
 > [[plan/05-age-and-joint-operations]] deliberately preserved, and whether it warrants a
-> shared library is a decision [[plan/06-ssh-and-the-plugin-contract/03-grilling-what-ssh-breaks]]
+> shared library is a decision [[plan/06-ssh-and-the-plugin-contract/04-grilling-what-ssh-breaks]]
 > owes an ADR. Extracting it here would answer that question by accident, in code, before
 > anyone decided it.
 

@@ -7,7 +7,7 @@ blocked-by: []
 ---
 
 Commission the external research the grilling cannot answer from this tree.
-[[plan/06-ssh-and-the-plugin-contract/03-grilling-what-ssh-breaks]] flags `ssh-keygen`'s
+[[plan/06-ssh-and-the-plugin-contract/04-grilling-what-ssh-breaks]] flags `ssh-keygen`'s
 key formats, agent behaviour, and the `-sk` surface as external-ecosystem questions, and
 [[plan/README]]'s grilling-task convention sends those to a search agent rather than
 guessing at them.

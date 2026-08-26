@@ -56,6 +56,7 @@
           default = [
             config.packages.cryptid-plugin-pgp
             config.packages.cryptid-plugin-age
+            config.packages.cryptid-plugin-ssh
           ];
           description = ''
             First-party plugin packages, each carrying both halves — executable and schema

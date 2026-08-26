@@ -1,0 +1,756 @@
+"""The ssh plugin, driven against the real `ssh-keygen`.
+
+Nothing here is faked, for the same reason `test_plugin_pgp.py` and `test_plugin_age.py`
+fake nothing: `ssh-keygen` is on `$PATH` in `checks.unit`, minting an offline keypair needs
+no privilege and no hardware, and the whole point of this plugin is what the tool actually
+produces.
+
+This file deliberately does not import from or subclass either of the other two plugins'
+tests. The three look alike on purpose — the duplication is the evidence
+`plan/06-ssh-and-the-plugin-contract/04-grilling-what-ssh-breaks` argues from, and the
+places where this file *cannot* mirror `test_plugin_age.py` (a group with no joint
+operation to prove, a proof that needs the vault open, a public half whose consumer is a
+host) are the findings this plugin was written to produce.
+
+The manifest under test is the real one where the check provides it, following the other
+two files' pattern: `checks.unit` evaluates `tests/schema/valid/full.nix` and hands the
+result over, since Nix cannot run inside a build sandbox. The fallback keeps this file
+runnable outside that check and is the same shape by construction.
+"""
+
+import copy
+import json
+import os
+import shlex
+import shutil
+import stat
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import cryptid
+from cryptid import generations, manifest, plugin_ssh, plugins
+from cryptid.home import Home
+
+TARGET = "alice/laptop-ssh"
+
+FALLBACK = {
+    "schemaVersion": 1,
+    "vault": {"provider": "age-tarball"},
+    "identities": {
+        "alice": {"meta": {"description": ""}},
+    },
+    "credentials": {
+        TARGET: {
+            "type": "ssh",
+            "class": "secret",
+            "purpose": "authentication",
+            "exposure": "offline",
+            "identity": "alice",
+            "rotationCadence": "1y",
+            "device": None,
+            "host": None,
+            "recovery": None,
+            "config": {
+                "algorithm": "ed25519",
+            },
+        }
+    },
+}
+
+
+def evaluated() -> dict:
+    provided = os.environ.get("CRYPTID_TEST_MANIFEST")
+
+    if provided:
+        return json.loads(Path(provided).read_text())
+
+    # A copy, because the scope tests edit the credential they are handed and a shared
+    # fallback would leak those edits into every test that ran after them.
+    return copy.deepcopy(FALLBACK)
+
+
+def have_ssh_keygen() -> bool:
+    return shutil.which("ssh-keygen") is not None
+
+
+GROUP_MEMBERS = ("group/one", "group/two")
+
+
+def credential() -> dict:
+    return {
+        "type": "ssh",
+        "class": "secret",
+        "purpose": "authentication",
+        "exposure": "offline",
+        "identity": None,
+        "rotationCadence": "1y",
+        "device": None,
+        "host": None,
+        "recovery": None,
+        "config": {"algorithm": "ed25519"},
+    }
+
+
+def group_schema() -> dict:
+    """A group of SSH keys, which is an `authorized_keys` file and nothing more.
+
+    No `gated` variant, unlike `test_plugin_age.py`'s: `mutually-encryptable` is refused
+    for this plugin at eval time (tests/schema/refused/ssh-group-mutually-encryptable.nix),
+    so there is no gated shape for a runtime test to exercise.
+    """
+    return {
+        "schemaVersion": 1,
+        "vault": {"provider": "age-tarball"},
+        "identities": {},
+        "credentials": {name: credential() for name in GROUP_MEMBERS},
+        "groups": {
+            "builders": {
+                "materializedBy": "ssh",
+                "members": list(GROUP_MEMBERS),
+                "output": "authorized_keys",
+                "class": "public",
+                "policy": {"max-exposure": None, "mutually-encryptable": False},
+            }
+        },
+        "outputs": {},
+    }
+
+
+def install(root: Path) -> Path:
+    """Put a real `cryptid-plugin-ssh` on `$PATH`, the way core expects to find one."""
+    binaries = root / "bin"
+    binaries.mkdir(exist_ok=True)
+    executable = binaries / "cryptid-plugin-ssh"
+    # `src`, found off `cryptid` itself rather than off `plugin_ssh`: a plugin may be one
+    # file or a package (`plugin_ssh/__init__.py`), one directory apart from `src` either
+    # way, and only `cryptid`'s own nesting is fixed.
+    src = Path(cryptid.__file__).parent.parent
+    # The interpreter by path, not by `env`: a build sandbox has no /usr/bin/env.
+    executable.write_text(
+        f"#!{sys.executable}\n"
+        "import sys\n"
+        f"sys.path.insert(0, {str(src)!r})\n"
+        "from cryptid.plugin_ssh import main\n"
+        "raise SystemExit(main())\n"
+    )
+    executable.chmod(executable.stat().st_mode | stat.S_IEXEC)
+
+    return binaries
+
+
+class Plugin(unittest.TestCase):
+    """An app home with an open vault, and requests shaped exactly as core sends them."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+
+        self.root = Path(directory.name)
+        self.home = Home(self.root)
+        self.home.create()
+        self.schema = evaluated()
+        self.manifest = manifest.Manifest(self.schema)
+
+    def open_vault(self) -> None:
+        """`private/` existing is what "the vault is open" means (home.py)."""
+        self.home.private.mkdir(exist_ok=True)
+
+    def on_path(self) -> None:
+        """For tests that drive core, which spawns the plugin rather than importing it."""
+        binaries = install(self.root)
+        patcher = patch.dict(os.environ, {"PATH": f"{binaries}:{os.environ['PATH']}"})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def request(self, verb: str, name: str = TARGET) -> dict:
+        """The real request, built by core's own serializer rather than by hand."""
+        target = self.manifest.resolve(name)
+        encoded = plugins.request(verb, target, self.manifest, self.home, {})
+        return json.loads(encoded)
+
+    def run_verb(self, verb: str, name: str = TARGET) -> dict:
+        return plugin_ssh.VERBS[verb](self.request(verb, name))
+
+    def secret(self):
+        return generations.current(self.home.artifact("secret", "ssh", TARGET))
+
+    def public(self):
+        return generations.current(self.home.artifact("public", "ssh", TARGET))
+
+
+class Describe(Plugin):
+    def test_reports_only_what_this_segment_implements(self):
+        described = plugin_ssh.describe({})
+
+        self.assertEqual(described["purposes"], ["authentication"])
+        self.assertEqual(described["exposures"], ["offline"])
+        self.assertIn("ed25519", described["algorithms"])
+        self.assertIn("ecdsa-p256", described["algorithms"])
+
+    def test_says_nothing_about_hardware_key_types(self):
+        # `-sk` is plan/09-hardware-credentials. A plugin that advertised it and then
+        # refused would be lying in the one answer core trusts without running anything.
+        described = plugin_ssh.describe({})
+
+        self.assertNotIn("ed25519-sk", described["algorithms"])
+        self.assertNotIn("ecdsa-sk", described["algorithms"])
+
+    def test_offers_proof_like_every_plugin(self):
+        # `proof` is mandatory (ADR-0043): declining is something this plugin says in the
+        # answer, not something core infers from a missing verb.
+        self.assertIn("proof", plugin_ssh.describe({})["verbs"])
+        self.assertIn("proof", plugin_ssh.VERBS)
+
+    def test_names_the_files_it_owns(self):
+        artifacts = plugin_ssh.describe({})["artifacts"]
+
+        self.assertEqual(artifacts["secret"], ["key"])
+        self.assertEqual(artifacts["public"], ["key.pub"])
+
+
+class Plan(Plugin):
+    def test_nothing_minted_is_generative_work(self):
+        self.open_vault()
+        answer = self.run_verb("plan")
+
+        self.assertEqual(answer["requires"], ["vault-unlocked"])
+        self.assertEqual(
+            [action["kind"] for action in answer["actions"]], ["generative"]
+        )
+
+    def test_a_closed_vault_declines_to_guess(self):
+        answer = self.run_verb("plan")
+
+        self.assertEqual(answer["requires"], ["vault-unlocked"])
+        self.assertIn("the vault is closed", answer["actions"][0]["summary"])
+
+    def test_prints_the_public_sibling_it_will_have_to_discard(self):
+        # `ssh-keygen` writes `<f>.pub` beside the private key with no flag to stop it, and
+        # this plugin's two halves live in two trees. Removing that sibling is real work
+        # inside the vault, so `plan` prints it rather than doing it invisibly.
+        self.open_vault()
+        commands = self.run_verb("plan")["actions"][0]["commands"]
+        discard = [command for command in commands if command["argv"][0] == "rm"]
+
+        self.assertEqual(len(discard), 1)
+        self.assertTrue(discard[0]["argv"][-1].endswith("key.pub"))
+
+    def test_mutates_nothing(self):
+        self.open_vault()
+        self.run_verb("plan")
+
+        self.assertIsNone(self.secret())
+        self.assertIsNone(self.public())
+
+
+class Scope(Plugin):
+    """What this plugin refuses to mint, refused before anything happens."""
+
+    def edited(self, **changes) -> dict:
+        request = self.request("plan")
+        attributes = request["target"]["attributes"]
+
+        for key, value in changes.items():
+            if key in attributes.get("config", {}):
+                attributes["config"][key] = value
+            else:
+                attributes[key] = value
+
+        return request
+
+    def test_a_signing_credential(self):
+        with self.assertRaises(plugin_ssh.Refused):
+            plugin_ssh.plan(self.edited(purpose="signing"))
+
+    def test_a_hardware_credential(self):
+        with self.assertRaises(plugin_ssh.Refused) as refusal:
+            plugin_ssh.plan(self.edited(exposure="hardware", device="yubikey-primary"))
+
+        self.assertIn("-sk", str(refusal.exception))
+
+    def test_a_host_resident_credential(self):
+        with self.assertRaises(plugin_ssh.Refused):
+            plugin_ssh.plan(self.edited(exposure="host-resident", host="builder"))
+
+    def test_an_algorithm_it_cannot_mint(self):
+        with self.assertRaises(plugin_ssh.Refused):
+            plugin_ssh.plan(self.edited(algorithm="rsa"))
+
+
+@unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+class Apply(Plugin):
+    def test_mints_a_keypair_on_both_sides_of_the_vault_boundary(self):
+        self.open_vault()
+        self.run_verb("apply")
+
+        self.assertIsNotNone(self.secret())
+        self.assertIsNotNone(self.public())
+        self.assertTrue((self.secret().path / "key").is_file())
+        self.assertTrue((self.public().path / "key.pub").is_file())
+
+    def test_the_private_key_carries_no_passphrase(self):
+        # The vault is this material's confidentiality boundary; a passphrase would be a
+        # second secret nothing manages. `-y` succeeding without a prompt is the proof.
+        self.open_vault()
+        self.run_verb("apply")
+
+        derived = plugin_ssh.tool.run(
+            ["ssh-keygen", "-y", "-f", str(self.secret().path / "key")]
+        )
+
+        self.assertTrue(derived.decode().startswith("ssh-ed25519 "))
+
+    def test_no_public_sibling_is_left_inside_the_vault(self):
+        self.open_vault()
+        self.run_verb("apply")
+
+        self.assertFalse((self.secret().path / "key.pub").exists())
+        self.assertEqual(sorted(path.name for path in self.secret().files()), ["key"])
+
+    def test_the_public_line_carries_no_secret_material(self):
+        self.open_vault()
+        self.run_verb("apply")
+
+        line = (self.public().path / "key.pub").read_text()
+
+        self.assertIn("ssh-ed25519", line)
+        self.assertNotIn("PRIVATE KEY", line)
+
+    def test_the_public_line_names_the_credential_in_its_comment(self):
+        # The comment is free text OpenSSH ignores entirely, which makes it this plugin's
+        # to fix: a stable comment is what keeps a re-derived line byte-identical, and a
+        # group's materialization compares bytes.
+        self.open_vault()
+        self.run_verb("apply")
+
+        self.assertEqual(
+            (self.public().path / "key.pub").read_text().split(maxsplit=2)[2].strip(),
+            TARGET,
+        )
+
+    def test_both_halves_share_a_write_timestamp(self):
+        self.open_vault()
+        self.run_verb("apply")
+
+        self.assertEqual(self.secret().written, self.public().written)
+
+    def test_applying_twice_mints_nothing_new(self):
+        self.open_vault()
+        self.run_verb("apply")
+        first = self.secret().name
+
+        answer = self.run_verb("apply")
+
+        self.assertEqual(answer["actions"], [])
+        self.assertEqual(self.secret().name, first)
+
+    def test_planning_after_apply_has_nothing_to_do(self):
+        self.open_vault()
+        self.run_verb("apply")
+
+        self.assertEqual(self.run_verb("plan"), {"requires": [], "actions": []})
+
+    def test_a_closed_vault_refuses(self):
+        with self.assertRaises(plugin_ssh.Refused):
+            self.run_verb("apply")
+
+    def test_a_failing_selftest_refuses_before_minting(self):
+        self.open_vault()
+
+        with patch.object(
+            plugin_ssh.scope,
+            "gate",
+            side_effect=plugin_ssh.Refused("selftest failed"),
+        ):
+            with self.assertRaises(plugin_ssh.Refused):
+                self.run_verb("apply")
+
+        self.assertIsNone(self.secret())
+        self.assertIsNone(self.public())
+
+    def test_a_failed_mint_leaves_no_staging_behind(self):
+        self.open_vault()
+
+        with patch.object(
+            plugin_ssh.tool, "run", side_effect=plugin_ssh.Refused("ssh-keygen broke")
+        ):
+            with self.assertRaises(plugin_ssh.Refused):
+                self.run_verb("apply")
+
+        self.assertIsNone(self.secret())
+        self.assertIsNone(self.public())
+        self.assertEqual(list(self.home.private.rglob("*.staging")), [])
+
+    def test_a_key_that_cannot_sign_is_never_committed(self):
+        # ADR-0044: the proof gates the commit, inside the same staging window.
+        self.open_vault()
+
+        with patch.object(
+            plugin_ssh.sign, "round_trip", return_value=(False, "no signature")
+        ):
+            with self.assertRaises(plugin_ssh.Refused) as refusal:
+                self.run_verb("apply")
+
+        self.assertIn("failed its own proof", str(refusal.exception))
+        self.assertIsNone(self.secret())
+        self.assertIsNone(self.public())
+        self.assertEqual(list(self.home.private.rglob("*.staging")), [])
+
+
+@unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+class Probe(Plugin):
+    def test_reports_the_algorithm_off_the_public_line(self):
+        self.open_vault()
+        self.run_verb("apply")
+
+        self.assertEqual(self.run_verb("probe")["observed"]["algorithm"], "ed25519")
+
+    def test_stays_touchless_with_the_vault_closed(self):
+        self.open_vault()
+        self.run_verb("apply")
+        shutil.rmtree(self.home.private)
+
+        answer = self.run_verb("probe")
+
+        self.assertTrue(answer["facts"]["exists"])
+        self.assertEqual(answer["observed"]["algorithm"], "ed25519")
+
+    def test_distinguishes_an_unread_vault_from_a_missing_private_key(self):
+        self.open_vault()
+        self.run_verb("apply")
+        shutil.rmtree(self.home.private)
+
+        self.assertIsNone(self.run_verb("probe")["observed"]["private"])
+
+    def test_reports_reality_rather_than_the_record(self):
+        self.assertFalse(self.run_verb("probe")["facts"]["exists"])
+
+    def test_a_missing_private_key_is_a_finding(self):
+        self.open_vault()
+        self.run_verb("apply")
+        (self.secret().path / "key").unlink()
+
+        findings = self.run_verb("probe")["findings"]
+
+        self.assertTrue(
+            any(finding["level"] == "problem" for finding in findings), findings
+        )
+
+
+@unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+class Judgment(Plugin):
+    """Declared versus observed, which is the only disagreement this plugin reports."""
+
+    def test_it_confirms_the_declared_algorithm(self):
+        self.open_vault()
+        self.run_verb("apply")
+
+        findings = self.run_verb("probe")["findings"]
+
+        self.assertIn("ok", [finding["level"] for finding in findings])
+
+    def test_declared_versus_observed_drift_is_a_problem(self):
+        findings = plugin_ssh.algorithm_agrees("ed25519", "ecdsa-p256")
+
+        self.assertEqual(findings[0]["level"], "problem")
+
+    def test_an_unrecognized_key_type_warns_rather_than_confirms(self):
+        findings = plugin_ssh.algorithm_agrees("ed25519", None)
+
+        self.assertEqual(findings[0]["level"], "warning")
+
+    def test_an_options_prefix_is_not_a_key_line_this_plugin_reads(self):
+        # Options are a property of a grant of access, not of a key. A line carrying them
+        # is not something this plugin produces, and reading one as a key would be reading
+        # somebody else's policy as this credential's identity.
+        self.assertIsNone(
+            plugin_ssh.algorithm_of('restrict,command="x" ssh-ed25519 AAAA comment')
+        )
+
+
+@unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+class Export(Plugin):
+    def test_emits_the_public_line(self):
+        self.open_vault()
+        self.run_verb("apply")
+
+        answer = self.run_verb("export")
+
+        self.assertTrue(answer["line"].startswith("ssh-ed25519 "))
+        self.assertTrue(answer["path"].endswith("key.pub"))
+
+    def test_refuses_when_there_is_nothing_to_export(self):
+        with self.assertRaises(plugin_ssh.Refused):
+            self.run_verb("export")
+
+
+@unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+class Proof(Plugin):
+    def test_a_successful_proof_on_freshly_minted_material(self):
+        self.open_vault()
+        self.run_verb("apply")
+
+        answer = self.run_verb("proof")
+
+        self.assertEqual(answer["result"], "proved", answer["reason"])
+
+    def test_nothing_minted_is_failed_not_not_applicable(self):
+        self.open_vault()
+
+        self.assertEqual(self.run_verb("proof")["result"], "failed")
+
+    def test_a_closed_vault_is_not_applicable_rather_than_failed(self):
+        # An SSH key proves itself by signing, which needs the private half. With the vault
+        # shut the question cannot be asked at all, and that is not the same answer as
+        # asking it and getting a bad one.
+        self.open_vault()
+        self.run_verb("apply")
+        shutil.rmtree(self.home.private)
+
+        self.assertEqual(self.run_verb("proof")["result"], "not-applicable")
+
+    def test_a_corrupted_private_key_fails_proof(self):
+        self.open_vault()
+        self.run_verb("apply")
+        (self.secret().path / "key").write_text("not a key\n")
+
+        self.assertEqual(self.run_verb("proof")["result"], "failed")
+
+    def test_a_public_line_from_another_key_fails_proof(self):
+        self.open_vault()
+        self.run_verb("apply")
+
+        other = self.root / "other"
+        plugin_ssh.tool.run(
+            ["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(other)]
+        )
+        stranger = (
+            plugin_ssh.tool.run(["ssh-keygen", "-y", "-f", str(other)]).decode().strip()
+        )
+        (self.public().path / "key.pub").write_text(stranger + "\n")
+
+        self.assertEqual(self.run_verb("proof")["result"], "failed")
+
+    def test_a_proof_leaves_nothing_on_any_filesystem(self):
+        # `ssh-keygen -Y verify` takes paths, not stdin, for both the allowed-signers list
+        # and the signature. They are pipes under /dev/fd rather than files, so a proof is
+        # zero-trace the way ADR-0011 asks (docs/plugins.md#where-the-plaintext-goes).
+        self.open_vault()
+        self.run_verb("apply")
+        before = sorted(path.name for path in self.secret().files())
+
+        self.assertEqual(self.run_verb("proof")["result"], "proved")
+        self.assertEqual(sorted(path.name for path in self.secret().files()), before)
+
+
+@unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+class Recover(Plugin):
+    def test_nothing_minted_says_so_plainly(self):
+        steps = self.run_verb("recover")["steps"]
+
+        self.assertIn("never been created", steps[0]["body"])
+
+    def test_it_names_no_cryptid_verb(self):
+        self.open_vault()
+        self.run_verb("apply")
+
+        rendered = json.dumps(self.run_verb("recover"))
+
+        self.assertNotIn("cryptid", rendered)
+
+    def test_it_tells_an_operator_the_public_half_is_re_derivable(self):
+        self.open_vault()
+        self.run_verb("apply")
+
+        rendered = json.dumps(self.run_verb("recover"))
+
+        self.assertIn("ssh-keygen", rendered)
+        self.assertIn("-y", rendered)
+
+
+@unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+class Group(Plugin):
+    """An `authorized_keys` file: a list of independent grants, not a joint artifact."""
+
+    def setUp(self):
+        super().setUp()
+        self.schema = group_schema()
+        self.manifest = manifest.Manifest(self.schema)
+        self.open_vault()
+
+    def mint_members(self) -> None:
+        for member in GROUP_MEMBERS:
+            self.run_verb("apply", member)
+
+    def merged(self):
+        return generations.current(self.home.artifact("public", "ssh", "builders"))
+
+    def test_plan_never_requires_the_vault(self):
+        self.mint_members()
+
+        self.assertEqual(self.run_verb("plan", "builders")["requires"], [])
+
+    def test_apply_merges_every_member_key(self):
+        self.mint_members()
+        self.run_verb("apply", "builders")
+
+        content = (self.merged().path / "authorized_keys").read_text()
+        lines = [line for line in content.splitlines() if not line.startswith("#")]
+
+        self.assertEqual(len(lines), len(GROUP_MEMBERS))
+        self.assertTrue(all(line.startswith("ssh-ed25519 ") for line in lines))
+
+    def test_the_file_names_which_member_each_line_is(self):
+        self.mint_members()
+        self.run_verb("apply", "builders")
+
+        content = (self.merged().path / "authorized_keys").read_text()
+
+        for member in GROUP_MEMBERS:
+            self.assertIn(f"# {member}", content)
+
+    def test_apply_refuses_a_member_with_no_key_yet(self):
+        self.run_verb("apply", GROUP_MEMBERS[0])
+
+        with self.assertRaises(plugin_ssh.Refused):
+            self.run_verb("apply", "builders")
+
+    def test_probe_reports_a_fresh_merge_as_matching(self):
+        self.mint_members()
+        self.run_verb("apply", "builders")
+
+        answer = self.run_verb("probe", "builders")
+
+        self.assertTrue(answer["facts"]["exists"])
+        self.assertIn("ok", [finding["level"] for finding in answer["findings"]])
+
+    def test_probe_before_anything_is_merged_reports_absence(self):
+        self.mint_members()
+
+        self.assertFalse(self.run_verb("probe", "builders")["facts"]["exists"])
+
+    def test_a_re_derivation_with_no_change_commits_nothing(self):
+        self.mint_members()
+        self.run_verb("apply", "builders")
+        first = self.merged().name
+
+        self.run_verb("apply", "builders")
+
+        self.assertEqual(self.merged().name, first)
+
+    def test_membership_change_makes_the_file_stale_and_apply_re_derives_it(self):
+        self.mint_members()
+        self.run_verb("apply", "builders")
+        first = self.merged().name
+
+        self.schema["groups"]["builders"]["members"] = [GROUP_MEMBERS[0]]
+        self.manifest = manifest.Manifest(self.schema)
+
+        answer = self.run_verb("probe", "builders")
+        self.assertIn("problem", [finding["level"] for finding in answer["findings"]])
+
+        self.run_verb("apply", "builders")
+        self.assertNotEqual(self.merged().name, first)
+
+    def test_proof_proves_every_grant_rather_than_a_joint_operation(self):
+        # The one place this plugin cannot mirror `plugin_age`: there is no operation two
+        # members take part in together, so the honest question is whether every grant in
+        # the file is one its member can still use.
+        self.mint_members()
+        self.run_verb("apply", "builders")
+
+        answer = self.run_verb("proof", "builders")
+
+        self.assertEqual(answer["result"], "proved", answer["reason"])
+        self.assertIn("every grant", answer["reason"])
+
+    def test_proof_fails_before_anything_is_materialized(self):
+        self.mint_members()
+
+        self.assertEqual(self.run_verb("proof", "builders")["result"], "failed")
+
+    def test_a_members_lost_private_key_fails_the_groups_proof(self):
+        self.mint_members()
+        self.run_verb("apply", "builders")
+
+        secret = generations.current(
+            self.home.artifact("secret", "ssh", GROUP_MEMBERS[0])
+        )
+        (secret.path / "key").unlink()
+
+        answer = self.run_verb("proof", "builders")
+
+        self.assertEqual(answer["result"], "failed")
+        self.assertIn(GROUP_MEMBERS[0], answer["reason"])
+
+    def test_proof_with_the_vault_closed_declines_rather_than_fails(self):
+        self.mint_members()
+        self.run_verb("apply", "builders")
+        shutil.rmtree(self.home.private)
+
+        self.assertEqual(self.run_verb("proof", "builders")["result"], "not-applicable")
+
+    def test_recover_describes_the_file_without_naming_cryptid(self):
+        self.mint_members()
+        self.run_verb("apply", "builders")
+
+        rendered = json.dumps(self.run_verb("recover", "builders"))
+
+        self.assertNotIn("cryptid", rendered)
+        self.assertIn("authorized_keys", rendered)
+
+
+class NoExpect(unittest.TestCase):
+    def test_the_plugin_drives_no_pseudo_terminal(self):
+        """Every `ssh-keygen` input is a flag, a path, or a pipe (ADR-0031).
+
+        `ssh-keygen` prompts for exactly one thing — a passphrase — and this plugin never
+        asks for one, so nothing here has any business allocating a terminal.
+        """
+        sources = "\n".join(
+            path.read_text() for path in Path(plugin_ssh.__file__).parent.glob("*.py")
+        )
+
+        for forbidden in ("pexpect", "import pty", '"expect"', "openpty", "spawn"):
+            self.assertNotIn(forbidden, sources)
+
+
+@unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+class ThroughCore(Plugin):
+    """Core spawning the real executable, reading the real pipe."""
+
+    def setUp(self):
+        super().setUp()
+        self.on_path()
+        self.open_vault()
+
+    def test_core_plans_and_applies_through_the_real_executable(self):
+        target = self.manifest.resolve(TARGET)
+
+        planned = plugins.call("plan", target, self.manifest, self.home)
+        self.assertEqual(planned["requires"], ["vault-unlocked"])
+
+        plugins.call("apply", target, self.manifest, self.home)
+        self.assertIsNotNone(self.secret())
+
+    def test_core_can_prove_through_the_real_executable(self):
+        target = self.manifest.resolve(TARGET)
+
+        plugins.call("apply", target, self.manifest, self.home)
+        proved = plugins.call("proof", target, self.manifest, self.home)
+
+        self.assertEqual(proved["result"], "proved", proved["reason"])
+
+    def test_a_refusal_reaches_core_as_a_plugin_error(self):
+        shutil.rmtree(self.home.private)
+        target = self.manifest.resolve(TARGET)
+
+        with self.assertRaises(plugins.PluginError):
+            plugins.call("apply", target, self.manifest, self.home)
+
+
+if __name__ == "__main__":
+    unittest.main()

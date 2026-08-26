@@ -40,6 +40,15 @@
       rotationCadence = "1y";
       config.algorithm = "x25519";
     };
+
+    "alice/laptop-ssh" = {
+      type = "ssh";
+      identity = "alice";
+      purpose = "authentication";
+      exposure = "offline";
+      rotationCadence = "1y";
+      config.algorithm = "ed25519";
+    };
   };
 
   groups.signers = {

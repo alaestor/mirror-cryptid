@@ -13,6 +13,7 @@ decides what is reachable. See docs/tooling.md and docs/adr/0018.
 """
 
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -344,6 +345,129 @@ def check_age_passphrase_exclusive(work: Path) -> str:
     return "`age` refuses a passphrase combined with a recipient"
 
 
+def ssh_material(work: Path) -> tuple[Path, str]:
+    """A throwaway OpenSSH keypair and its public line, generated once per run."""
+    private = work / "ssh-key"
+
+    if not private.exists():
+        run(
+            [
+                "ssh-keygen",
+                "-q",
+                "-t",
+                "ed25519",
+                "-N",
+                "",
+                "-C",
+                "cryptid selftest",
+                "-f",
+                str(private),
+            ]
+        )
+
+    line = run(["ssh-keygen", "-y", "-f", str(private)]).stdout.decode().strip()
+
+    return private, line
+
+
+def check_ssh_keygen(work: Path) -> str:
+    private, line = ssh_material(work)
+
+    if private.stat().st_size == 0:
+        raise Failed("ssh-keygen wrote an empty private key")
+
+    if not private.read_text().startswith("-----BEGIN OPENSSH PRIVATE KEY-----"):
+        raise Failed(
+            "ssh-keygen no longer writes the `openssh-key-v1` container this plugin's "
+            "`recover` instructions describe"
+        )
+
+    if not line.startswith("ssh-ed25519 "):
+        raise Failed(f"unexpected shape for an ed25519 public line: {line}")
+
+    return "generated an ed25519 key, derived its public line"
+
+
+def check_ssh_pubkey_derive(work: Path) -> str:
+    """`-y` re-deriving the public half, made load-bearing.
+
+    `plugin_ssh`'s `apply` writes the public line from what `-y` prints rather than from
+    the sibling `ssh-keygen` drops beside the private key, and its `recover` instructions
+    tell an operator the public half is always recoverable from the private one. Both stop
+    being true if this stops working (ADR-0018).
+    """
+    private, line = ssh_material(work)
+    sibling = (private.parent / f"{private.name}.pub").read_text().strip()
+
+    if line.split()[:2] != sibling.split()[:2]:
+        raise Failed(
+            f"`ssh-keygen -y` printed a different key than the .pub beside it: {line}"
+        )
+
+    return "`ssh-keygen -y` re-derives the public half from the private key"
+
+
+def check_ssh_sign_verify(work: Path) -> str:
+    """The whole of this plugin's proof, including the pipes it hands `-Y verify`.
+
+    A proof that needed the filesystem would be a proof leaving traces behind
+    (docs/plugins.md#where-the-plaintext-goes), so `plugin_ssh` passes both the
+    allowed-signers list and the signature as `/dev/fd` pipes. That `ssh-keygen` accepts
+    them is a behaviour, not a promise, and this is where a release that changed it fails.
+    """
+    private, line = ssh_material(work)
+    namespace, principal = "cryptid-selftest", "cryptid-selftest"
+
+    signature = run(
+        ["ssh-keygen", "-Y", "sign", "-q", "-f", str(private), "-n", namespace, "-"],
+        stdin=MESSAGE,
+    ).stdout
+
+    allowed = f"{principal} {' '.join(line.split()[:2])}\n".encode()
+
+    fds = []
+    paths = []
+
+    try:
+        for blob in (allowed, signature):
+            read, write = os.pipe()
+            os.set_inheritable(read, True)
+            os.write(write, blob)
+            os.close(write)
+            fds.append(read)
+            paths.append(f"/dev/fd/{read}")
+
+        verified = subprocess.run(
+            [
+                "ssh-keygen",
+                "-Y",
+                "verify",
+                "-f",
+                paths[0],
+                "-I",
+                principal,
+                "-n",
+                namespace,
+                "-s",
+                paths[1],
+            ],
+            input=MESSAGE,
+            capture_output=True,
+            pass_fds=tuple(fds),
+        )
+    finally:
+        for fd in fds:
+            os.close(fd)
+
+    if verified.returncode != 0:
+        raise Failed(
+            "`ssh-keygen -Y verify` rejected a good signature read from pipes: "
+            f"{verified.stderr.decode(errors='replace').strip()}"
+        )
+
+    return "signed a message and verified it with no file on any filesystem"
+
+
 def check_oct_output_version(_: Path) -> str:
     offered = run(["oct", "output-versions"]).stdout.decode(errors="replace")
 
@@ -411,6 +535,9 @@ CHECKS: dict[str, Callable[[Path], str]] = {
     "age.keygen-postquantum": check_age_keygen_postquantum,
     "age.encrypt-decrypt": check_age_encrypt_decrypt,
     "age.passphrase-exclusive": check_age_passphrase_exclusive,
+    "ssh.keygen": check_ssh_keygen,
+    "ssh.pubkey-derive": check_ssh_pubkey_derive,
+    "ssh.sign-verify": check_ssh_sign_verify,
     "oct.output-version": check_oct_output_version,
     "oct.card-list": check_oct_card_list,
     "ykman.version": check_ykman_version,

@@ -361,7 +361,9 @@ class Apply(Plugin):
         self.assertIsNone(self.public())
 
     def test_a_failed_mint_leaves_no_staging_behind(self):
-        with patch.object(plugin_age.tool, "run", side_effect=plugin_age.Refused("broke")):
+        with patch.object(
+            plugin_age.tool, "run", side_effect=plugin_age.Refused("broke")
+        ):
             with self.assertRaises(plugin_age.Refused):
                 self.run_verb("apply")
 
@@ -374,7 +376,9 @@ class Apply(Plugin):
         # context manager's own exception handling wipes the staging dir behind it — so a
         # failed proof leaves zero trace, not a half-minted generation.
         with patch.object(
-            plugin_age.roundtrip, "round_trip", return_value=(False, "simulated failure")
+            plugin_age.roundtrip,
+            "round_trip",
+            return_value=(False, "simulated failure"),
         ):
             with self.assertRaises(plugin_age.Refused) as refusal:
                 self.run_verb("apply")
@@ -756,7 +760,9 @@ class GatedGroup(Plugin):
         self.run_verb("apply", "group/three")
 
         with patch.object(
-            plugin_age.roundtrip, "round_trip_group", return_value=(False, "simulated failure")
+            plugin_age.roundtrip,
+            "round_trip_group",
+            return_value=(False, "simulated failure"),
         ):
             with self.assertRaises(plugin_age.Refused) as refusal:
                 self.run_verb("apply", "recipients")

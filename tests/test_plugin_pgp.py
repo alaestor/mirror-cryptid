@@ -25,7 +25,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import cryptid
-from cryptid import generations, manifest, plugin_age, plugin_pgp, plugins
+from cryptid import generations, manifest, plugin_age, plugin_pgp, plugin_ssh, plugins
 from cryptid.home import Home
 
 TARGET = "alice/primary"
@@ -120,7 +120,7 @@ def have_sq() -> bool:
     return shutil.which("sq") is not None
 
 
-PLUGIN_MODULES = {"pgp": plugin_pgp, "age": plugin_age}
+PLUGIN_MODULES = {"pgp": plugin_pgp, "age": plugin_age, "ssh": plugin_ssh}
 
 
 def install(root: Path, kind: str, module) -> Path:
@@ -172,9 +172,9 @@ class Plugin(unittest.TestCase):
         """For tests that drive core, which spawns the plugin rather than importing it.
 
         Installs a shim for every plugin type actually named in the schema under test, not
-        just `pgp` — `full.nix`'s shared fixture now carries both a pgp and an age
-        credential, and anything iterating every declared credential (e.g. `recovery.render`)
-        needs both reachable.
+        just `pgp` — `full.nix`'s shared fixture carries a pgp, an age, and an ssh
+        credential, and anything iterating every declared credential (e.g.
+        `recovery.render`) needs all of them reachable.
         """
         binaries = self.root / "bin"
         types = {c["type"] for c in self.schema.get("credentials", {}).values()}

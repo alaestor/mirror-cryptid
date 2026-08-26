@@ -7,6 +7,7 @@ status: todo
 blocked-by:
   - "[[plan/06-ssh-and-the-plugin-contract/01-split-the-plugin-files]]"
   - "[[plan/06-ssh-and-the-plugin-contract/02-research-the-ssh-ecosystem]]"
+  - "[[plan/06-ssh-and-the-plugin-contract/03-prototype-the-ssh-plugin]]"
 ---
 
 Find out what SSH breaks, then decide what the contract is. In that order: the YAGNI
@@ -89,7 +90,9 @@ remains needs the attempt:
 > questions. See [[plan/README]]'s grilling-task convention.
 
 # Tasks
-- [ ] Attempt `ssh` against the existing shape and record concretely where it fights
+- [x] Attempt `ssh` against the existing shape and record concretely where it fights —
+      [[plan/06-ssh-and-the-plugin-contract/03-prototype-the-ssh-plugin]], whose "Where it
+      fought" section is this grilling's evidence
 - [ ] Read `docs/plugins.md`'s verb contract, ADR-0008, ADR-0021, ADR-0032, and whatever
       [[plan/05-age-and-joint-operations]]'s grilling settled about `proof`
 - [ ] Settle what is contract and what is cryptid's private convention
