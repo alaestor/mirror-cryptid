@@ -61,12 +61,28 @@ on top, the same way a NixOS service module layers type-specific options onto a 
 `enable`/`package` base. See [ADR-0012](docs/adr/0012-schema-is-a-nix-module-system-with-a-shared-base.md).
 _Avoid_: flat schema, one big attrset (the earlier, rejected shape)
 
-**Rule**:
-Declares the inputs it consumes, the artifacts it outputs, and what human/hardware
-interaction it requires. The unit plugins implement. It declares no classification of the
-artifact it makes: an earlier version listed a `class` of "derived or generative", which
-both collided with [[Confidentiality class]] — the `class` an artifact actually declares —
-and recorded a distinction no schema field ever kept.
+**Recipe**:
+An operation a plugin performs on declared inputs to produce a declared output together
+with a proof that the output is what it claims — ingredients in, cake and a proof it is a
+cake out. The unit plugins implement, and the unit an operator selects: a plugin publishes
+its menu of named recipes in its own schema module, so selecting one the plugin does not
+offer is unrepresentable rather than checked, exactly as an unknown `type` is. Selection is
+explicit where a group names its recipe and derived where a credential's `type` and
+`purpose` determine it, the way `materializedBy` is derived and never written down. A
+recipe takes arguments, so a group's members are qualified ingredient entries rather than
+bare names — where `authorized_keys` per-line options belong, being properties of the grant
+rather than of the key. A recipe owns its own proof, and gates its own irreversible apply
+on it; `policy.mutually-encryptable` is one `age` recipe rather than a property core
+understands. It declares no classification of the artifact it makes: an earlier version
+listed a `class` of "derived or generative", which both collided with
+[[Confidentiality class]] — the `class` an artifact actually declares — and recorded a
+distinction no schema field ever kept. See
+[ADR-0048](docs/adr/0048-a-plugin-publishes-recipes-and-a-recipe-owns-its-proof.md).
+_Avoid_: **rule**, the retired name for this same concept — a rule was the plugin's
+implementation and a recipe its published entry for the same work, and maintaining the
+distinction bought nothing. Prose predating ADR-0048 still says "rule"; read it as
+"recipe". _Avoid_: treating a recipe as a synonym for a group policy — group properties
+are the first instance, not the whole concept.
 
 **Plugin**:
 An extension: a separate executable adding a credential or mechanism capability, invoked
@@ -151,7 +167,37 @@ sequencing spec. Declared per verb, not per plugin, since a credential plugin's 
 *ordering* and batched announcement ("touch 3 of 7") across a multi-target invocation is
 computed by cryptid core from the union of `requires:` across the resolved target list —
 a plugin has no visibility into the rest of the invocation, so it declares only its own
-totals, never order.
+totals, never order. It is declared twice, for two audiences: `describe`'s per-verb block
+is a **ceiling** — the most that verb could need over any target — which core prechecks
+capability against before it has resolved anything, and which the [[Conformance harness]]
+reads to pick a verb's tier. `plan`'s block is **binding**: computed against resolved
+targets, and what core actually budgets and prompts from. A plugin reached without its
+declared requirements met is being called wrong and raises, rather than answering
+`not-applicable`. See
+[ADR-0049](docs/adr/0049-requires-is-a-ceiling-in-describe-and-binding-in-plan.md).
+_Avoid_: reading tier eligibility off `plan` — that makes it depend on the fixture in hand
+
+**Plugin contract**:
+The part of the plugin interface a third party cannot be conformant without: the
+JSON-on-stdio framing, the verb set, descriptor delivery, `probe`'s `facts`, and the
+shapes core itself parses. Everything cryptid's own plugins merely happen to share is
+*convention* and is free to differ — `export`, `describe`, and `probe`'s `observed` have
+three shapes across three plugins, which is the correct number and not a defect to fix.
+Carries a single monotonic integer version in `describe`'s answer; core refuses one it
+does not recognise and never negotiates. See
+[ADR-0047](docs/adr/0047-the-plugin-contract-is-small-and-versioned-by-an-integer.md).
+_Avoid_: agreeing a shape core does not read, which is an ABI invented against nothing
+
+**Conformance harness**:
+The project's one planned specification, shipping as both a package and a flake check:
+point it at any plugin executable and passing is what conformant means, with prose beside
+it rather than instead of it. Judges **per verb**, aggregating to a per-plugin verdict, and
+counts a plugin declining a verb as conformant — a plugin answering `not-applicable` for
+every target is exercising an option ADR-0043 deliberately left it. Runs three tiers (a
+fake core asserting wire shape, simulated hardware, real hardware), with a verb's tier read
+from its `describe` ceiling.
+_Avoid_: asserting a plugin's private vocabulary — the harness checks that an answer has
+the contract's shape, never which words are inside it
 
 **Multi-target invocation**:
 `plan`/`apply`/`proof` accepting more than one explicit named target in a single call,

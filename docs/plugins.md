@@ -5,7 +5,7 @@
 **Owns:** plugin and backend kinds, their verb contracts, capability and
 interaction-requirement declaration, and multi-target invocation.
 
-**Defers:** what rules produce → [artifact-model.md](artifact-model.md). Specific tool
+**Defers:** what recipes produce → [artifact-model.md](artifact-model.md). Specific tool
 invocations, and how a plugin is packaged and composed into a build →
 [tooling.md](tooling.md#plugin-distribution). Concrete schema syntax →
 [schema.md](schema.md).
@@ -26,9 +26,14 @@ The exact **wire format** between core and a plugin process is not; it should be
 3. Implement SSH. Extract the contract only where the third one fights the shape.
 
 The kinds and verb contracts below are committed, and so is the serialization — see
-[Interface style](#interface-style). What stays open is the *shape* of the messages: what
-`plan` returns, how a `requires:` manifest is encoded, what `probe` reports. Three real
-plugins will teach us that; nothing will teach us anything more about the encoding.
+[Interface style](#interface-style). What stayed open was the *shape* of the messages: what
+`plan` returns, how a `requires:` manifest is encoded, what `probe` reports.
+
+Three plugins have now been written and the extraction has happened. What it found is
+recorded in [What the contract is](#what-the-contract-is), and the headline is that the
+answer was mostly *less* than expected: `export`, `describe`, and `probe`'s `observed` came
+out of three plugins with three shapes each, and agreeing a fourth would have been the ABI
+this warning is about.
 
 ## Two categories: plugin and backend
 
@@ -142,7 +147,7 @@ regenerated. See [tooling.md](tooling.md#pin-puk-and-management-key-handling) fo
 |---|---|
 | `describe` | Capabilities, supported purposes, schema attributes understood |
 | `plan` | Given desired state, report what would be done. Never mutates. |
-| `apply` | Perform the rule. Produces declared outputs. |
+| `apply` | Perform the recipe. Produces declared outputs. |
 | `probe` | Report observed reality. **Mandatory** — `verify` depends on it. |
 | `proof` | Prove one target functions. **Mandatory** — the answer may be `not-applicable`. |
 | `export` | Emit public material |
@@ -159,6 +164,71 @@ what keeps no-lock-in from being a per-plugin courtesy
 whether there is anything to prove varies by *target*, not by plugin, so declining has to be
 something a plugin says rather than something core infers from a missing implementation
 ([ADR-0043](adr/0043-proof-is-mandatory-and-answers-per-target.md)).
+
+### What the contract is
+
+A behaviour is **contract** if and only if a third party's plugin is unusable without it;
+everything cryptid's own plugins merely happen to share is **convention**, and convention is
+free to differ. The floor under that test is core's own correctness. Contract, then: the
+JSON-on-stdio framing, the verb set, descriptor delivery, `probe`'s `facts`, the requirement
+declarations below, and the shapes core itself parses. Convention: everything else.
+
+The consequence is deliberately counterintuitive and will otherwise be "fixed" by someone
+in good faith. `pgp`'s `export` returns a certificate, `age`'s returns `recipient`, and
+`ssh`'s returns `line` *and* `path` — because what an operator wants from an SSH key is
+usually text to paste rather than a path to a file of cryptid's. Nothing but `explain` and a
+human reads any of them, so three shapes is the correct number of shapes. The same holds for
+`describe` and for `probe`'s `observed`. The conformance harness asserts that a plugin
+*answered in the contract's shape*, never which vocabulary it used inside its own answer:
+a plugin whose `export` returns a key core has never heard of is conformant. See
+[ADR-0047](adr/0047-the-plugin-contract-is-small-and-versioned-by-an-integer.md).
+
+A plugin declares its contract version in `describe`'s answer — one fact, one source, the
+call [ADR-0029](adr/0029-the-schema-is-evaluated-at-runtime-not-frozen-into-the-build.md)
+already made for the schema. It is a single monotonic integer. Core refuses one it does not
+recognise, loudly, and never negotiates: there is one implementation of core, and a semver
+range whose failure mode is a silent non-match is less legible than a refusal naming two
+numbers.
+
+### Who owns an artifact's bytes
+
+**The plugin does, and a tool's output is an input to the plugin rather than the artifact
+itself.** `ssh-keygen` fills a public line's comment field with `user@host` at generation
+time; the field is free text OpenSSH ignores entirely, and a group's `probe` compares the
+merged file byte for byte, so a comment that drifts makes a re-derivation look like a
+change. `plugin_ssh` therefore writes the line itself from the fields the tool printed,
+substituting the credential's own name. That is not a liberty the plugin took — it is the
+same rule as "normalizing is the plugin's job, not core's" one level down, applied to the
+tool instead of to core. Byte-stability of an artifact is the owning plugin's guarantee to
+make.
+
+### Recipes: what a plugin offers
+
+The unit a plugin implements is a **recipe** — an operation over declared inputs producing a
+declared output and a proof that the output is what it claims. See
+[artifact-model.md](artifact-model.md#recipes) for the concept and
+[ADR-0048](adr/0048-a-plugin-publishes-recipes-and-a-recipe-owns-its-proof.md) for the
+decision. Its plugin-facing consequences:
+
+- **A plugin publishes its menu in its own schema module**, never in `describe`. That is the
+  only arrangement where selecting a recipe the plugin does not offer is *unrepresentable*
+  rather than checked, which is [ADR-0022](adr/0022-composed-plugin-set-derives-the-type-enum.md)'s
+  argument for the `type` enum one level down. Declaring it in both places would be the
+  two-copies-one-can-be-wrong failure ADR-0043 named.
+- **The selected recipe reaches the plugin through the manifest**, which it already receives
+  in full. No new wire field exists.
+- **A recipe owns its proof**, and `proof` dispatches on the target's selected recipe rather
+  than branching inside one plugin-wide implementation. Age's round trip and SSH's
+  per-member signature check are two recipes' proofs. A target with no recipe — a lone
+  minted credential — uses the plugin's own.
+- **A recipe's `apply` commits only if that recipe's proof succeeds.** This is
+  [ADR-0044](adr/0044-a-plugin-proof-gates-its-own-irreversible-apply.md) with one
+  vocabulary instead of two:
+  [ADR-0046](adr/0046-mutually-encryptable-gates-a-groups-apply-on-a-proof.md)'s
+  `mutually-encryptable` becomes one `age` recipe rather than a property core understands.
+  The `ssh` plugin cannot be asked it — `authorized_keys` is a disjunction of grants, so
+  "usable as a recipient alongside every other" is unanswerable there rather than false —
+  and its schema module refuses it at evaluation time.
 
 ### What a verb is called about
 
@@ -312,6 +382,28 @@ Declared per verb, because a credential plugin's `probe` (read-only) and `apply`
 touch would make `verify`'s "cheap, automatic, touchless" invariant false for any plugin
 that got this wrong.
 
+Per verb is still one level too coarse on its own, which `ssh` found: a group's `plan`,
+`apply`, and `probe` read public halves only, while its `proof` signs and therefore needs
+the open vault — but only for a *group* target, not for a lone unminted one. Declaring the
+union over-declares (a `proof` that always claims `vault-unlocked` makes the cheap case
+prompt for nothing); declaring the minimum under-declares, and the precheck passing before a
+mid-invocation failure is "fail before any mutation" being false. So the declaration splits
+by audience:
+
+- **`describe`'s per-verb block is a ceiling** — the most that verb could need over any
+  target. Core prechecks capability against it before it has resolved a target, and the
+  conformance harness reads it to decide which tier a verb is eligible for.
+- **`plan`'s block is binding** — computed against resolved targets, and what core actually
+  budgets, prompts for, and expects `apply` to spend. `plan` already reports `requires:` and
+  already receives the resolved target, so this names which answer is authoritative for
+  which question rather than adding a verb.
+
+A plugin reached without its declared requirements met **raises**; it does not answer
+`not-applicable`. The tri-state is for facts about a target, and with the requirement
+declared and prechecked, arriving in that state is a core bug rather than something true
+about the target. See
+[ADR-0049](adr/0049-requires-is-a-ceiling-in-describe-and-binding-in-plan.md).
+
 `requires:` is a manifest of totals, never a sequencing spec. A plugin declares *how
 much* it needs, not *when* during its own execution it needs it, and has no visibility
 into what else is in a given invocation — so it cannot meaningfully declare
@@ -349,6 +441,15 @@ What a plugin does with a PIN once it has it — an environment variable, the un
 tool's own argument convention, anything else — is the plugin's own business. Cryptid's
 only obligation is reliable delivery to the plugin process.
 
+**The descriptor is also the general answer to a tool that insists on a path**, secret
+material or not. `ssh-keygen -Y verify` takes its allowed-signers list and the signature as
+paths and offers no stdin form for either; `plugin_ssh` writes both into pipes and passes
+`/dev/fd/<n>`, which the tool accepts. Reach for this before reaching for a temporary file:
+it is what keeps [the no-filesystem rule](#where-the-plaintext-goes) meaningful, since
+otherwise the first tool that demands a path becomes the precedent that erodes it. A
+`selftest` check is the right place to notice the day a tool stops accepting `/dev/fd`, and
+`ssh.sign-verify` is that check for this one.
+
 For hardware-tier operations, the PIN, PUK, or management key being delivered here is
 usually a [device secret](#device-secrets) resolved from the open vault, not something
 freshly typed by the operator — see that section for where the material actually comes
@@ -375,7 +476,11 @@ distinct operation from `verify`. Its plugin-facing contract:
 - A plugin's `proof` implementation proves **one target** and answers `proved`, `failed`,
   or `not-applicable`, each with a reason. `not-applicable` is a real answer about that
   target, not a failure and not silence: `pgp` answers it for a lone certify-only primary,
-  `age` answers it for a group of signing keys.
+  `age` answers it for a group of signing keys. It means *there is nothing about this target
+  to prove*, permanently — never "ask me again with the vault open", which is a requirement
+  core failed to satisfy and is raised rather than answered
+  ([ADR-0049](adr/0049-requires-is-a-ceiling-in-describe-and-binding-in-plan.md)).
+- Which proof runs is the **recipe's**, not the plugin's, wherever the target has one.
 - **Cryptid core walks the composition graph**, calling `proof` per node and aggregating
   results — proving `my-host` means core calls `proof` on its declared children first,
   then on whatever merges consume them. A plugin never recurses into a subtree itself.
@@ -400,6 +505,10 @@ insists on a home directory of its own, which gets a tmpfs the same way
 [PIN delivery](#pin-delivery) does, removed on the way out either way.
 [ADR-0011](adr/0011-irreversible-operations-commit-atomically.md)'s zero-trace rule covers
 the payload as much as the material: a failed proof leaves nothing behind.
+
+A tool that insists on a *path* for public material — an allowed-signers list, a signature —
+is not an exception to this and does not earn a temporary file. It gets a pipe and
+`/dev/fd/<n>`, the [same mechanism](#pin-delivery) secret delivery already uses.
 
 ### Touch-budget accounting
 
@@ -469,6 +578,21 @@ not a nicety:
 cryptid plan alice/laptop-age alice/laptop-age-bg
 cryptid apply alice/laptop-age alice/laptop-age-bg
 ```
+
+An action in `plan`'s answer carries its **output disposition** alongside its `commands`,
+and core renders it — a captured stdout prints as a redirect, the same way `shlex.join`
+already renders the argv.
+[ADR-0031](adr/0031-printed-commands-come-from-the-plugin-not-from-core.md) guarantees the
+printed argv and the performed argv cannot drift, and an operation is argv plus what happens
+to its output: `ssh-keygen -y` prints the public line on stdout and has no `-o`, so `apply`
+captures and writes while a naive `plan` would print a command that, run by a person, prints
+to their terminal and produces nothing. The audience for a printed sequence is someone
+reconstructing the work without cryptid, so a sequence they cannot run has quietly stopped
+being a recovery aid. An action whose only purpose is to move or remove what a tool produced
+— `ssh-keygen` writes `<f>` and `<f>.pub` into one directory with no flag to separate them,
+so minting drops a public key inside the vault and the plugin removes it — is this same
+disposition made explicit, not an anomaly. See
+[ADR-0051](adr/0051-an-action-is-argv-plus-its-output-disposition.md).
 
 `plan` output is the natural place to separate routine work from consequential work. The
 line to draw it on is what each step consumes, not any category the artifact belongs to:

@@ -255,22 +255,43 @@ is enforced: *"no `host-resident` member may join `may-login-to-hosts`"* is chec
 > concept: multiple typed inputs, a convergence step, multiple typed outputs, each tested
 > by its own plugin. Worth deciding if it's ever needed, not before.
 
-## Rules
+## Recipes
 
-A rule declares:
+> [!IMPORTANT]
+> This concept was called a **rule** until
+> [ADR-0048](adr/0048-a-plugin-publishes-recipes-and-a-recipe-owns-its-proof.md). The two
+> were the same object seen from two sides — a rule was the plugin's implementation of a
+> unit of work, a recipe is that plugin's published entry for the same work — and the
+> distinction was maintained by nothing. `recipe` is the current term. Prose elsewhere in
+> `docs/` still says "rule" and is not yet swept; read it as "recipe".
 
-- **inputs** — artifacts it consumes
+A recipe is an operation a plugin performs on declared inputs to produce a declared output
+together with a proof that the output is what it claims. It declares:
+
+- **inputs** — artifacts it consumes, as qualified ingredient entries: a reference plus
+  whatever the recipe's own schema says may qualify it
 - **outputs** — artifacts it produces
 - **requirements** — what human interaction it needs (vault open, card present, admin PIN,
   N touches) — see [plugins.md](plugins.md)
+- **a proof** — how this recipe demonstrates its own output is what it claims, which gates
+  the recipe's irreversible `apply`
+  ([ADR-0044](adr/0044-a-plugin-proof-gates-its-own-irreversible-apply.md))
 
-Note what a rule does *not* declare: any classification of what kind of artifact it makes.
-An earlier version of this list carried a fourth entry, `class`, holding "derived or
+Note what a recipe does *not* declare: any classification of what kind of artifact it
+makes. An earlier version of this list carried a fourth entry, `class`, holding "derived or
 generative" — which both collided with the confidentiality `class` an artifact actually
 declares (`secret` or `public`) and recorded a distinction no schema field ever kept. A
-rule's inputs already say everything the graph needs.
+recipe's inputs already say everything the graph needs.
 
-Rules are the unit that plugins implement. "Mechanism" transformations like QR encoding
+Recipes are named, and a plugin publishes its whole menu of them in its own schema module.
+The operator selects one — explicitly where a group names the recipe that materializes it,
+derivedly where a credential's `type` and `purpose` determine it. That is what keeps
+[ADR-0003](adr/0003-rules-forbid-policy-branching.md) honest: a recipe must not infer
+*whether or what* to do, and naming the recipe in schema is how the operator supplies the
+decision that would otherwise be a branch. It is also why selecting a recipe a plugin does
+not offer is refused at evaluation time rather than discovered at run time.
+
+Recipes are the unit that plugins implement. "Mechanism" transformations like QR encoding
 are not a special plugin kind — they are the *ordinary* case. Credential plugins are the
 unusual ones, because they consume entropy and hardware.
 

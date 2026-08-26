@@ -56,7 +56,7 @@ purpose is to undo the tool.
 
 `ssh-keygen -y` prints the public line on stdout and has no `-o`, unlike `age-keygen -y`.
 So `apply` captures and writes, while `plan` prints a command that, run literally, prints
-to a terminal. [ADR-0031](../../docs/adr/0031-one-function-builds-what-plan-prints-and-apply-runs.md)
+to a terminal. [ADR-0031](../../docs/adr/0031-printed-commands-come-from-the-plugin-not-from-core.md)
 guarantees the two cannot drift, and they don't — but what it guarantees is the *argv*, and
 an operation is argv plus what happens to its output. The contract has no word for the
 second part.
@@ -103,7 +103,7 @@ operation involves two members at once. So:
   would let a schema claim a guarantee nothing checks.
 - The property that *would* be worth gating an `apply` on — every grant in this file is
   still one its member can use — has no way to be declared. `proof` answers it on demand;
-  [ADR-0046](../../docs/adr/0046-a-group-gates-its-own-materialization-on-a-joint-proof.md)'s
+  [ADR-0046](../../docs/adr/0046-mutually-encryptable-gates-a-groups-apply-on-a-proof.md)'s
   gating shape has no room for it, because that ADR's vocabulary is joint usability.
 - The group's proof is therefore every member's own proof against the line the file
   carries, run once per member. It is a real question with a real answer; it is just not

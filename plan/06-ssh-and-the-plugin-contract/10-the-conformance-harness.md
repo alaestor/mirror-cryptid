@@ -1,0 +1,53 @@
+---
+tags:
+  - type/plan/task
+  - scope/core
+status: todo
+blocked-by:
+  - "[[plan/06-ssh-and-the-plugin-contract/06-migrate-the-plugins-to-recipes]]"
+  - "[[plan/06-ssh-and-the-plugin-contract/07-requires-ceiling-and-binding]]"
+  - "[[plan/06-ssh-and-the-plugin-contract/08-an-action-carries-its-output-disposition]]"
+---
+
+The segment's second deliverable and this project's one planned specification
+([[plan/README]]'s "On specification"). Point it at any plugin executable; passing is what
+conformant means. Prose beside it, never instead of it.
+
+It goes **last** on purpose. Tasks 05 through 08 are all changing the shapes the harness
+would assert, and a harness written first would bake in the contract as it stood before the
+grilling decided otherwise.
+
+What it asserts is settled by
+[ADR-0047](../../docs/adr/0047-the-plugin-contract-is-small-and-versioned-by-an-integer.md):
+the wire shape of an answer, never the vocabulary inside it. A plugin whose `export`
+returns a key core has never heard of is conformant, and a harness that grew an opinion
+about that would be re-inventing the ABI the YAGNI warning spent three plugins avoiding.
+
+Settled shape, from [[plan/06-ssh-and-the-plugin-contract/04-grilling-what-ssh-breaks]] and
+the first grilling round before it:
+
+- **Per verb, aggregated to a per-plugin verdict.** A plugin declining a verb — answering
+  `not-applicable` for every target it is handed — is conformant, because
+  [ADR-0043](../../docs/adr/0043-proof-is-mandatory-and-answers-per-target.md) deliberately
+  left it that option. The per-verb breakdown is what a third-party author debugs against;
+  the aggregate is what a flake check exits on.
+- **Three tiers**: a fake core asserting wire shape only, simulated hardware, real
+  hardware. A verb's eligible tier is read from its `describe` requirement ceiling
+  ([ADR-0049](../../docs/adr/0049-requires-is-a-ceiling-in-describe-and-binding-in-plan.md)),
+  never hardcoded and never read off `plan` — tier eligibility is a property of a verb, not
+  of the fixture in hand. Simulated is the *default* for hardware verbs rather than a
+  fallback, because many `-sk` operations are inherently destructive and a suite cannot keep
+  consuming token state. [[plan/07-hardware-simulation]] builds the doubles; this task owes
+  it only the selection mechanism.
+- **Both a package and a flake check.** Not redundant: the package is what a third-party
+  author points at their own executable, the check is cryptid's own composition passing its
+  own gate.
+- **The contract version is asserted**, and an unrecognised integer is a refusal naming two
+  numbers.
+
+# Tasks
+- [ ] The harness: per-verb assertions over the contract's wire shape, tri-state verdicts
+- [ ] Tier selection off the `describe` ceiling; the fake-core tier implemented here
+- [ ] Aggregation to a per-plugin verdict; declining counts as conformant
+- [ ] Ships as a package and as a flake check; all three first-party plugins pass
+- [ ] The prose beside it: what conformance means and what it deliberately does not assert

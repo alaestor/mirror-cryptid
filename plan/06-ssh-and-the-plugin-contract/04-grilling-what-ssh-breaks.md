@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/ssh
   - scope/core
-status: todo
+status: done
 blocked-by:
   - "[[plan/06-ssh-and-the-plugin-contract/01-split-the-plugin-files]]"
   - "[[plan/06-ssh-and-the-plugin-contract/02-research-the-ssh-ecosystem]]"
@@ -89,14 +89,60 @@ remains needs the attempt:
 > `ssh-keygen`'s key formats, agent behaviour, and the `-sk` surface are external-ecosystem
 > questions. See [[plan/README]]'s grilling-task convention.
 
+# What was decided
+
+The second grilling ran against
+[[plan/06-ssh-and-the-plugin-contract/03-prototype-the-ssh-plugin]]'s findings. Five ADRs,
+0047 through 0051, and the implementation tasks below.
+
+- **[ADR-0047](../../docs/adr/0047-the-plugin-contract-is-small-and-versioned-by-an-integer.md)
+  — the contract is small on purpose.** A behaviour is contract iff a third party cannot be
+  conformant without it; everything cryptid's own plugins merely share is convention. So
+  three `export` shapes across three plugins is the correct number, not a defect, and the
+  harness asserts wire shape rather than vocabulary. Versioned by one monotonic integer in
+  `describe`, refused rather than negotiated.
+- **[ADR-0048](../../docs/adr/0048-a-plugin-publishes-recipes-and-a-recipe-owns-its-proof.md)
+  — recipes.** The segment's centre of gravity. A plugin publishes a menu of named recipes
+  in its own schema module; a recipe takes qualified ingredients; a recipe owns its proof
+  and gates its own apply on it. `policy.mutually-encryptable` becomes one `age` recipe
+  rather than a property core understands, and ADR-0046 becomes an instance of ADR-0044.
+  `recipe` retires `rule`.
+- **[ADR-0049](../../docs/adr/0049-requires-is-a-ceiling-in-describe-and-binding-in-plan.md)
+  — requirement granularity.** `describe`'s per-verb block is a ceiling; `plan`'s is
+  binding. A plugin reached without its declared requirements raises rather than answering
+  `not-applicable`, which settles the two-plugins-two-behaviours split the prototype found.
+  Harness tier selection reads the ceiling.
+- **[ADR-0050](../../docs/adr/0050-no-shared-plugin-library-yet.md) — no shared library.**
+  Two identical small files and one parameter is under the bar; the harness is what makes
+  plugins agree, not shared code. The `src/cryptid-plugin-<name>/` layout the note above
+  flagged stays closed *because* the library is unwarranted, and both reopen together if
+  genuinely util-shaped overlap ever appears.
+- **[ADR-0051](../../docs/adr/0051-an-action-is-argv-plus-its-output-disposition.md) — an
+  action is argv plus its output disposition.** Amends ADR-0031 to cover what happens to a
+  command's output, so `plan`'s printed sequence stays runnable by a person.
+
+Prose rather than ADRs, all landed in `docs/plugins.md`: the plugin owns its artifact's
+canonical bytes (a tool's output is an input to the plugin), and `/dev/fd/<n>` generalises
+from secret delivery to any tool that insists on a path.
+
+Deliberately not decided, and named so the absence is a choice: **certificates** are a new
+capability rather than a missing verb — ADR-0008 keeps SSH so an operator can break in and
+revoke a *resident* key, which asks nothing of SSH itself, and revoking an SSH credential is
+a membership change cryptid already re-derives. **Export/rekey** is not dragged forward:
+nothing forced it, and an `authorized_keys` file is useful sitting still. **SSH's per-line
+option vocabulary** waits for its own task; ADR-0048 settles only where options belong.
+
+Conformance is judged **per verb**, aggregated to a per-plugin verdict, with a plugin
+declining a verb counted as conformant.
+
 # Tasks
 - [x] Attempt `ssh` against the existing shape and record concretely where it fights —
       [[plan/06-ssh-and-the-plugin-contract/03-prototype-the-ssh-plugin]], whose "Where it
       fought" section is this grilling's evidence
-- [ ] Read `docs/plugins.md`'s verb contract, ADR-0008, ADR-0021, ADR-0032, and whatever
+- [x] Read `docs/plugins.md`'s verb contract, ADR-0008, ADR-0021, ADR-0032, and whatever
       [[plan/05-age-and-joint-operations]]'s grilling settled about `proof`
-- [ ] Settle what is contract and what is cryptid's private convention
-- [ ] Settle whether the `pgp`/`age` overlap warrants a shared library package
-- [ ] ADR for the contract's boundary and its versioning scheme
-- [ ] Write `docs/`'s account of the contract, beside the harness rather than instead of it
-- [ ] Write the implementation task(s) this grilling turns out to need
+- [x] Settle what is contract and what is cryptid's private convention
+- [x] Settle whether the `pgp`/`age` overlap warrants a shared library package
+- [x] ADR for the contract's boundary and its versioning scheme
+- [x] Write `docs/`'s account of the contract, beside the harness rather than instead of it
+- [x] Write the implementation task(s) this grilling turns out to need — 05 through 09
