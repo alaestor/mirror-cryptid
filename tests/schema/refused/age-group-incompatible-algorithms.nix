@@ -29,6 +29,6 @@
     ];
     output = "recipients.txt";
     class = "public";
-    policy.mutually-encryptable = true;
+    recipe = "mutually-encryptable";
   };
 }

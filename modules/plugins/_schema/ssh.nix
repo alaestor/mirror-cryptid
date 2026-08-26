@@ -43,8 +43,8 @@
         lib.mapAttrsToList (
           name: group:
           let
-            members = lib.filter (member: credentials ? ${member}) group.members;
-            sshMembers = lib.all (member: credentials.${member}.type == "ssh") members;
+            members = lib.filter (member: credentials ? ${member.name}) group.members;
+            sshMembers = lib.all (member: credentials.${member.name}.type == "ssh") members;
           in
           [
             {
@@ -54,9 +54,12 @@
               # of independent grants, where no operation involves two members at once. So
               # the policy is not false here, it is unanswerable, and refusing it is
               # honest where quietly ignoring it would let a schema claim a guarantee
-              # nothing checks. What an SSH group *would* want to gate on -- every grant in
-              # the file still being one a member can use -- has no way to be declared
-              # yet; see plan/06-ssh-and-the-plugin-contract/04-grilling-what-ssh-breaks.
+              # nothing checks. Untouched by ADR-0048/recipes here -- this plugin is not
+              # migrated in this task, see
+              # plan/06-ssh-and-the-plugin-contract/06-migrate-the-plugins-to-recipes. What
+              # an SSH group *would* want to gate on -- every grant in the file still being
+              # one a member can use -- has no way to be declared yet; see
+              # plan/06-ssh-and-the-plugin-contract/04-grilling-what-ssh-breaks.
               assertion = members != group.members || !sshMembers || !group.policy.mutually-encryptable;
               message = "group '${name}' requires mutual encryptability, which SSH keys cannot be asked for: they have no encryption mode, and an authorized_keys file grants each member access on its own";
             }

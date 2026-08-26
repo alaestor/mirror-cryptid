@@ -87,9 +87,15 @@ let
     ) credentials
   );
 
+  # Type name -> the menu of recipes that type's plugin publishes (ADR-0048). Keyed by
+  # `type` rather than merged into one flat namespace, so two plugins are free to publish
+  # a recipe of the same name without colliding -- a group's assertion below only ever
+  # checks a name against the one menu its own members' type resolves to.
+  recipes = lib.mapAttrs (_: plugin: plugin.recipes) composed;
+
   top =
     (lib.evalModules {
-      specialArgs = { inherit credentials vaultProviders credentialEdges; };
+      specialArgs = { inherit credentials vaultProviders credentialEdges recipes; };
       modules = [
         ./schema.nix
         { config = builtins.removeAttrs raw [ "credentials" ]; }
@@ -109,7 +115,7 @@ let
     if credentials ? ${name} then
       credentials.${name}.type
     else if top.groups ? ${name} then
-      artifactType (lib.head top.groups.${name}.members)
+      artifactType (lib.head top.groups.${name}.members).name
     else
       artifactType (lib.head top.outputs.${name}.inputs);
 

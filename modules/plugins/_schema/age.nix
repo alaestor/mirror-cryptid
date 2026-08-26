@@ -29,6 +29,12 @@
   # No `references`: age has nothing that names another credential the way a future PGP
   # subkey's `certifiedBy` would (ADR-0040).
 
+  # `mutually-encryptable` (ADR-0048, retiring ADR-0046's boolean policy): a group that
+  # selects it materializes a recipients file every member can be a recipient of, proved
+  # by a round trip. Takes its members unqualified -- there is nothing to qualify an age
+  # recipient with -- so the module is empty.
+  recipes.mutually-encryptable = { };
+
   schema =
     {
       lib,
@@ -41,9 +47,9 @@
         lib.mapAttrsToList (
           name: group:
           let
-            members = lib.filter (member: credentials ? ${member}) group.members;
-            ageMembers = lib.all (member: credentials.${member}.type == "age") members;
-            algorithms = lib.unique (map (member: credentials.${member}.config.algorithm) members);
+            members = lib.filter (member: credentials ? ${member.name}) group.members;
+            ageMembers = lib.all (member: credentials.${member.name}.type == "age") members;
+            algorithms = lib.unique (map (member: credentials.${member.name}.config.algorithm) members);
           in
           [
             {
@@ -57,7 +63,7 @@
               assertion =
                 members != group.members
                 || !ageMembers
-                || !group.policy.mutually-encryptable
+                || group.recipe != "mutually-encryptable"
                 || lib.length algorithms <= 1;
               message = "group '${name}' requires mutual encryptability, but its members record incompatible algorithms: ${toString algorithms}";
             }

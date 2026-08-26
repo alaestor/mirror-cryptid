@@ -41,6 +41,15 @@
       config.algorithm = "x25519";
     };
 
+    "alice/desktop-age" = {
+      type = "age";
+      identity = "alice";
+      purpose = "encryption";
+      exposure = "offline";
+      rotationCadence = "1y";
+      config.algorithm = "x25519";
+    };
+
     "alice/laptop-ssh" = {
       type = "ssh";
       identity = "alice";
@@ -60,6 +69,18 @@
     class = "public";
     policy.max-exposure = "hardware";
     policy.mutually-encryptable = true;
+  };
+
+  groups.recipients = {
+    # A qualified ingredient entry (ADR-0048) alongside a bare-name one, so the corpus
+    # exercises both shapes at once: the bare name still evaluates unchanged.
+    members = [
+      { name = "alice/laptop-age"; }
+      "alice/desktop-age"
+    ];
+    output = "recipients.txt";
+    class = "public";
+    recipe = "mutually-encryptable";
   };
 
   outputs = {

@@ -104,10 +104,11 @@ def group_schema(*, gated: bool = False) -> dict:
         "groups": {
             "recipients": {
                 "materializedBy": "age",
-                "members": list(GROUP_MEMBERS),
+                "members": [{"name": name} for name in GROUP_MEMBERS],
                 "output": "recipients.txt",
                 "class": "public",
-                "policy": {"max-exposure": None, "mutually-encryptable": gated},
+                "recipe": "mutually-encryptable" if gated else None,
+                "policy": {"max-exposure": None, "mutually-encryptable": False},
             }
         },
         "outputs": {},
@@ -628,7 +629,10 @@ class Group(Plugin):
 
     def test_apply_refuses_a_member_with_no_recipient_yet(self):
         self.schema["credentials"]["group/three"] = credential()
-        self.schema["groups"]["recipients"]["members"] = [*GROUP_MEMBERS, "group/three"]
+        self.schema["groups"]["recipients"]["members"] = [
+            *({"name": name} for name in GROUP_MEMBERS),
+            {"name": "group/three"},
+        ]
         self.manifest = manifest.Manifest(self.schema)
 
         with self.assertRaises(plugin_age.errors.Refused) as refusal:
@@ -656,7 +660,10 @@ class Group(Plugin):
         before = self.merged().name
 
         self.schema["credentials"]["group/three"] = credential()
-        self.schema["groups"]["recipients"]["members"] = [*GROUP_MEMBERS, "group/three"]
+        self.schema["groups"]["recipients"]["members"] = [
+            *({"name": name} for name in GROUP_MEMBERS),
+            {"name": "group/three"},
+        ]
         self.manifest = manifest.Manifest(self.schema)
         self.run_verb("apply", "group/three")
 
@@ -755,7 +762,10 @@ class GatedGroup(Plugin):
         # incompatible pair without needing one of age's own algorithms to actually
         # produce it.
         self.schema["credentials"]["group/three"] = credential()
-        self.schema["groups"]["recipients"]["members"] = [*GROUP_MEMBERS, "group/three"]
+        self.schema["groups"]["recipients"]["members"] = [
+            *({"name": name} for name in GROUP_MEMBERS),
+            {"name": "group/three"},
+        ]
         self.manifest = manifest.Manifest(self.schema)
         self.run_verb("apply", "group/three")
 

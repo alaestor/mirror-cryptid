@@ -380,6 +380,11 @@ forbid a post-quantum recipient from sharing a file with a conventional one, and
 refuses the mismatch. The live break-glass bug was never "encrypted but undecryptable" —
 age would have declined to encrypt.
 
+`age` has since migrated this from the policy boolean to a published recipe,
+`recipe = "mutually-encryptable"` ([ADR-0048](adr/0048-a-plugin-publishes-recipes-and-a-recipe-owns-its-proof.md));
+`pgp` and `ssh` still read the boolean and have not migrated. See [Recipes](schema.md#recipes)
+in the schema reference for the current vocabulary.
+
 ### Known gaps, and a future rework of `verify`
 
 Found during the manual recovery walkthrough (2026-08-25), reasoning through what `verify`

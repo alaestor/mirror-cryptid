@@ -56,9 +56,9 @@
         lib.mapAttrsToList (
           name: group:
           let
-            members = lib.filter (member: credentials ? ${member}) group.members;
-            pgpMembers = lib.all (member: credentials.${member}.type == "pgp") members;
-            algorithms = lib.unique (map (member: credentials.${member}.config.algorithm) members);
+            members = lib.filter (member: credentials ? ${member.name}) group.members;
+            pgpMembers = lib.all (member: credentials.${member.name}.type == "pgp") members;
+            algorithms = lib.unique (map (member: credentials.${member.name}.config.algorithm) members);
           in
           [
             {

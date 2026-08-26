@@ -24,10 +24,12 @@ through a pipe (docs/plugins.md#where-the-plaintext-goes).
 
 A group's *joint* proof is the same idea widened: encrypt once to the merged
 `recipients.txt`, decrypt with every member's own identity, and compare each result
-(plan/05-age-and-joint-operations/05-materialization-and-the-cascade.md). A group whose
-`policy.mutually-encryptable` is set gates its own `apply` on this proof, the same way a
-lone credential's mint gates on its self round trip (ADR-0044 widened to a derived output
-by ADR-0046) -- asking the tool rather than re-implementing its stanza-label rules.
+(plan/05-age-and-joint-operations/05-materialization-and-the-cascade.md). A group that
+selects the `mutually-encryptable` recipe (ADR-0048, retiring ADR-0046's
+`policy.mutually-encryptable` flag for this plugin) gates its own `apply` on this proof,
+the same way a lone credential's mint gates on its self round trip (ADR-0044, one
+vocabulary for both now) -- asking the tool rather than re-implementing its stanza-label
+rules.
 Materializing a group is otherwise never generative: it only reads members' public
 recipients, and a rebuild producing byte-identical `recipients.txt` commits no new
 generation (ADR-0045).

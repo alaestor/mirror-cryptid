@@ -13,6 +13,17 @@ from .constants import RECIPIENT
 from .errors import Refused
 
 
+def member_names(members: list[dict[str, Any]]) -> list[str]:
+    """Ingredient entries (ADR-0048) to the bare names this plugin's own work still uses.
+
+    `age`'s one recipe, `mutually-encryptable`, qualifies nothing -- there is no per-member
+    argument for an age recipient -- so every ingredient this plugin ever sees carries just
+    the `name` a bare-name entry always did, and unwrapping it here is the whole of the
+    work recipes ask of this file.
+    """
+    return [member["name"] for member in members]
+
+
 def group_recipients(home: Home, members: list[str]) -> list[str]:
     """Each member's current recipient, in declaration order.
 
@@ -69,7 +80,7 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     target = request["target"]
     attributes = target["attributes"]
     home = Home(Path(request["home"]["root"]))
-    members = attributes["members"]
+    members = member_names(attributes["members"])
 
     recipients = group_recipients(home, members)
     content = merged_text(members, recipients)
@@ -82,7 +93,7 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     ):
         return {"requires": [], "actions": []}
 
-    gated = attributes["policy"]["mutually-encryptable"]
+    gated = attributes.get("recipe") == "mutually-encryptable"
 
     return {
         "requires": [],
@@ -112,7 +123,7 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
     target = request["target"]
     attributes = target["attributes"]
     home = Home(Path(request["home"]["root"]))
-    members = attributes["members"]
+    members = member_names(attributes["members"])
 
     recipients = group_recipients(home, members)
     content = merged_text(members, recipients)
@@ -131,7 +142,7 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
             "summary": f"{target['name']} is already current as {existing.name}",
         }
 
-    gated = attributes["policy"]["mutually-encryptable"]
+    gated = attributes.get("recipe") == "mutually-encryptable"
 
     with generations.stage(box) as staged:
         output = staged.path / attributes["output"]
@@ -190,7 +201,7 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
 
     if observed["recipients"] is not None:
         try:
-            expected = group_recipients(home, attributes["members"])
+            expected = group_recipients(home, member_names(attributes["members"]))
         except Refused as error:
             findings.append({"level": "problem", "message": str(error)})
         else:
@@ -244,7 +255,7 @@ def group_proof(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     output = current.path / attributes["output"]
-    proved, reason = roundtrip.round_trip_group(output, home, attributes["members"])
+    proved, reason = roundtrip.round_trip_group(output, home, member_names(attributes["members"]))
 
     return {"result": "proved" if proved else "failed", "reason": reason}
 

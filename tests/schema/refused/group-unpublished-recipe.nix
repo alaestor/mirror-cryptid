@@ -1,0 +1,32 @@
+# A recipe no plugin publishes (ADR-0048) is unrepresentable rather than checked -- the
+# same argument ADR-0022 makes for the `type` enum, one level down. `age` publishes
+# `mutually-encryptable`; it publishes nothing named `signed-by-committee`.
+{
+  schemaVersion = 1;
+  vault.provider = "age-tarball";
+  credentials = {
+    "alice/laptop-age" = {
+      type = "age";
+      purpose = "encryption";
+      exposure = "offline";
+      rotationCadence = "1y";
+      config.algorithm = "x25519";
+    };
+    "alice/desktop-age" = {
+      type = "age";
+      purpose = "encryption";
+      exposure = "offline";
+      rotationCadence = "1y";
+      config.algorithm = "x25519";
+    };
+  };
+  groups.recipients = {
+    members = [
+      "alice/laptop-age"
+      "alice/desktop-age"
+    ];
+    output = "recipients.txt";
+    class = "public";
+    recipe = "signed-by-committee";
+  };
+}

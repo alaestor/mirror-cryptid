@@ -55,5 +55,19 @@
         (ADR-0039).
       '';
     };
+
+    recipes = lib.mkOption {
+      type = lib.types.attrsOf lib.types.deferredModule;
+      default = { };
+      description = ''
+        The named recipes this plugin publishes (ADR-0048): an operation over declared
+        ingredients that produces a declared output together with a proof that the output
+        is what it claims. A group selects one by name; selecting a name no plugin
+        publishes is refused at evaluation, which is the entire reason this menu lives
+        here and nowhere else -- not in `describe`, which would be the two-copies failure
+        ADR-0043 named. Each recipe's module contributes whatever qualifying options an
+        ingredient may carry -- empty for a recipe that takes its members unqualified.
+      '';
+    };
   };
 }

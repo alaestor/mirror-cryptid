@@ -87,10 +87,11 @@ Two, deliberately different, kinds of relationship exist between credentials:
 
 The age break-glass/resident algorithm-compatibility bug (see
 [protocol.md#known-gaps](protocol.md#known-gaps)) is the concrete test of this split: it
-is handled as a **soft** relation, checked *behaviorally* by `proof` and a group's
-`policy.mutually-encryptable` — a tested output — rather than promoted to a schema-level
-hard link between the two credentials. No structural relationship was needed to catch it,
-only a working round-trip check.
+is handled as a **soft** relation, checked *behaviorally* by `proof` and a group selecting
+`age`'s `mutually-encryptable` recipe ([ADR-0048](adr/0048-a-plugin-publishes-recipes-and-a-recipe-owns-its-proof.md))
+— a tested output — rather than promoted to a schema-level hard link between the two
+credentials. No structural relationship was needed to catch it, only a working round-trip
+check.
 
 ## Sketch
 
@@ -183,7 +184,7 @@ here.
       output = "recipients.txt";
       class = "public";
       policy.max-exposure = "hardware";     # rejects host-resident members
-      policy.mutually-encryptable = true;   # see "Hard relations vs. soft relations" above
+      recipe = "mutually-encryptable";      # published by age; see "Recipes" below
     };
   };
 
@@ -250,10 +251,11 @@ to the credentials that name it, uniformly for every command
 
 | Attribute | Notes |
 |---|---|
-| `members` | Credential names. No implicit membership — break-glass credentials join a group only if explicitly listed, per [Nothing is inferred](#nothing-is-inferred). Members share a `type`, because the materializer has to be unambiguous and that is the only thing today that makes it so. |
+| `members` | Ingredient entries: a credential name, or a name plus whatever the selected `recipe` says may qualify it (see [Recipes](#recipes)). A bare string is an ingredient with no arguments and is the common case. No implicit membership — break-glass credentials join a group only if explicitly listed, per [Nothing is inferred](#nothing-is-inferred). Members share a `type`, because the materializer has to be unambiguous and that is the only thing today that makes it so. |
+| `recipe` | The published recipe (see [Recipes](#recipes)) this group materializes by. `null` (the default) is a group with no proof to gate its `apply` on beyond the plugin's own default. |
 | `output` | Filename of the materialization artifact, not a path. The directory follows from `class` and the members' type ([ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md)). |
 | `class` | `secret` or `public`. Mandatory here — a group has no `exposure` to infer it from. |
-| `policy` | Constraints checked at eval and at verify (e.g. `max-exposure`, `mutually-encryptable`). `mutually-encryptable` also gates the group's `apply` on a passing `proof` ([ADR-0046](adr/0046-mutually-encryptable-gates-a-groups-apply-on-a-proof.md)). |
+| `policy` | Constraints checked at eval and at verify (e.g. `max-exposure`). `mutually-encryptable` here is the pre-recipe flag, still load-bearing for plugins that have not migrated to a recipe of their own — see [Recipes](#recipes). |
 
 A group carries one attribute nobody writes: `materializedBy`, the plugin that builds its
 file, derived by the evaluator from the members' shared `type`. It is what core dispatches a
@@ -261,6 +263,28 @@ verb on, the same way a credential's `type` is
 ([ADR-0042](adr/0042-any-declared-artifact-is-a-verb-target.md)). The file lands at
 `<class>/<materializedBy>/<group-name>/<generation>/<output>` — `output` names the filename
 and nothing more.
+
+### Recipes
+
+A plugin publishes a menu of named **recipes** ([ADR-0048](adr/0048-a-plugin-publishes-recipes-and-a-recipe-owns-its-proof.md)):
+an operation it performs on declared ingredients to produce a declared output together with
+a proof that the output is what it claims. A group selects one by name in `recipe`; naming
+one no plugin publishes, or one published by a plugin other than the one its members
+resolve to, is refused at evaluation — the menu lives in the plugin's own schema module and
+nowhere else, which is what makes the refusal unrepresentable rather than checked, the same
+argument [ADR-0022](adr/0022-composed-plugin-set-derives-the-type-enum.md) makes for the
+`type` enum one level down. A recipe's own module may contribute extra options an ingredient
+carries — `age`'s `mutually-encryptable` needs none, so a bare credential name is a complete
+ingredient for it. `proof` dispatches on the selected recipe; a target with no recipe — a
+lone minted credential, or a group that names none — still uses the plugin's own, and a
+recipe's `apply` commits only if that recipe's own proof succeeds
+([ADR-0044](adr/0044-a-plugin-proof-gates-its-own-irreversible-apply.md)).
+
+`age` is migrated: `policy.mutually-encryptable` does nothing for it, and `recipe =
+"mutually-encryptable"` is how a group asks for the guarantee instead. `pgp` and `ssh` are
+not yet migrated (see plan/06-ssh-and-the-plugin-contract/06-migrate-the-plugins-to-recipes)
+and still read `policy.mutually-encryptable`, `pgp` acting on it and `ssh` refusing it as
+unanswerable for a credential type with no encryption mode.
 
 ### Output / mechanism
 
@@ -305,16 +329,16 @@ supports only conventional recipients. The two therefore **cannot be encrypted t
 together** — meaning the break-glass key, in practice, does not currently function as one.
 See [protocol.md](protocol.md#known-gaps).
 
-That failure is exactly what a group policy should catch:
+That failure is exactly what a group's selected recipe should catch:
 
 ```
-policy.mutually-encryptable = true
+recipe = "mutually-encryptable"
 ```
 
 *"Every member of this group must be usable as a recipient in a single operation alongside
-every other member."* The option is core's, because how strict a group must be is the
-operator's policy in cryptid's vocabulary; the enforcement belongs to the plugin, whose own
-schema module contributes the assertion. Violations are still caught at evaluation time,
+every other member."* Naming the recipe is the operator's choice, in cryptid's vocabulary;
+the enforcement belongs to `age`, whose own schema module contributes the assertion below
+the recipe menu ([Recipes](#recipes)). Violations are still caught at evaluation time,
 before anything is encrypted to a set that cannot actually be decrypted by all of it. This
 — plus `proof`'s
 functional round-trip — is why this stays a **soft** relation rather than a schema-level
@@ -322,9 +346,10 @@ hard link between the paired credentials: see
 [Hard relations vs. soft relations](#hard-relations-vs-soft-relations).
 
 The evaluation-time check is the cheap pre-refusal, not the whole enforcement. A group that
-sets the flag also commits its materialization only if a `proof` against it passes
-([ADR-0046](adr/0046-mutually-encryptable-gates-a-groups-apply-on-a-proof.md)), because the
-option's wording is a claim about what works rather than about what was declared.
+selects the recipe also commits its materialization only if a `proof` against it passes
+([ADR-0044](adr/0044-a-plugin-proof-gates-its-own-irreversible-apply.md), which ADR-0048
+folds ADR-0046's version of this same rule into), because the recipe's meaning is a claim
+about what works rather than about what was declared.
 
 For `age`, equality between algorithm strings is not the blunt approximation
 [ADR-0024](adr/0024-algorithm-is-a-mandatory-shared-base-field.md) described. Age constrains
