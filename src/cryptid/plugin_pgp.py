@@ -149,29 +149,6 @@ def run(argv: list[str]) -> str:
     return completed.stdout.decode(errors="replace")
 
 
-def userids(schema: dict[str, Any], name: str) -> list[str]:
-    """The user IDs this credential is the primary for.
-
-    They live in the schema's top-level `identity` block rather than on the credential,
-    because "a person, and the key that speaks for them" is PGP's own hard relation and has
-    no meaning outside this plugin. That block is why the whole manifest travels in the
-    request: nothing on the credential itself would have told us who this key is for.
-    """
-    found = [
-        identity["userids"]
-        for identity in schema.get("identity", {}).values()
-        if identity.get("primary") == name
-    ]
-
-    if not found:
-        raise Refused(f"no identity in the schema names '{name}' as its primary")
-
-    if len(found) > 1:
-        raise Refused(f"more than one identity names '{name}' as its primary")
-
-    return found[0]
-
-
 def check_scope(target: dict[str, Any]) -> dict[str, Any]:
     """Refuse the credentials this segment does not implement, before anything happens.
 
@@ -200,6 +177,9 @@ def check_scope(target: dict[str, Any]) -> dict[str, Any]:
             f"'{target['name']}' records algorithm '{attributes['algorithm']}', which this "
             f"plugin cannot mint; it knows {known}"
         )
+
+    if not attributes["userids"]:
+        raise Refused(f"'{target['name']}' declares no user IDs to mint under")
 
     return attributes
 
@@ -385,10 +365,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     target = request["target"]
     attributes = check_scope(target)
     home = Home(Path(request["home"]["root"]))
-
-    # Fails now if the schema does not name this credential as somebody's primary, rather
-    # than after the operator has typed the vault passphrase.
-    identities = userids(request["schema"], target["name"])
+    identities = attributes["userids"]
 
     if not home.vault_is_open:
         return {
@@ -437,7 +414,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     target = request["target"]
     attributes = check_scope(target)
     home = Home(Path(request["home"]["root"]))
-    identities = userids(request["schema"], target["name"])
+    identities = attributes["userids"]
 
     if not home.vault_is_open:
         raise Refused("the vault is closed; secret material has nowhere to go")

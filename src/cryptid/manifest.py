@@ -134,15 +134,43 @@ class Manifest:
             for name, attributes in self.data.get(kind, {}).items()
         )
 
+    def expand(self, name: str) -> tuple[str, ...]:
+        """A name, fanned out to the credentials it denotes.
+
+        An identity is never a target itself — no artifacts, no directory, no plugin acts
+        on it — so naming one expands to every credential that names it, uniformly for
+        every command that accepts multiple targets (ADR-0039). Anything else names
+        itself.
+        """
+        if name in self.data.get("identities", {}):
+            members = tuple(
+                credential
+                for credential, attributes in self.data.get("credentials", {}).items()
+                if attributes.get("identity") == name
+            )
+
+            if not members:
+                raise SchemaError(f"identity '{name}' names no credential")
+
+            return members
+
+        return (name,)
+
     def resolve_all(self, names: list[str]) -> tuple[Target, ...]:
-        """A multi-target invocation's list, in the order it was given."""
+        """A multi-target invocation's list, in the order it was given.
+
+        Each name is expanded first — an identity fans out to many credentials — so
+        duplicates are caught on the expanded names, not the operator's literal words.
+        """
         if not names:
             raise SchemaError("no target was named")
 
+        expanded = [resolved for name in names for resolved in self.expand(name)]
+
         seen: set[str] = set()
-        for name in names:
+        for name in expanded:
             if name in seen:
                 raise SchemaError(f"'{name}' was named twice in one invocation")
             seen.add(name)
 
-        return tuple(self.resolve(name) for name in names)
+        return tuple(self.resolve(name) for name in expanded)

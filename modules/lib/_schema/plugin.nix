@@ -33,8 +33,11 @@
       type = lib.types.deferredModule;
       default = { };
       description = ''
-        Options this plugin adds to the top level of the schema, for concepts that are not
-        credentials -- PGP's `identity` block, for instance.
+        Assertions this plugin contributes at the top level of the schema, over concepts
+        that span more than one credential -- a group's mutual-encryptability, for
+        instance. The top level is core's own vocabulary (`devices`, `identities`,
+        `groups`, `outputs`); a plugin no longer declares options here, only `config.assertions`
+        (ADR-0039).
       '';
     };
   };

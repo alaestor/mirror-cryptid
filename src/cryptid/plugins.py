@@ -130,9 +130,9 @@ def request(
     """The message a plugin is handed. Paths, never file contents; fds, never secrets.
 
     The whole manifest travels with the target, not only the target's own attributes. A
-    plugin may own a top-level schema block — `identity` is PGP's, and is where the user
-    IDs a primary key is minted under actually live — and there is no way for core to know
-    which top-level keys belong to which plugin, so it hands over all of them rather than
+    plugin's own judgment can reach past one credential — PGP's `mutually-encryptable`
+    group assertion is the concrete instance — and there is no way for core to know in
+    advance what a plugin will need to see, so it hands over the whole manifest rather than
     guessing. The manifest is public by design (manifest.py), so this widens what a plugin
     can read about the schema and nothing about what it can read of the secrets.
     """

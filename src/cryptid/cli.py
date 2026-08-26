@@ -187,8 +187,24 @@ def run_plan(home: Home, targets: list[str], print_commands: bool = False) -> in
     return 0
 
 
+def print_scope(manifest: Manifest, targets: list[str]) -> None:
+    """An identity's fan-out, printed before anything else runs.
+
+    `plan`'s report already names every target it acted on, but a target with no actions
+    prints nothing there, and reading the expansion off `plan`'s output was never the
+    point: the operator should see what `apply alice` means before `plan` even runs, not
+    infer it after the fact (ADR-0039).
+    """
+    for name in targets:
+        expanded = manifest.expand(name)
+
+        if expanded != (name,):
+            print(f"{name} -> {', '.join(expanded)}")
+
+
 def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     manifest = Manifest.read(home)
+    print_scope(manifest, targets)
     resolved = manifest.resolve_all(targets)
 
     # `plan` first, always: it is the verb that cannot mutate, and its answer is where the

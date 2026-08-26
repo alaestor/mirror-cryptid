@@ -21,8 +21,14 @@ from cryptid.home import Home
 FALLBACK = {
     "schemaVersion": 1,
     "vault": {"provider": "age-tarball"},
+    "identities": {"alice": {"meta": {"description": ""}}},
     "credentials": {
-        "alice/primary": {"type": "pgp", "class": "secret", "purpose": "certification"}
+        "alice/primary": {
+            "type": "pgp",
+            "class": "secret",
+            "purpose": "certification",
+            "identity": "alice",
+        }
     },
     "groups": {"signers": {"type": "pgp", "members": ["alice/primary"]}},
     "outputs": {"paper-primary": {"type": "pgp", "mechanism": "paperkey"}},
@@ -73,6 +79,32 @@ class Resolution(unittest.TestCase):
     def test_naming_nothing_is_refused(self):
         with self.assertRaises(manifest.SchemaError):
             self.manifest.resolve_all([])
+
+    def test_naming_an_identity_expands_to_every_credential_that_claims_it(self):
+        # An identity is never a target itself: naming one fans out, uniformly for every
+        # multi-target command (ADR-0039).
+        names = [target.name for target in self.manifest.resolve_all(["alice"])]
+
+        self.assertTrue(names)
+        for name in names:
+            self.assertEqual(
+                self.manifest.data["credentials"][name]["identity"], "alice"
+            )
+
+    def test_an_identity_naming_no_credential_is_refused(self):
+        empty = manifest.Manifest(
+            {
+                "schemaVersion": 1,
+                "vault": {"provider": "age-tarball"},
+                "identities": {"bob": {"meta": {"description": ""}}},
+                "credentials": {},
+            }
+        )
+
+        with self.assertRaises(manifest.SchemaError) as refusal:
+            empty.resolve_all(["bob"])
+
+        self.assertIn("names no credential", str(refusal.exception))
 
 
 class Evaluation(unittest.TestCase):

@@ -1,13 +1,10 @@
-# An identity's primary is the key that certifies for it.
+# An identity reference resolves to a declared identity or it is a typo.
 {
   schemaVersion = 1;
   vault.provider = "luks";
-  identity.alice = {
-    userids = [ "Alice Adams <alice@example.org>" ];
-    primary = "alice/sign";
-  };
   credentials."alice/sign" = {
     type = "pgp";
+    identity = "alice";
     purpose = "signing";
     exposure = "offline";
     rotationCadence = "13mo";

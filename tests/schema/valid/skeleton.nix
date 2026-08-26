@@ -4,13 +4,11 @@
 
   vault.provider = "luks";
 
-  identity.alice = {
-    userids = [ "Alice Adams <alice@example.org>" ];
-    primary = "alice/primary";
-  };
+  identities.alice.meta.description = "Personal identity.";
 
   credentials."alice/primary" = {
     type = "pgp";
+    identity = "alice";
     purpose = "certification";
     exposure = "offline";
     rotationCadence = "13mo";
@@ -18,6 +16,7 @@
     config = {
       algorithm = "ed25519";
       expiry = "13mo";
+      userids = [ "Alice Adams <alice@example.org>" ];
     };
   };
 }

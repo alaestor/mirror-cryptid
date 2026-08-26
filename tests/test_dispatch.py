@@ -21,9 +21,10 @@ from fakes import Plugged
 MANIFEST = {
     "schemaVersion": 1,
     "vault": {"provider": "fake"},
+    "identities": {"alice": {"meta": {"description": ""}}},
     "credentials": {
-        "alice/primary": {"type": "fake", "class": "secret"},
-        "alice/laptop": {"type": "fake", "class": "secret"},
+        "alice/primary": {"type": "fake", "class": "secret", "identity": "alice"},
+        "alice/laptop": {"type": "fake", "class": "secret", "identity": "alice"},
     },
 }
 
@@ -221,6 +222,17 @@ class Surface(Plugged):
 
         self.assertEqual(code, 1)
         self.assertNotIn("apply", [call["verb"] for call in self.calls()])
+
+    def test_apply_prints_an_identitys_scope_before_planning_it(self):
+        self.answers(actions=DERIVED)
+
+        code, printed = self.invoke("apply", "alice")
+        lines = printed.splitlines()
+
+        self.assertEqual(code, 0)
+        self.assertEqual(lines[0], "alice -> alice/primary, alice/laptop")
+        # Printed before `plan`'s own report, which is what "up front" means here.
+        self.assertTrue(any("regenerate recipients.txt" in line for line in lines[1:]))
 
     def test_an_unsatisfiable_requirement_fails_before_anything_is_applied(self):
         self.answers(requires=[{"pin": "admin"}], actions=DERIVED)

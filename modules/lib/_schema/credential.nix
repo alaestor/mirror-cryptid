@@ -6,6 +6,7 @@
   credentialTypes,
   purposes,
   devices,
+  identities,
   pluginCredential ? { },
 }:
 { config, name, ... }:
@@ -49,6 +50,17 @@
       type = lib.types.nullOr lib.types.str;
       default = null;
       description = "The host holding this credential. Required by `host-resident` exposure.";
+    };
+
+    identity = lib.mkOption {
+      type = lib.types.nullOr lib.types.str;
+      default = null;
+      description = ''
+        The declared identity this credential belongs to. Nullable: a LUKS device secret
+        belongs to no person. Also an operator's selector, resolved before dispatch and
+        uniformly for every command -- an identity is never a target itself
+        (ADR-0039).
+      '';
     };
 
     recovery = lib.mkOption {
@@ -124,6 +136,10 @@
     {
       assertion = config.device == null || lib.elem config.device devices;
       message = "credential '${name}' names device '${toString config.device}', which is not declared";
+    }
+    {
+      assertion = config.identity == null || lib.elem config.identity identities;
+      message = "credential '${name}' names identity '${toString config.identity}', which is not declared";
     }
   ];
 }

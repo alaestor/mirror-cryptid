@@ -31,11 +31,8 @@ TARGET = "alice/primary"
 FALLBACK = {
     "schemaVersion": 1,
     "vault": {"provider": "age-tarball"},
-    "identity": {
-        "alice": {
-            "userids": ["Alice Adams <alice@example.org>"],
-            "primary": TARGET,
-        }
+    "identities": {
+        "alice": {"meta": {"description": ""}},
     },
     "credentials": {
         TARGET: {
@@ -43,6 +40,7 @@ FALLBACK = {
             "class": "secret",
             "purpose": "certification",
             "exposure": "offline",
+            "identity": "alice",
             "rotationCadence": "13mo",
             "device": None,
             "host": None,
@@ -51,6 +49,7 @@ FALLBACK = {
             "config": {
                 "algorithm": "ed25519",
                 "expiry": None,
+                "userids": ["Alice Adams <alice@example.org>"],
             },
         }
     },
@@ -190,10 +189,11 @@ class Scope(Plugin):
         self.open_vault()
         credential = self.schema["credentials"][TARGET]
 
-        # `algorithm` and `expiry` are this plugin's own, under `config`; everything else
-        # this helper is asked to override lives on the credential's shared base.
+        # `algorithm`, `expiry`, and `userids` are this plugin's own, under `config`;
+        # everything else this helper is asked to override lives on the credential's
+        # shared base.
         for key, value in overrides.items():
-            if key in ("algorithm", "expiry"):
+            if key in ("algorithm", "expiry", "userids"):
                 credential["config"][key] = value
             else:
                 credential[key] = value
@@ -216,17 +216,10 @@ class Scope(Plugin):
     def test_an_algorithm_it_cannot_mint(self):
         self.assertIn("ed25519", self.refuses(algorithm="brainpoolp512"))
 
-    def test_a_credential_no_identity_claims(self):
+    def test_a_credential_with_no_userids(self):
         # A primary with nobody to speak for cannot be minted: `sq` needs a user ID, and
         # inventing one would put a name in a certificate the schema never declared.
-        self.open_vault()
-        self.schema["identity"] = {}
-        self.manifest = manifest.Manifest(self.schema)
-
-        with self.assertRaises(plugin_pgp.Refused) as refusal:
-            self.run_verb("plan")
-
-        self.assertIn("no identity", str(refusal.exception))
+        self.assertIn("no user IDs", self.refuses(userids=[]))
 
 
 @unittest.skipUnless(have_sq(), "sq is not on PATH")
@@ -267,12 +260,12 @@ class Apply(Plugin):
         self.assertNotEqual(key, certificate)
         self.assertNotIn(b"PRIVATE KEY", certificate)
 
-    def test_the_userids_come_from_the_identity_block(self):
+    def test_the_userids_come_from_the_credentials_own_config(self):
         self.run_verb("apply")
         observed = self.run_verb("probe")["observed"]["certificate"]
 
         self.assertEqual(
-            observed["userids"], self.schema["identity"]["alice"]["userids"]
+            observed["userids"], self.schema["credentials"][TARGET]["config"]["userids"]
         )
 
     def test_both_halves_share_a_write_timestamp(self):
@@ -518,14 +511,6 @@ class ThroughCore(Plugin):
             plugins.ask("plan", target, self.manifest, self.home)
 
         self.assertIn("brainpoolp512", str(failure.exception))
-
-    def test_the_request_carries_the_schema(self):
-        # The one v0 shape this plugin changed: `identity` is PGP's own top-level block and
-        # there was no way for it to reach a plugin before.
-        target = self.manifest.resolve(TARGET)
-        sent = json.loads(plugins.request("plan", target, self.manifest, self.home, {}))
-
-        self.assertEqual(sent["schema"]["identity"], self.schema["identity"])
 
 
 if __name__ == "__main__":

@@ -114,6 +114,23 @@ in
       );
     };
 
+    identities = lib.mkOption {
+      default = { };
+      description = ''
+        People or roles credentials may belong to. Nothing is inferred from an identity's
+        name: it is also the operator's selector -- naming one on the command line expands
+        to every credential that names it, uniformly for every command (ADR-0039).
+      '';
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options.meta.description = lib.mkOption {
+            type = lib.types.str;
+            default = "";
+          };
+        }
+      );
+    };
+
     groups = lib.mkOption {
       default = { };
       description = "Sets of credentials that materialize into one artifact.";

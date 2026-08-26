@@ -36,6 +36,7 @@ let
   credentialTypes = lib.attrNames composed;
   vaultProviders = lib.attrNames backends;
   devices = lib.attrNames (raw.devices or { });
+  identities = lib.attrNames (raw.identities or { });
 
   credentials = lib.mapAttrs (
     name: declaration:
@@ -46,7 +47,12 @@ let
       specialArgs = { inherit name; };
       modules = [
         (import ./credential.nix {
-          inherit lib credentialTypes devices;
+          inherit
+            lib
+            credentialTypes
+            devices
+            identities
+            ;
           purposes = if plugin == null then [ ] else plugin.purposes;
           pluginCredential = if plugin == null then { } else plugin.credential;
         })
