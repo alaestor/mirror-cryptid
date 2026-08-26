@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/core
   - scope/age
-status: todo
+status: done
 blocked-by:
   - "[[plan/05-age-and-joint-operations/04-the-age-plugin]]"
 ---
@@ -44,17 +44,17 @@ refuses. The eval-time equality assertion stays as the cheap pre-refusal.
 > wrong in the safe direction.
 
 # Tasks
-- [ ] The age plugin's `apply` for a group target: merge the members' current recipients,
+- [x] The age plugin's `apply` for a group target: merge the members' current recipients,
       stage, gate on proof where the policy asks, commit
-- [ ] Idempotent re-derivation: identical bytes commit nothing and report "already current"
-- [ ] The age plugin's `proof` for a group target: encrypt random bytes to the merged file,
+- [x] Idempotent re-derivation: identical bytes commit nothing and report "already current"
+- [x] The age plugin's `proof` for a group target: encrypt random bytes to the merged file,
       decrypt with each member's identity
-- [ ] The age plugin's `schema` module contributes the `mutually-encryptable` algorithm
+- [x] The age plugin's `schema` module contributes the `mutually-encryptable` algorithm
       assertion, mirroring `pgp`'s
-- [ ] The downstream closure in `plan`, printed, and `apply` acting on it
-- [ ] Deferred: consume every non-retired generation rather than only the current one —
+- [x] The downstream closure in `plan`, printed, and `apply` acting on it
+- [x] Deferred: consume every non-retired generation rather than only the current one —
       blocked, needs the retired mark, which belongs to whichever segment designs rotation
       and does not exist yet. Revisit when it does.
-- [ ] Tests: membership change makes the file stale; the cascade re-derives it; a
+- [x] Tests: membership change makes the file stale; the cascade re-derives it; a
       re-derivation with no change commits nothing; an incompatible pair fails the gate and
       leaves the previous generation in place

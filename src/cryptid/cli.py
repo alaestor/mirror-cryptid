@@ -23,6 +23,7 @@ from pathlib import Path
 
 from . import (
     __version__,
+    cascade,
     explain,
     plugins,
     proof,
@@ -33,7 +34,7 @@ from . import (
     verify,
 )
 from .home import Home, Refused
-from .manifest import Manifest, SchemaError
+from .manifest import Manifest, SchemaError, Target
 from .plugins import GENERATIVE, PluginError
 
 FAILURES = (
@@ -188,10 +189,11 @@ def report(
 
 def run_plan(home: Home, targets: list[str], print_commands: bool = False) -> int:
     manifest = Manifest.read(home)
-    answers = [
-        plugins.ask("plan", target, manifest, home)
-        for target in manifest.resolve_all(targets)
-    ]
+    start = manifest.resolve_all(targets)
+    resolved = cascade.downstream(start, manifest)
+    print_cascade(start, resolved)
+
+    answers = [plugins.ask("plan", target, manifest, home) for target in resolved]
 
     report(answers, session.Budget.of(answers), print_commands)
 
@@ -213,10 +215,25 @@ def print_scope(manifest: Manifest, targets: list[str]) -> None:
             print(f"{name} -> {', '.join(expanded)}")
 
 
+def print_cascade(start: tuple[Target, ...], resolved: tuple[Target, ...]) -> None:
+    """The downstream closure's addition, printed before anything runs (ADR-0045).
+
+    Compared against `start` — the already-expanded targets — rather than the operator's
+    raw typed names, so an identity's own fan-out is never mistaken for a cascade.
+    """
+    named = {target.name for target in start}
+    added = [target.name for target in resolved if target.name not in named]
+
+    if added:
+        print(f"cascade -> {', '.join(added)}")
+
+
 def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     manifest = Manifest.read(home)
     print_scope(manifest, targets)
-    resolved = manifest.resolve_all(targets)
+    start = manifest.resolve_all(targets)
+    resolved = cascade.downstream(start, manifest)
+    print_cascade(start, resolved)
 
     # `plan` first, always: it is the verb that cannot mutate, and its answer is where the
     # interaction budget and the refusal that gates everything else come from.

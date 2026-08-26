@@ -19,6 +19,7 @@ this file runnable outside that check and is the same shape by construction.
 import copy
 import json
 import os
+import shlex
 import shutil
 import stat
 import sys
@@ -70,6 +71,46 @@ def evaluated() -> dict:
 
 def have_age() -> bool:
     return shutil.which("age") is not None and shutil.which("age-keygen") is not None
+
+
+# A group test needs its own schema, offline throughout: unlike pgp's `signers`, age has
+# no hardware-exposure member to route around, so this can stay simpler than `test_plugin_
+# pgp.py`'s own `group_schema()`.
+GROUP_MEMBERS = ("group/one", "group/two")
+
+
+def credential() -> dict:
+    return {
+        "type": "age",
+        "class": "secret",
+        "purpose": "encryption",
+        "exposure": "offline",
+        "identity": None,
+        "rotationCadence": "1y",
+        "device": None,
+        "host": None,
+        "recovery": None,
+        "config": {"algorithm": "x25519"},
+    }
+
+
+def group_schema(*, gated: bool = False) -> dict:
+    return {
+        "schemaVersion": 1,
+        "vault": {"provider": "age-tarball"},
+        "identities": {},
+        "credentials": {name: credential() for name in GROUP_MEMBERS},
+        "groups": {
+            "recipients": {
+                "materializedBy": "age",
+                "members": list(GROUP_MEMBERS),
+                "output": "recipients.txt",
+                "class": "public",
+                "policy": {"max-exposure": None, "mutually-encryptable": gated},
+            }
+        },
+        "outputs": {},
+    }
 
 
 def install(root: Path) -> Path:
@@ -471,15 +512,27 @@ class Export(Plugin):
 
 
 class Proof(Plugin):
-    def test_a_group_target_is_not_applicable(self):
-        # `proof` is mandatory (ADR-0043) but a group's joint proof lands with
-        # materialization (plan/05-age-and-joint-operations/05-materialization-and-the-
-        # cascade.md), which does not exist yet — applicability is a property of the
-        # target kind, not of whether anything has been minted.
-        answered = plugin_age.proof({"target": {"kind": "groups", "name": "whatever"}})
+    def test_a_group_target_answers_failed_before_materialization(self):
+        # `proof` is mandatory (ADR-0043) and a group's joint proof is applicable for
+        # every group this plugin materializes, gated or not — "nothing to prove yet" is
+        # an honest `failed`, not a declination.
+        answered = plugin_age.proof(
+            {
+                "target": {
+                    "kind": "groups",
+                    "name": "whatever",
+                    "attributes": {
+                        "class": "public",
+                        "output": "recipients.txt",
+                        "members": [],
+                    },
+                },
+                "home": {"root": str(self.root)},
+            }
+        )
 
-        self.assertEqual(answered["result"], "not-applicable")
-        self.assertIn("05-materialization-and-the-cascade", answered["reason"])
+        self.assertEqual(answered["result"], "failed")
+        self.assertIn("has not been materialized", answered["reason"])
 
     def test_nothing_minted_is_failed_not_not_applicable(self):
         # Deliberately distinct from a group's `not-applicable`: this target kind is one
@@ -526,6 +579,188 @@ class ProofRoundTrip(Plugin):
 
         self.assertEqual(answered["result"], "failed")
         self.assertEqual(self.listing(), before)
+
+
+@unittest.skipUnless(have_age(), "age is not on PATH")
+class Group(Plugin):
+    """A group target with `mutually-encryptable` off: `apply` merges, never proof-gated."""
+
+    def setUp(self):
+        super().setUp()
+        self.schema = group_schema()
+        self.manifest = manifest.Manifest(self.schema)
+        self.open_vault()
+
+        for member in GROUP_MEMBERS:
+            self.run_verb("apply", member)
+
+    def merged(self):
+        return generations.current(self.home.artifact("public", "age", "recipients"))
+
+    def test_plan_never_requires_the_vault(self):
+        # Merging reads only public recipients, so unlike minting it never has to declare
+        # the vault, closed or not.
+        planned = self.run_verb("plan", "recipients")
+
+        self.assertEqual(planned["requires"], [])
+        self.assertEqual(planned["actions"][0]["kind"], "derived")
+
+    def test_apply_merges_every_member_recipient(self):
+        applied = self.run_verb("apply", "recipients")
+
+        self.assertEqual(applied["actions"][0]["kind"], "derived")
+        merged = (self.merged().path / "recipients.txt").read_text()
+
+        for member in GROUP_MEMBERS:
+            self.assertIn(f"# {member}", merged)
+
+        observed = self.run_verb("probe", "recipients")["observed"]
+        self.assertEqual(len(observed["recipients"]), len(GROUP_MEMBERS))
+
+    def test_apply_refuses_a_member_with_no_recipient_yet(self):
+        self.schema["credentials"]["group/three"] = credential()
+        self.schema["groups"]["recipients"]["members"] = [*GROUP_MEMBERS, "group/three"]
+        self.manifest = manifest.Manifest(self.schema)
+
+        with self.assertRaises(plugin_age.Refused) as refusal:
+            self.run_verb("apply", "recipients")
+
+        self.assertIn("group/three", str(refusal.exception))
+
+    def test_probe_reports_a_fresh_merge_as_matching(self):
+        self.run_verb("apply", "recipients")
+        answered = self.run_verb("probe", "recipients")
+
+        self.assertEqual(answered["facts"]["exists"], True)
+        self.assertTrue(
+            any(finding["level"] == "ok" for finding in answered["findings"]),
+            answered["findings"],
+        )
+
+    def test_probe_before_anything_is_merged_reports_absence(self):
+        answered = self.run_verb("probe", "recipients")
+
+        self.assertEqual(answered["facts"]["exists"], False)
+
+    def test_membership_change_makes_the_file_stale_and_apply_re_derives_it(self):
+        self.run_verb("apply", "recipients")
+        before = self.merged().name
+
+        self.schema["credentials"]["group/three"] = credential()
+        self.schema["groups"]["recipients"]["members"] = [*GROUP_MEMBERS, "group/three"]
+        self.manifest = manifest.Manifest(self.schema)
+        self.run_verb("apply", "group/three")
+
+        findings = self.run_verb("probe", "recipients")["findings"]
+        self.assertTrue(
+            any(finding["level"] == "problem" for finding in findings), findings
+        )
+
+        applied = self.run_verb("apply", "recipients")
+
+        self.assertEqual(applied["actions"][0]["kind"], "derived")
+        self.assertNotEqual(self.merged().name, before)
+        merged = (self.merged().path / "recipients.txt").read_text()
+        self.assertIn("# group/three", merged)
+
+    def test_a_re_derivation_with_no_change_commits_nothing(self):
+        first = self.run_verb("apply", "recipients")
+        self.assertEqual(first["actions"][0]["kind"], "derived")
+        before = self.merged().name
+
+        second = self.run_verb("apply", "recipients")
+
+        self.assertEqual(second["actions"], [])
+        self.assertEqual(self.merged().name, before)
+
+    def test_recover_describes_the_file_without_naming_cryptid(self):
+        self.run_verb("apply", "recipients")
+        steps = self.run_verb("recover", "recipients")["steps"]
+        document = "\n".join(
+            step["title"]
+            + " "
+            + step["body"]
+            + " ".join(shlex.join(command["argv"]) for command in step["commands"])
+            for step in steps
+        )
+
+        self.assertIn("recipients.txt", document)
+        self.assertNotIn("cryptid", document)
+
+    def test_proof_fails_before_anything_is_materialized(self):
+        answered = self.run_verb("proof", "recipients")
+
+        self.assertEqual(answered["result"], "failed")
+
+    def test_proof_proves_a_materialized_group(self):
+        self.run_verb("apply", "recipients")
+        answered = self.run_verb("proof", "recipients")
+
+        self.assertEqual(answered["result"], "proved")
+
+    def test_core_resolves_and_dispatches_a_group(self):
+        # The whole loop: core's own `resolve`, its dispatcher, a real executable.
+        self.on_path()
+        target = self.manifest.resolve("recipients")
+
+        self.assertEqual(target.kind, "groups")
+
+        applied = plugins.ask("apply", target, self.manifest, self.home)
+
+        self.assertTrue((self.merged().path / "recipients.txt").is_file())
+        self.assertFalse(applied.is_generative)
+
+
+@unittest.skipUnless(have_age(), "age is not on PATH")
+class GatedGroup(Plugin):
+    """A `mutually-encryptable` group: `apply` commits only if its joint proof passes."""
+
+    def setUp(self):
+        super().setUp()
+        self.schema = group_schema(gated=True)
+        self.manifest = manifest.Manifest(self.schema)
+        self.open_vault()
+
+        for member in GROUP_MEMBERS:
+            self.run_verb("apply", member)
+
+    def merged(self):
+        return generations.current(self.home.artifact("public", "age", "recipients"))
+
+    def test_apply_gates_its_commit_on_a_joint_round_trip(self):
+        applied = self.run_verb("apply", "recipients")
+
+        self.assertIn("proved by a round trip", applied["actions"][0]["summary"])
+        self.assertEqual(self.run_verb("proof", "recipients")["result"], "proved")
+
+    def test_an_incompatible_pair_fails_the_gate_and_leaves_the_previous_generation(
+        self,
+    ):
+        self.run_verb("apply", "recipients")
+        before = self.merged()
+        before_name = before.name
+        before_text = (before.path / "recipients.txt").read_text()
+
+        # A byte-changing edit so idempotence never short-circuits before the gate is
+        # even reached, then the round trip itself is forced to fail — simulating an
+        # incompatible pair without needing one of age's own algorithms to actually
+        # produce it.
+        self.schema["credentials"]["group/three"] = credential()
+        self.schema["groups"]["recipients"]["members"] = [*GROUP_MEMBERS, "group/three"]
+        self.manifest = manifest.Manifest(self.schema)
+        self.run_verb("apply", "group/three")
+
+        with patch.object(
+            plugin_age, "round_trip_group", return_value=(False, "simulated failure")
+        ):
+            with self.assertRaises(plugin_age.Refused) as refusal:
+                self.run_verb("apply", "recipients")
+
+        self.assertIn("failed its own proof", str(refusal.exception))
+
+        after = self.merged()
+        self.assertEqual(after.name, before_name)
+        self.assertEqual((after.path / "recipients.txt").read_text(), before_text)
 
 
 class NoExpect(unittest.TestCase):

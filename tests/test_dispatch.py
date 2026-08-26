@@ -458,5 +458,81 @@ class Prove(Plugged):
         self.assertNotIn("proof", [call["verb"] for call in self.calls()])
 
 
+class Cascade(Plugged):
+    """`plan`/`apply` widen to the downstream closure a bare member feeds (ADR-0045)."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = Home(self.root / "home")
+        self.home.create()
+        self.vault = Container(self.home, is_open=True)
+
+        for target, replacement in (
+            ("Manifest.read", lambda _: Manifest(MANIFEST_WITH_GROUP)),
+            ("open_vault", lambda _: self.vault),
+        ):
+            patcher = patch(f"cryptid.cli.{target}", replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def invoke(self, *argv, answer="y"):
+        output = io.StringIO()
+        with patch("builtins.input", lambda _: answer):
+            with redirect_stdout(output), redirect_stderr(io.StringIO()):
+                code = cli.main(["--home", str(self.home.root), *argv])
+
+        return code, output.getvalue()
+
+    def test_naming_a_bare_member_cascades_the_group_into_plan(self):
+        self.answers(actions=DERIVED)
+
+        code, printed = self.invoke("plan", "alice/one")
+
+        self.assertEqual(code, 0)
+        targets = [call["request"]["target"]["name"] for call in self.calls()]
+        self.assertEqual(targets, ["alice/one", "alice/pair"])
+        self.assertIn("cascade -> alice/pair", printed)
+
+    def test_naming_a_bare_member_cascades_the_group_into_apply(self):
+        self.answers(actions=DERIVED)
+
+        code, _ = self.invoke("apply", "alice/one")
+
+        self.assertEqual(code, 0)
+        # `recover` follows `apply`, for the runbook (`refresh`), which is not this test's
+        # concern — it only pins that both apply-adjacent verbs see the cascaded group.
+        called = [
+            (call["verb"], call["request"]["target"]["name"])
+            for call in self.calls()
+            if call["verb"] in ("plan", "apply")
+        ]
+        self.assertEqual(
+            called,
+            [
+                ("plan", "alice/one"),
+                ("plan", "alice/pair"),
+                ("apply", "alice/one"),
+                ("apply", "alice/pair"),
+            ],
+        )
+
+    def test_naming_the_group_directly_does_not_double_add_it(self):
+        self.answers(actions=DERIVED)
+
+        code, printed = self.invoke("plan", "alice/pair")
+
+        self.assertEqual(code, 0)
+        targets = [call["request"]["target"]["name"] for call in self.calls()]
+        self.assertEqual(targets, ["alice/pair"])
+        self.assertNotIn("cascade ->", printed)
+
+    def test_the_cascade_line_prints_before_the_plan_report(self):
+        self.answers(actions=DERIVED)
+
+        _, printed = self.invoke("plan", "alice/one")
+
+        self.assertEqual(printed.splitlines()[0], "cascade -> alice/pair")
+
+
 if __name__ == "__main__":
     unittest.main()

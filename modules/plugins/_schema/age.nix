@@ -27,7 +27,42 @@
     };
 
   # No `references`: age has nothing that names another credential the way a future PGP
-  # subkey's `certifiedBy` would (ADR-0040). No `schema` block yet either --
-  # `mutually-encryptable`'s algorithm assertion mirrors pgp's own but is a group concept,
-  # and this segment's group materialization is the next task, not this one.
+  # subkey's `certifiedBy` would (ADR-0040).
+
+  schema =
+    {
+      lib,
+      config,
+      credentials,
+      ...
+    }:
+    {
+      config.assertions = lib.concatLists (
+        lib.mapAttrsToList (
+          name: group:
+          let
+            members = lib.filter (member: credentials ? ${member}) group.members;
+            ageMembers = lib.all (member: credentials.${member}.type == "age") members;
+            algorithms = lib.unique (map (member: credentials.${member}.config.algorithm) members);
+          in
+          [
+            {
+              # `algorithm` is this plugin's own vocabulary (ADR-0038), so this only has
+              # an opinion once every member is both declared and this plugin's; a
+              # mixed-type group is core's own refusal to make, not this one's. Unlike
+              # `pgp`'s equality, which approximates compatibility conservatively, age's
+              # own rule *is* exact label-set agreement with no partial overlap
+              # (ADR-0046), so this check models the format's own behavior rather than a
+              # policy about it.
+              assertion =
+                members != group.members
+                || !ageMembers
+                || !group.policy.mutually-encryptable
+                || lib.length algorithms <= 1;
+              message = "group '${name}' requires mutual encryptability, but its members record incompatible algorithms: ${toString algorithms}";
+            }
+          ]
+        ) config.groups
+      );
+    };
 }
