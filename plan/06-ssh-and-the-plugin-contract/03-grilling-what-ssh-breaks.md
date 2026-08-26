@@ -26,6 +26,18 @@ decided; do not relitigate them.
   That is [[plan/06-ssh-and-the-plugin-contract/01-split-the-plugin-files]]. Whether the
   overlap warrants a shared library — its own flake output that plugins depend on, never
   plugins bundled together — is still this task's ADR to answer.
+  > [!NOTE]
+  > The split (01) deliberately stays inside the existing single-`src/`,
+  > single-`pyproject.toml` layout — `plugin_pgp.py` → `plugin_pgp/`, nothing moves
+  > between plugins, no packaging change. But a shared library, if this ADR concludes one
+  > is warranted, plausibly *can't* stay there: `dependencies = []` per plugin package and
+  > "never plugins bundled together" (ADR-0041) both point toward each plugin becoming its
+  > own top-level Python package — e.g. `src/cryptid-plugin-<name>/`, with its own
+  > `package.nix` (possibly composed in by the module system rather than hand-written
+  > per plugin, mirroring `mkCryptidPlugin`) — rather than a module inside `cryptid`
+  > importing a library module also inside `cryptid`. Flagging this now so the eventual
+  > multi-package layout isn't a surprise decided by inertia; the ADR should say so
+  > explicitly either way.
 - **The harness runs three tiers**: a fake core asserting wire shape only, simulated
   hardware, and real hardware. Which tier a verb is eligible for is read from the
   requirements `docs/plugins.md` already has plugins declare per verb, never hardcoded.

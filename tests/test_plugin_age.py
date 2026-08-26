@@ -28,6 +28,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import cryptid
 from cryptid import generations, manifest, plugin_age, plugins
 from cryptid.home import Home
 
@@ -124,11 +125,15 @@ def install(root: Path) -> Path:
     binaries = root / "bin"
     binaries.mkdir(exist_ok=True)
     executable = binaries / "cryptid-plugin-age"
+    # `src`, found off `cryptid` itself rather than off `plugin_age`: a plugin may be one
+    # file or a package (`plugin_age/__init__.py`), one directory apart from `src` either
+    # way, and only `cryptid`'s own nesting is fixed.
+    src = Path(cryptid.__file__).parent.parent
     # The interpreter by path, not by `env`: a build sandbox has no /usr/bin/env.
     executable.write_text(
         f"#!{sys.executable}\n"
         "import sys\n"
-        f"sys.path.insert(0, {str(Path(plugin_age.__file__).parent.parent)!r})\n"
+        f"sys.path.insert(0, {str(src)!r})\n"
         "from cryptid.plugin_age import main\n"
         "raise SystemExit(main())\n"
     )
@@ -356,7 +361,7 @@ class Apply(Plugin):
         self.assertIsNone(self.public())
 
     def test_a_failed_mint_leaves_no_staging_behind(self):
-        with patch.object(plugin_age, "run", side_effect=plugin_age.Refused("broke")):
+        with patch.object(plugin_age.tool, "run", side_effect=plugin_age.Refused("broke")):
             with self.assertRaises(plugin_age.Refused):
                 self.run_verb("apply")
 
@@ -369,7 +374,7 @@ class Apply(Plugin):
         # context manager's own exception handling wipes the staging dir behind it — so a
         # failed proof leaves zero trace, not a half-minted generation.
         with patch.object(
-            plugin_age, "round_trip", return_value=(False, "simulated failure")
+            plugin_age.roundtrip, "round_trip", return_value=(False, "simulated failure")
         ):
             with self.assertRaises(plugin_age.Refused) as refusal:
                 self.run_verb("apply")
@@ -751,7 +756,7 @@ class GatedGroup(Plugin):
         self.run_verb("apply", "group/three")
 
         with patch.object(
-            plugin_age, "round_trip_group", return_value=(False, "simulated failure")
+            plugin_age.roundtrip, "round_trip_group", return_value=(False, "simulated failure")
         ):
             with self.assertRaises(plugin_age.Refused) as refusal:
                 self.run_verb("apply", "recipients")
@@ -768,7 +773,9 @@ class NoExpect(unittest.TestCase):
         # `age` and `age-keygen` take every input as a flag, a path, or a pipe, and have
         # no interactive menus. Reaching for `expect` here would mean the operation was
         # being done the wrong way.
-        source = Path(plugin_age.__file__).read_text()
+        source = "\n".join(
+            path.read_text() for path in Path(plugin_age.__file__).parent.glob("*.py")
+        )
 
         for forbidden in ("pexpect", "import pty", '"expect"', "openpty", "spawn"):
             self.assertNotIn(forbidden, source)

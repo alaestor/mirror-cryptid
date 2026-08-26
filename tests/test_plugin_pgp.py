@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+import cryptid
 from cryptid import generations, manifest, plugin_age, plugin_pgp, plugins
 from cryptid.home import Home
 
@@ -134,10 +135,14 @@ def install(root: Path, kind: str, module) -> Path:
     binaries.mkdir(exist_ok=True)
     executable = binaries / f"cryptid-plugin-{kind}"
     # The interpreter by path, not by `env`: a build sandbox has no /usr/bin/env.
+    # `src`, found off `cryptid` itself rather than off `module`: a plugin may be one file
+    # (`plugin_age.py`) or a package (`plugin_pgp/__init__.py`), one directory apart from
+    # `src` either way, and only `cryptid`'s own nesting is fixed.
+    src = Path(cryptid.__file__).parent.parent
     executable.write_text(
         f"#!{sys.executable}\n"
         "import sys\n"
-        f"sys.path.insert(0, {str(Path(module.__file__).parent.parent)!r})\n"
+        f"sys.path.insert(0, {str(src)!r})\n"
         f"from {module.__name__} import main\n"
         "raise SystemExit(main())\n"
     )
@@ -382,7 +387,9 @@ class Apply(Plugin):
         self.assertIsNone(self.public())
 
     def test_a_failed_mint_leaves_no_staging_behind(self):
-        with patch.object(plugin_pgp, "sq", side_effect=plugin_pgp.Refused("sq broke")):
+        with patch.object(
+            plugin_pgp.tool, "sq", side_effect=plugin_pgp.Refused("sq broke")
+        ):
             with self.assertRaises(plugin_pgp.Refused):
                 self.run_verb("apply")
 
@@ -511,7 +518,7 @@ class Judgment(Plugin):
 
     def test_an_imminent_expiry_warns(self):
         with patch.object(
-            plugin_pgp, "now", return_value=self.expires() - timedelta(days=3)
+            plugin_pgp.verbs, "now", return_value=self.expires() - timedelta(days=3)
         ):
             findings = self.run_verb("probe")["findings"]
 
@@ -520,14 +527,14 @@ class Judgment(Plugin):
     def test_the_window_edge_is_a_warning_rather_than_silence(self):
         just_inside = self.expires() - plugin_pgp.WARNING_WINDOW + timedelta(hours=1)
 
-        with patch.object(plugin_pgp, "now", return_value=just_inside):
+        with patch.object(plugin_pgp.verbs, "now", return_value=just_inside):
             findings = self.run_verb("probe")["findings"]
 
         self.assertIn("warning", self.levels(findings))
 
     def test_an_expiry_already_past_is_a_problem(self):
         with patch.object(
-            plugin_pgp, "now", return_value=self.expires() + timedelta(days=1)
+            plugin_pgp.verbs, "now", return_value=self.expires() + timedelta(days=1)
         ):
             findings = self.run_verb("probe")["findings"]
 
@@ -576,7 +583,9 @@ class NoExpect(unittest.TestCase):
         # Sequoia's design is the opposite of GnuPG's: every input explicit on the command
         # line, no hidden defaults, no interactive menus. Reaching for `expect` here would
         # mean the operation was being done the wrong way.
-        source = Path(plugin_pgp.__file__).read_text()
+        source = "\n".join(
+            path.read_text() for path in Path(plugin_pgp.__file__).parent.glob("*.py")
+        )
 
         for forbidden in ("pexpect", "import pty", '"expect"', "openpty", "spawn"):
             self.assertNotIn(forbidden, source)

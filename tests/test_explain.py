@@ -139,7 +139,7 @@ class PrintedIsRun(Plugin):
         ]
 
         performed: list[list[str]] = []
-        original = plugin_pgp.run
+        original = plugin_pgp.tool.run
 
         def record(argv):
             if argv[0] == "sq" and "inspect" not in argv:
@@ -147,7 +147,7 @@ class PrintedIsRun(Plugin):
                 self.tool_home = argv[2]
             return original(argv)
 
-        with unittest.mock.patch.object(plugin_pgp, "run", record):
+        with unittest.mock.patch.object(plugin_pgp.tool, "run", record):
             plugin_pgp.apply(self.request("apply"))
 
         self.assertEqual(len(printed), 2)

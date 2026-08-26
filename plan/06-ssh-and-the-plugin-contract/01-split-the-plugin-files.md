@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/core
-status: todo
+status: done
 blocked-by: []
 ---
 
@@ -30,7 +30,7 @@ carry `PURPOSE`/`EXPOSURE` constants, `Refused`, `run`, `check_scope`,
 Split along those seams *within* each plugin.
 
 # Tasks
-- [ ] `plugin_pgp.py` becomes `plugin_pgp/`, split along its own seams
-- [ ] `plugin_age.py` becomes `plugin_age/`, split along its own seams
-- [ ] Packaging still produces one executable per plugin, unchanged from outside
-- [ ] Tests pass; no behaviour change intended and none observed
+- [x] `plugin_pgp.py` becomes `plugin_pgp/`, split along its own seams
+- [x] `plugin_age.py` becomes `plugin_age/`, split along its own seams
+- [x] Packaging still produces one executable per plugin, unchanged from outside
+- [x] Tests pass; no behaviour change intended and none observed

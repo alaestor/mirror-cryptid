@@ -1,0 +1,491 @@
+"""The verbs core dispatches by name: `describe`, `plan`, `apply`, `probe`, `export`,
+`recover`, `proof`. Everything above this module is plumbing; this is the plugin's actual
+contract surface."""
+
+import tempfile
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from .. import generations
+from ..home import Home
+from ..manual import Command, Step
+from . import group, mint, scope, tool
+from .constants import (
+    ALGORITHMS,
+    CERT,
+    CIPHER_SUITES,
+    EXPIRES,
+    EXPOSURE,
+    KEY,
+    OPERATIONS,
+    PURPOSE,
+    REVOCATION,
+    WARNING_WINDOW,
+)
+from .errors import Refused
+
+
+def describe(_request: dict[str, Any]) -> dict[str, Any]:
+    """What this plugin can do — the answer core can trust without running anything."""
+    return {
+        "purposes": [PURPOSE],
+        "exposures": [EXPOSURE],
+        "algorithms": sorted(CIPHER_SUITES),
+        "attributes": ["algorithm", "expiry", "purpose", "exposure"],
+        "verbs": sorted(VERBS),
+        "operations": list(OPERATIONS),
+        "artifacts": {
+            "secret": [KEY],
+            "public": [CERT, REVOCATION],
+        },
+    }
+
+
+def proof(_request: dict[str, Any]) -> dict[str, Any]:
+    """This plugin's answer is always `not-applicable`: see the module docstring.
+
+    A lone certify-only primary has no subkey pairing to check, and a group here is a merge
+    of certificates rather than a joint operation to re-verify. Card subkeys are where this
+    capability lands (ADR-0030); until then every target gets the same answer, which is what
+    makes it an honest answer rather than a stub.
+    """
+    return {
+        "result": "not-applicable",
+        "reason": (
+            "this plugin mints a certify-only primary with no subkey pairing to check, "
+            "and a group is a merge of certificates rather than a joint operation; proof "
+            "lands with card subkeys (ADR-0030)"
+        ),
+    }
+
+
+def plan(request: dict[str, Any]) -> dict[str, Any]:
+    """What `apply` would do. Never mutates, and never opens the vault to find out.
+
+    With the vault closed there is no honest way to tell whether the key already exists, so
+    this reports the generative case and declares the unlock. `apply` re-checks with the
+    vault open and does nothing if the key is already there, which is why guessing high
+    here costs a prompt rather than a key.
+    """
+    target = request["target"]
+
+    if target["kind"] == "groups":
+        return group.group_plan(request)
+
+    attributes = scope.check_scope(target)
+    home = Home(Path(request["home"]["root"]))
+    identities = attributes["userids"]
+
+    if not home.vault_is_open:
+        return {
+            "requires": ["vault-unlocked"],
+            "actions": [
+                {
+                    "kind": "generative",
+                    "summary": (
+                        f"mint a certify-only {attributes['algorithm']} primary for "
+                        f"{', '.join(identities)} (the vault is closed, so whether one "
+                        "already exists cannot be read from here)"
+                    ),
+                    "commands": mint.mint_commands(
+                        home, target["name"], attributes, identities
+                    ),
+                }
+            ],
+        }
+
+    if generations.current(scope.secret_artifact(home, target["name"])) is not None:
+        return {"requires": [], "actions": []}
+
+    return {
+        "requires": ["vault-unlocked"],
+        "actions": [
+            {
+                "kind": "generative",
+                "summary": (
+                    f"mint a certify-only {attributes['algorithm']} primary for "
+                    f"{', '.join(identities)}, with its revocation certificate"
+                ),
+                "commands": mint.mint_commands(
+                    home, target["name"], attributes, identities
+                ),
+            }
+        ],
+    }
+
+
+def apply(request: dict[str, Any]) -> dict[str, Any]:
+    """Mint the primary, or report that there is nothing to mint.
+
+    The secret generation commits first and the public one second. Both are staged before
+    either commits, so a failure leaves neither; and in the window between the two renames
+    the app home holds a key with no published certificate, which is recoverable, rather
+    than a published certificate with no key, which is a lie.
+    """
+    target = request["target"]
+
+    if target["kind"] == "groups":
+        return group.group_apply(request)
+
+    attributes = scope.check_scope(target)
+    home = Home(Path(request["home"]["root"]))
+    identities = attributes["userids"]
+
+    if not home.vault_is_open:
+        raise Refused("the vault is closed; secret material has nowhere to go")
+
+    secret = scope.secret_artifact(home, target["name"])
+    public = scope.public_artifact(home, target["name"])
+
+    if (existing := generations.current(secret)) is not None:
+        return {
+            "requires": [],
+            "actions": [],
+            "summary": f"{target['name']} already exists as {existing.name}",
+        }
+
+    with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
+        work = Path(scratch)
+        scope.gate(work)
+
+        # An ephemeral home per invocation, inside a directory that is removed on the way
+        # out. `sq` writes nothing outside it, so there is no cert store to leak into.
+        tool_home = work / "sq-home"
+        tool_home.mkdir()
+
+        written = generations.now()
+
+        with (
+            generations.stage(secret, written=written) as staged_secret,
+            generations.stage(public, written=written) as staged_public,
+        ):
+            key = staged_secret.path / KEY
+            revocation = staged_public.path / REVOCATION
+            certificate = staged_public.path / CERT
+
+            for argv in mint.mint(
+                tool_home, key, certificate, revocation, attributes, identities
+            ):
+                tool.run(argv)
+
+            if certificate.read_bytes() == key.read_bytes():
+                raise Refused("the extracted certificate still carries the secret key")
+
+            observed = scope.inspect(tool_home, certificate)
+
+            minted = staged_secret.commit()
+            published = staged_public.commit()
+
+    return {
+        "requires": [],
+        "actions": [
+            {
+                "kind": "generative",
+                "summary": (
+                    f"minted {observed['fingerprint']} as {minted.name}, with its "
+                    f"certificate and revocation certificate as {published.name}"
+                ),
+            }
+        ],
+        "observed": observed,
+    }
+
+
+def probe(request: dict[str, Any]) -> dict[str, Any]:
+    """Observed reality, off the filesystem and the certificate itself.
+
+    This is what makes the record a cache rather than an authority, so it reports what is
+    *there* and never what was declared. It reads the public certificate by preference, so
+    that it stays touchless and answerable with the vault closed — `verify` has to be cheap
+    enough to run freely, and a probe that demanded an unlock would not be.
+    """
+    target = request["target"]
+
+    if target["kind"] == "groups":
+        return group.group_probe(request)
+
+    home = Home(Path(request["home"]["root"]))
+
+    public = generations.current(scope.public_artifact(home, target["name"]))
+
+    observed: dict[str, Any] = {
+        "public": public.name if public else None,
+        "secret": None,
+        "certificate": None,
+    }
+
+    if home.vault_is_open:
+        secret = generations.current(scope.secret_artifact(home, target["name"]))
+        observed["secret"] = secret.name if secret else None
+        observed["key"] = bool(secret and (secret.path / KEY).is_file())
+    else:
+        # Not "no key": the vault is shut and this verb declines to open it.
+        observed["key"] = None
+
+    if public is not None and (public.path / CERT).is_file():
+        with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
+            work = Path(scratch) / "sq-home"
+            work.mkdir()
+            observed["certificate"] = scope.inspect(work, public.path / CERT)
+
+        observed["revocation"] = (public.path / REVOCATION).is_file()
+
+    declared = {**target["attributes"], **target["attributes"].get("config", {})}
+    known = facts(observed)
+
+    findings = []
+
+    if known["exists"]:
+        findings += algorithm_agrees(declared.get("algorithm"), known["algorithm"])
+        findings += expiry_is_not_imminent(known["expires"])
+
+    if home.vault_is_open and known["exists"] and not observed["key"]:
+        # The certificate exists but the vault is open and `key.pgp` is not there. Whose
+        # judgment this is follows from scope (ADR-0038): the fact came from this plugin's
+        # own box, so the plugin forms the opinion rather than handing the fact to core
+        # and letting it go unread (artifact-model.md#known-gaps-and-a-future-rework-of-verify).
+        findings.append(
+            {
+                "level": "problem",
+                "message": (
+                    f"the certificate exists but {KEY} does not; the secret key is "
+                    "missing or was never produced here"
+                ),
+            }
+        )
+
+    return {
+        "requires": [],
+        "actions": [],
+        "observed": observed,
+        "facts": {"exists": known["exists"]},
+        "findings": findings,
+    }
+
+
+def facts(observed: dict[str, Any]) -> dict[str, Any]:
+    """This plugin's own detail, reduced to the fields it judges its own `Finding`s from.
+
+    `verify` is a three-way diff and it has to work for every plugin, so `probe` answers
+    twice: `observed` is this plugin's own detail, and this is the intermediate shape
+    `probe` uses to build `findings` and the one shared fact — `exists` — core still reads
+    directly (ADR-0038; `algorithm` and `expiry` are this plugin's own to judge, not
+    core's).
+    """
+    certificate = observed.get("certificate")
+
+    if certificate is None:
+        return {"exists": False, "algorithm": None, "expires": None}
+
+    return {
+        "exists": True,
+        # `sq inspect` names the algorithm family; the schema names the curve. They are the
+        # same claim in two vocabularies, so this reports the one the schema uses.
+        "algorithm": ALGORITHMS.get(certificate["algorithm"]),
+        "expires": expires(certificate["expires"]),
+        "fingerprint": certificate["fingerprint"],
+    }
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def algorithm_agrees(
+    declared: str | None, observed: str | None
+) -> list[dict[str, str]]:
+    """Declared versus observed, which is the disagreement that is only ever reported.
+
+    This plugin compares these for equality and never interprets them (schema.md): the
+    strings are its own vocabulary, and an algorithm this plugin thought it understood
+    would be an algorithm it could be wrong about.
+    """
+    if observed is None:
+        return [
+            {
+                "level": "warning",
+                "message": (
+                    f"declares algorithm '{declared}', which observation could not confirm"
+                ),
+            }
+        ]
+
+    if observed != declared:
+        return [
+            {
+                "level": "problem",
+                "message": (
+                    f"declares algorithm '{declared}' but observation reports "
+                    f"'{observed}'; this needs a plan and an apply, and verify will not "
+                    "heal it"
+                ),
+            }
+        ]
+
+    return [{"level": "ok", "message": f"algorithm is '{declared}', as declared"}]
+
+
+def expiry_is_not_imminent(expires: str | None) -> list[dict[str, str]]:
+    """No expiry closer than its warning threshold."""
+    if expires is None:
+        return []
+
+    remaining = datetime.fromisoformat(expires) - now()
+
+    if remaining <= timedelta(0):
+        return [{"level": "problem", "message": f"expired on {expires}"}]
+
+    if remaining <= WARNING_WINDOW:
+        return [
+            {
+                "level": "warning",
+                "message": f"expires on {expires}, in {remaining.days} day(s)",
+            }
+        ]
+
+    return [{"level": "ok", "message": f"expires on {expires}"}]
+
+
+def expires(reported: str | None) -> str | None:
+    """`sq`'s expiry prose as an ISO 8601 instant, or `None` for a key that never expires."""
+    if reported is None or reported.strip() == "never":
+        return None
+
+    match = EXPIRES.match(reported)
+
+    if match is None:
+        raise Refused(f"`sq` reported an expiry this plugin cannot read: {reported!r}")
+
+    return match.group(1).replace(" ", "T") + "Z"
+
+
+def export(request: dict[str, Any]) -> dict[str, Any]:
+    """Emit the public certificate. Derived, touchless, and safe to hand anyone."""
+    target = request["target"]
+    home = Home(Path(request["home"]["root"]))
+
+    public = generations.current(scope.public_artifact(home, target["name"]))
+
+    if public is None:
+        raise Refused(f"'{target['name']}' has no public generation to export")
+
+    certificate = public.path / CERT
+
+    if not certificate.is_file():
+        raise Refused(f"{public.name} holds no {CERT}")
+
+    return {
+        "requires": [],
+        "actions": [
+            {"kind": "derived", "summary": f"exported {CERT} from {public.name}"}
+        ],
+        "generation": public.name,
+        "path": str(certificate),
+        "certificate": certificate.read_text(),
+    }
+
+
+def recover(request: dict[str, Any]) -> dict[str, Any]:
+    """How to use this key with cryptid gone: where it is, and what `sq` and `gpg` do.
+
+    Core cannot write this, because the tools are this plugin's and so is the meaning of
+    the files in its box (ADR-0032). Nothing here names cryptid or any of its verbs — the
+    audience is a person with a shell, the container already open, and no reason to know
+    what produced any of it.
+
+    The secret half is named exactly when the vault is open, and described by its directory
+    when it is not. In practice it is exact: `RECOVERY.md` regenerates after `apply`, and
+    minting a key needs the vault open anyway.
+    """
+    target = request["target"]
+
+    if target["kind"] == "groups":
+        return group.group_recover(request)
+
+    name = target["name"]
+    home = Home(Path(request["home"]["root"]))
+
+    secret_box = home.prospective("secret", "pgp", name)
+    public_box = home.prospective("public", "pgp", name)
+    public = generations.current(public_box)
+    secret = generations.current(secret_box) if home.vault_is_open else None
+
+    where = Step(
+        title=f"{name}: where the material is",
+        body=(
+            f"Every version of this key is a directory named `<when>@<n>`, newest last. "
+            f"The secret key is `{KEY}`, under {secret_box}, which only exists while the "
+            f"container is open. The certificate `{CERT}` and the pre-made revocation "
+            f"certificate `{REVOCATION}` are under {public_box} and are never encrypted."
+        ),
+        commands=(
+            Command(("ls", "-1", str(secret_box)), "the versions of the secret key"),
+            Command(("ls", "-1", str(public_box)), "and of the public material"),
+        ),
+    )
+
+    if public is None:
+        return {
+            "steps": [
+                Step(
+                    title=f"{name}: nothing has been made yet",
+                    body=(
+                        "This key is declared but has never been created, so there is "
+                        "nothing here to recover."
+                    ),
+                ).emit()
+            ]
+        }
+
+    certificate = public.path / CERT
+    revocation = public.path / REVOCATION
+
+    read = Step(
+        title=f"{name}: read what it is",
+        body=(
+            "The certificate is the public half: fingerprint, algorithm, user IDs, and "
+            "expiry. It is a file, and `sq` reads it without importing anything anywhere."
+        ),
+        commands=(Command(("sq", "inspect", str(certificate))),),
+    )
+
+    use = Step(
+        title=f"{name}: use it",
+        body=(
+            "The secret key file is a transferable secret key in the standard OpenPGP "
+            "format, so any implementation takes it. This one certifies — it signs other "
+            "keys and user IDs, and it is not a key for signing documents or encrypting."
+        ),
+        commands=(
+            (Command(("gpg", "--import", str(secret.path / KEY)), "into GnuPG"),)
+            if secret is not None
+            else ()
+        ),
+    )
+
+    revoke = Step(
+        title=f"{name}: turn it off",
+        body=(
+            "The revocation certificate was made at the same time as the key and needs "
+            "neither the key nor the container. Importing it and publishing the result "
+            "retires the key permanently; there is no undo, which is why it lives beside "
+            "the certificate rather than inside the container."
+        ),
+        commands=(
+            Command(("gpg", "--import", str(revocation)), "revoke it, irreversibly"),
+        ),
+    )
+
+    return {"steps": [step.emit() for step in (where, read, use, revoke)]}
+
+
+VERBS = {
+    "describe": describe,
+    "plan": plan,
+    "apply": apply,
+    "probe": probe,
+    "export": export,
+    "recover": recover,
+    "proof": proof,
+}
