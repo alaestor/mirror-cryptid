@@ -5,7 +5,8 @@ tags:
   - scope/core
 status: todo
 blocked-by:
-  - "[[plan/05-age-and-joint-operations]]"
+  - "[[plan/06-ssh-and-the-plugin-contract/01-split-the-plugin-files]]"
+  - "[[plan/06-ssh-and-the-plugin-contract/02-research-the-ssh-ecosystem]]"
 ---
 
 Find out what SSH breaks, then decide what the contract is. In that order: the YAGNI
@@ -15,6 +16,31 @@ The honest version of this task is that it cannot be fully written until `age` i
 and `ssh` has been attempted. What it *can* do is name the places the current shape is
 already suspicious, so the attempt is an experiment with a hypothesis rather than a
 surprise.
+
+## Settled before the attempt
+
+A first grilling round closed the questions that did not need the attempt. These are
+decided; do not relitigate them.
+
+- **The plugin files are split first**, mechanically and per-plugin, hoisting nothing.
+  That is [[plan/06-ssh-and-the-plugin-contract/01-split-the-plugin-files]]. Whether the
+  overlap warrants a shared library — its own flake output that plugins depend on, never
+  plugins bundled together — is still this task's ADR to answer.
+- **The harness runs three tiers**: a fake core asserting wire shape only, simulated
+  hardware, and real hardware. Which tier a verb is eligible for is read from the
+  requirements `docs/plugins.md` already has plugins declare per verb, never hardcoded.
+  The middle tier is the *default* for hardware verbs rather than a fallback, because
+  many `-sk` operations are inherently destructive and a test suite cannot keep consuming
+  token state. [[plan/07-hardware-simulation]] builds the doubles; this segment only owes
+  it a tier-selection mechanism that does not need reopening.
+- **A plugin declares its contract version in `describe`'s response**, not in Nix
+  metadata. [ADR-0029](../../docs/adr/0029-the-schema-is-evaluated-at-runtime-not-frozen-into-the-build.md)
+  made the same call for the schema, and one fact wants one source — the objection
+  [ADR-0041](../../docs/adr/0041-a-plugin-is-a-package-carrying-both-halves.md) raised
+  against a plugin's name arriving from two places.
+- **The harness ships as both a package and a flake check.** These are not redundant: the
+  package is what a third-party author points at their own executable, the check is
+  cryptid's own composition passing its own gate.
 
 ## Where the shape is already suspicious
 
@@ -33,34 +59,29 @@ surprise.
   three -- `ssh-keygen` is everywhere -- which makes it the best test of whether
   ADR-0017's "instructions, not toolchain availability" framing holds up.
 
-## Questions the harness has to answer
+## Questions the harness still has to answer
 
-- What does the harness *run*? A plugin's verbs consume entropy, touch hardware, and want
-  a vault. A conformance run cannot mint real credentials into real state, and a plugin
-  that only passes against fakes has not been proven conformant.
+The tier model, the versioning mechanism, and the packaging are settled above. What
+remains needs the attempt:
+
 - Is conformance per-verb, or per-plugin? `proof` is optional-by-absence for a lone node
-  and `pgp` has no implementation of it at all; `export` may be similar.
-- Does the harness ship as a package, a flake check, or both? First-party plugins are
-  packages now ([ADR-0041](../../docs/adr/0041-a-plugin-is-a-package-carrying-both-halves.md)),
-  so a check that runs the harness over `official-plugins ++ thirdparty-plugins` is
-  mechanically available.
-- What is versioned, and how does a plugin declare which contract version it implements?
-  Independently-versioned executables is the premise; nothing today carries a version.
+  and `pgp` has no implementation of it at all; `export` may be similar. A per-plugin
+  verdict has to say something about a verb a plugin legitimately declines.
 - Which of `plugins.py`'s current behaviours are *contract* and which are cryptid's
-  private convenience? The JSON-on-stdio framing is ADR-0021 and is contract. The rest is
-  undecided until written down.
+  private convenience? The JSON-on-stdio framing is
+  [ADR-0021](../../docs/adr/0021-plugin-wire-format-is-json-on-stdio.md) and is contract.
+  The rest is undecided until `ssh` has pushed on it.
 
 > [!TIP]
 > `ssh-keygen`'s key formats, agent behaviour, and the `-sk` surface are external-ecosystem
 > questions. See [[plan/README]]'s grilling-task convention.
 
 # Tasks
+- [ ] Attempt `ssh` against the existing shape and record concretely where it fights
 - [ ] Read `docs/plugins.md`'s verb contract, ADR-0008, ADR-0021, ADR-0032, and whatever
       [[plan/05-age-and-joint-operations]]'s grilling settled about `proof`
-- [ ] Attempt `ssh` against the existing shape and record concretely where it fights
 - [ ] Settle what is contract and what is cryptid's private convention
-- [ ] Settle contract versioning
-- [ ] Settle what the harness runs against, given verbs that consume entropy and hardware
+- [ ] Settle whether the `pgp`/`age` overlap warrants a shared library package
 - [ ] ADR for the contract's boundary and its versioning scheme
 - [ ] Write `docs/`'s account of the contract, beside the harness rather than instead of it
 - [ ] Write the implementation task(s) this grilling turns out to need
