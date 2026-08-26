@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/core
-status: todo
+status: done
 ---
 
 A `fix` commit, landable at any time and depending on nothing.
@@ -22,6 +22,6 @@ consumer is cryptid's own test suite — core reaches every plugin through `$PAT
 never by import — so the churn is contained and the blast radius is visible.
 
 # Tasks
-- [ ] `__init__.py` in all three packages exports `main` only
-- [ ] Test suites updated to reach through the owning submodule
-- [ ] `pythonImportsCheck` and the entry points still resolve; `nix build` each plugin
+- [x] `__init__.py` in all three packages exports `main` only
+- [x] Test suites updated to reach through the owning submodule
+- [x] `pythonImportsCheck` and the entry points still resolve; `nix build` each plugin

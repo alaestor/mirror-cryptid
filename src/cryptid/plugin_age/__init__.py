@@ -63,41 +63,4 @@ call site regardless of which module makes it — the same guarantee a single fi
 free.
 """
 
-from .. import selftest  # noqa: F401  (re-exported: `plugin_age.selftest` for patch.object)
 from .cli import main
-from .constants import (
-    EXPOSURE,
-    IDENTITY,
-    KEYGEN_FLAG,
-    OPERATIONS,
-    PAYLOAD_SIZE,
-    PREFIXES,
-    PURPOSE,
-    RECIPIENT,
-)
-from .errors import Refused
-from .group import (
-    group_apply,
-    group_box,
-    group_plan,
-    group_probe,
-    group_proof,
-    group_recipients,
-    group_recover,
-    merged_text,
-)
-from .mint import mint, mint_commands, prospective
-from .roundtrip import round_trip, round_trip_group
-from .scope import algorithm_of, check_scope, gate, public_artifact, secret_artifact
-from .tool import run
-from .verbs import (
-    VERBS,
-    algorithm_agrees,
-    apply,
-    describe,
-    export,
-    plan,
-    probe,
-    proof,
-    recover,
-)

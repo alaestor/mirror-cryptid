@@ -173,7 +173,7 @@ class Plugin(unittest.TestCase):
         return json.loads(encoded)
 
     def run_verb(self, verb: str, name: str = TARGET) -> dict:
-        return plugin_age.VERBS[verb](self.request(verb, name))
+        return plugin_age.verbs.VERBS[verb](self.request(verb, name))
 
     def secret(self):
         return generations.current(self.home.artifact("secret", "age", TARGET))
@@ -184,7 +184,7 @@ class Plugin(unittest.TestCase):
 
 class Describe(Plugin):
     def test_reports_only_what_this_segment_implements(self):
-        described = plugin_age.describe({})
+        described = plugin_age.verbs.describe({})
 
         self.assertEqual(described["purposes"], ["encryption"])
         self.assertEqual(described["exposures"], ["offline"])
@@ -194,11 +194,11 @@ class Describe(Plugin):
     def test_offers_proof_like_every_plugin(self):
         # `proof` is mandatory (ADR-0043): declining is something age says in the answer,
         # not something core infers from a missing verb.
-        self.assertIn("proof", plugin_age.describe({})["verbs"])
-        self.assertIn("proof", plugin_age.VERBS)
+        self.assertIn("proof", plugin_age.verbs.describe({})["verbs"])
+        self.assertIn("proof", plugin_age.verbs.VERBS)
 
     def test_names_the_files_it_owns(self):
-        artifacts = plugin_age.describe({})["artifacts"]
+        artifacts = plugin_age.verbs.describe({})["artifacts"]
 
         self.assertEqual(artifacts["secret"], ["identity.txt"])
         self.assertEqual(artifacts["public"], ["recipient.txt"])
@@ -258,7 +258,7 @@ class Scope(Plugin):
 
         self.manifest = manifest.Manifest(self.schema)
 
-        with self.assertRaises(plugin_age.Refused) as refusal:
+        with self.assertRaises(plugin_age.errors.Refused) as refusal:
             self.run_verb("plan")
 
         return str(refusal.exception)
@@ -342,18 +342,18 @@ class Apply(Plugin):
     def test_a_closed_vault_refuses(self):
         shutil.rmtree(self.home.private)
 
-        with self.assertRaises(plugin_age.Refused):
+        with self.assertRaises(plugin_age.errors.Refused):
             self.run_verb("apply")
 
     def test_a_failing_selftest_refuses_before_minting(self):
         # ADR-0018's gate: generative work does not proceed on an unproven toolchain, and
         # refusing has to leave nothing behind.
-        broken = plugin_age.selftest.Result(
-            "age.keygen", plugin_age.selftest.Status.FAIL, "age-keygen exited 1"
+        broken = plugin_age.scope.selftest.Result(
+            "age.keygen", plugin_age.scope.selftest.Status.FAIL, "age-keygen exited 1"
         )
 
-        with patch.object(plugin_age.selftest, "run_checks", return_value=[broken]):
-            with self.assertRaises(plugin_age.Refused) as refusal:
+        with patch.object(plugin_age.scope.selftest, "run_checks", return_value=[broken]):
+            with self.assertRaises(plugin_age.errors.Refused) as refusal:
                 self.run_verb("apply")
 
         self.assertIn("selftest failed", str(refusal.exception))
@@ -362,9 +362,9 @@ class Apply(Plugin):
 
     def test_a_failed_mint_leaves_no_staging_behind(self):
         with patch.object(
-            plugin_age.tool, "run", side_effect=plugin_age.Refused("broke")
+            plugin_age.tool, "run", side_effect=plugin_age.errors.Refused("broke")
         ):
-            with self.assertRaises(plugin_age.Refused):
+            with self.assertRaises(plugin_age.errors.Refused):
                 self.run_verb("apply")
 
         self.assertEqual(list(self.home.public.rglob("*.staging")), [])
@@ -380,7 +380,7 @@ class Apply(Plugin):
             "round_trip",
             return_value=(False, "simulated failure"),
         ):
-            with self.assertRaises(plugin_age.Refused) as refusal:
+            with self.assertRaises(plugin_age.errors.Refused) as refusal:
                 self.run_verb("apply")
 
         self.assertIn("failed its own proof", str(refusal.exception))
@@ -516,7 +516,7 @@ class Export(Plugin):
         self.assertNotIn("AGE-SECRET-KEY", exported["recipient"])
 
     def test_refuses_when_there_is_nothing_to_export(self):
-        with self.assertRaises(plugin_age.Refused):
+        with self.assertRaises(plugin_age.errors.Refused):
             self.run_verb("export")
 
 
@@ -525,7 +525,7 @@ class Proof(Plugin):
         # `proof` is mandatory (ADR-0043) and a group's joint proof is applicable for
         # every group this plugin materializes, gated or not — "nothing to prove yet" is
         # an honest `failed`, not a declination.
-        answered = plugin_age.proof(
+        answered = plugin_age.verbs.proof(
             {
                 "target": {
                     "kind": "groups",
@@ -631,7 +631,7 @@ class Group(Plugin):
         self.schema["groups"]["recipients"]["members"] = [*GROUP_MEMBERS, "group/three"]
         self.manifest = manifest.Manifest(self.schema)
 
-        with self.assertRaises(plugin_age.Refused) as refusal:
+        with self.assertRaises(plugin_age.errors.Refused) as refusal:
             self.run_verb("apply", "recipients")
 
         self.assertIn("group/three", str(refusal.exception))
@@ -764,7 +764,7 @@ class GatedGroup(Plugin):
             "round_trip_group",
             return_value=(False, "simulated failure"),
         ):
-            with self.assertRaises(plugin_age.Refused) as refusal:
+            with self.assertRaises(plugin_age.errors.Refused) as refusal:
                 self.run_verb("apply", "recipients")
 
         self.assertIn("failed its own proof", str(refusal.exception))

@@ -172,7 +172,7 @@ class Plugin(unittest.TestCase):
         return json.loads(encoded)
 
     def run_verb(self, verb: str, name: str = TARGET) -> dict:
-        return plugin_ssh.VERBS[verb](self.request(verb, name))
+        return plugin_ssh.verbs.VERBS[verb](self.request(verb, name))
 
     def secret(self):
         return generations.current(self.home.artifact("secret", "ssh", TARGET))
@@ -183,7 +183,7 @@ class Plugin(unittest.TestCase):
 
 class Describe(Plugin):
     def test_reports_only_what_this_segment_implements(self):
-        described = plugin_ssh.describe({})
+        described = plugin_ssh.verbs.describe({})
 
         self.assertEqual(described["purposes"], ["authentication"])
         self.assertEqual(described["exposures"], ["offline"])
@@ -193,7 +193,7 @@ class Describe(Plugin):
     def test_says_nothing_about_hardware_key_types(self):
         # `-sk` is plan/09-hardware-credentials. A plugin that advertised it and then
         # refused would be lying in the one answer core trusts without running anything.
-        described = plugin_ssh.describe({})
+        described = plugin_ssh.verbs.describe({})
 
         self.assertNotIn("ed25519-sk", described["algorithms"])
         self.assertNotIn("ecdsa-sk", described["algorithms"])
@@ -201,11 +201,11 @@ class Describe(Plugin):
     def test_offers_proof_like_every_plugin(self):
         # `proof` is mandatory (ADR-0043): declining is something this plugin says in the
         # answer, not something core infers from a missing verb.
-        self.assertIn("proof", plugin_ssh.describe({})["verbs"])
-        self.assertIn("proof", plugin_ssh.VERBS)
+        self.assertIn("proof", plugin_ssh.verbs.describe({})["verbs"])
+        self.assertIn("proof", plugin_ssh.verbs.VERBS)
 
     def test_names_the_files_it_owns(self):
-        artifacts = plugin_ssh.describe({})["artifacts"]
+        artifacts = plugin_ssh.verbs.describe({})["artifacts"]
 
         self.assertEqual(artifacts["secret"], ["key"])
         self.assertEqual(artifacts["public"], ["key.pub"])
@@ -262,22 +262,22 @@ class Scope(Plugin):
         return request
 
     def test_a_signing_credential(self):
-        with self.assertRaises(plugin_ssh.Refused):
-            plugin_ssh.plan(self.edited(purpose="signing"))
+        with self.assertRaises(plugin_ssh.errors.Refused):
+            plugin_ssh.verbs.plan(self.edited(purpose="signing"))
 
     def test_a_hardware_credential(self):
-        with self.assertRaises(plugin_ssh.Refused) as refusal:
-            plugin_ssh.plan(self.edited(exposure="hardware", device="yubikey-primary"))
+        with self.assertRaises(plugin_ssh.errors.Refused) as refusal:
+            plugin_ssh.verbs.plan(self.edited(exposure="hardware", device="yubikey-primary"))
 
         self.assertIn("-sk", str(refusal.exception))
 
     def test_a_host_resident_credential(self):
-        with self.assertRaises(plugin_ssh.Refused):
-            plugin_ssh.plan(self.edited(exposure="host-resident", host="builder"))
+        with self.assertRaises(plugin_ssh.errors.Refused):
+            plugin_ssh.verbs.plan(self.edited(exposure="host-resident", host="builder"))
 
     def test_an_algorithm_it_cannot_mint(self):
-        with self.assertRaises(plugin_ssh.Refused):
-            plugin_ssh.plan(self.edited(algorithm="rsa"))
+        with self.assertRaises(plugin_ssh.errors.Refused):
+            plugin_ssh.verbs.plan(self.edited(algorithm="rsa"))
 
 
 @unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
@@ -354,7 +354,7 @@ class Apply(Plugin):
         self.assertEqual(self.run_verb("plan"), {"requires": [], "actions": []})
 
     def test_a_closed_vault_refuses(self):
-        with self.assertRaises(plugin_ssh.Refused):
+        with self.assertRaises(plugin_ssh.errors.Refused):
             self.run_verb("apply")
 
     def test_a_failing_selftest_refuses_before_minting(self):
@@ -363,9 +363,9 @@ class Apply(Plugin):
         with patch.object(
             plugin_ssh.scope,
             "gate",
-            side_effect=plugin_ssh.Refused("selftest failed"),
+            side_effect=plugin_ssh.errors.Refused("selftest failed"),
         ):
-            with self.assertRaises(plugin_ssh.Refused):
+            with self.assertRaises(plugin_ssh.errors.Refused):
                 self.run_verb("apply")
 
         self.assertIsNone(self.secret())
@@ -375,9 +375,9 @@ class Apply(Plugin):
         self.open_vault()
 
         with patch.object(
-            plugin_ssh.tool, "run", side_effect=plugin_ssh.Refused("ssh-keygen broke")
+            plugin_ssh.tool, "run", side_effect=plugin_ssh.errors.Refused("ssh-keygen broke")
         ):
-            with self.assertRaises(plugin_ssh.Refused):
+            with self.assertRaises(plugin_ssh.errors.Refused):
                 self.run_verb("apply")
 
         self.assertIsNone(self.secret())
@@ -391,7 +391,7 @@ class Apply(Plugin):
         with patch.object(
             plugin_ssh.sign, "round_trip", return_value=(False, "no signature")
         ):
-            with self.assertRaises(plugin_ssh.Refused) as refusal:
+            with self.assertRaises(plugin_ssh.errors.Refused) as refusal:
                 self.run_verb("apply")
 
         self.assertIn("failed its own proof", str(refusal.exception))
@@ -453,12 +453,12 @@ class Judgment(Plugin):
         self.assertIn("ok", [finding["level"] for finding in findings])
 
     def test_declared_versus_observed_drift_is_a_problem(self):
-        findings = plugin_ssh.algorithm_agrees("ed25519", "ecdsa-p256")
+        findings = plugin_ssh.verbs.algorithm_agrees("ed25519", "ecdsa-p256")
 
         self.assertEqual(findings[0]["level"], "problem")
 
     def test_an_unrecognized_key_type_warns_rather_than_confirms(self):
-        findings = plugin_ssh.algorithm_agrees("ed25519", None)
+        findings = plugin_ssh.verbs.algorithm_agrees("ed25519", None)
 
         self.assertEqual(findings[0]["level"], "warning")
 
@@ -467,7 +467,7 @@ class Judgment(Plugin):
         # is not something this plugin produces, and reading one as a key would be reading
         # somebody else's policy as this credential's identity.
         self.assertIsNone(
-            plugin_ssh.algorithm_of('restrict,command="x" ssh-ed25519 AAAA comment')
+            plugin_ssh.scope.algorithm_of('restrict,command="x" ssh-ed25519 AAAA comment')
         )
 
 
@@ -483,7 +483,7 @@ class Export(Plugin):
         self.assertTrue(answer["path"].endswith("key.pub"))
 
     def test_refuses_when_there_is_nothing_to_export(self):
-        with self.assertRaises(plugin_ssh.Refused):
+        with self.assertRaises(plugin_ssh.errors.Refused):
             self.run_verb("export")
 
 
@@ -615,7 +615,7 @@ class Group(Plugin):
     def test_apply_refuses_a_member_with_no_key_yet(self):
         self.run_verb("apply", GROUP_MEMBERS[0])
 
-        with self.assertRaises(plugin_ssh.Refused):
+        with self.assertRaises(plugin_ssh.errors.Refused):
             self.run_verb("apply", "builders")
 
     def test_probe_reports_a_fresh_merge_as_matching(self):

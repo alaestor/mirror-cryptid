@@ -191,12 +191,12 @@ class Plugin(unittest.TestCase):
         return json.loads(encoded)
 
     def run_verb(self, verb: str, name: str = TARGET) -> dict:
-        return plugin_pgp.VERBS[verb](self.request(verb, name))
+        return plugin_pgp.verbs.VERBS[verb](self.request(verb, name))
 
 
 class Describe(Plugin):
     def test_reports_only_what_this_segment_implements(self):
-        described = plugin_pgp.describe({})
+        described = plugin_pgp.verbs.describe({})
 
         self.assertEqual(described["purposes"], ["certification"])
         self.assertEqual(described["exposures"], ["offline"])
@@ -205,11 +205,11 @@ class Describe(Plugin):
     def test_offers_proof_like_every_plugin(self):
         # `proof` is mandatory (ADR-0043): declining is something PGP says in the answer,
         # not something core infers from a missing verb.
-        self.assertIn("proof", plugin_pgp.describe({})["verbs"])
-        self.assertIn("proof", plugin_pgp.VERBS)
+        self.assertIn("proof", plugin_pgp.verbs.describe({})["verbs"])
+        self.assertIn("proof", plugin_pgp.verbs.VERBS)
 
     def test_names_the_files_it_owns(self):
-        artifacts = plugin_pgp.describe({})["artifacts"]
+        artifacts = plugin_pgp.verbs.describe({})["artifacts"]
 
         self.assertEqual(artifacts["secret"], ["key.pgp"])
         self.assertEqual(sorted(artifacts["public"]), ["cert.pgp", "revocation.pgp"])
@@ -265,7 +265,7 @@ class Scope(Plugin):
 
         self.manifest = manifest.Manifest(self.schema)
 
-        with self.assertRaises(plugin_pgp.Refused) as refusal:
+        with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
             self.run_verb("plan")
 
         return str(refusal.exception)
@@ -368,18 +368,18 @@ class Apply(Plugin):
     def test_a_closed_vault_refuses(self):
         shutil.rmtree(self.home.private)
 
-        with self.assertRaises(plugin_pgp.Refused):
+        with self.assertRaises(plugin_pgp.errors.Refused):
             self.run_verb("apply")
 
     def test_a_failing_selftest_refuses_before_minting(self):
         # ADR-0018's gate: generative work does not proceed on an unproven toolchain, and
         # refusing has to leave nothing behind.
-        broken = plugin_pgp.selftest.Result(
-            "sq.key-generate", plugin_pgp.selftest.Status.FAIL, "sq exited 1"
+        broken = plugin_pgp.scope.selftest.Result(
+            "sq.key-generate", plugin_pgp.scope.selftest.Status.FAIL, "sq exited 1"
         )
 
-        with patch.object(plugin_pgp.selftest, "run_checks", return_value=[broken]):
-            with self.assertRaises(plugin_pgp.Refused) as refusal:
+        with patch.object(plugin_pgp.scope.selftest, "run_checks", return_value=[broken]):
+            with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
                 self.run_verb("apply")
 
         self.assertIn("selftest failed", str(refusal.exception))
@@ -388,9 +388,9 @@ class Apply(Plugin):
 
     def test_a_failed_mint_leaves_no_staging_behind(self):
         with patch.object(
-            plugin_pgp.tool, "sq", side_effect=plugin_pgp.Refused("sq broke")
+            plugin_pgp.tool, "sq", side_effect=plugin_pgp.errors.Refused("sq broke")
         ):
-            with self.assertRaises(plugin_pgp.Refused):
+            with self.assertRaises(plugin_pgp.errors.Refused):
                 self.run_verb("apply")
 
         self.assertEqual(list(self.home.public.rglob("*.staging")), [])
@@ -447,13 +447,13 @@ class Probe(Plugin):
         # The certificate exists but `key.pgp` does not: whether that is a problem is this
         # plugin's own judgment to form, not a fact `verify` would otherwise let go unread
         # (ADR-0038, artifact-model.md#known-gaps-and-a-future-rework-of-verify).
-        (self.secret().path / plugin_pgp.KEY).unlink()
+        (self.secret().path / plugin_pgp.constants.KEY).unlink()
 
         findings = self.run_verb("probe")["findings"]
 
         self.assertTrue(
             any(
-                finding["level"] == "problem" and plugin_pgp.KEY in finding["message"]
+                finding["level"] == "problem" and plugin_pgp.constants.KEY in finding["message"]
                 for finding in findings
             ),
             findings,
@@ -467,7 +467,7 @@ class Probe(Plugin):
         findings = self.run_verb("probe")["findings"]
 
         self.assertFalse(
-            any(plugin_pgp.KEY in finding["message"] for finding in findings), findings
+            any(plugin_pgp.constants.KEY in finding["message"] for finding in findings), findings
         )
 
 
@@ -494,7 +494,7 @@ class Judgment(Plugin):
 
     def expires(self):
         observed = self.run_verb("probe")["observed"]
-        return datetime.fromisoformat(plugin_pgp.facts(observed)["expires"])
+        return datetime.fromisoformat(plugin_pgp.verbs.facts(observed)["expires"])
 
     def test_it_confirms_the_declared_algorithm_against_the_certificate(self):
         findings = self.run_verb("probe")["findings"]
@@ -525,7 +525,7 @@ class Judgment(Plugin):
         self.assertIn("warning", self.levels(findings))
 
     def test_the_window_edge_is_a_warning_rather_than_silence(self):
-        just_inside = self.expires() - plugin_pgp.WARNING_WINDOW + timedelta(hours=1)
+        just_inside = self.expires() - plugin_pgp.constants.WARNING_WINDOW + timedelta(hours=1)
 
         with patch.object(plugin_pgp.verbs, "now", return_value=just_inside):
             findings = self.run_verb("probe")["findings"]
@@ -557,7 +557,7 @@ class Export(Plugin):
         self.assertNotIn("PRIVATE KEY", exported["certificate"])
 
     def test_refuses_when_there_is_nothing_to_export(self):
-        with self.assertRaises(plugin_pgp.Refused):
+        with self.assertRaises(plugin_pgp.errors.Refused):
             self.run_verb("export")
 
 
@@ -565,7 +565,7 @@ class Proof(Plugin):
     """PGP answers `not-applicable` for every target it is handed (ADR-0043)."""
 
     def test_a_credential_is_not_applicable(self):
-        answered = plugin_pgp.proof({})
+        answered = plugin_pgp.verbs.proof({})
 
         self.assertEqual(answered["result"], "not-applicable")
         self.assertIn("card subkeys", answered["reason"])
@@ -680,7 +680,7 @@ class Group(Plugin):
         self.schema["groups"]["signers"]["members"] = [*GROUP_MEMBERS, "group/three"]
         self.manifest = manifest.Manifest(self.schema)
 
-        with self.assertRaises(plugin_pgp.Refused) as refusal:
+        with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
             self.run_verb("apply", "signers")
 
         self.assertIn("group/three", str(refusal.exception))

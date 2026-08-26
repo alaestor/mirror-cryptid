@@ -21,7 +21,7 @@ from test_plugin_pgp import GROUP_MEMBERS, TARGET, Plugin, group_schema, have_sq
 # a plan and the apply that follows it: the name carries the second it was written in, and
 # `apply` writes into the `.staging` name it renames from. That suffix is cryptid's
 # atomic-commit mechanism rather than a step in the procedure, which is exactly why the
-# printed sequence does not have it (ADR-0011, plugin_pgp.prospective).
+# printed sequence does not have it (ADR-0011, plugin_pgp.mint.prospective).
 GENERATION = re.compile(r"\d{8}T\d{6}@\d+(\.staging)?")
 
 # What a recovery instruction is allowed to be. Not a lint — the point is that every command
@@ -64,8 +64,8 @@ class Explains(Plugin):
         self.assertIn("credentials pgp", printed)
         self.assertIn("algorithm=ed25519", printed)
         self.assertIn(str(self.home.schema), printed)
-        self.assertIn(plugin_pgp.KEY, printed)
-        self.assertIn(plugin_pgp.REVOCATION, printed)
+        self.assertIn(plugin_pgp.constants.KEY, printed)
+        self.assertIn(plugin_pgp.constants.REVOCATION, printed)
 
     def test_it_prints_the_literal_commands_with_real_paths_substituted_in(self):
         printed = self.printed()
@@ -115,7 +115,7 @@ class PrintedIsRun(Plugin):
         The generation directory carries the second it was written in, and `apply`'s `sq`
         home is a temporary directory. Every other word has to match exactly.
         """
-        homes = (str(plugin_pgp.PRINTED_HOME), self.tool_home)
+        homes = (str(plugin_pgp.constants.PRINTED_HOME), self.tool_home)
 
         return [
             GENERATION.sub("GENERATION", word)
@@ -133,7 +133,7 @@ class PrintedIsRun(Plugin):
 
     def test_apply_runs_the_words_plan_printed(self):
         self.tool_home = ""
-        planned = plugin_pgp.plan(self.request("plan"))
+        planned = plugin_pgp.verbs.plan(self.request("plan"))
         printed = [
             argv for action in planned["actions"] for argv in self.minting(action)
         ]
@@ -148,7 +148,7 @@ class PrintedIsRun(Plugin):
             return original(argv)
 
         with unittest.mock.patch.object(plugin_pgp.tool, "run", record):
-            plugin_pgp.apply(self.request("apply"))
+            plugin_pgp.verbs.apply(self.request("apply"))
 
         self.assertEqual(len(printed), 2)
         self.assertEqual(
@@ -158,8 +158,8 @@ class PrintedIsRun(Plugin):
 
     def test_what_it_prints_first_is_where_the_material_lands(self):
         self.tool_home = ""
-        planned = plugin_pgp.plan(self.request("plan"))
-        plugin_pgp.apply(self.request("apply"))
+        planned = plugin_pgp.verbs.plan(self.request("plan"))
+        plugin_pgp.verbs.apply(self.request("apply"))
 
         secret = generations.current(self.home.artifact("secret", "pgp", TARGET))
         created = planned["actions"][0]["commands"][0]["argv"]
@@ -202,8 +202,8 @@ class Runbook(Plugin):
         secret = generations.current(self.home.artifact("secret", "pgp", TARGET))
         public = generations.current(self.home.artifact("public", "pgp", TARGET))
 
-        self.assertIn(str(secret.path / plugin_pgp.KEY), self.document)
-        self.assertIn(str(public.path / plugin_pgp.REVOCATION), self.document)
+        self.assertIn(str(secret.path / plugin_pgp.constants.KEY), self.document)
+        self.assertIn(str(public.path / plugin_pgp.constants.REVOCATION), self.document)
 
     def test_every_instruction_is_an_ordinary_tool(self):
         for command in self.commands(self.document):
@@ -237,7 +237,7 @@ class EmptyRunbook(Plugin):
 
         self.assertIn(TARGET, document)
         self.assertIn("never been created", document)
-        self.assertNotIn(plugin_pgp.KEY, document)
+        self.assertNotIn(plugin_pgp.constants.KEY, document)
 
 
 @unittest.skipUnless(have_sq(), "sq is not on PATH")
