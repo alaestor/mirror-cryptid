@@ -80,7 +80,50 @@ class AtomicCommit(Store):
                 raise Boom
 
         self.assertEqual(generations.read(self.artifact), [])
-        self.assertEqual(list(self.artifact.iterdir()), [])
+        # `self.artifact` itself is newly created by this first-ever `stage()` call, so a
+        # failure has to unwind it along with everything under it — not merely empty it
+        # out — or an operator would find directories on disk for a credential that was
+        # never actually created (ADR-0011).
+        self.assertFalse(self.artifact.exists())
+
+    def test_a_failure_on_a_later_generation_keeps_the_artifact_directory(self):
+        # Unlike the first-ever generation, `self.artifact` here already exists from
+        # `build()`'s own successful `stage()` — a later failure has nothing new to
+        # unwind above the staging directory itself, so the box and its prior generation
+        # survive untouched.
+        class Boom(Exception):
+            pass
+
+        self.build("20250714T093000")
+
+        with self.assertRaises(Boom):
+            with generations.stage(self.artifact, written="20250715T093000") as staging:
+                (staging.path / "cert.asc").write_text("half-written")
+                raise Boom
+
+        self.assertEqual(
+            [generation.name for generation in generations.read(self.artifact)],
+            ["20250714T093000@1"],
+        )
+
+    def test_a_failure_never_removes_an_ancestor_something_else_is_using(self):
+        # The staging path's grandparent directory (`public/pgp`) is shared with a
+        # sibling credential's own box, so a failed generation may only ever remove
+        # ancestors it alone created, never one holding somebody else's material.
+        class Boom(Exception):
+            pass
+
+        sibling = self.artifact.parent / "laptop"
+        sibling.mkdir(parents=True)
+        (sibling / "marker").write_text("not mine to remove")
+
+        with self.assertRaises(Boom):
+            with generations.stage(self.artifact, written="20250714T093000") as staging:
+                (staging.path / "cert.asc").write_text("half-written")
+                raise Boom
+
+        self.assertFalse(self.artifact.exists())
+        self.assertTrue((sibling / "marker").is_file())
 
     def test_nothing_exists_under_its_final_name_until_commit(self):
         with generations.stage(self.artifact, written="20250714T093000") as staging:

@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/core
-status: todo
+status: done
 blocked-by:
   - "[[plan/05-age-and-joint-operations/05-materialization-and-the-cascade]]"
 ---
@@ -24,22 +24,33 @@ apply. No secret material leaks — the leftover directories are empty — but i
 make (ADR-0044), and `test_plugin_age.py`'s
 `Apply.test_a_proof_gated_apply_refuses_and_leaves_zero_trace` catches it directly.
 
-`plugin_pgp.py`'s equivalent test does not appear to catch this — check why before assuming
-this is age-only: either pgp's proof-gated-apply test does not assert full-tree emptiness
-the way age's does, or pgp's staging path never introduces a *new* parent directory in its
-own test fixture (e.g. `private/pgp/` already exists from an earlier step in the same test).
-Both are worth confirming empirically rather than assumed.
+`plugin_pgp.py`'s equivalent test does not exist because there is nothing for it to catch:
+`pgp`'s `proof` answers `not-applicable` for its lone certify-only primary
+([ADR-0030](../../docs/adr/0030-pgps-proof-is-subkey-certification-not-a-break-glass-pairing.md)),
+so its lone credential's `apply` is never proof-gated and never takes the failure path this
+bug lives on. Confirmed by reading `plugin_pgp.py`'s `apply` — it has no round-trip gate to
+fail. Nothing to fix or add there.
+
+**Fixed** in `generations.stage()`: the ancestors `mkdir(parents=True)` is about to create
+are recorded, deepest first, before it runs; on failure, after the staging leaf is removed,
+those same ancestors are `rmdir()`-ed in the same order, stopping the moment one is not
+empty (shared with something else, e.g. a sibling credential's own box). This unwinds
+exactly what this one call created and nothing it did not.
+
+This tightened `test_generations.py`'s own
+`AtomicCommit.test_a_failed_generation_leaves_zero_trace`, which previously only asserted
+the artifact directory was left *empty*, not gone — too weak a contract for a directory this
+same call created fresh. It now asserts the directory is gone entirely, and two new tests
+pin the edges: a failure on a *second* generation leaves the first one's box standing, and a
+failure never removes an ancestor a sibling credential is also using.
 
 # Tasks
-- [ ] Reproduce directly against `generations.stage()`, isolated from either plugin, to
+- [x] Reproduce directly against `generations.stage()`, isolated from either plugin, to
       confirm the mechanism described above rather than trusting this write-up
-- [ ] Fix `stage()` so a failure leaves exactly what existed before it ran: either track
-      which of `artifact`'s ancestor directories `mkdir(parents=True)` actually created and
-      remove only those on failure, or restructure so the staging path never needs a new
-      parent (e.g. pre-creating `artifact` itself in `apply`, outside the exception-cleanup
-      window, the way `mint_commands`'s own `mkdir -p` step already does for the generative
-      case)
-- [ ] Confirm `plugin_pgp.py`'s equivalent test against the same failure mode, adding
-      assertions if it turns out to be silently passing over the same gap
-- [ ] `tests/test_plugin_age.py`'s `Apply.test_a_proof_gated_apply_refuses_and_leaves_zero_trace`
+- [x] Fix `stage()` so a failure leaves exactly what existed before it ran: track which of
+      `artifact`'s ancestor directories `mkdir(parents=True)` actually created and remove
+      only those on failure
+- [x] Confirm `plugin_pgp.py`'s equivalent test against the same failure mode — not
+      applicable, `pgp`'s `apply` has no proof gate to fail
+- [x] `tests/test_plugin_age.py`'s `Apply.test_a_proof_gated_apply_refuses_and_leaves_zero_trace`
       goes green without being weakened

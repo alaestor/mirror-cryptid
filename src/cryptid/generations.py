@@ -196,11 +196,29 @@ def stage(
         metadata=Metadata(created=written) if metadata is None else metadata,
     )
 
+    # `mkdir(parents=True)` may create ancestors that did not exist before this call —
+    # `artifact` itself, on a plugin's first-ever generation. Failure has to leave exactly
+    # what existed before it ran (ADR-0011's "zero trace"), so the ones it is about to
+    # create are recorded here, deepest first, and unwound in that order if it fails.
+    created_ancestors: list[Path] = []
+    ancestor = staging.path.parent
+    while not ancestor.exists():
+        created_ancestors.append(ancestor)
+        ancestor = ancestor.parent
+
     staging.path.mkdir(parents=True)
     try:
         yield staging
     except BaseException:
         shutil.rmtree(staging.path, ignore_errors=True)
+        for ancestor in created_ancestors:
+            try:
+                ancestor.rmdir()
+            except OSError:
+                # Not empty — something else landed there during the attempt, or a
+                # sibling staging directory is mid-flight. Leave it; only the
+                # directories this call alone made are its business to remove.
+                break
         raise
 
     if staging.generation is None:
