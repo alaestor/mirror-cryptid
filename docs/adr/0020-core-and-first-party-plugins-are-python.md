@@ -10,6 +10,13 @@ same reason wherever they carry real branching; `pgp` in particular, since it is
 reference implementation the plugin contract gets extracted from and sharing idioms with
 core is worth something during that extraction.
 
+This binds the *language*, and the tree the source lives in. It says nothing about how the
+resulting executables are packaged: whether a first-party plugin ships inside core's own
+derivation or as a package of its own is a distribution question, decided elsewhere, and
+"same tree" here must not be read as "same package". Packaging that composes first-party
+plugins the way a third-party one composes is consistent with this decision, not a
+departure from it.
+
 The decisive argument is [principles.md](../principles.md)'s legibility invariant, which
 asks whether someone unfamiliar can read the implementation and diagnose a half-provisioned
 token at 3am. An interpreted core is readable *on the recovery medium it ships on*. A
