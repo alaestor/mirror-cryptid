@@ -8,7 +8,6 @@ between healing a record and inventing one.
 
 import shutil
 import unittest
-from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -49,7 +48,10 @@ class Agreement(Verify):
         self.assertNotIn(verify.Level.PROBLEM, self.levels(findings))
         self.assertFalse(verify.failed(findings))
 
-    def test_it_confirms_the_declared_algorithm_against_the_certificate(self):
+    def test_carries_the_plugins_own_findings(self):
+        # `algorithm` and `expiry` are pgp's own to judge (ADR-0038); this only checks
+        # that `verify` carries whatever `probe` returned rather than judging them itself
+        # — the judgment itself is `test_plugin_pgp.Judgment`'s to cover.
         self.assertIn("algorithm is 'ed25519'", self.messages(self.verified()))
 
 
@@ -146,43 +148,6 @@ class SecretsStayInTheVault(Verify):
         # One credential legitimately produces artifacts on both sides of the boundary:
         # the revocation certificate is public on purpose.
         self.assertFalse(verify.failed(self.verified()))
-
-
-class Expiry(Verify):
-    """Moving the clock rather than the key, since the certificate's date is `sq`'s."""
-
-    def expires(self) -> datetime:
-        return verify.parse(self.run_verb("probe")["facts"]["expires"])
-
-    def test_a_distant_expiry_is_merely_reported(self):
-        findings = self.verified()
-
-        self.assertNotIn(verify.Level.WARNING, self.levels(findings))
-        self.assertIn("expires on", self.messages(findings))
-
-    def test_an_imminent_expiry_warns_without_failing(self):
-        with patch.object(
-            verify, "now", return_value=self.expires() - timedelta(days=3)
-        ):
-            findings = self.verified()
-
-        self.assertIn(verify.Level.WARNING, self.levels(findings))
-        self.assertFalse(verify.failed(findings))
-
-    def test_the_window_edge_is_a_warning_rather_than_silence(self):
-        just_inside = self.expires() - verify.WARNING_WINDOW + timedelta(hours=1)
-
-        with patch.object(verify, "now", return_value=just_inside):
-            self.assertIn(verify.Level.WARNING, self.levels(self.verified()))
-
-    def test_an_expiry_already_past_is_a_problem(self):
-        with patch.object(
-            verify, "now", return_value=self.expires() + timedelta(days=1)
-        ):
-            findings = self.verified()
-
-        self.assertTrue(verify.failed(findings))
-        self.assertIn("expired on", self.messages(findings))
 
 
 class Touchless(Verify):

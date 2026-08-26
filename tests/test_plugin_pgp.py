@@ -19,6 +19,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -378,6 +379,77 @@ class Probe(Plugin):
 
         self.assertIsNone(observed["public"])
         self.assertIsNone(observed["certificate"])
+
+
+@unittest.skipUnless(have_sq(), "sq is not on PATH")
+class Judgment(Plugin):
+    """`algorithm` and `expiry` are this plugin's own to judge (ADR-0038), so `probe`
+    returns them as `findings` rather than leaving `verify` to compare against `facts`.
+
+    Driven through `run_verb` rather than through core, so patching this module's own
+    `now` reaches the comparison: core spawns a real subprocess for `probe`, whose clock
+    no test in this process could move.
+    """
+
+    def setUp(self):
+        super().setUp()
+        self.open_vault()
+        self.run_verb("apply")
+
+    def levels(self, findings):
+        return {finding["level"] for finding in findings}
+
+    def messages(self, findings):
+        return " | ".join(finding["message"] for finding in findings)
+
+    def expires(self):
+        observed = self.run_verb("probe")["observed"]
+        return datetime.fromisoformat(plugin_pgp.facts(observed)["expires"])
+
+    def test_it_confirms_the_declared_algorithm_against_the_certificate(self):
+        findings = self.run_verb("probe")["findings"]
+
+        self.assertIn("algorithm is 'ed25519'", self.messages(findings))
+
+    def test_declared_versus_observed_algorithm_drift_is_a_problem(self):
+        self.schema["credentials"][TARGET]["config"]["algorithm"] = "rsa4096"
+        self.manifest = manifest.Manifest(self.schema)
+
+        findings = self.run_verb("probe")["findings"]
+
+        self.assertIn("problem", self.levels(findings))
+        self.assertIn("will not heal it", self.messages(findings))
+
+    def test_a_distant_expiry_is_merely_reported(self):
+        findings = self.run_verb("probe")["findings"]
+
+        self.assertNotIn("warning", self.levels(findings))
+        self.assertIn("expires on", self.messages(findings))
+
+    def test_an_imminent_expiry_warns(self):
+        with patch.object(
+            plugin_pgp, "now", return_value=self.expires() - timedelta(days=3)
+        ):
+            findings = self.run_verb("probe")["findings"]
+
+        self.assertIn("warning", self.levels(findings))
+
+    def test_the_window_edge_is_a_warning_rather_than_silence(self):
+        just_inside = self.expires() - plugin_pgp.WARNING_WINDOW + timedelta(hours=1)
+
+        with patch.object(plugin_pgp, "now", return_value=just_inside):
+            findings = self.run_verb("probe")["findings"]
+
+        self.assertIn("warning", self.levels(findings))
+
+    def test_an_expiry_already_past_is_a_problem(self):
+        with patch.object(
+            plugin_pgp, "now", return_value=self.expires() + timedelta(days=1)
+        ):
+            findings = self.run_verb("probe")["findings"]
+
+        self.assertIn("problem", self.levels(findings))
+        self.assertIn("expired on", self.messages(findings))
 
 
 @unittest.skipUnless(have_sq(), "sq is not on PATH")

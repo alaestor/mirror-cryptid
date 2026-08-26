@@ -31,18 +31,11 @@ have to unpick.
 """
 
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 from . import generations, plugins
 from .home import Home, Refused
 from .manifest import Manifest, Target
-
-# How close an expiry may come before `verify` says so. Core's own operational constant,
-# not a schema field: ADR-0005 forbids protocol-level defaults for things the operator
-# declares, and this is not one of those — it is when cryptid starts mentioning a date it
-# read off a certificate. `rotationCadence` is the operator's policy about when to act.
-WARNING_WINDOW = timedelta(days=30)
 
 
 class Level(StrEnum):
@@ -62,18 +55,6 @@ class Finding:
 
     def describe(self) -> str:
         return f"{self.level:<8} {self.target}: {self.message}"
-
-
-def now() -> datetime:
-    return datetime.now(UTC)
-
-
-def parse(instant: str) -> datetime | None:
-    """An ISO 8601 instant from a plugin's `facts`, or `None` if it is not one."""
-    try:
-        return datetime.fromisoformat(instant).replace(tzinfo=UTC)
-    except ValueError:
-        return None
 
 
 def heal(target: Target, home: Home) -> list[Finding]:
@@ -143,71 +124,18 @@ def declared_exists(target: Target, facts: dict, home: Home) -> list[Finding]:
     return findings
 
 
-def algorithm_agrees(target: Target, facts: dict) -> list[Finding]:
-    """Declared versus observed, which is the disagreement that is only ever reported.
+def plugin_findings(target: Target, answered: dict) -> list[Finding]:
+    """A plugin's own opinions, carried over `probe`'s `findings` (ADR-0038).
 
-    Core compares these for equality and never interprets them (schema.md): the strings are
-    the plugin's vocabulary, and an algorithm cryptid thought it understood would be an
-    algorithm cryptid could be wrong about.
+    Everything under a credential's `config` is the owning plugin's vocabulary, so core
+    neither judges it nor names it here — it only wraps whatever `Level`/`message` pairs
+    `probe` returned with the one thing that is core's to say: which target they are about
+    (ADR-0036).
     """
-    declared = target.attributes.get("config", {}).get("algorithm")
-    observed = facts.get("algorithm")
-
-    if observed is None:
-        return [
-            Finding(
-                Level.WARNING,
-                target.name,
-                f"declares algorithm '{declared}', which observation could not confirm",
-            )
-        ]
-
-    if observed != declared:
-        return [
-            Finding(
-                Level.PROBLEM,
-                target.name,
-                f"declares algorithm '{declared}' but observation reports '{observed}'; "
-                "this needs a plan and an apply, and verify will not heal it",
-            )
-        ]
-
-    return [Finding(Level.OK, target.name, f"algorithm is '{declared}', as declared")]
-
-
-def expiry_is_not_imminent(target: Target, facts: dict) -> list[Finding]:
-    """No expiry closer than its warning threshold."""
-    expires = facts.get("expires")
-
-    if expires is None:
-        return []
-
-    when = parse(expires)
-
-    if when is None:
-        return [
-            Finding(
-                Level.WARNING,
-                target.name,
-                f"observation reported an expiry that is not an instant: {expires!r}",
-            )
-        ]
-
-    remaining = when - now()
-
-    if remaining <= timedelta(0):
-        return [Finding(Level.PROBLEM, target.name, f"expired on {expires}")]
-
-    if remaining <= WARNING_WINDOW:
-        return [
-            Finding(
-                Level.WARNING,
-                target.name,
-                f"expires on {expires}, in {remaining.days} day(s)",
-            )
-        ]
-
-    return [Finding(Level.OK, target.name, f"expires on {expires}")]
+    return [
+        Finding(Level(entry["level"]), target.name, entry["message"])
+        for entry in answered.get("findings", [])
+    ]
 
 
 def no_secret_outside_the_vault(
@@ -279,11 +207,7 @@ def check(target: Target, manifest: Manifest, home: Home) -> list[Finding]:
     secret_files = described.get("artifacts", {}).get("secret", [])
 
     findings += declared_exists(target, facts, home)
-
-    if facts.get("exists"):
-        findings += algorithm_agrees(target, facts)
-        findings += expiry_is_not_imminent(target, facts)
-
+    findings += plugin_findings(target, answered)
     findings += no_secret_outside_the_vault(target, home, secret_files)
 
     return findings

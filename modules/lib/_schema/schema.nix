@@ -56,16 +56,6 @@ let
           ) group.members;
         message = "group '${name}' allows at most '${toString group.policy.max-exposure}' exposure, but a member exceeds it";
       }
-      {
-        assertion =
-          !(lib.all (member: credentials ? ${member}) group.members)
-          || !group.policy.mutually-encryptable
-          ||
-            lib.length (lib.unique (map (member: credentials.${member}.config.algorithm) group.members)) <= 1;
-        message = "group '${name}' requires mutual encryptability, but its members record incompatible algorithms: ${
-          toString (lib.unique (map (member: credentials.${member}.config.algorithm) group.members))
-        }";
-      }
     ]) config.groups
   );
 
@@ -168,9 +158,11 @@ in
                 type = lib.types.bool;
                 default = false;
                 description = ''
-                  Requires every member to be usable as a recipient alongside every other,
-                  which core checks as agreement on `algorithm`. This is the check the live
-                  post-quantum break-glass bug would have failed.
+                  Requires every member to be usable as a recipient alongside every other.
+                  How that is judged is the owning plugin's own vocabulary (ADR-0038) —
+                  for `pgp`, agreement on `algorithm` — enforced in the plugin's own
+                  `schema` module. This is the policy the live post-quantum break-glass bug
+                  would have failed.
                 '';
               };
             };

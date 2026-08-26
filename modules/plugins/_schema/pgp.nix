@@ -71,26 +71,50 @@
         );
       };
 
-      config.assertions = lib.concatLists (
-        lib.mapAttrsToList (name: identity: [
-          {
-            assertion = credentials ? ${identity.primary};
-            message = "identity '${name}' names primary '${identity.primary}', which is not declared";
-          }
-          {
-            assertion =
-              !(credentials ? ${identity.primary})
-              || (
-                credentials.${identity.primary}.type == "pgp"
-                && credentials.${identity.primary}.purpose == "certification"
-              );
-            message = "identity '${name}' names primary '${identity.primary}', which is not a certification-purpose pgp credential";
-          }
-          {
-            assertion = identity.userids != [ ];
-            message = "identity '${name}' declares no user IDs";
-          }
-        ]) config.identity
-      );
+      config.assertions =
+        lib.concatLists (
+          lib.mapAttrsToList (name: identity: [
+            {
+              assertion = credentials ? ${identity.primary};
+              message = "identity '${name}' names primary '${identity.primary}', which is not declared";
+            }
+            {
+              assertion =
+                !(credentials ? ${identity.primary})
+                || (
+                  credentials.${identity.primary}.type == "pgp"
+                  && credentials.${identity.primary}.purpose == "certification"
+                );
+              message = "identity '${name}' names primary '${identity.primary}', which is not a certification-purpose pgp credential";
+            }
+            {
+              assertion = identity.userids != [ ];
+              message = "identity '${name}' declares no user IDs";
+            }
+          ]) config.identity
+        )
+        ++ lib.concatLists (
+          lib.mapAttrsToList (
+            name: group:
+            let
+              members = lib.filter (member: credentials ? ${member}) group.members;
+              pgpMembers = lib.all (member: credentials.${member}.type == "pgp") members;
+              algorithms = lib.unique (map (member: credentials.${member}.config.algorithm) members);
+            in
+            [
+              {
+                # `algorithm` is this plugin's own vocabulary (ADR-0038), so this only has
+                # an opinion once every member is both declared and this plugin's; a
+                # mixed-type group is core's own refusal to make, not this one's.
+                assertion =
+                  members != group.members
+                  || !pgpMembers
+                  || !group.policy.mutually-encryptable
+                  || lib.length algorithms <= 1;
+                message = "group '${name}' requires mutual encryptability, but its members record incompatible algorithms: ${toString algorithms}";
+              }
+            ]
+          ) config.groups
+        );
     };
 }

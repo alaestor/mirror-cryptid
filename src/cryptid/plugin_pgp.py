@@ -46,6 +46,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -59,6 +60,11 @@ from .manual import Command, Step
 # mint offline key material for a credential declared never to have any.
 PURPOSE = "certification"
 EXPOSURE = "offline"
+
+# How close an expiry may come before this plugin says so. `verify`'s own operational
+# constant moved here with the check it belongs to (ADR-0038): `algorithm` and `expiry`
+# are this plugin's vocabulary, and a threshold for judging one is no less so.
+WARNING_WINDOW = timedelta(days=30)
 
 # The schema's `algorithm` is the plugin's own vocabulary (schema.md), so translating it
 # into `sq`'s cipher suite is this plugin's job and nobody else's.
@@ -103,8 +109,8 @@ PRINTED_HOME = Path("/tmp/pgp-work/sq-home")
 OPERATIONS = ("apply",)
 
 # `sq` reports an expiry as a local-looking timestamp with a parenthetical duration after
-# it. Core diffs `facts`, so the date is normalized here rather than leaving core to learn
-# one tool's prose.
+# it. This plugin judges it, so the date is normalized here rather than leaving that
+# judgment to learn one tool's prose.
 EXPIRES = re.compile(r"\A(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC")
 
 
@@ -528,22 +534,32 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
 
         observed["revocation"] = (public.path / REVOCATION).is_file()
 
+    declared = {**target["attributes"], **target["attributes"].get("config", {})}
+    known = facts(observed)
+
+    findings = []
+
+    if known["exists"]:
+        findings += algorithm_agrees(declared.get("algorithm"), known["algorithm"])
+        findings += expiry_is_not_imminent(known["expires"])
+
     return {
         "requires": [],
         "actions": [],
         "observed": observed,
-        "facts": facts(observed),
+        "facts": {"exists": known["exists"]},
+        "findings": findings,
     }
 
 
 def facts(observed: dict[str, Any]) -> dict[str, Any]:
-    """The shared-base fields core diffs, lifted out of PGP's own vocabulary.
+    """This plugin's own detail, reduced to the fields it judges its own `Finding`s from.
 
     `verify` is a three-way diff and it has to work for every plugin, so `probe` answers
-    twice: `observed` is this plugin's own detail, and `facts` is the small set of fields
-    the shared credential base already declares (ADR-0012). Core compares `algorithm` for
-    equality and never interprets it, which is exactly what schema.md says it does with the
-    declared one.
+    twice: `observed` is this plugin's own detail, and this is the intermediate shape
+    `probe` uses to build `findings` and the one shared fact — `exists` — core still reads
+    directly (ADR-0038; `algorithm` and `expiry` are this plugin's own to judge, not
+    core's).
     """
     certificate = observed.get("certificate")
 
@@ -558,6 +574,65 @@ def facts(observed: dict[str, Any]) -> dict[str, Any]:
         "expires": expires(certificate["expires"]),
         "fingerprint": certificate["fingerprint"],
     }
+
+
+def now() -> datetime:
+    return datetime.now(UTC)
+
+
+def algorithm_agrees(
+    declared: str | None, observed: str | None
+) -> list[dict[str, str]]:
+    """Declared versus observed, which is the disagreement that is only ever reported.
+
+    This plugin compares these for equality and never interprets them (schema.md): the
+    strings are its own vocabulary, and an algorithm this plugin thought it understood
+    would be an algorithm it could be wrong about.
+    """
+    if observed is None:
+        return [
+            {
+                "level": "warning",
+                "message": (
+                    f"declares algorithm '{declared}', which observation could not confirm"
+                ),
+            }
+        ]
+
+    if observed != declared:
+        return [
+            {
+                "level": "problem",
+                "message": (
+                    f"declares algorithm '{declared}' but observation reports "
+                    f"'{observed}'; this needs a plan and an apply, and verify will not "
+                    "heal it"
+                ),
+            }
+        ]
+
+    return [{"level": "ok", "message": f"algorithm is '{declared}', as declared"}]
+
+
+def expiry_is_not_imminent(expires: str | None) -> list[dict[str, str]]:
+    """No expiry closer than its warning threshold."""
+    if expires is None:
+        return []
+
+    remaining = datetime.fromisoformat(expires) - now()
+
+    if remaining <= timedelta(0):
+        return [{"level": "problem", "message": f"expired on {expires}"}]
+
+    if remaining <= WARNING_WINDOW:
+        return [
+            {
+                "level": "warning",
+                "message": f"expires on {expires}, in {remaining.days} day(s)",
+            }
+        ]
+
+    return [{"level": "ok", "message": f"expires on {expires}"}]
 
 
 def expires(reported: str | None) -> str | None:
