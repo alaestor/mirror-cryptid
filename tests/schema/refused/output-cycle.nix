@@ -5,8 +5,8 @@
     type = "pgp";
     purpose = "certification";
     exposure = "offline";
-    algorithm = "ed25519";
-    rotationCadence = "extend/13mo";
+    rotationCadence = "13mo";
+    config.algorithm = "ed25519";
   };
   outputs = {
     paper-primary = {

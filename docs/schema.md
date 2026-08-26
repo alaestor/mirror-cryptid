@@ -346,9 +346,8 @@ disk is `verify`'s job.
 
 Catching these at eval — before touching hardware — is most of the point. Every entry
 here has a fixture under `tests/schema/refused/` that must fail to evaluate; a validator
-with no failing test proves nothing. The fixtures still speak the pre-`config` language:
-they are inputs to `checks.schema`, so they change with the evaluator that reads them, not
-with this document.
+with no failing test proves nothing. The fixtures are inputs to `checks.schema`, so they
+change with the evaluator that reads them, not with this document.
 
 ## Nothing is inferred
 

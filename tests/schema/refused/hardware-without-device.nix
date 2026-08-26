@@ -6,7 +6,7 @@
     type = "pgp";
     purpose = "signing";
     exposure = "hardware";
-    algorithm = "ed25519";
     rotationCadence = "13mo";
+    config.algorithm = "ed25519";
   };
 }

@@ -167,8 +167,14 @@ def userids(schema: dict[str, Any], name: str) -> list[str]:
 
 
 def check_scope(target: dict[str, Any]) -> dict[str, Any]:
-    """Refuse the credentials this segment does not implement, before anything happens."""
-    attributes = target["attributes"]
+    """Refuse the credentials this segment does not implement, before anything happens.
+
+    `algorithm` and `expiry` are this plugin's own, declared under the credential's
+    `config` block (ADR-0037) rather than at its root, so they are folded back onto the
+    attributes this function returns — the rest of this plugin reads them by name and has
+    no reason to know they arrived nested.
+    """
+    attributes = {**target["attributes"], **target["attributes"].get("config", {})}
 
     if attributes["purpose"] != PURPOSE:
         raise Refused(

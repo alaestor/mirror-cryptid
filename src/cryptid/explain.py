@@ -81,10 +81,15 @@ def declaration(target: Target) -> str:
     buries the four fields the operator actually wrote in a wall of `None`, and `explain`
     exists to be read.
     """
+    # The plugin's own fields arrive nested under `config` (ADR-0037); flattened back in
+    # here so the operator reads them beside the shared base rather than as one opaque
+    # blob.
+    flat = {**target.attributes, **target.attributes.get("config", {})}
+
     attributes = ", ".join(
         f"{key}={value}"
-        for key, value in sorted(target.attributes.items())
-        if value not in (None, "", {}, []) and key not in ("type", "meta")
+        for key, value in sorted(flat.items())
+        if value not in (None, "", {}, []) and key not in ("type", "meta", "config")
     )
 
     return f"{target.kind} {target.type} ({attributes})" if attributes else target.type

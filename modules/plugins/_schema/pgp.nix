@@ -13,6 +13,16 @@
   credential =
     { lib, ... }:
     {
+      options.algorithm = lib.mkOption {
+        type = lib.types.str;
+        description = ''
+          The concrete curve or key type, in this plugin's own vocabulary. Only this
+          plugin interprets it — equality across two curve names is a coincidence of
+          spelling, not compatibility (ADR-0038) — so it lives here rather than in the
+          shared base. See schema.md's "Algorithm compatibility".
+        '';
+      };
+
       options.expiry = lib.mkOption {
         type = lib.types.nullOr lib.types.str;
         default = null;

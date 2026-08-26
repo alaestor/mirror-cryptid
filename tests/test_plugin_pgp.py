@@ -42,13 +42,15 @@ FALLBACK = {
             "class": "secret",
             "purpose": "certification",
             "exposure": "offline",
-            "algorithm": "ed25519",
-            "rotationCadence": "extend/13mo",
-            "expiry": None,
+            "rotationCadence": "13mo",
             "device": None,
             "host": None,
             "recovery": None,
             "directory": "private/pgp",
+            "config": {
+                "algorithm": "ed25519",
+                "expiry": None,
+            },
         }
     },
 }
@@ -185,7 +187,16 @@ class Scope(Plugin):
 
     def refuses(self, **overrides) -> str:
         self.open_vault()
-        self.schema["credentials"][TARGET].update(overrides)
+        credential = self.schema["credentials"][TARGET]
+
+        # `algorithm` and `expiry` are this plugin's own, under `config`; everything else
+        # this helper is asked to override lives on the credential's shared base.
+        for key, value in overrides.items():
+            if key in ("algorithm", "expiry"):
+                credential["config"][key] = value
+            else:
+                credential[key] = value
+
         self.manifest = manifest.Manifest(self.schema)
 
         with self.assertRaises(plugin_pgp.Refused) as refusal:
@@ -427,7 +438,7 @@ class ThroughCore(Plugin):
         )
 
     def test_a_refusal_reaches_core_as_a_plugin_error(self):
-        self.schema["credentials"][TARGET]["algorithm"] = "brainpoolp512"
+        self.schema["credentials"][TARGET]["config"]["algorithm"] = "brainpoolp512"
         self.manifest = manifest.Manifest(self.schema)
         target = self.manifest.resolve(TARGET)
 

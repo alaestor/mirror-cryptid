@@ -8,15 +8,15 @@
       type = "pgp";
       purpose = "encryption";
       exposure = "offline";
-      algorithm = "ed25519";
       rotationCadence = "1y";
+      config.algorithm = "ed25519";
     };
     "alice/laptop-bg" = {
       type = "pgp";
       purpose = "encryption";
       exposure = "offline";
-      algorithm = "mlkem768-x25519";
       rotationCadence = "1y";
+      config.algorithm = "mlkem768-x25519";
     };
   };
   groups.recipients = {

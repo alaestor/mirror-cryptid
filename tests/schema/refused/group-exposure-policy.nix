@@ -9,16 +9,16 @@
       purpose = "signing";
       exposure = "hardware";
       device = "yubikey-primary";
-      algorithm = "ed25519";
       rotationCadence = "13mo";
+      config.algorithm = "ed25519";
     };
     "builder/sign" = {
       type = "pgp";
       purpose = "signing";
       exposure = "host-resident";
       host = "builder";
-      algorithm = "ed25519";
       rotationCadence = "3mo";
+      config.algorithm = "ed25519";
     };
   };
   groups.signers = {

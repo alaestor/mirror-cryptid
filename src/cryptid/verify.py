@@ -150,7 +150,7 @@ def algorithm_agrees(target: Target, facts: dict) -> list[Finding]:
     the plugin's vocabulary, and an algorithm cryptid thought it understood would be an
     algorithm cryptid could be wrong about.
     """
-    declared = target.attributes.get("algorithm")
+    declared = target.attributes.get("config", {}).get("algorithm")
     observed = facts.get("algorithm")
 
     if observed is None:

@@ -6,7 +6,9 @@
     type = "pgp";
     purpose = "certification";
     exposure = "offline";
-    algorithm = "ed25519";
-    expiry = "13mo";
+    config = {
+      algorithm = "ed25519";
+      expiry = "13mo";
+    };
   };
 }

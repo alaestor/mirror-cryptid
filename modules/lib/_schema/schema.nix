@@ -60,9 +60,10 @@ let
         assertion =
           !(lib.all (member: credentials ? ${member}) group.members)
           || !group.policy.mutually-encryptable
-          || lib.length (lib.unique (map (member: credentials.${member}.algorithm) group.members)) <= 1;
+          ||
+            lib.length (lib.unique (map (member: credentials.${member}.config.algorithm) group.members)) <= 1;
         message = "group '${name}' requires mutual encryptability, but its members record incompatible algorithms: ${
-          toString (lib.unique (map (member: credentials.${member}.algorithm) group.members))
+          toString (lib.unique (map (member: credentials.${member}.config.algorithm) group.members))
         }";
       }
     ]) config.groups

@@ -6,6 +6,7 @@
   credentialTypes,
   purposes,
   devices,
+  pluginCredential ? { },
 }:
 { config, name, ... }:
 {
@@ -59,16 +60,6 @@
       '';
     };
 
-    algorithm = lib.mkOption {
-      type = lib.types.str;
-      description = ''
-        The concrete algorithm or recipient type, in the plugin's own vocabulary. Core
-        compares these for equality and never interprets them. Mandatory because a
-        credential that doesn't record it can silently fail to interoperate with its own
-        break-glass pair. See schema.md's "Algorithm compatibility".
-      '';
-    };
-
     class = lib.mkOption {
       type = lib.types.enum [
         "secret"
@@ -85,8 +76,11 @@
     rotationCadence = lib.mkOption {
       type = lib.types.str;
       description = ''
-        How often this credential is rotated. Mandatory with no default: every credential
-        has a rotation policy even when it has no native cryptographic expiry (ADR-0005).
+        How often this credential is rotated: a bare duration, e.g. `"13mo"`. Mandatory
+        with no default: every credential has a rotation policy even when it has no native
+        cryptographic expiry (ADR-0005). `"never"` is a legitimate value and means
+        something the field's absence does not — a decision was made not to rotate this,
+        which is different from the question never having been answered (ADR-0033).
       '';
     };
 
@@ -94,6 +88,17 @@
       type = lib.types.str;
       default = "";
       description = "Free text, in place of comments the manifest would throw away.";
+    };
+
+    config = lib.mkOption {
+      type = lib.types.submoduleWith { modules = [ pluginCredential ]; };
+      default = { };
+      description = ''
+        The owning plugin's own options, contributed by the plugin `type` selects and
+        layered here rather than merged onto the credential's root, so a credential can be
+        read without first knowing which fields are core's and which are the plugin's
+        (ADR-0037).
+      '';
     };
 
     assertions = lib.mkOption {

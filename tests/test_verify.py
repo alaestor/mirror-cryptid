@@ -90,7 +90,7 @@ class RecordIsACache(Verify):
         # The schema says one algorithm, the certificate says another. That is a real
         # problem needing a human plan and apply; healing it silently would be the policy
         # branching ADR-0003 forbids.
-        self.schema["credentials"][TARGET]["algorithm"] = "rsa4096"
+        self.schema["credentials"][TARGET]["config"]["algorithm"] = "rsa4096"
         self.manifest = type(self.manifest)(self.schema)
 
         findings = self.verified()
@@ -100,7 +100,7 @@ class RecordIsACache(Verify):
         self.assertNotIn(verify.Level.HEALED, self.levels(findings))
 
     def test_a_reported_problem_changes_nothing_on_disk(self):
-        self.schema["credentials"][TARGET]["algorithm"] = "rsa4096"
+        self.schema["credentials"][TARGET]["config"]["algorithm"] = "rsa4096"
         self.manifest = type(self.manifest)(self.schema)
         before = sorted(path.name for path in self.public().path.iterdir())
 

@@ -12,6 +12,11 @@ let
   testPlugins = plugins // {
     signing-only = {
       purposes = [ "signing" ];
+      credential =
+        { lib, ... }:
+        {
+          options.algorithm = lib.mkOption { type = lib.types.str; };
+        };
     };
   };
 

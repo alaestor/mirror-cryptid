@@ -22,7 +22,11 @@
     credential = lib.mkOption {
       type = lib.types.deferredModule;
       default = { };
-      description = "Options layered onto every credential whose `type` selects this plugin.";
+      description = ''
+        Options nested under `config` on every credential whose `type` selects this plugin.
+        A credential is exactly one plugin's, so the block is keyed by the fixed word
+        `config` rather than by the plugin's own name (ADR-0037).
+      '';
     };
 
     schema = lib.mkOption {

@@ -6,8 +6,8 @@
     type = "pgp";
     purpose = "certification";
     exposure = "offline";
-    algorithm = "ed25519";
-    rotationCadence = "extend/13mo";
+    rotationCadence = "13mo";
     recovery = "alice/primary-bg";
+    config.algorithm = "ed25519";
   };
 }

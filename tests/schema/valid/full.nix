@@ -16,8 +16,8 @@
       type = "pgp";
       purpose = "certification";
       exposure = "offline";
-      algorithm = "ed25519";
-      rotationCadence = "extend/13mo";
+      rotationCadence = "13mo";
+      config.algorithm = "ed25519";
     };
 
     "alice/card-sign" = {
@@ -25,9 +25,9 @@
       purpose = "signing";
       exposure = "hardware";
       device = "yubikey-primary";
-      algorithm = "ed25519";
       rotationCadence = "13mo";
       recovery = "alice/primary";
+      config.algorithm = "ed25519";
     };
   };
 

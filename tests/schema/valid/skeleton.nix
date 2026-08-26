@@ -13,9 +13,11 @@
     type = "pgp";
     purpose = "certification";
     exposure = "offline";
-    algorithm = "ed25519";
-    expiry = "13mo";
-    rotationCadence = "extend/13mo";
+    rotationCadence = "13mo";
     meta.description = "Offline certification primary. Never leaves the vault.";
+    config = {
+      algorithm = "ed25519";
+      expiry = "13mo";
+    };
   };
 }

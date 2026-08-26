@@ -6,7 +6,7 @@
     type = "signing-only";
     purpose = "encryption";
     exposure = "offline";
-    algorithm = "test";
     rotationCadence = "1y";
+    config.algorithm = "test";
   };
 }

@@ -7,15 +7,15 @@
       type = "pgp";
       purpose = "certification";
       exposure = "offline";
-      algorithm = "ed25519";
-      rotationCadence = "extend/13mo";
+      rotationCadence = "13mo";
+      config.algorithm = "ed25519";
     };
     "ci/token" = {
       type = "signing-only";
       purpose = "signing";
       exposure = "offline";
-      algorithm = "test";
       rotationCadence = "1y";
+      config.algorithm = "test";
     };
   };
   groups.signers = {

@@ -48,10 +48,10 @@ let
         (import ./credential.nix {
           inherit lib credentialTypes devices;
           purposes = if plugin == null then [ ] else plugin.purposes;
+          pluginCredential = if plugin == null then { } else plugin.credential;
         })
         { config = declaration; }
-      ]
-      ++ lib.optional (plugin != null) plugin.credential;
+      ];
     }).config
   ) (raw.credentials or { });
 
