@@ -335,8 +335,8 @@ pinning. The schema should refuse to evaluate when:
 - a reference dangles: a `recovery`, a group member, a credential's `identity`, or any
   reference a plugin declared among its `config` options
   ([ADR-0040](adr/0040-credential-references-are-typed-edges-a-plugin-declares.md))
-- a plugin's own assertion fails — that a certifying primary is a certification-purpose
-  credential of its own type, for instance
+- a plugin's own assertion fails — that a group's members require mutual
+  encryptability but record incompatible algorithms, for instance
 - a declaration carries an attribute no module declares, which is the module system's
   own default and is accepted deliberately (the parked `extension.<name>` escape hatch in
   [unplanned-feature-ideas.md](unplanned-feature-ideas.md) is refused, not merely unbuilt)
