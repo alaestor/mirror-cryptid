@@ -1,0 +1,37 @@
+---
+tags:
+  - type/plan/task
+  - scope/docs
+status: todo
+blocked-by:
+  - "[[plan/09-hardware-credentials/01-grilling-landing-credentials-on-a-token]]"
+---
+
+The top-level guide that advertises cryptid's strengths and weaknesses up front: the
+recommended operating environment, and what it does and does not defend against. Carried
+as a follow-up since [[plan/00-archive/01-grilling/README]] and promoted here because this
+is the segment that makes it honest -- written any earlier, it would describe an operating
+environment cryptid has never actually operated in.
+
+It has a waiting consumer.
+[`docs/threat-model.md`](../../docs/threat-model.md)'s "plaintext exposure during
+operation" risk names its mitigations (offline and ephemeral environments, short sessions,
+derived tool state on tmpfs) and then defers the operational guidance to a document that
+does not exist, holding a placeholder pointer in the meantime. That pointer is the
+acceptance test: the risk entry stops deferring and starts linking.
+
+This is the last thing in the segment, not the first. The guide describes hardware
+operation, so it is written once the three plugins land and the touch drumbeat has a real
+shape -- otherwise it advertises a plan rather than a behaviour.
+
+> [!NOTE]
+> Not a documentation-reconciliation task. [[plan/10-documentation-reconciliation]] reviews
+> prose that exists against a tree that moved; this writes a document that has never
+> existed, against behaviour that will be new. Keeping them apart also keeps 10 a review
+> rather than a review plus an authoring job.
+
+# Tasks
+- [ ] Write the guide: recommended operating environment, the threat model in operator
+      terms, and what cryptid explicitly does not defend against
+- [ ] Replace `docs/threat-model.md`'s placeholder pointer with a real one
+- [ ] Check the carried follow-up off in [[plan/00-archive/01-grilling/README]]'s note

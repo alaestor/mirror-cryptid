@@ -38,15 +38,14 @@ Every plugin in this segment goes through the conformance harness from
 [[plan/07-hardware-simulation]] concluded a double may prove -- with touch enforcement
 sitting on the uncoverable list unless that grilling found a way.
 
-> [!NOTE]
-> Carried follow-up, from [[plan/01-grilling/README]] via
-> [[plan/02-walking-skeleton/README]]: the top-level usage guide advertising cryptid's
-> strengths and weaknesses up front is still unwritten, and
-> [`docs/threat-model.md`](../../docs/threat-model.md)'s plaintext-exposure risk still
-> holds a placeholder pointer to it. This segment is the earliest honest moment to write
-> it -- before hardware lands, the guide would be advertising an operating environment
-> cryptid has never actually operated in. Still not a task; promote it to one when the
-> segment is planned out.
+A third deliverable arrives with them, carried as a follow-up since
+[[plan/00-archive/01-grilling/README]] and now promoted to a task of its own:
+
+- **The top-level usage guide.** What cryptid defends against, what it does not, and the
+  operating environment it wants -- advertised up front rather than buried. This segment is
+  the earliest honest moment for it, since before hardware lands the guide would describe an
+  operating environment cryptid has never operated in.
+  [[plan/09-hardware-credentials/02-the-usage-guide]]
 
 ## Inherited from [[plan/07-hardware-simulation]]
 
@@ -62,9 +61,9 @@ sitting on the uncoverable list unless that grilling found a way.
   ([[docs/adr/0054-applet-provisioning-is-declared-by-presence|ADR-0054]])
 
 > [!NOTE]
-> Unblocks a deferred item in [[plan/07-hardware-simulation/03-the-applet-rig]]: "Package a
-> PIV applet and drive it with `age-plugin-yubikey`", which needs the age hardware path
-> this segment builds. Check it off there once that lands.
+> Unblocks a deferred item in [[plan/07-hardware-simulation/06-the-virtual-reader]]: the
+> PIV applet driven by `age-plugin-yubikey`, which needs the age hardware path this segment
+> builds. Check it off there once that lands.
 
 # Associated Tasks
 
