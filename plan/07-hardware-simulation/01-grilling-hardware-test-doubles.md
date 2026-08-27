@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/yubikey
   - scope/nix
-status: todo
+status: done
 blocked-by: []
 ---
 
@@ -85,16 +85,33 @@ PC/SC virtual device that models touch is a project in its own right.
 > the existing one, which is a survey from 2026-08 and was not verified.
 
 # Tasks
-- [ ] Enumerate the claims a hardware double must support, before choosing any tool
-- [ ] Verify the survey's key claims empirically -- at minimum jCardSim plus one OpenPGP
-      applet talking to `oct`, and one CTAP2 double talking to `ssh-keygen -sk`
-- [ ] Settle off-the-shelf vs. bespoke vs. layered, with the device-lifecycle gap named
+- [x] Enumerate the claims a hardware double must support, before choosing any tool
+- [x] Verify the survey's key claims empirically -- `oct`'s surface and nixpkgs' coverage
+      checked directly; the applet rig's claims are verified *by building it*, which is
+      [[plan/07-hardware-simulation/03-the-applet-rig]]'s timebox rather than a prerequisite
+      to it
+- [x] Settle off-the-shelf vs. bespoke vs. layered, with the device-lifecycle gap named
       explicitly in the argument
-- [ ] Settle where the harness runs and whether it can be a flake check
-- [ ] Keep the harness free of cryptid's vocabulary and imports, so the flake output stays
+- [x] Settle where the harness runs and whether it can be a flake check
+- [x] Keep the harness free of cryptid's vocabulary and imports, so the flake output stays
       extractable
-- [ ] Settle how a plugin is pointed at a double, without creating a production footgun
-- [ ] ADR for what simulated hardware is permitted to prove, and what it is not
-- [ ] Record the uncoverable list in `docs/tooling.md`, and the manual-verification story
+- [x] Settle how a plugin is pointed at a double, without creating a production footgun
+- [x] ADR for what simulated hardware is permitted to prove, and what it is not
+- [x] Record the uncoverable list in `docs/tooling.md`, and the manual-verification story
       if the grilling decides there is one
-- [ ] Write the implementation task(s) this grilling turns out to need
+- [x] Write the implementation task(s) this grilling turns out to need
+
+# Outcome
+
+ADR-0052 (layered at the applet boundary, and what neither tier may prove), ADR-0053
+(substitution happens outside cryptid's code; a double never turns a `selftest` check
+green), ADR-0054 (applet provisioning declared by presence, PIN provenance follows), and
+ADR-0055 (cryptid touches only the applets it was told to touch). `docs/tooling.md` gained
+the uncoverable list and the Yubico-only boundary; `docs/plugins.md`, `docs/schema.md`, and
+`docs/state.md` gained per-applet provisioning; `CONTEXT.md` gained *applet*,
+*provisioning*, *landing*, and *double*.
+
+The manual real-hardware checklist is **deliberately not written**. It covers exactly the
+uncoverable list and can only be exercised during the first live-fire migration onto a real
+token, which is gated on cryptid being close to feature-complete. A checklist nobody is in
+a position to run is not a control.

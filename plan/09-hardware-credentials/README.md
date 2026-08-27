@@ -48,6 +48,24 @@ sitting on the uncoverable list unless that grilling found a way.
 > cryptid has never actually operated in. Still not a task; promote it to one when the
 > segment is planned out.
 
+## Inherited from [[plan/07-hardware-simulation]]
+
+- **FIDO2 applet state is uncoverable.** The only non-browser CTAP2 double is beta,
+  unpackaged, and presents a virtual USB device, so `ssh`'s resident-key path gets tier-one
+  recording stand-ins and nothing else. Revisit only if this segment turns out to need a
+  claim tier one cannot support.
+  ([[docs/adr/0052-simulated-hardware-is-layered-at-the-applet-boundary|ADR-0052]])
+- **Landing is orthogonal to provisioning.** A credential here may target an applet cryptid
+  does not provision; the PIN is then an operator interaction, announced in the drumbeat
+  alongside touches, and delivered by descriptor exactly as a vault-resolved one is. The
+  `requires:` vocabulary gains no term for it.
+  ([[docs/adr/0054-applet-provisioning-is-declared-by-presence|ADR-0054]])
+
+> [!NOTE]
+> Unblocks a deferred item in [[plan/07-hardware-simulation/03-the-applet-rig]]: "Package a
+> PIV applet and drive it with `age-plugin-yubikey`", which needs the age hardware path
+> this segment builds. Check it off there once that lands.
+
 # Associated Tasks
 
 %% LANDMARK %%
