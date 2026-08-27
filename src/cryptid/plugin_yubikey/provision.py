@@ -61,11 +61,11 @@ def resolve_identifier(applet: str, serial: str) -> str:
 
     `ykman`'s `--device` flag takes the serial directly. `oct`'s `--card` flag does not:
     an OpenPGP card's AID embeds manufacturer, version, and serial together, so `oct`
-    names each card by its own `ident` string, not by the bare serial
-    (`.claude/handoff.md`'s "oct's card-ident" finding). This enumerates every card `oct`
-    can see and returns the `ident` of the one whose own reported serial matches --
-    **unverified against a live card**, since no `pcscd` was running wherever this
-    finding was made; the first thing to confirm once one is available to test against.
+    names each card by its own `ident` string, not by the bare serial. This enumerates
+    every card `oct` can see and returns the `ident` of the one whose own reported serial
+    matches -- built against `oct`'s documented `list --output-format json` shape, but
+    **unverified against a live card**, since none has been available to test against;
+    the first thing to confirm once one is.
     """
     if applet == PIV:
         return serial

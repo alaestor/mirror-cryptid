@@ -3,10 +3,13 @@
 **This package is partial, not a finished plugin.** Every verb answers for both target
 kinds this plugin owns, including both cases ADR-0056 names for `plan`/`apply` (a reset
 and a rotation, see `verbs.py`'s `_is_rotation`). What is still not real: `proof` for a
-device secret (proving a PIN spends a retry, and the non-mutating `ykman`/`oct` invocation
-is unverified CLI surface), and `resolve_identifier`'s `oct list` card lookup (see
-`provision.py`), which is unverified against a live card. See `verbs.py`'s module
-docstring.
+device secret, honestly `failed` rather than guessed at -- verified against the full
+pinned `oct`/`ykman` CLI trees, neither exposes a PIN check that does not also change or
+spend something on the token, so there is no non-mutating operation to build `proof` from
+without deciding new hardware behaviour (see `verbs.py`'s `proof`). `resolve_identifier`'s
+`oct list` card lookup (`provision.py`) is built against the pinned CLI's own documented
+shape but still unverified against a live card, since none has been available to test
+against. See `verbs.py`'s module docstring.
 
 Owns the *device* lifecycle only: PIN/PUK/management-key policy, retry counters, transport
 configuration, applet provisioning and reset. It has no business knowing what age or PGP

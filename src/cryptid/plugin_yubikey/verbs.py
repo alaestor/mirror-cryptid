@@ -8,11 +8,15 @@ keyed by the requirement's own spelling (ADR-0060, ADR-0061). `describe`, `plan`
 a `deviceSecrets` target (one applet's PIN-like values) and a `materializations` target
 (the derived, per-device merged file, ADR-0058). `proof` is implemented for the
 materialization (`not-applicable`, ADR-0043 -- the merged file has nothing of its own to
-authenticate) but still honestly unimplemented for a device secret: proving a PIN spends a
-retry against the token, and the exact `ykman`/`oct` invocation for a non-mutating check is
-part of the pinned-CLI verification `provision.py` already flags as unverified (see
-`.claude/handoff.md`, item 1) -- inventing one here would be guessing at hardware behaviour
-a wrong guess could not safely recover from.
+authenticate) but still honestly unimplemented for a device secret: verified against the
+pinned `oct 0.11.13`/`ykman 5.9.2` CLI trees, neither tool exposes a PIN-verify that does
+not also change or spend something -- `oct` has no `pin verify` at all, and `ykman piv
+access` offers `change-pin`/`change-puk`/`change-management-key`/`set-retries`/
+`unblock-pin` and nothing that merely checks. The nearest non-destructive candidate --
+`change-pin` with the same value as old and new -- still runs a real state-changing
+command against the token, and inventing that as `proof`'s answer here would be deciding
+new hardware behaviour under a task whose remit is implementing settled design, not
+guessing at one a wrong guess could not safely recover from.
 
 `plan`/`apply` for a `deviceSecrets` target answer both cases ADR-0056 names: a reset (from
 stock -- the never-provisioned applet, or one whose declared role set has drifted from
@@ -93,9 +97,9 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "result": "failed",
-        "reason": "not implemented yet: proving a PIN spends a retry against the token, "
-        "and the non-mutating check's exact ykman/oct invocation is unverified CLI "
-        "surface (see provision.py's [!WARNING] and .claude/handoff.md, item 1)",
+        "reason": "not implemented: neither the pinned oct nor ykman exposes a PIN check "
+        "that does not also change or spend something on the token (verified against "
+        "both CLIs' full command trees, see this function's docstring)",
     }
 
 
@@ -116,7 +120,8 @@ def _device_and_applet(target: dict[str, Any]) -> tuple[str, str, dict[str, Any]
 def _identifier(applet: str, attributes: dict[str, Any]) -> str:
     """The device identifier `provision.py`'s commands are scoped by -- refused rather
     than proceeding unscoped, given that an already-provisioned real token can be on the
-    same system (see `.claude/handoff.md`'s "no device is ever targeted" finding)."""
+    same system as the one being provisioned, and neither `ykman` nor `oct` defaults to
+    "the only token attached" in a way cryptid can rely on."""
     serial = attributes.get("serial")
 
     if not serial:
