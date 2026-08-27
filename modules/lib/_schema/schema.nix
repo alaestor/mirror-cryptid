@@ -78,14 +78,17 @@ let
       {
         assertion = lib.all (member: credentials ? ${member.name}) group.members;
         message = "group '${name}' names credentials that are not declared: ${
-          toString (map (member: member.name) (lib.filter (member: !(credentials ? ${member.name})) group.members))
+          toString (
+            map (member: member.name) (lib.filter (member: !(credentials ? ${member.name})) group.members)
+          )
         }";
       }
       {
         # `materializedBy` (ADR-0042) is derived from the one type the members share, so
         # the members must agree on a type or there is nothing unambiguous to derive.
         assertion =
-          !(lib.all (member: credentials ? ${member.name}) group.members) || lib.length (memberTypes group) <= 1;
+          !(lib.all (member: credentials ? ${member.name}) group.members)
+          || lib.length (memberTypes group) <= 1;
         message = "group '${name}' has no unambiguous materializer: its members mix credential types: ${toString (memberTypes group)}";
       }
       {
@@ -102,7 +105,8 @@ let
         # The eval-time refusal ADR-0048 is for: naming a recipe no plugin publishes, or
         # one published by a plugin other than the one this group's members resolve to, is
         # unrepresentable in exactly the way an undeclared `type` already is.
-        assertion = group.recipe == null || lib.elem group.recipe (lib.attrNames (recipes.${ownerType group} or { }));
+        assertion =
+          group.recipe == null || lib.elem group.recipe (lib.attrNames (recipes.${ownerType group} or { }));
         message = "group '${name}' selects recipe '${toString group.recipe}', which ${
           if ownerType group == null then
             "cannot be resolved against a plugin: its members' types are undeclared or ambiguous"
@@ -228,17 +232,19 @@ in
 
               members = lib.mkOption {
                 type = lib.types.listOf (
-                  lib.types.coercedTo lib.types.str (member: {
-                    name = member;
-                  }) (
-                    lib.types.submodule {
-                      options.name = lib.mkOption {
-                        type = lib.types.str;
-                        description = "The referenced credential.";
-                      };
-                      imports = recipeModule config.recipe;
-                    }
-                  )
+                  lib.types.coercedTo lib.types.str
+                    (member: {
+                      name = member;
+                    })
+                    (
+                      lib.types.submodule {
+                        options.name = lib.mkOption {
+                          type = lib.types.str;
+                          description = "The referenced credential.";
+                        };
+                        imports = recipeModule config.recipe;
+                      }
+                    )
                 );
                 description = ''
                   Ingredient entries: a credential name, and whatever the selected

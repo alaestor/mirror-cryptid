@@ -327,9 +327,13 @@ def precheck(verb: str, answer: Answer, target_type: str, home: Home) -> None:
     (`ceiling` is cached for exactly that reason) rather than this function adding a
     `describe` round trip to every single `ask`.
     """
-    allowed = {requirement.kind for requirement in ceiling(target_type, home).get(verb, ())}
+    allowed = {
+        requirement.kind for requirement in ceiling(target_type, home).get(verb, ())
+    }
     exceeded = [
-        requirement for requirement in answer.requires if requirement.kind not in allowed
+        requirement
+        for requirement in answer.requires
+        if requirement.kind not in allowed
     ]
 
     if exceeded:

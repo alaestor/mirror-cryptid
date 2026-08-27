@@ -95,7 +95,14 @@ let
 
   top =
     (lib.evalModules {
-      specialArgs = { inherit credentials vaultProviders credentialEdges recipes; };
+      specialArgs = {
+        inherit
+          credentials
+          vaultProviders
+          credentialEdges
+          recipes
+          ;
+      };
       modules = [
         ./schema.nix
         { config = builtins.removeAttrs raw [ "credentials" ]; }

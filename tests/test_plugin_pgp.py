@@ -379,7 +379,9 @@ class Apply(Plugin):
             "sq.key-generate", plugin_pgp.scope.selftest.Status.FAIL, "sq exited 1"
         )
 
-        with patch.object(plugin_pgp.scope.selftest, "run_checks", return_value=[broken]):
+        with patch.object(
+            plugin_pgp.scope.selftest, "run_checks", return_value=[broken]
+        ):
             with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
                 self.run_verb("apply")
 
@@ -454,7 +456,8 @@ class Probe(Plugin):
 
         self.assertTrue(
             any(
-                finding["level"] == "problem" and plugin_pgp.constants.KEY in finding["message"]
+                finding["level"] == "problem"
+                and plugin_pgp.constants.KEY in finding["message"]
                 for finding in findings
             ),
             findings,
@@ -468,7 +471,8 @@ class Probe(Plugin):
         findings = self.run_verb("probe")["findings"]
 
         self.assertFalse(
-            any(plugin_pgp.constants.KEY in finding["message"] for finding in findings), findings
+            any(plugin_pgp.constants.KEY in finding["message"] for finding in findings),
+            findings,
         )
 
 
@@ -526,7 +530,9 @@ class Judgment(Plugin):
         self.assertIn("warning", self.levels(findings))
 
     def test_the_window_edge_is_a_warning_rather_than_silence(self):
-        just_inside = self.expires() - plugin_pgp.constants.WARNING_WINDOW + timedelta(hours=1)
+        just_inside = (
+            self.expires() - plugin_pgp.constants.WARNING_WINDOW + timedelta(hours=1)
+        )
 
         with patch.object(plugin_pgp.verbs, "now", return_value=just_inside):
             findings = self.run_verb("probe")["findings"]

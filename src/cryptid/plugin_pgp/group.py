@@ -103,7 +103,9 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     """
     target = request["target"]
     home = Home(Path(request["home"]["root"]))
-    certificates = group_certificates(home, member_names(target["attributes"]["members"]))
+    certificates = group_certificates(
+        home, member_names(target["attributes"]["members"])
+    )
 
     return {
         "requires": [],

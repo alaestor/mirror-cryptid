@@ -112,7 +112,11 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
                 "summary": (
                     f"merge {len(members)} member key(s) into "
                     f"{attributes['output']}"
-                    + (", proved by each member's signature before it commits" if gated else "")
+                    + (
+                        ", proved by each member's signature before it commits"
+                        if gated
+                        else ""
+                    )
                 ),
             }
         ],

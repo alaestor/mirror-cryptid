@@ -256,7 +256,9 @@ class Plan(Plugin):
         self.open_vault()
         commands = self.run_verb("plan")["actions"][0]["commands"]
         derive = [
-            command for command in commands if command["argv"][:2] == ["ssh-keygen", "-y"]
+            command
+            for command in commands
+            if command["argv"][:2] == ["ssh-keygen", "-y"]
         ]
 
         self.assertEqual(len(derive), 1)
@@ -304,7 +306,9 @@ class Scope(Plugin):
 
     def test_a_hardware_credential(self):
         with self.assertRaises(plugin_ssh.errors.Refused) as refusal:
-            plugin_ssh.verbs.plan(self.edited(exposure="hardware", device="yubikey-primary"))
+            plugin_ssh.verbs.plan(
+                self.edited(exposure="hardware", device="yubikey-primary")
+            )
 
         self.assertIn("-sk", str(refusal.exception))
 
@@ -412,7 +416,9 @@ class Apply(Plugin):
         self.open_vault()
 
         with patch.object(
-            plugin_ssh.tool, "run", side_effect=plugin_ssh.errors.Refused("ssh-keygen broke")
+            plugin_ssh.tool,
+            "run",
+            side_effect=plugin_ssh.errors.Refused("ssh-keygen broke"),
         ):
             with self.assertRaises(plugin_ssh.errors.Refused):
                 self.run_verb("apply")
@@ -504,7 +510,9 @@ class Judgment(Plugin):
         # is not something this plugin produces, and reading one as a key would be reading
         # somebody else's policy as this credential's identity.
         self.assertIsNone(
-            plugin_ssh.scope.algorithm_of('restrict,command="x" ssh-ed25519 AAAA comment')
+            plugin_ssh.scope.algorithm_of(
+                'restrict,command="x" ssh-ed25519 AAAA comment'
+            )
         )
 
 
@@ -763,7 +771,9 @@ class GatedGroup(Plugin):
         self.mint_members()
         applied = self.run_verb("apply", "builders")
 
-        self.assertIn("proved by each member's signature", applied["actions"][0]["summary"])
+        self.assertIn(
+            "proved by each member's signature", applied["actions"][0]["summary"]
+        )
         self.assertEqual(self.run_verb("proof", "builders")["result"], "proved")
 
     def test_a_members_lost_private_key_fails_the_gate_and_leaves_no_trace(self):

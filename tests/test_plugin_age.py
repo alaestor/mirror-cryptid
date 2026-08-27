@@ -353,7 +353,9 @@ class Apply(Plugin):
             "age.keygen", plugin_age.scope.selftest.Status.FAIL, "age-keygen exited 1"
         )
 
-        with patch.object(plugin_age.scope.selftest, "run_checks", return_value=[broken]):
+        with patch.object(
+            plugin_age.scope.selftest, "run_checks", return_value=[broken]
+        ):
             with self.assertRaises(plugin_age.errors.Refused) as refusal:
                 self.run_verb("apply")
 

@@ -255,7 +255,9 @@ def group_proof(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     output = current.path / attributes["output"]
-    proved, reason = roundtrip.round_trip_group(output, home, member_names(attributes["members"]))
+    proved, reason = roundtrip.round_trip_group(
+        output, home, member_names(attributes["members"])
+    )
 
     return {"result": "proved" if proved else "failed", "reason": reason}
 
