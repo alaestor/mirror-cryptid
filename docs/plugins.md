@@ -363,6 +363,15 @@ same argument [ADR-0031](adr/0031-a-plugin-supplies-the-commands-core-prints.md)
 printed commands. See
 [ADR-0062](adr/0062-a-plugin-reports-destructiveness-rather-than-core-inferring-it.md).
 
+This rule is stated for `plan` because `plan` is the verb whose answer an operator agrees
+to — `probe` and `proof` never announce an action core will run, so there is nothing for
+either of them to overstate or understate in the same sense. `probe` has its own,
+narrower version of the same discipline: see "What `probe` answers" below for `exists`'s
+tri-state. `proof` has none to state, because it is never called except with the vault
+already open — `apply` runs it inline, and `cryptid proof` computes its budget from `plan`
+first, which (per the rule above) always declares `vault-unlocked` on any target `proof`
+would otherwise be asked about with the vault shut.
+
 ### Who owns an artifact's bytes
 
 **The plugin does, and a tool's output is an input to the plugin rather than the artifact
@@ -440,6 +449,17 @@ than something core is tempted to reason about.
 Normalizing is the plugin's job, not core's. `sq` reports an expiry as prose with a
 parenthetical duration after it; teaching core to read one tool's prose would make core
 know about that tool. The plugin hands over an instant.
+
+**`exists` is a tri-state, not a bool, and `false` may never stand in for "the vault is
+shut."** Most targets have a public half that reads regardless of vault state, so `probe`
+answers `exists` from that and the vault being shut changes nothing. A target with no
+public half at all — a device secret, a device's materialization — has nothing to read
+with the vault shut, and reports `exists: null` rather than guessing `false`: "unknown" and
+"missing" are different facts, and only one of them is a `verify` PROBLEM
+(`verify.declared_exists`). This is `probe`'s own shape of `plan`'s "never understate" —
+not the same rule, since `probe` reports state rather than proposing work, but the same
+failure it guards against: a perfectly healthy target reading as broken because this run
+happened to be unable to look.
 
 ### Interface style
 

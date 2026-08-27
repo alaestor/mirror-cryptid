@@ -51,3 +51,8 @@ the first grilling round before it:
 - [ ] Aggregation to a per-plugin verdict; declining counts as conformant
 - [ ] Ships as a package and as a flake check; all three first-party plugins pass
 - [ ] The prose beside it: what conformance means and what it deliberately does not assert
+- [ ] The shut-vault fixture state for `plan` and `probe` (plan/11/02): a `plan` answer
+      never understates work or overstates destruction with the vault shut, and a `probe`
+      answer never reports `exists: false` in place of `exists: null` for a target with no
+      public half. A fixture-state case, not a hardware one, so it costs nothing to run at
+      every tier.
