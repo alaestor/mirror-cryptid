@@ -7,6 +7,7 @@ that remain are for is failure injection — an interrupted close is not somethi
 will do on request.
 """
 
+import os
 import shutil
 import tempfile
 import unittest
@@ -190,12 +191,37 @@ class Interruption(Backed):
             ["private", "public", "schema", "vault.age"],
         )
 
-    def test_a_close_the_process_did_not_open_says_so_and_keeps_the_material(self):
+    def test_a_close_the_process_did_not_open_prompts_rather_than_refusing(self):
         self.with_material()
-        stranger = age.AgeTarball(self.home)
+        stranger = age.AgeTarball(self.home, prompt=lambda _: PASSPHRASE)
 
-        with self.assertRaises(vault.VaultError) as refusal:
+        stranger.close()
+
+        self.assertFalse(self.home.private.exists())
+        self.vault.open(PASSPHRASE)
+        self.assertEqual((self.home.private / "sub" / "key").read_text(), "material")
+
+    def test_a_close_the_process_did_not_open_reads_the_environment_first(self):
+        self.with_material()
+        stranger = age.AgeTarball(
+            self.home, prompt=lambda _: self.fail("the prompt should not run")
+        )
+
+        with patch.dict(os.environ, {vault.PASSPHRASE_ENV: PASSPHRASE}):
             stranger.close()
 
-        self.assertIn("no passphrase", str(refusal.exception))
+        self.vault.open(PASSPHRASE)
+        self.assertEqual((self.home.private / "sub" / "key").read_text(), "material")
+
+    def test_a_close_with_an_empty_environment_variable_is_refused_by_name(self):
+        self.with_material()
+        stranger = age.AgeTarball(
+            self.home, prompt=lambda _: self.fail("the prompt should not run")
+        )
+
+        with patch.dict(os.environ, {vault.PASSPHRASE_ENV: ""}):
+            with self.assertRaises(vault.VaultError) as refusal:
+                stranger.close()
+
+        self.assertIn(vault.PASSPHRASE_ENV, str(refusal.exception))
         self.assertTrue((self.home.private / "sub" / "key").exists())

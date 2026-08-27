@@ -6,13 +6,14 @@ before any mutation, one prompt covers the invocation, and `apply` never runs wi
 """
 
 import io
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from cryptid import cli, generations, plugins, roles, session
+from cryptid import cli, generations, plugins, roles, session, vault
 from cryptid.home import Home
 from cryptid.manifest import Manifest, Target
 from cryptid.manual import Command, Step
@@ -88,6 +89,8 @@ class Container(Vault):
         super().__init__(home)
         self.is_open = is_open
         self.passphrases: list[str] = []
+        # Set to reject every `open` that is not handed this exact passphrase.
+        self.refuse_unless: str | None = None
 
     @property
     def container(self):
@@ -97,6 +100,9 @@ class Container(Vault):
         self.is_open = False
 
     def open(self, passphrase):
+        if self.refuse_unless is not None and passphrase != self.refuse_unless:
+            raise VaultError("wrong passphrase")
+
         self.passphrases.append(passphrase)
         self.is_open = True
 
@@ -208,6 +214,40 @@ class Prechecks(unittest.TestCase):
                 )
 
         self.assertIn("device secret", str(refusal.exception))
+        self.assertEqual(self.prompts, [])
+
+    def test_an_exported_passphrase_unlocks_without_a_prompt(self):
+        with patch.dict(os.environ, {vault.PASSPHRASE_ENV: "hunter2"}):
+            with self.open() as interaction:
+                interaction.prepare(
+                    session.Budget.of([answer("a", ["vault-unlocked"])])
+                )
+
+        self.assertEqual(self.vault.passphrases, ["hunter2"])
+        self.assertEqual(self.prompts, [])
+
+    def test_an_exported_empty_passphrase_is_refused_by_name(self):
+        with patch.dict(os.environ, {vault.PASSPHRASE_ENV: ""}):
+            with self.open() as interaction:
+                with self.assertRaises(session.Refused) as refusal:
+                    interaction.prepare(
+                        session.Budget.of([answer("a", ["vault-unlocked"])])
+                    )
+
+        self.assertIn(vault.PASSPHRASE_ENV, str(refusal.exception))
+        self.assertEqual(self.prompts, [])
+
+    def test_an_exported_wrong_passphrase_is_refused_by_name(self):
+        self.vault.refuse_unless = "hunter2"
+
+        with patch.dict(os.environ, {vault.PASSPHRASE_ENV: "wrong"}):
+            with self.open() as interaction:
+                with self.assertRaises(session.Refused) as refusal:
+                    interaction.prepare(
+                        session.Budget.of([answer("a", ["vault-unlocked"])])
+                    )
+
+        self.assertIn(vault.PASSPHRASE_ENV, str(refusal.exception))
         self.assertEqual(self.prompts, [])
 
 

@@ -15,8 +15,11 @@ which is the assumption tangled through every path the legacy scripts touched. O
 vault is just a folder path. See docs/state.md, ADR-0014, and ADR-0027.
 """
 
+import os
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
+from typing import TypeVar
 from pathlib import Path
 
 from .home import Home
@@ -25,6 +28,48 @@ from .manual import Step
 
 class VaultError(Exception):
     """The vault could not do what was asked, and said so in words."""
+
+
+PASSPHRASE_ENV = "CRYPTID_VAULT_PASSPHRASE"
+
+T = TypeVar("T")
+
+
+def vault_passphrase(prompt: Callable[[str], str], text: str) -> str:
+    """The vault's passphrase: `$CRYPTID_VAULT_PASSPHRASE` if the operator set it, a fresh
+    prompt otherwise (ADR-0028).
+
+    Set-but-empty refuses, naming the variable, rather than falling back to `prompt` — a
+    fallback would make a broken wrapper indistinguishable from an unset one, and the
+    operator would "fix" it by typing the passphrase and never learn.
+    """
+    if PASSPHRASE_ENV in os.environ:
+        value = os.environ[PASSPHRASE_ENV]
+        if not value:
+            raise VaultError(f"${PASSPHRASE_ENV} is set but empty")
+        return value
+
+    return prompt(text)
+
+
+def with_vault_passphrase(
+    action: Callable[[str], T], prompt: Callable[[str], str], text: str
+) -> T:
+    """As `vault_passphrase`, but for an `action` that can itself reject the passphrase.
+
+    A `VaultError` `action` raises is renamed to name the environment variable when it
+    supplied the passphrase, so a set-but-wrong value is distinguishable from a wrong
+    prompt answer rather than being silently retried at a prompt.
+    """
+    from_env = PASSPHRASE_ENV in os.environ
+    passphrase = vault_passphrase(prompt, text)
+
+    try:
+        return action(passphrase)
+    except VaultError as error:
+        if from_env:
+            raise VaultError(f"${PASSPHRASE_ENV}: {error}") from error
+        raise
 
 
 @dataclass(frozen=True)

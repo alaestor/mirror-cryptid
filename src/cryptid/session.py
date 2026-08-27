@@ -32,7 +32,7 @@ from . import roles
 from .home import Home, Refused as HomeRefused
 from .manifest import Manifest
 from .plugins import Answer, Requirement
-from .vault import Vault, VaultError
+from .vault import Vault, VaultError, with_vault_passphrase
 
 # What core knows how to satisfy today. A requirement outside this set is not ignored: it
 # fails the precheck, because "fail before any mutation" means failing on the requirement
@@ -291,16 +291,15 @@ class Session:
         if self.vault.status().is_open:
             return
 
-        passphrase = self.prompt(f"passphrase for {self.vault.container}: ")
-
         try:
-            self.vault.open(passphrase)
+            with_vault_passphrase(
+                self.vault.open, self.prompt, f"passphrase for {self.vault.container}: "
+            )
         except VaultError as error:
             raise Refused(str(error)) from error
 
         # The vault stays open afterwards: opening and closing it are the operator's own
-        # verbs, and for the age-tarball backend a close cryptid did not ask for would need
-        # a passphrase it no longer has (ADR-0028).
+        # verbs, and nothing here ever calls `close` (ADR-0028).
 
     def discard(self) -> None:
         """Forget everything held for this invocation."""

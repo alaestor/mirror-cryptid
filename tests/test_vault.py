@@ -7,6 +7,7 @@ will ever reproduce. Second, the verb set is the same five for every backend, si
 is the whole reason the interface exists.
 """
 
+import os
 import subprocess
 import tempfile
 import unittest
@@ -116,6 +117,58 @@ class Interface(unittest.TestCase):
 
         self.assertIsInstance(chosen, luks.Luks)
         self.assertEqual(chosen.provider, "luks")
+
+
+class EnvironmentPassphrase(unittest.TestCase):
+    """`vault_passphrase`/`with_vault_passphrase`, in isolation from any backend."""
+
+    def prompt(self, text):
+        self.prompted.append(text)
+        return "typed"
+
+    def setUp(self):
+        self.prompted: list[str] = []
+
+    def test_unset_falls_through_to_the_prompt(self):
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertEqual(vault.vault_passphrase(self.prompt, "text: "), "typed")
+
+        self.assertEqual(self.prompted, ["text: "])
+
+    def test_set_is_used_without_prompting(self):
+        with patch.dict(os.environ, {vault.PASSPHRASE_ENV: "exported"}):
+            self.assertEqual(vault.vault_passphrase(self.prompt, "text: "), "exported")
+
+        self.assertEqual(self.prompted, [])
+
+    def test_set_but_empty_is_refused_by_name(self):
+        with patch.dict(os.environ, {vault.PASSPHRASE_ENV: ""}):
+            with self.assertRaises(vault.VaultError) as refusal:
+                vault.vault_passphrase(self.prompt, "text: ")
+
+        self.assertIn(vault.PASSPHRASE_ENV, str(refusal.exception))
+        self.assertEqual(self.prompted, [])
+
+    def test_with_action_names_the_variable_when_the_action_rejects_it(self):
+        def refuse(passphrase):
+            raise vault.VaultError("nope")
+
+        with patch.dict(os.environ, {vault.PASSPHRASE_ENV: "exported"}):
+            with self.assertRaises(vault.VaultError) as refusal:
+                vault.with_vault_passphrase(refuse, self.prompt, "text: ")
+
+        self.assertIn(vault.PASSPHRASE_ENV, str(refusal.exception))
+        self.assertIn("nope", str(refusal.exception))
+
+    def test_with_action_does_not_name_the_variable_for_a_typed_passphrase(self):
+        def refuse(passphrase):
+            raise vault.VaultError("nope")
+
+        with patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(vault.VaultError) as refusal:
+                vault.with_vault_passphrase(refuse, self.prompt, "text: ")
+
+        self.assertNotIn(vault.PASSPHRASE_ENV, str(refusal.exception))
 
 
 class Passphrases(Backed):
@@ -253,6 +306,18 @@ class Lifecycle(Backed):
         self.vault.close()
 
         self.assertEqual(self.machine.calls, [])
+
+    def test_a_vault_opened_by_one_instance_closes_from_another(self):
+        """LUKS needs no remembered secret, so this was never broken — pinned so the age
+        backend's catching up (ADR-0028) has a same-shaped test on both backends."""
+        self.existing_container()
+        self.vault.open("hunter2")
+
+        stranger = luks.Luks(self.home)
+        stranger.close()
+
+        self.assertFalse(self.vault.device.exists())
+        self.assertFalse(self.home.vault_is_open)
 
 
 class Root(Backed):

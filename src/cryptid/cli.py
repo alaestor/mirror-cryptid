@@ -147,18 +147,26 @@ def run_vault(home: Home, verb: str) -> int:
         case "status":
             print(container.status().describe())
         case "init":
-            container.init(getpass.getpass("new vault passphrase: "))
+            container.init(
+                vault.vault_passphrase(getpass.getpass, "new vault passphrase: ")
+            )
             print(f"initialized {container.container}")
         case "open":
-            container.open(getpass.getpass(f"passphrase for {container.container}: "))
+            vault.with_vault_passphrase(
+                container.open,
+                getpass.getpass,
+                f"passphrase for {container.container}: ",
+            )
             print(container.status().describe())
         case "close":
             container.close()
             print(container.status().describe())
         case "rekey":
-            container.rekey(
-                getpass.getpass("current passphrase: "),
-                getpass.getpass("replacement passphrase: "),
+            replacement = getpass.getpass("replacement passphrase: ")
+            vault.with_vault_passphrase(
+                lambda current: container.rekey(current, replacement),
+                getpass.getpass,
+                "current passphrase: ",
             )
             print(f"rekeyed {container.container}")
 

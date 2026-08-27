@@ -233,10 +233,11 @@ Whole-file rewrite on every close, no partial access. That risk is exactly what 
 atomic, temp-area-then-commit write pattern above exists to cover.
 
 Closing this backend is re-encryption, so it needs the passphrase, which `close` is not
-given. The backend remembers the one its own `open` was handed, and a process that did not
-open the vault refuses to close it rather than pretending — see
-[ADR-0028](adr/0028-sealing-a-vault-needs-the-passphrase-that-opened-it.md). That is a real
-operational difference from LUKS, whose `close` needs no secret at all.
+given. The backend remembers the one its own `open` was handed; a process that did not
+open the vault has nothing remembered and asks for the passphrase itself, the way `open`
+would — see
+[ADR-0028](adr/0028-sealing-a-vault-needs-the-passphrase-that-opened-it.md). That extra
+prompt is a real operational difference from LUKS, whose `close` needs no secret at all.
 
 **Decision:** LUKS is the default for its maturity; age stays live behind the same
 interface, not as a fork in the road. Once open, a vault is just a folder path to the

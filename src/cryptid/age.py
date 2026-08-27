@@ -28,23 +28,24 @@ pinned version rather than trusting it.
 > during operation.
 
 > RISK, accepted not solved: close needs the unlock passphrase, because sealing is
-> encryption. It is remembered from `open` for exactly the process that opened the vault,
-> so a vault left open outlives the only process that can close it. Such a vault is not
-> lost — the material is sitting in `private/` in the clear — but returning it to the
-> container means opening a fresh vault and moving it, and cryptid says so rather than
-> pretending. That is a real cost of this backend, and LUKS does not pay it.
+> encryption. It is remembered from `open` for exactly the process that opened the vault;
+> a process that did not open the vault asks for it instead, the way `open` itself does
+> (ADR-0028), so a vault left open across invocations is still closable by the operator who
+> left it that way — just at the cost of typing the passphrase again.
 """
 
+import getpass
 import os
 import pty
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
 
 from .home import Home
 from .manual import Command, Step
-from .vault import Recovery, Status, Vault, VaultError
+from .vault import Recovery, Status, Vault, VaultError, vault_passphrase
 
 CONTAINER = "vault.age"
 
@@ -56,10 +57,12 @@ PROMPTS = {"encrypt": 2, "decrypt": 1}
 class AgeTarball(Vault):
     provider = "age-tarball"
 
-    def __init__(self, home: Home):
+    def __init__(self, home: Home, prompt: Callable[[str], str] = getpass.getpass):
         super().__init__(home)
         # Only ever set between this process's own `open` and `close`. See the docstring.
         self._passphrase: str | None = None
+        # A process that did not open the vault asks for the passphrase itself, at close.
+        self.prompt = prompt
 
     @property
     def container(self) -> Path:
@@ -182,13 +185,16 @@ class AgeTarball(Vault):
         if not self.status().is_open:
             return
 
-        if self._passphrase is None:
-            raise VaultError(
-                f"this process did not open {self.container} and has no passphrase to "
-                f"seal it with; {self.home.private} still holds the material in the clear"
+        passphrase = self._passphrase
+        if passphrase is None:
+            # This process did not open the vault, so nothing is remembered — asking is
+            # symmetric with `open`, and is what keeps a manually opened vault closable by
+            # the operator who opened it, across invocations (ADR-0028).
+            passphrase = vault_passphrase(
+                self.prompt, f"passphrase for {self.container}: "
             )
 
-        self.seal(self.home.private, self._passphrase)
+        self.seal(self.home.private, passphrase)
 
         # Only once the material is committed to the container is deleting it safe.
         shutil.rmtree(self.home.private)
