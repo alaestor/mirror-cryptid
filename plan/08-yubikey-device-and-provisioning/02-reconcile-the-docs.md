@@ -26,6 +26,10 @@ shape it may not currently describe.
 > enumerating them inside the device plugin is the hub behaviour `plugins.md` forbids.
 
 # Tasks
+- [x] ADR-0019 carries an "Amended by ADR-0057" header -- done already; do not re-litigate
+      it, and do **not** add a superseded-by header, ADR-0057 explicitly preserves 0019's
+      decision. ADR-0019's `requires:`-resolves-from-the-open-vault clause predates ADR-0049
+      and is left for [[plan/10-documentation-reconciliation]]'s drift audit.
 - [ ] `docs/artifact-model.md` -- device secrets as generative artifacts; the derived
       materialization; reconcile with whatever it currently assumes about outputs
 - [ ] `docs/plugins.md` -- device verbs and `proof`'s retry cost; producers and constraints;

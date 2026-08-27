@@ -6,8 +6,7 @@ tags:
   - scope/ssh
 status: todo
 blocked-by:
-  - "[[plan/06-ssh-and-the-plugin-contract]]"
-  - "[[plan/08-yubikey-device-and-provisioning]]"
+  - "[[plan/08-yubikey-device-and-provisioning/02-reconcile-the-docs]]"
 ---
 
 Settle the two things all three applets share -- capability declaration and touch -- and
@@ -15,6 +14,17 @@ confirm that nothing else does. The mechanics of OpenPGP, PIV, and FIDO2 are sup
 stay entirely inside their respective plugins; the value of grilling first is catching the
 moment a "small shared helper" starts turning the device plugin into the hub `plugins.md`
 warns about.
+
+> [!NOTE]
+> Blocked on the docs reconciliation alone, not on the whole of segments 06 and 08. Every
+> decision this grilling stands on has landed -- ADR-0047 and ADR-0049 for the contract and
+> `requires:`, ADR-0052 and ADR-0053 for what a double may prove, ADR-0054 through ADR-0059
+> for provisioning and the secrets file. What has *not* landed is the prose: `docs/plugins.md`
+> still cites ADR-0019's vault-resident device secrets and the per-device
+> `private/yubikey/<device-name>/` layout, and grilling the artifact-model question against
+> superseded prose is the drift this project's documentation discipline exists to prevent.
+> The conformance harness and the hardware doubles block the *implementation* tasks this
+> grilling will write, and the segment README carries those blocks.
 
 ## Questions to settle
 
