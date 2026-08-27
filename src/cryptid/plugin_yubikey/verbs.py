@@ -27,7 +27,7 @@ from typing import Any
 from .. import generations, roles
 from ..home import Home
 from ..manual import Command, Step
-from . import provision, scope, tool
+from . import provision, scope
 from .constants import APPLETS, MATERIALIZATION_HEADER, PIN_CONSTRAINTS
 from .errors import Refused
 
@@ -107,6 +107,20 @@ def _device_and_applet(target: dict[str, Any]) -> tuple[str, str, dict[str, Any]
     return device, applet, attributes
 
 
+def _identifier(applet: str, attributes: dict[str, Any]) -> str:
+    """The device identifier `provision.py`'s commands are scoped by -- refused rather
+    than proceeding unscoped, given that an already-provisioned real token can be on the
+    same system (see `.claude/handoff.md`'s "no device is ever targeted" finding)."""
+    serial = attributes.get("serial")
+
+    if not serial:
+        raise Refused(
+            f"'{applet}' has no serial to scope this operation to a single device"
+        )
+
+    return provision.resolve_identifier(applet, serial)
+
+
 def read_secret(descriptor: int) -> str:
     """The bytes core delivered under one descriptor, decoded. Read once: the descriptor
     is a pipe, not a file, and there is nothing to seek back to."""
@@ -136,6 +150,8 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                 "reset-versus-rotation classification is not implemented yet"
             )
 
+    identifier = _identifier(applet, attributes)
+
     return {
         "requires": [
             "vault-unlocked",
@@ -148,7 +164,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                     f"provision the {applet} applet on {device}: reset it, then set "
                     f"{', '.join(names) if names else 'nothing'}"
                 ),
-                "commands": provision.printable_sequence(applet, names),
+                "commands": provision.printable_sequence(applet, names, identifier),
             }
         ],
     }
@@ -173,6 +189,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
             "reset-versus-rotation classification is not implemented yet"
         )
 
+    identifier = _identifier(applet, attributes)
     delivered = request.get("secrets", {})
     values: dict[str, str] = {}
 
@@ -198,8 +215,8 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 
     # The generation above is committed -- the token has not been touched yet. Only now
     # does anything irreversible happen (ADR-0056's ordering).
-    for argv, env in provision.commands(applet, values):
-        tool.run(argv, env=env)
+    for step in provision.commands(applet, identifier, values):
+        step()
 
     return {
         "requires": [],

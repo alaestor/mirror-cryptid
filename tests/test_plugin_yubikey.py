@@ -132,21 +132,68 @@ class Cli(unittest.TestCase):
 
 class Provision(unittest.TestCase):
     def test_printable_sequence_starts_with_a_reset_and_names_every_role(self):
-        sequence = provision.printable_sequence("openpgp", ["admin", "user"])
+        sequence = provision.printable_sequence(
+            "openpgp", ["admin", "user"], "D2760001240103040006000000010000"
+        )
 
         self.assertIn("factory-reset", sequence[0]["argv"])
         self.assertEqual(len(sequence), 3)
 
-    def test_commands_carries_each_value_by_environment_never_by_argv(self):
-        (_, reset_env), (argv, env) = provision.commands("piv", {"pin": "123456"})
+    def test_resolve_identifier_is_the_serial_itself_for_piv(self):
+        self.assertEqual(provision.resolve_identifier("piv", "123456"), "123456")
 
-        self.assertEqual(reset_env, {})
-        self.assertNotIn("123456", argv)
-        self.assertEqual(env, {"YKMAN_PIV_PIN": "123456"})
+    def test_resolve_identifier_matches_an_oct_card_by_serial(self):
+        listing = json.dumps(
+            [
+                {
+                    "ident": "D2760001240103040006deadbeef0000",
+                    "application_id": {"serial": "1"},
+                }
+            ]
+        )
+
+        with patch.object(tool, "oct", return_value=listing):
+            self.assertEqual(
+                provision.resolve_identifier("openpgp", "1"),
+                "D2760001240103040006deadbeef0000",
+            )
+
+    def test_resolve_identifier_refuses_an_unmatched_serial(self):
+        with patch.object(tool, "oct", return_value="[]"):
+            with self.assertRaises(Refused):
+                provision.resolve_identifier("openpgp", "1")
+
+    def test_commands_carries_each_value_by_stdin_never_by_argv(self):
+        with (
+            patch.object(tool, "run", return_value="") as run,
+            patch.object(tool, "run_stdin", return_value="") as run_stdin,
+        ):
+            for step in provision.commands("piv", "device-42", {"pin": "654321"}):
+                step()
+
+        run.assert_called_once_with(["ykman", "--device", "device-42", "piv", "reset"])
+        run_stdin.assert_called_once_with(
+            ["ykman", "--device", "device-42", "piv", "access", "change-pin"],
+            ["123456", "654321"],
+        )
+
+    def test_commands_carries_each_openpgp_value_by_descriptor_never_by_argv(self):
+        with (
+            patch.object(tool, "run", return_value=""),
+            patch.object(tool, "run_fd_paths", return_value="") as run_fd_paths,
+        ):
+            for step in provision.commands(
+                "openpgp", "D2760001240103040006000000010000", {"user": "654321"}
+            ):
+                step()
+
+        argv, secrets = run_fd_paths.call_args.args
+        self.assertNotIn("654321", argv)
+        self.assertEqual(secrets, {"{old}": "123456", "{new}": "654321"})
 
     def test_an_unknown_role_is_refused(self):
         with self.assertRaises(Refused):
-            provision.set_command("openpgp", "puk")
+            provision.set_command("openpgp", "puk", "D2760001240103040006000000010000")
 
 
 def deliver(text: str) -> int:
@@ -169,6 +216,7 @@ class PlanAndApply(unittest.TestCase):
             "attributes": {
                 "device": "yubikey-primary",
                 "applet": "openpgp",
+                "serial": "1",
                 "pins": {
                     "admin": {"prompt": False, "command": ["echo", "12345678"]},
                     "user": {"prompt": True, "command": None},
@@ -184,7 +232,12 @@ class PlanAndApply(unittest.TestCase):
         }
 
     def test_plan_requires_the_vault_and_a_new_pin_per_role(self):
-        answer = verbs.plan(self.request())
+        with patch.object(
+            tool,
+            "oct",
+            return_value='[{"ident": "card-1", "application_id": {"serial": "1"}}]',
+        ):
+            answer = verbs.plan(self.request())
 
         self.assertIn("vault-unlocked", answer["requires"])
         self.assertIn({"new-pin": "yubikey-primary.openpgp.admin"}, answer["requires"])
@@ -209,13 +262,21 @@ class PlanAndApply(unittest.TestCase):
         self.home.private.mkdir(exist_ok=True)
         order: list[str] = []
 
-        def record(argv, env=None):
+        def record(*_args, **_kwargs):
             order.append("token")
             return ""
 
         artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
 
-        with patch.object(tool, "run", side_effect=record):
+        with (
+            patch.object(
+                tool,
+                "oct",
+                return_value='[{"ident": "card-1", "application_id": {"serial": "1"}}]',
+            ),
+            patch.object(tool, "run", side_effect=record),
+            patch.object(tool, "run_fd_paths", side_effect=record),
+        ):
             answer = verbs.apply(
                 self.request(
                     **{
@@ -237,7 +298,11 @@ class PlanAndApply(unittest.TestCase):
         # never at `plan` time (ADR-0059).
         self.home.private.mkdir(exist_ok=True)
 
-        with patch.object(tool, "run", return_value=""):
+        with patch.object(
+            tool,
+            "oct",
+            return_value='[{"ident": "card-1", "application_id": {"serial": "1"}}]',
+        ):
             with self.assertRaises(Refused) as refusal:
                 verbs.apply(
                     self.request(
@@ -253,8 +318,15 @@ class PlanAndApply(unittest.TestCase):
     def test_apply_refuses_when_a_producer_never_delivered(self):
         self.home.private.mkdir(exist_ok=True)
 
-        with self.assertRaises(Refused):
-            verbs.apply(self.request())
+        with patch.object(
+            tool,
+            "oct",
+            return_value='[{"ident": "card-1", "application_id": {"serial": "1"}}]',
+        ):
+            with self.assertRaises(Refused) as refusal:
+                verbs.apply(self.request())
+
+        self.assertIn("was not delivered", str(refusal.exception))
 
 
 class DeviceSecretVerbs(unittest.TestCase):
@@ -269,6 +341,7 @@ class DeviceSecretVerbs(unittest.TestCase):
             "attributes": {
                 "device": "yubikey-primary",
                 "applet": "openpgp",
+                "serial": "1",
                 "pins": {
                     "admin": {"prompt": False, "command": ["echo", "12345678"]},
                     "user": {"prompt": True, "command": None},

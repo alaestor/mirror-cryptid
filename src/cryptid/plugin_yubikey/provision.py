@@ -15,92 +15,158 @@ An already-provisioned applet needs the reset-versus-rotation classification the
 own checklist still lists as open work; `verbs.py` refuses that case explicitly rather
 than guessing which one an operator meant.
 
-> [!WARNING]
-> The argv each role is set through below is this session's best-effort reading of
-> `ykman`/`oct`'s CLI, not a reading verified against the pinned binaries -- that
-> verification is the task's own open checklist item. Treat every entry in `SET_VALUE` as
-> provisional until it has been checked against real hardware and, per ADR-0056, until
-> `openpgp access set-retries`'s reported side effect on PINs has been confirmed or ruled
-> out.
+Every command below is scoped to one physical token by an `identifier` string --
+`resolve_identifier` is what turns the schema's `serial` into the identifier the applet's
+own tool wants (`ykman`'s is the serial itself; `oct`'s is a card ident that is *not* the
+same string, see that function's docstring). A command built without one has no way to
+say "this token, not that one," which is the sharp edge this module used to have.
+
+Each command's PIN-like value travels by whichever off-argv, off-disk mechanism its own
+tool accepts (docs/tooling.md#pin-puk-and-management-key-handling, verified against the
+pinned binaries): `oct` by file-descriptor path (`tool.run_fd_paths`), `ykman` by stdin
+line (`tool.run_stdin`). Both mechanisms need the *current* value as well as the new one;
+right after `RESET` runs, the current value is `DEFAULTS`' well-known factory default,
+never a value this module has any other way to know.
 """
 
+import json
+from collections.abc import Callable
 from typing import Any
 
 from . import tool
 from .constants import OPENPGP, PIV
 from .errors import Refused
 
-# The reset invocation for each applet -- "provisioning is a wipe" (ADR-0056), so every
-# provisioning run starts here regardless of what was there before.
-RESET: dict[str, list[str]] = {
-    OPENPGP: tool.oct_invocation("admin", "factory-reset"),
-    PIV: tool.ykman_invocation("piv", "reset"),
-}
-
-# Where each applet takes each PIN-like value it declares, and the environment variable
-# the value travels through. The value itself never appears in argv -- `ps` is as much a
-# disk as the no-filesystem rule cares about avoiding -- so `plan` and `apply` share the
-# exact argv below and differ only in whether an environment is attached to the run
-# (docs/tooling.md's "file descriptor or environment variable, the plugin's own choice").
-SET_VALUE: dict[str, dict[str, tuple[list[str], str]]] = {
-    OPENPGP: {
-        "user": (tool.oct_invocation("admin", "change-pin"), "OPENPGP_PIN"),
-        "admin": (
-            tool.oct_invocation("admin", "change-admin-pin"),
-            "OPENPGP_ADMIN_PIN",
-        ),
-    },
+# The well-known factory-default PIN-like value for each role, valid only immediately
+# after `RESET` has just run (`oct pin --help`'s own text for OpenPGP; Yubico's own
+# published PIV defaults). Never a real "current" value once any set-step has run against
+# a given applet -- the reset-versus-rotation gap `scope.py` does not close yet is what
+# keeps this module from ever needing another one.
+DEFAULTS: dict[str, dict[str, str]] = {
+    OPENPGP: {"user": "123456", "admin": "12345678"},
     PIV: {
-        "pin": (
-            tool.ykman_invocation("piv", "access", "change-pin"),
-            "YKMAN_PIV_PIN",
-        ),
-        "puk": (
-            tool.ykman_invocation("piv", "access", "change-puk"),
-            "YKMAN_PIV_PUK",
-        ),
-        "management-key": (
-            tool.ykman_invocation("piv", "access", "change-management-key"),
-            "YKMAN_PIV_MANAGEMENT_KEY",
-        ),
+        "pin": "123456",
+        "puk": "12345678",
+        "management-key": "010203040506070801020304050607080102030405060708",
     },
 }
 
 
-def reset_command(applet: str) -> list[str]:
-    if applet not in RESET:
-        raise Refused(f"'{applet}' has no known reset sequence")
+def resolve_identifier(applet: str, serial: str) -> str:
+    """The device identifier one applet's own tool wants, built from the schema's
+    `serial`.
 
-    return list(RESET[applet])
+    `ykman`'s `--device` flag takes the serial directly. `oct`'s `--card` flag does not:
+    an OpenPGP card's AID embeds manufacturer, version, and serial together, so `oct`
+    names each card by its own `ident` string, not by the bare serial
+    (`.claude/handoff.md`'s "oct's card-ident" finding). This enumerates every card `oct`
+    can see and returns the `ident` of the one whose own reported serial matches --
+    **unverified against a live card**, since no `pcscd` was running wherever this
+    finding was made; the first thing to confirm once one is available to test against.
+    """
+    if applet == PIV:
+        return serial
+
+    if applet == OPENPGP:
+        listing = json.loads(tool.oct("list", "--output-format", "json"))
+
+        for card in listing:
+            if card.get("application_id", {}).get("serial") == serial:
+                return card["ident"]
+
+        raise Refused(f"no oct card found with serial '{serial}'")
+
+    raise Refused(f"'{applet}' has no known device identifier")
 
 
-def set_command(applet: str, role: str) -> tuple[list[str], str]:
-    """The argv and the environment variable name for one role, unattached to a value."""
-    known = SET_VALUE.get(applet, {})
+def reset_command(applet: str, identifier: str) -> list[str]:
+    """The reset argv for one applet, scoped to one device by `identifier`
+    (`resolve_identifier`)."""
+    if applet == OPENPGP:
+        return tool.oct_invocation("system", "factory-reset", "--card", identifier)
 
-    if role not in known:
-        raise Refused(f"'{applet}' has no provisioning step for '{role}'")
+    if applet == PIV:
+        return tool.ykman_invocation("--device", identifier, "piv", "reset")
 
-    argv, variable = known[role]
-    return list(argv), variable
+    raise Refused(f"'{applet}' has no known reset sequence")
 
 
-def printable_sequence(applet: str, roles: list[str]) -> list[dict[str, Any]]:
+def set_command(applet: str, role: str, identifier: str) -> list[str]:
+    """The argv for one role's set step, scoped to one device by `identifier`. Built
+    rather than run, same reason `reset_command` is (ADR-0031): `plan` prints this exact
+    sequence, before any value exists to attach to it.
+
+    An `oct` argv carries `{old}`/`{new}` placeholder tokens standing in for a
+    `/proc/self/fd/<n>` path `tool.run_fd_paths` substitutes at run time -- unknowable in
+    advance, so `plan`'s print shows the token, not a real path. A `ykman` argv carries no
+    placeholder at all: its value travels on stdin, never in argv.
+    """
+    if applet == OPENPGP and role == "user":
+        return tool.oct_invocation(
+            "pin",
+            "--card",
+            identifier,
+            "set-user",
+            "--user-pin-old",
+            "{old}",
+            "--user-pin-new",
+            "{new}",
+        )
+
+    if applet == OPENPGP and role == "admin":
+        return tool.oct_invocation(
+            "pin",
+            "--card",
+            identifier,
+            "set-admin",
+            "--admin-pin-old",
+            "{old}",
+            "--admin-pin-new",
+            "{new}",
+        )
+
+    if applet == PIV and role == "pin":
+        return tool.ykman_invocation(
+            "--device", identifier, "piv", "access", "change-pin"
+        )
+
+    if applet == PIV and role == "puk":
+        return tool.ykman_invocation(
+            "--device", identifier, "piv", "access", "change-puk"
+        )
+
+    if applet == PIV and role == "management-key":
+        return tool.ykman_invocation(
+            "--device", identifier, "piv", "access", "change-management-key"
+        )
+
+    raise Refused(f"'{applet}' has no provisioning step for '{role}'")
+
+
+def _default(applet: str, role: str) -> str:
+    try:
+        return DEFAULTS[applet][role]
+    except KeyError:
+        raise Refused(f"'{applet}' has no provisioning step for '{role}'") from None
+
+
+def printable_sequence(
+    applet: str, roles: list[str], identifier: str
+) -> list[dict[str, Any]]:
     """The sequence as `plan` prints it, before any producer has run and before any
     value exists to attach to it."""
     sequence = [
         {
-            "argv": reset_command(applet),
-            "summary": f"reset the {applet} applet to stock",
+            "argv": reset_command(applet, identifier),
+            "summary": f"reset the {applet} applet on {identifier} to stock",
         }
     ]
 
     for role in sorted(roles):
-        argv, variable = set_command(applet, role)
         sequence.append(
             {
-                "argv": argv,
-                "summary": f"set '{role}' from the delivered producer (via ${variable})",
+                "argv": set_command(applet, role, identifier),
+                "summary": f"set '{role}' from the delivered producer",
             }
         )
 
@@ -108,14 +174,31 @@ def printable_sequence(applet: str, roles: list[str]) -> list[dict[str, Any]]:
 
 
 def commands(
-    applet: str, values: dict[str, str]
-) -> list[tuple[list[str], dict[str, str]]]:
-    """The sequence `apply` runs: the same argv `printable_sequence` prints, each paired
-    with the environment its value actually travels through."""
-    sequence = [(reset_command(applet), {})]
+    applet: str, identifier: str, values: dict[str, str]
+) -> list[Callable[[], str]]:
+    """The sequence `apply` runs: a zero-argument step per `printable_sequence` entry,
+    already bound to the real values and identifier -- calling each one in order performs
+    it."""
+    sequence: list[Callable[[], str]] = [
+        lambda argv=reset_command(applet, identifier): tool.run(argv)
+    ]
 
     for role in sorted(values):
-        argv, variable = set_command(applet, role)
-        sequence.append((argv, {variable: values[role]}))
+        sequence.append(_set_step(applet, role, identifier, values[role]))
 
     return sequence
+
+
+def _set_step(
+    applet: str, role: str, identifier: str, new_value: str
+) -> Callable[[], str]:
+    old_value = _default(applet, role)
+    argv = set_command(applet, role, identifier)
+
+    if applet == OPENPGP:
+        return lambda: tool.run_fd_paths(argv, {"{old}": old_value, "{new}": new_value})
+
+    if applet == PIV:
+        return lambda: tool.run_stdin(argv, [old_value, new_value])
+
+    raise Refused(f"'{applet}' has no provisioning step for '{role}'")
