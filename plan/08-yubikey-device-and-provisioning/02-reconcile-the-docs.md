@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/yubikey
   - scope/schema
-status: todo
+status: done
 blocked-by:
   - "[[plan/08-yubikey-device-and-provisioning/01-grilling-declarative-provisioning-and-the-secrets-file]]"
 ---
@@ -30,17 +30,17 @@ shape it may not currently describe.
       it, and do **not** add a superseded-by header, ADR-0057 explicitly preserves 0019's
       decision. ADR-0019's `requires:`-resolves-from-the-open-vault clause predates ADR-0049
       and is left for [[plan/10-documentation-reconciliation]]'s drift audit.
-- [ ] `docs/artifact-model.md` -- device secrets as generative artifacts; the derived
+- [x] `docs/artifact-model.md` -- device secrets as generative artifacts; the derived
       materialization; reconcile with whatever it currently assumes about outputs
-- [ ] `docs/plugins.md` -- device verbs and `proof`'s retry cost; producers and constraints;
+- [x] `docs/plugins.md` -- device verbs and `proof`'s retry cost; producers and constraints;
       core's reset annotation; the materialization's place beside device secrets
-- [ ] `docs/schema.md` -- `provision.<applet>` contents (policy fields, `pins.<name>`
+- [x] `docs/schema.md` -- `provision.<applet>` contents (policy fields, `pins.<name>`
       producers), the derived materialization, and the refusals: unselected producer,
       producer output failing its constraint
-- [ ] `docs/state.md` -- per-applet secret records and where the materialized file lands
-- [ ] `CONTEXT.md` -- *device secret* updated for per-applet granularity, *materialization*
+- [x] `docs/state.md` -- per-applet secret records and where the materialized file lands
+- [x] `CONTEXT.md` -- *device secret* updated for per-applet granularity, *materialization*
       if absent, *producer*, and provisioning-as-wipe against the existing *provisioning*
       entry
-- [ ] Add refusal fixtures under `tests/schema/refused/` for the new refusals, or state in
+- [x] Add refusal fixtures under `tests/schema/refused/` for the new refusals, or state in
       `docs/schema.md` that they land with the device plugin -- the file already carries
       that exception for ADR-0054's two, and the list must not quietly grow untested entries

@@ -56,13 +56,27 @@ The top two path levels are fixed and cryptid's alone to decide: a credential's
 `private/` or `public/`; its `type` picks the plugin subdirectory. `protocol.md`'s
 credential inventory — PGP, age, SSH — is what currently populates that second level;
 a new plugin adds a new subdirectory, nothing else changes. A device plugin follows the
-same rule: `private/yubikey/<device-name>/` holds that token's device secrets (PIN,
-PUK, management key), keyed by the device plugin's own name exactly like a credential
-type is. It holds records only for the applets that token declares under `provision`,
-since cryptid mints an applet's PINs precisely when it provisions that applet; the absence
-of a record is the on-disk expression of the same fact the schema declares, and needs no
-placeholder saying so. See [plugins.md](plugins.md#device-secrets) and
-[ADR-0054](adr/0054-applet-provisioning-is-declared-by-presence.md).
+same rule, one level deeper than a credential does: `private/yubikey/<device-name>/<applet>/`
+holds one applet's device secret — its PINs, PUK, and management key, as one
+`secret`-class artifact with its own generations — never a single per-token record. The
+device holds a subdirectory only for the applets it declares under `provision`, since
+cryptid mints an applet's PINs precisely when it provisions that applet; the absence of a
+subdirectory is the on-disk expression of the same fact the schema declares, and needs no
+placeholder saying so. Provisioning is a wipe, so a policy change re-mints the whole
+applet's secret as a new generation; rotating a PIN mints a new generation the same way,
+without touching the applet. See [plugins.md](plugins.md#device-secrets),
+[ADR-0054](adr/0054-applet-provisioning-is-declared-by-presence.md), and
+[ADR-0057](adr/0057-device-secrets-are-per-applet-with-a-derived-per-device-materialization.md).
+
+The operator-facing merge of those per-applet secrets — the `KEY=value` file replacing
+legacy `yubicodes.env` — is a **materialization**, keyed by the device's own name rather
+than any one applet's: `private/yubikey/<device-name>/<generation>/secrets.env`. It sits
+in the same `<class>/<type>/<name>/<generation>/` shape a group's materialization does
+(below), just under the device plugin's own subtree instead of a credential's, and it is
+`secret`-class because it merges live PINs rather than public facts. Cryptid never reads
+it back — a device secret is resolved from its own per-applet artifact, and this file
+exists for a human to read. See
+[ADR-0058](adr/0058-the-secrets-file-is-operator-facing-and-cryptid-never-reads-it-back.md).
 
 Inside its own `<class>/<type>/` box, a plugin owns the specific filenames it produces.
 Cryptid doesn't template or guess a plugin's internal structure; it only enforces the

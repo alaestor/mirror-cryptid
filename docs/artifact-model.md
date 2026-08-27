@@ -255,6 +255,50 @@ is enforced: *"no `host-resident` member may join `may-login-to-hosts`"* is chec
 > concept: multiple typed inputs, a convergence step, multiple typed outputs, each tested
 > by its own plugin. Worth deciding if it's ever needed, not before.
 
+## Device secrets and their materialization
+
+A hardware token's PINs, PUK, and management key are artifacts too, and they exercise a
+corner of this model groups don't: a **generative** artifact — minted material, never
+re-readable — that also has a **derived** materialization built over it, rather than over a
+set an operator chose.
+
+Each applet a device declares under `provision` gets its own `secret`-class artifact,
+minted by that applet's provisioning step and consuming entropy or an operator's typed
+value exactly as any other minted credential does; provisioning is a wipe, so a change to
+policy re-mints the whole applet's secret rather than converging a field, and PIN rotation
+alone is the in-place exception, a new generation applied without disturbing the applet's
+contents. See [plugins.md](plugins.md#device-secrets) for what "provisioning" and
+"rotation" cover, and [ADR-0057](adr/0057-device-secrets-are-per-applet-with-a-derived-per-device-materialization.md)
+and [ADR-0056](adr/0056-provisioning-is-a-wipe-and-rotation-is-the-only-in-place-operation.md)
+for the decisions.
+
+The operator-facing file — one legible file per token, `KEY=value` — is this model's
+**materialization**, structurally the same output a group produces over its members
+([Groups](#groups) above): an ordinary target with a name, a path, and generations, that
+re-derives when a member goes stale and never mints or spends a touch of its own. What
+differs from a group is membership. A group's `members` are a human's choice, written down
+because nothing else could supply it; this materialization's members are **derived**, read
+off exactly which applets that device declares under `provision`
+([ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md)) — there is no `members`
+list to declare, and no way for it to disagree with what was actually provisioned. Derived
+is not anonymous: it is still a verb target like any other artifact
+([ADR-0042](adr/0042-any-declared-artifact-is-a-verb-target.md)) and reachable by a typed
+edge a plugin declares ([ADR-0040](adr/0040-credential-references-are-typed-edges-a-plugin-declares.md)).
+
+Cryptid never reads this file back. A device secret resolves from the artifact and reaches
+a plugin by descriptor, the same as every other secret; the file has exactly one consumer,
+and that consumer is a human deciding whether to `source` it. See
+[ADR-0058](adr/0058-the-secrets-file-is-operator-facing-and-cryptid-never-reads-it-back.md).
+
+This also answers the question this section exists to settle: **does a hardware
+credential's material count as an artifact?** Yes, on the same terms as anything else here
+— an output with declared inputs, sitting in the never-re-readable branch of
+[the only question worth asking](#the-only-question-worth-asking) — and its being minted
+onto a piece of hardware rather than into a file changes nothing about that classification.
+`proof` for it means the applet's own verb contract, answered by the stored secret
+authenticating, spending a retry rather than a touch; see
+[plugins.md](plugins.md#the-credential-verb-contract-applied-to-a-device).
+
 ## Recipes
 
 > [!IMPORTANT]

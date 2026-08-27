@@ -153,9 +153,15 @@ from more than one source. Contrast [[Provisioning]].
 Bringing an *applet* to a declared configuration — its PINs, PUK, retry counters, and
 policies — as distinct from [[Landing]] a credential onto it. Declared per applet by the
 presence of a `provision.<applet>` block; an applet with no such block is one cryptid never
-provisions and holds no secrets for. See
-[ADR-0054](docs/adr/0054-applet-provisioning-is-declared-by-presence.md).
-_Avoid_: device setup, initialization (both blur the applet boundary)
+provisions and holds no secrets for. It is a **wipe, not a convergence**: `apply` on a
+drifted, already-provisioned applet resets it and reconfigures from stock — there is no
+per-field in-place fixup, because which fields are freely changeable is unknowable
+vendor/firmware trivia. Rotating a PIN is the one in-place exception, a new generation of
+that PIN's [[Device secret]] applied without a reset. See
+[ADR-0054](docs/adr/0054-applet-provisioning-is-declared-by-presence.md) and
+[ADR-0056](docs/adr/0056-provisioning-is-a-wipe-and-rotation-is-the-only-in-place-operation.md).
+_Avoid_: device setup, initialization (both blur the applet boundary), convergence (there is
+none here)
 
 **Landing**:
 Writing a credential's key material to a slot on an applet. Independent of
@@ -172,22 +178,55 @@ inside cryptid — a switch that chooses a double is a way to forge provisioning
 _Avoid_: mock, simulator, fake (used loosely and interchangeably elsewhere)
 
 **Device secret**:
-The vault-resident PIN/PUK/management-key material for a physical token, produced by the
-device plugin's own provisioning step the first time a token is set up. The private
-counterpart to Device inventory: inventory is the public record of a token's identity,
-a device secret is the secret-class material needed to administer it. Produced from
-entropy and a hardware interaction, so it can never be reproduced and is versioned as a
-generation like anything else in that position, and
-delivered to a dependent credential plugin's `requires:` block by resolving it from the
-open vault rather than re-prompting the operator every session. Not a `Credential` — it
-authenticates the operator to the device, not on anyone's behalf, and can't be `verify`d
-for content-correctness since PINs and PUKs aren't readable off hardware, only whether
-one is set. Not schema-declared, keeping secret material out of Nix source. Exists per
-[[Applet]], and only for applets the token declares under `provision` — cryptid mints an
-applet's PINs exactly when it provisions that applet. Lives at
-`private/yubikey/<device-name>/`, per [state.md](docs/state.md). See
-[ADR-0019](docs/adr/0019-device-secrets-are-vault-resident-artifacts.md).
+The vault-resident PIN/PUK/management-key material for one *applet* on a physical token —
+per applet, not per token, so provisioning OpenPGP alone can never rewrite a record holding
+PIV's PINs. The private counterpart to Device inventory: inventory is the public record of
+a token's identity, a device secret is the secret-class material needed to administer one
+applet. Produced from entropy or an operator-declared [[Producer]] and a hardware
+interaction, so it can never be reproduced and is versioned as a generation like anything
+else in that position — persisted before it is applied to the token, so the only reachable
+failure is a secret cryptid holds that the token hasn't accepted, never the reverse. A
+policy change re-mints it wholesale (provisioning is a wipe); rotating a PIN mints a new
+generation in place, applet contents untouched. Delivered to a dependent credential
+plugin's `requires:` block by resolving it from the open vault rather than re-prompting the
+operator every session. Not a `Credential` — it authenticates the operator to the device,
+not on anyone's behalf, and can't be `verify`d for content-correctness since PINs and PUKs
+aren't readable off hardware, only whether one is set. Not schema-declared, keeping secret
+material out of Nix source. Exists per [[Applet]], and only for applets the token declares
+under `provision` — cryptid mints an applet's PINs exactly when it provisions that applet.
+Lives at `private/yubikey/<device-name>/<applet>/`, per [state.md](docs/state.md). See
+[ADR-0019](docs/adr/0019-device-secrets-are-vault-resident-artifacts.md), amended by
+[ADR-0057](docs/adr/0057-device-secrets-are-per-applet-with-a-derived-per-device-materialization.md)
+for this granularity.
 _Avoid_: credential (this isn't one), PIN file
+
+**Materialization**:
+An operator-facing file merging several artifacts' current generations into one readable
+target — `recipients.txt` over a group's members, or the per-device `KEY=value` file over
+an [[Applet]]'s-worth of [[Device secret]]s. A group's materialization has **declared**
+members, chosen by the operator; a device's has **derived** members, read off exactly which
+applets that device declares under `provision`, so there is no member list to write or to
+disagree with the schema. Either way it is an ordinary verb target — named, generationed,
+`apply`-built, `probe`-checked — never a special file outside the model. Cryptid never
+reads a materialization back as its own input; it resolves the artifacts it merges
+directly. See
+[ADR-0057](docs/adr/0057-device-secrets-are-per-applet-with-a-derived-per-device-materialization.md)
+and
+[ADR-0058](docs/adr/0058-the-secrets-file-is-operator-facing-and-cryptid-never-reads-it-back.md).
+_Avoid_: export (this is not the deferred export mechanism; a materialization is generated
+by an ordinary recipe, an export mechanism would consume one)
+
+**Producer**:
+An operator's declared source for one minted value the schema needs but cryptid must not
+choose the shape of — a device secret's PIN, PUK, or management key. Exactly one of two
+spellings: `{ prompt = true; }`, an operator interaction, or `{ command = [ argv ]; }`, an
+external program's stdout read from a pipe and shown verbatim in `plan`. The owning plugin
+publishes the value's format constraint (digit count, byte length) and validates a
+producer's output against it before the value reaches hardware; an unselected producer, or
+one whose output fails the constraint, is refused. The constraint is a floor on format,
+never on entropy — cryptid cannot tell a weak producer from a strong one. See
+[ADR-0059](docs/adr/0059-a-secrets-producer-is-declared-and-its-output-is-validated.md).
+_Avoid_: generator (only half the spellings generate; the other half prompts)
 
 **Requires block**:
 A plugin verb's static declaration of what it needs to run (`vault-unlocked`,

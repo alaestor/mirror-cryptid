@@ -118,19 +118,50 @@ one is a one-place edit, not a find-and-replace across every credential that liv
 
 Device inventory is public: name, serial, purpose, the facts a credential's `device =
 "yubikey-primary"` field references. A token also has secret administrative material —
-PIN, PUK, management key — needed to provision or reset it, and that material doesn't
+PINs, a PUK, a management key — needed to provision or reset it, and that material doesn't
 fit the schema at all: it isn't a `Credential` (it authenticates the operator to the
 device, not on anyone's behalf), and it can't be schema-declared without putting secret
 material in Nix source, which no-lock-in already rules out for cryptid's own state.
 
-A **device secret** is the vault-resident answer: an artifact owned by the device
-plugin, produced by that plugin's own provisioning step the first time a token is set
-up. Setting a management key or PIN consumes entropy and a hardware interaction, so it can
-never be reproduced and gets exactly the treatment anything else in that position does —
-versioned as a generation, committed only after the plugin's own checks pass.
-It lives at `private/yubikey/<device-name>/...`, keyed by the device plugin's own name,
-the same convention every credential-type subdirectory already follows
-([state.md](state.md#layout)).
+A **device secret** is the vault-resident answer, and it is scoped **per applet, not per
+token**: provisioning OpenPGP produces one `secret`-class artifact, provisioning PIV
+produces another, and an applet absent from `provision` has no device secret at all. One
+record per token would silently vary with which applets happen to be declared, and
+provisioning OpenPGP alone would rewrite a record holding PIV's PINs — a write to material
+this plugin was told not to manage, the same failure applet-scoped convergence (below)
+exists to rule out. Minting one consumes entropy and a hardware interaction, so it can
+never be reproduced; it gets exactly the treatment anything else in that position does —
+versioned as a generation, committed only after the plugin's own checks pass, and *before*
+the material is written to the token, so the unrecoverable failure (a PIN live on a token
+cryptid never recorded) is unreachable. It lives under `private/yubikey/<device-name>/`,
+keyed by applet, the same convention every credential-type subdirectory already follows
+([state.md](state.md#layout)). See
+[ADR-0057](adr/0057-device-secrets-are-per-applet-with-a-derived-per-device-materialization.md)
+and [ADR-0056](adr/0056-provisioning-is-a-wipe-and-rotation-is-the-only-in-place-operation.md).
+
+**Provisioning is a wipe.** There is no in-place convergence for a policy field — which
+fields are freely changeable is vendor-and-firmware trivia nobody can hold accurately, and
+a table of it would be the policy branching [ADR-0003](adr/0003-rules-forbid-policy-branching.md)
+forbids. `apply` on a drifted, already-provisioned applet resets it and configures it from
+stock; `plan` says so before the operator agrees. **Rotation is the one exception**, and a
+different axis: rotating a PIN is non-destructive and universally supported, so it mints a
+new generation of that one device-secret artifact and applies it with the PIN-change
+command, applet contents untouched. `plan` says which of the two a step is, and never mixes
+them in one step.
+
+**A secret's producer is declared; its output is validated.** For each PIN-like value the
+plugin publishes the applet's own format constraint — a PIV PIN is 6–8 digits, an OpenPGP
+PIN is 6 or more characters, a PUK is 8 digits, a management key is 24 bytes — and the
+operator declares how it is produced: `{ prompt = true; }` for an interactive value, or
+`{ command = [...]; }`, an argv read from a pipe and never a shell string, so it appears
+verbatim in `plan` before anything runs. The plugin validates the producer's output against
+its published constraint before it goes near the token; a non-conforming producer, or one
+left unselected, is refused at `plan` time rather than discovered against hardware. The
+constraint is a floor on format, never on entropy — cryptid cannot tell a weak producer from
+a strong one, and an operator naming an external command owns whether it is on `$PATH`.
+`prompt` is not special-cased in core: it is a producer whose implementation is an operator
+interaction, joining the touch/PIN drumbeat below exactly like a vault-resolved PIN does.
+See [ADR-0059](adr/0059-a-secrets-producer-is-declared-and-its-output-is-validated.md).
 
 Once provisioned, a credential plugin that declares `pin: admin` or similar in its
 `requires:` block gets that material resolved from the open vault automatically, not by
@@ -139,7 +170,36 @@ to ask for after the first time. A missing device secret is a decision the same 
 missing minted credential is (the operator provisions it), never something silently
 regenerated. See [tooling.md](tooling.md#pin-puk-and-management-key-handling) for how
 `oct`/`ykman` actually receive this material once resolved, and
-[ADR-0019](adr/0019-device-secrets-are-vault-resident-artifacts.md).
+[ADR-0019](adr/0019-device-secrets-are-vault-resident-artifacts.md) — amended by
+ADR-0057 above for granularity, its class/versioning/atomic-commit reasoning otherwise
+unchanged.
+
+### The device secrets file: a derived materialization, not a second artifact kind
+
+The operator still wants to read *one* file per token, the thing the legacy
+`yubicodes.env` was actually good at. Cryptid already has the shape for that: the
+per-device file is a **materialization** over the per-applet device secrets, the same
+relationship `recipients.txt` has to the age credentials it merges
+([artifact-model.md](artifact-model.md#groups)). It is **derived, not declared** — its
+members are exactly the applets that device declares under `provision`, so declaring
+`provision.openpgp` is what puts OpenPGP's secrets in the file, and there is no
+`members` list an operator writes or could get out of sync with `provision`. It is
+otherwise an ordinary target: it has a name, a path, and generations, `apply` builds it,
+`probe` reports whether it still matches the current generation of each applet's secret,
+and it is reachable by a typed edge like anything else declared
+([ADR-0042](adr/0042-any-declared-artifact-is-a-verb-target.md),
+[ADR-0040](adr/0040-credential-references-are-typed-edges-a-plugin-declares.md)). Only the
+current generation of each applet secret is materialized, so a rotated PIN never lingers in
+the file the operator reads.
+
+The file's format is `KEY=value`, chosen for the recovery invariant: legible by eye and
+`source`able with nothing installed. Cryptid is not a reader of it — a device secret is
+resolved from the artifact and delivered by descriptor exactly as every other secret is,
+never by parsing this file back — so sourcing it is a documented convenience whose cost
+(every PIN lands in a process environment) is stated in the file's own header, not a
+mechanism cryptid depends on. `recover` renders its answer from the same per-applet
+artifacts rather than pointing at this file. See
+[ADR-0058](adr/0058-the-secrets-file-is-operator-facing-and-cryptid-never-reads-it-back.md).
 
 ### Applet provisioning is per applet, and declared by presence
 
@@ -174,6 +234,27 @@ applet cryptid was not told to provision; transports are disabled by explicit en
 rather than `--disable-all`; and `plan` names, per applet, what each step destroys. See
 [ADR-0054](adr/0054-applet-provisioning-is-declared-by-presence.md) and
 [ADR-0055](adr/0055-cryptid-touches-only-the-applets-it-was-told-to-touch.md).
+
+**A reset is announced with the credential names it endangers, not by the device plugin.**
+`ykman piv reset` destroys every key resident in the PIV applet, and the operator agreeing
+to a reset needs to know what that costs in terms they declared, not in terms of an applet
+they may not think of by that name. Enumerating "which credentials live on this applet" is
+exactly the hub behaviour the no-hub warning above forbids the device plugin from doing —
+it would mean the device plugin knowing about every credential type's landing facts. So
+**core** does the enumeration, from the `device =` edges credential plugins already declare,
+and annotates the reset step in `plan`'s output with the credentials it names. The device
+plugin still originates and executes the reset; it just never has to know what is riding on
+it.
+
+### The credential verb contract, applied to a device
+
+A device secret's `proof` uses the same contract every credential's does, with the
+answer given the applet's own meaning: `proof` succeeds when the stored PIN, PUK, or
+management key still authenticates against the token. Unlike a credential's hardware
+`proof`, this one does not cost a touch — it costs a **retry decrement**, the applet's own
+budget for a wrong PIN, so `proof` on a device secret is not a free, unlimited check the way
+a touchless `verify` is. `requires:` and the touch/retry announcement below account for it
+the same way they account for anything else that spends a limited resource.
 
 ## Plugin verb contract
 

@@ -111,6 +111,8 @@ here.
       # what cryptid sets on this applet; declaring it at all is the instruction
       touchPolicy = "cached";
       retries = { user = 5; admin = 3; reset = 3; };
+      pins.user  = { prompt = true; };                 # operator types it, daily
+      pins.admin = { command = [ "diceware" "-n" "5" ]; };   # minted, nobody types it
     };
     # PIV is absent: cryptid neither provisions nor resets it, and holds none of its PINs.
   };
@@ -267,12 +269,24 @@ name the token, never secret material.
 | `meta.description` | Free text. |
 | `serial` | The token's serial, as the device plugin enumerates it. Public. |
 | `provision.<applet>` | Declared per applet, and **declared by presence**: a block here is the instruction to provision that applet, and omission is the instruction not to. There is no `false`, the same way an undeclared SSH key is not an SSH key declared off. Its fields carry no defaults per [ADR-0005](adr/0005-no-protocol-level-defaults.md), so an empty block is refused. |
+| `provision.<applet>.touchPolicy`, `.retries`, … | The applet's own policy fields — touch policy, retry counters, and whatever else that applet's `oct`/`ykman` surface exposes. Cryptid invents no vocabulary here; these are the applet's own settings, stated because [ADR-0005](adr/0005-no-protocol-level-defaults.md) leaves them with no default. Provisioning is a wipe: `apply` on a drifted, already-provisioned applet resets it and reapplies these from stock, never converges a single field. See [ADR-0056](adr/0056-provisioning-is-a-wipe-and-rotation-is-the-only-in-place-operation.md). |
 | `provision.<applet>.transports` | Where an applet's reachability is configurable, the transports to disable, **enumerated explicitly**. Never a sweep: `--disable-all` has a blast radius defined by whatever happens to be on the token. |
+| `provision.<applet>.pins.<name>` | One producer declaration per PIN-like value the applet needs (a PIV `pins.user`/`pins.puk`, an OpenPGP `pins.user`/`pins.admin`/`pins.reset`, a management key). Exactly one of two spellings, no default: `{ prompt = true; }` for an operator-typed value, or `{ command = [ "argv" "..." ]; }`, read from a pipe and shown verbatim in `plan`. The applet's own format constraint (digit count, byte length, minimum length) is published by the plugin and validated against the producer's output at `plan` time, before anything reaches the token. See [ADR-0059](adr/0059-a-secrets-producer-is-declared-and-its-output-is-validated.md). |
 
 Declaring `provision` for an applet is what makes cryptid hold that applet's PINs; nothing
 declares that separately, because it follows. An applet cryptid does not provision is one
 whose PINs are an operator interaction and whose keys cryptid will not reset. See
 [ADR-0054](adr/0054-applet-provisioning-is-declared-by-presence.md) and
+[plugins.md](plugins.md#device-secrets).
+
+Each declared applet's PINs, PUK, and management key materialize as their own
+`secret`-class artifact, one per applet, never one per token — provisioning OpenPGP alone
+must not be able to rewrite a record holding PIV's PINs. The operator-facing file that
+merges them per device is **not declared in schema**: its members are read off which
+applets that device declares under `provision`, so there is no `members` list to write and
+no way for it to disagree with what was actually provisioned. See
+[ADR-0057](adr/0057-device-secrets-are-per-applet-with-a-derived-per-device-materialization.md),
+[artifact-model.md](artifact-model.md#device-secrets-and-their-materialization), and
 [plugins.md](plugins.md#device-secrets).
 
 ### Group
@@ -411,6 +425,13 @@ pinning. The schema should refuse to evaluate when:
   provision — refused naming the fields that want values, because on the path that resets
   applets, guessing at intent is the wrong instinct
 - a declared transport disable would strand an applet the same device declares
+- a `provision.<applet>.pins.<name>` (or the management key) has no producer selected —
+  neither `prompt` nor `command` — since there is no default spelling
+  ([ADR-0059](adr/0059-a-secrets-producer-is-declared-and-its-output-is-validated.md))
+- a `provision.<applet>.pins.<name>` producer's output fails the applet's published format
+  constraint — this one is not a pure evaluation-time check, since a `command` producer
+  runs, but it is refused before the value goes near the token, at the same `plan`-time
+  point every other refusal here occupies
 - a group requires mutual encryptability and its members' algorithms are incompatible
 - a credential omits `rotationCadence` or `algorithm`, or the schema omits `schemaVersion`
 - a reference dangles: a `recovery`, a group member, a credential's `identity`, or any
@@ -429,10 +450,14 @@ disk is `verify`'s job.
 
 Catching these at eval — before touching hardware — is most of the point. Every entry
 here has a fixture under `tests/schema/refused/` that must fail to evaluate; a validator
-with no failing test proves nothing. The two `provision` entries are the exception, and a
-deliberate one: `devices.<name>.provision` is designed and not yet built, so those refusals
-land with the device plugin, and their fixtures land with them. The fixtures are inputs to `checks.schema`, so they
-change with the evaluator that reads them, not with this document.
+with no failing test proves nothing. The exception, and a deliberate one, is every refusal
+under `devices.<name>.provision`: an empty block, a stranded transport, an unselected PIN
+producer, and a producer whose output fails its constraint — four in total, all designed
+here and not yet built, so all four land with the device plugin and their fixtures land
+with them. This exception list must not quietly grow past what is named here — the two new
+producer refusals join the pre-existing pair under the same deferral, not a separate,
+silent one. The fixtures are inputs to `checks.schema`, so they change with the evaluator
+that reads them, not with this document.
 
 ## Nothing is inferred
 
