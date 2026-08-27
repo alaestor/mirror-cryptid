@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/yubikey
   - scope/nix
-status: todo
+status: done
 blocked-by:
   - "[[plan/07-hardware-simulation/03-the-applet-rig]]"
 ---
@@ -62,14 +62,39 @@ Python virtual-ICC framework it also ships, is not a dependency -- see
 > few lines of `flake.nix`. See [[plan/07-hardware-simulation/README]].
 
 # Tasks
-- [ ] Build the runner: user and mount namespace, `/run/pcscd`, `/dev/bus/usb`, and every
+- [x] Build the runner: user and mount namespace, `/run/pcscd`, `/dev/bus/usb`, and every
       `/dev/hidraw*` shadowed, an unprivileged `pcscd` with a vpcd-only reader
       configuration and an empty hotplug drop directory
-- [ ] Prove the isolation rather than asserting it: a self-test that the host daemon is
+- [x] Prove the isolation rather than asserting it: a self-test that the host daemon is
       unreachable from inside, that the only reader present is the virtual one, and that a
       token-enumerating command finds nothing while the double is not running
-- [ ] Report an unavailable harness as a recorded skip, never a pass -- no unprivileged
+- [x] Report an unavailable harness as a recorded skip, never a pass -- no unprivileged
       user namespaces is the case that matters
-- [ ] Expose the runner as a flake output and a dev-shell entry, so every later entry point
+- [x] Expose the runner as a flake output and a dev-shell entry, so every later entry point
       has exactly one way in
-- [ ] Keep the harness free of cryptid's vocabulary and imports
+- [x] Keep the harness free of cryptid's vocabulary and imports
+
+# Outcome
+
+Built as `hardware-double/`, its own top-level directory and flake-parts module, wired into
+the generated `flake.nix` by the single import in `modules/core/hardware-double.nix` --
+that file is the entire coupling point; deleting the directory and that import is the whole
+of extracting it later.
+
+`hardware-double-harness` (`packages`/`apps`, and in `devShells.hardware-double`) is a
+two-stage script: `run.sh` probes for unprivileged user namespaces and exits `77` if
+they're unavailable -- a recorded skip, not a pass -- then unshares user and mount and
+hands off to `isolate.sh`, which shadows `/run`, `/dev/bus/usb`, and every `/dev/hidraw*`
+that exists, reconstructs `/run/current-system` and `/run/user/$UID`, starts a `pcscd`
+scoped to a reader-conf directory holding only `vsmartcard-vpcd`'s entry and an empty
+hotplug drop directory, and then runs the caller's command. Only `libifdvpcd.so` and
+`etc/reader.conf.d/vpcd` are consumed from `vsmartcard-vpcd`; `vicc` is not a dependency of
+anything here.
+
+`hardware-double-self-test` proves the isolation rather than asserting it: with
+`HARNESS_START_PCSCD=0` it shows a token-enumerating command finding nothing -- there is no
+daemon on the other end of the socket at all, host's included -- and with the double
+running it shows `opensc-tool --list-readers` naming only "Virtual PCD" (vpcd's config
+exposes two slots of that one reader, not two readers). `nix run .#hardware-double-harness`
+and `nix run .#hardware-double-self-test` both work; `nix flake check` passes with the new
+outputs in place.
