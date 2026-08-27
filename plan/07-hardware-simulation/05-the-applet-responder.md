@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/yubikey
   - scope/nix
-status: todo
+status: done
 blocked-by:
   - "[[plan/07-hardware-simulation/03-the-applet-rig]]"
 ---
@@ -55,14 +55,50 @@ that key to its default.
 > to know about.
 
 # Tasks
-- [ ] Verify the exact APDU shapes against the OpenPGP card and PIV specifications, not
+- [x] Verify the exact APDU shapes against the OpenPGP card and PIV specifications, not
       against `oct`/`ykman` source -- the double stands in for a card, not for a tool's
       assumptions about one
-- [ ] Build the responder for the OpenPGP command subset: PIN change, admin PIN change,
+- [x] Build the responder for the OpenPGP command subset: PIN change, admin PIN change,
       factory reset, retry-counter decrement and block
-- [ ] Build the responder for the PIV subset: PIN and PUK change, management-key change by
+- [x] Build the responder for the PIV subset: PIN and PUK change, management-key change by
       real `GENERAL AUTHENTICATE` mutual authentication, reset
-- [ ] Unit tests driving the responder with raw command APDUs -- no socket, no `pcscd` --
+- [x] Unit tests driving the responder with raw command APDUs -- no socket, no `pcscd` --
       for the claims tier one cannot make: a sequence leaves the applet holding a subkey, a
       retry counter decrements and then blocks, a reset destroys key material
-- [ ] Keep the responder free of cryptid's vocabulary and imports
+- [x] Keep the responder free of cryptid's vocabulary and imports
+
+# Outcome
+
+`hardware-double/responder/` -- `apdu.py` (an ISO 7816-4 command/response shape shared by
+both applets, no card- or vendor-specific vocabulary), `openpgp.py`, `piv.py`, and
+`des.py` (a pure, dependency-free 3-key Triple DES-ECB, since no stdlib module offers DES
+and the management-key handshake in SP 800-73-4 Part 2 Appendix A.2 needs it -- verified
+against the FIPS 81 single-DES test vector and the spec's own worked example, not
+vendored). Each applet module's docstring names the exact section of the OpenPGP card
+3.4.1 spec or SP 800-73-4 Part 2 verified for every command it handles, and Yubico's own
+PIV APDU reference for `INS 'FB'` reset, which is proprietary and outside NIST's document.
+
+Retry counters decrement on failure and block at zero rather than going negative,
+`VERIFY`/`CHANGE REFERENCE DATA`/`RESET RETRY COUNTER` all update them per-spec, and
+`TERMINATE DF`+`ACTIVATE FILE` (OpenPGP) and `INS 'FB'` (PIV, gated on both PIN and PUK
+being blocked, matching Yubico's own precondition) both reset applet state to factory
+defaults -- destroying any subkey or key-slot material generated beforehand.
+
+Tests live at `tests/test_hardware_double_responder.py`, discovered by `checks.unit`
+alongside cryptid's own suite: the constraint from the task note was that the
+*responder's* imports stay clear of cryptid, not that its tests need a separate runner, so
+the test file path-hacks `hardware-double/` onto `sys.path` itself rather than the
+responder depending on cryptid's `PYTHONPATH` convention. It has its own tests for each of
+the three claims tier one cannot make (a sequence leaves the applet holding a subkey, a
+retry counter decrements then blocks, a reset destroys key material) for both applets,
+plus the PIV mutual-authentication handshake exercised end-to-end via the responder rather
+than asserted against directly -- a handshake that always succeeded would make the
+reset-destroys-key-material claim untestable.
+
+`hardware-double/flake-module.nix` gained `packages.hardware-double-responder`: a plain
+copy of the (stdlib-only, build-system-free) source tree into an importable path. Nothing
+consumes it yet -- 06's virtual reader is the first caller, by putting it on a
+`PYTHONPATH` -- so this is a package reference waiting for that caller rather than a
+relative-path reach into a sibling directory when it lands. `nix flake check`'s
+`checks.unit` and `checks.format` both pass with the new files in place; `nix build
+.#hardware-double-responder` builds.

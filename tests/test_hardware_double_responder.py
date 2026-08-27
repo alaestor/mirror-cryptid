@@ -1,0 +1,286 @@
+"""Tier two's responder (plan/07-hardware-simulation/05-the-applet-responder.md), driven
+directly with raw command APDUs -- no socket, no `pcscd`, no namespace. This is the
+package this file exists to gate: `hardware-double/responder/` imports nothing from
+cryptid, so this test file is the one place that path-hacks it onto `sys.path` rather
+than the responder depending on cryptid's `PYTHONPATH` convention itself. It runs
+alongside cryptid's own tests under `checks.unit` (`tests/` is the discovery root either
+way), which is the constraint the task note draws: the responder's *code* may not import
+cryptid, not that its *tests* can't share a test runner with cryptid's.
+
+The three claims tier one cannot make, per the task file: a sequence leaves the applet
+holding a subkey, a retry counter decrements and then blocks, a reset destroys key
+material. Each has its own test below; the rest are shape/spec-conformance tests that
+make the APDU-shape claim in each module's docstring checkable rather than asserted.
+"""
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware-double"))
+
+from responder import CommandAPDU, OpenPGPApplet, PIVApplet  # noqa: E402
+from responder.des import (  # noqa: E402
+    triple_des_ecb_decrypt,
+    triple_des_ecb_encrypt,
+)
+
+SW_OK = b"\x90\x00"
+
+
+def _c(cla, ins, p1, p2, data=b""):
+    return CommandAPDU(cla, ins, p1, p2, data)
+
+
+class TripleDES(unittest.TestCase):
+    def test_encrypt_then_decrypt_round_trips(self):
+        key = bytes(range(24))
+        plaintext = b"12345678"
+        ciphertext = triple_des_ecb_encrypt(plaintext, key)
+        self.assertNotEqual(ciphertext, plaintext)
+        self.assertEqual(triple_des_ecb_decrypt(ciphertext, key), plaintext)
+
+
+class OpenPGPVerify(unittest.TestCase):
+    def test_correct_pin_verifies(self):
+        applet = OpenPGPApplet()
+        self.assertEqual(applet.handle(_c(0x00, 0x20, 0x00, 0x82, b"123456")), SW_OK)
+
+    def test_retry_counter_decrements_then_blocks(self):
+        """One of the two claims tier one cannot make: a retry counter decrements on a
+        bad PIN and then blocks the password once exhausted."""
+        applet = OpenPGPApplet()
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x20, 0x00, 0x82, b"000000")), b"\x63\xc2"
+        )
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x20, 0x00, 0x82, b"000000")), b"\x63\xc1"
+        )
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x20, 0x00, 0x82, b"000000")), b"\x69\x83"
+        )
+        # Blocked stays blocked even against the correct PIN.
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x20, 0x00, 0x82, b"123456")), b"\x69\x83"
+        )
+
+    def test_wrong_length_reports_remaining_retries_without_data(self):
+        applet = OpenPGPApplet()
+        self.assertEqual(applet.handle(_c(0x00, 0x20, 0x00, 0x82)), b"\x63\xc3")
+
+
+class OpenPGPChangeReferenceData(unittest.TestCase):
+    def test_user_pin_change_then_new_pin_verifies(self):
+        applet = OpenPGPApplet()
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x24, 0x00, 0x81, b"123456654321")),
+            SW_OK,
+        )
+        self.assertEqual(applet.handle(_c(0x00, 0x20, 0x00, 0x82, b"654321")), SW_OK)
+
+    def test_admin_pin_change_then_new_pin_verifies(self):
+        applet = OpenPGPApplet()
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x24, 0x00, 0x83, b"1234567887654321")),
+            SW_OK,
+        )
+        self.assertEqual(applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"87654321")), SW_OK)
+
+
+class OpenPGPFactoryReset(unittest.TestCase):
+    def test_reset_destroys_key_material(self):
+        """The second claim tier one cannot make: a reset destroys key material -- here,
+        a subkey generated before the reset is gone after it."""
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        applet.handle(_c(0x00, 0x47, 0x80, 0x00, bytes([0xB6, 0x00])))
+        self.assertTrue(applet.subkeys["sig"])
+
+        self.assertEqual(applet.handle(_c(0x00, 0xE6, 0x00, 0x00)), SW_OK)
+        self.assertEqual(applet.handle(_c(0x00, 0x44, 0x00, 0x00)), SW_OK)
+
+        self.assertEqual(applet.subkeys, {})
+        self.assertEqual(applet.handle(_c(0x00, 0x20, 0x00, 0x82, b"123456")), SW_OK)
+
+    def test_terminate_df_without_admin_pin_is_refused(self):
+        applet = OpenPGPApplet()
+        self.assertEqual(applet.handle(_c(0x00, 0xE6, 0x00, 0x00)), b"\x69\x82")
+
+    def test_terminate_df_is_allowed_once_admin_pin_is_blocked(self):
+        applet = OpenPGPApplet()
+        for _ in range(3):
+            applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"wrong"))
+        self.assertTrue(applet.pw3.blocked())
+        self.assertEqual(applet.handle(_c(0x00, 0xE6, 0x00, 0x00)), SW_OK)
+
+
+class OpenPGPKeyGeneration(unittest.TestCase):
+    def test_leaves_the_applet_holding_a_subkey(self):
+        """The third claim tier one cannot make: a sequence leaves the applet holding a
+        subkey."""
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x47, 0x80, 0x00, bytes([0xB6, 0x00])))[-2:],
+            SW_OK,
+        )
+        self.assertEqual(applet.subkeys, {"sig": True})
+
+    def test_refused_without_admin_pin(self):
+        applet = OpenPGPApplet()
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x47, 0x80, 0x00, bytes([0xB6, 0x00])))[-2:],
+            b"\x69\x82",
+        )
+
+
+class PIVVerify(unittest.TestCase):
+    def test_correct_pin_verifies(self):
+        applet = PIVApplet()
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"123456\xff\xff")), SW_OK
+        )
+
+    def test_retry_counter_decrements_then_blocks(self):
+        applet = PIVApplet()
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"000000\xff\xff")), b"\x63\xc2"
+        )
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"000000\xff\xff")), b"\x63\xc1"
+        )
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"000000\xff\xff")), b"\x69\x83"
+        )
+
+
+class PIVChangeReferenceData(unittest.TestCase):
+    def test_pin_change_then_new_pin_verifies(self):
+        applet = PIVApplet()
+        old = b"123456\xff\xff"
+        new = b"654321\xff\xff"
+        self.assertEqual(applet.handle(_c(0x00, 0x24, 0x00, 0x80, old + new)), SW_OK)
+        self.assertEqual(applet.handle(_c(0x00, 0x20, 0x00, 0x80, new)), SW_OK)
+
+    def test_puk_change(self):
+        applet = PIVApplet()
+        old = b"12345678"
+        new = b"87654321"
+        self.assertEqual(applet.handle(_c(0x00, 0x24, 0x00, 0x81, old + new)), SW_OK)
+        self.assertTrue(applet.puk.check(new))
+
+
+class PIVResetRetryCounter(unittest.TestCase):
+    def test_puk_unblocks_pin_and_sets_a_new_one(self):
+        applet = PIVApplet()
+        for _ in range(3):
+            applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"000000\xff\xff"))
+        self.assertTrue(applet.pin.blocked())
+
+        new_pin = b"111111\xff\xff"
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x2C, 0x00, 0x80, b"12345678" + new_pin)),
+            SW_OK,
+        )
+        self.assertFalse(applet.pin.blocked())
+        self.assertEqual(applet.handle(_c(0x00, 0x20, 0x00, 0x80, new_pin)), SW_OK)
+
+
+class PIVManagementKeyMutualAuthentication(unittest.TestCase):
+    """SP 800-73-4 Part 2 Appendix A.2's own worked example, driven through the
+    responder rather than asserted against directly, to prove the handshake -- not just
+    that the responder returns success unconditionally, which would make the
+    reset-destroys-key-material claim below untestable."""
+
+    def _authenticate(self, applet: PIVApplet, key: bytes) -> bool:
+        witness_response = applet.handle(
+            _c(0x00, 0x87, 0x00, 0x9B, b"\x7c\x02\x80\x00")
+        )
+        self.assertEqual(witness_response[:4], b"\x7c\x0a\x80\x08")
+        encrypted_witness = witness_response[4:12]
+        witness = triple_des_ecb_decrypt(encrypted_witness, key)
+
+        challenge = bytes(range(9, 17))
+        body = b"\x7c\x16\x80\x08" + witness + b"\x81\x08" + challenge + b"\x82\x00"
+        reply = applet.handle(_c(0x00, 0x87, 0x00, 0x9B, body))
+        if reply[-2:] != SW_OK:
+            return False
+        encrypted_challenge = reply[4:12]
+        return triple_des_ecb_decrypt(encrypted_challenge, key) == challenge
+
+    def test_correct_management_key_authenticates(self):
+        applet = PIVApplet()
+        self.assertTrue(self._authenticate(applet, applet.management_key))
+        self.assertTrue(applet.management_key_authenticated)
+
+    def test_wrong_management_key_does_not_authenticate(self):
+        applet = PIVApplet()
+        wrong_key = bytes(range(24, 48))
+        self.assertFalse(self._authenticate(applet, wrong_key))
+        self.assertFalse(applet.management_key_authenticated)
+
+    def test_change_management_key_is_effective(self):
+        applet = PIVApplet()
+        default_key = applet.management_key
+        self.assertTrue(self._authenticate(applet, default_key))
+
+        new_key = bytes(range(24))
+        applet.management_key = new_key
+        applet.management_key_authenticated = False
+
+        self.assertFalse(self._authenticate(applet, default_key))
+        self.assertTrue(self._authenticate(applet, new_key))
+
+
+class PIVKeyGeneration(unittest.TestCase):
+    def test_leaves_the_applet_holding_a_key(self):
+        applet = PIVApplet()
+        encrypted_witness = applet.handle(
+            _c(0x00, 0x87, 0x00, 0x9B, b"\x7c\x02\x80\x00")
+        )[4:12]
+        witness = triple_des_ecb_decrypt(encrypted_witness, applet.management_key)
+        challenge = bytes(range(1, 9))
+        body = b"\x7c\x16\x80\x08" + witness + b"\x81\x08" + challenge + b"\x82\x00"
+        applet.handle(_c(0x00, 0x87, 0x00, 0x9B, body))
+        self.assertTrue(applet.management_key_authenticated)
+
+        response = applet.handle(_c(0x00, 0x47, 0x00, 0x9A))
+        self.assertEqual(response[-2:], SW_OK)
+        self.assertEqual(applet.keys, {"auth": True})
+
+
+class PIVReset(unittest.TestCase):
+    def test_reset_requires_pin_and_puk_both_blocked(self):
+        applet = PIVApplet()
+        self.assertEqual(applet.handle(_c(0x00, 0xFB, 0x00, 0x00)), b"\x69\x85")
+
+    def test_reset_destroys_key_material(self):
+        """The third claim tier one cannot make: a reset destroys key material."""
+        applet = PIVApplet()
+        # Generate a key, so there is key material to destroy.
+        encrypted_witness = applet.handle(
+            _c(0x00, 0x87, 0x00, 0x9B, b"\x7c\x02\x80\x00")
+        )[4:12]
+        witness = triple_des_ecb_decrypt(encrypted_witness, applet.management_key)
+        challenge = bytes(range(1, 9))
+        body = b"\x7c\x16\x80\x08" + witness + b"\x81\x08" + challenge + b"\x82\x00"
+        applet.handle(_c(0x00, 0x87, 0x00, 0x9B, body))
+        applet.handle(_c(0x00, 0x47, 0x00, 0x9A))
+        self.assertEqual(applet.keys, {"auth": True})
+
+        for _ in range(3):
+            applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"000000\xff\xff"))
+        for _ in range(3):
+            applet.handle(_c(0x00, 0x2C, 0x00, 0x80, b"00000000" + b"111111\xff\xff"))
+        self.assertTrue(applet.pin.blocked())
+        self.assertTrue(applet.puk.blocked())
+
+        self.assertEqual(applet.handle(_c(0x00, 0xFB, 0x00, 0x00)), SW_OK)
+
+        self.assertEqual(applet.keys, {})
+        self.assertTrue(applet.pin.check(b"123456\xff\xff"))
+        self.assertTrue(applet.puk.check(b"12345678"))
+
+
+if __name__ == "__main__":
+    unittest.main()

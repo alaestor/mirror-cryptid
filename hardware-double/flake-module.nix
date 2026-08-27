@@ -74,10 +74,22 @@
             makeWrapper ${lib.getExe selfTest} "$out/bin/hardware-double-self-test" \
               --set HARNESS_RUN ${wrappedHarness}/bin/hardware-double-harness
           '';
+
+      # 05's APDU responder (plan/07-hardware-simulation/05-the-applet-responder.md):
+      # pure stdlib-only Python, no build system, so a plain copy into an importable
+      # source tree is all this package needs to be. 06's virtual reader is the first
+      # consumer, by putting this on its PYTHONPATH; today, nothing does, and this
+      # output exists so that's a package reference rather than a relative-path reach
+      # into a sibling directory when it lands.
+      responder = pkgs.runCommandLocal "hardware-double-responder" { } ''
+        mkdir -p "$out/lib/python"
+        cp -r ${./responder} "$out/lib/python/responder"
+      '';
     in
     {
       packages.hardware-double-harness = wrappedHarness;
       packages.hardware-double-self-test = wrappedSelfTest;
+      packages.hardware-double-responder = responder;
 
       apps.hardware-double-harness = {
         type = "app";
