@@ -1,0 +1,243 @@
+#!/usr/bin/env python3
+"""06's vpcd wire client (plan/07-hardware-simulation/06-the-virtual-reader.md): the
+smart-card side of `vsmartcard-vpcd`'s wire protocol -- TCP, two-byte big-endian
+length-prefixed frames, one-byte control opcodes for power on, power off, reset, and ATR
+-- dispatching every APDU it receives into 05's responder (`hardware-double/responder`).
+Imports nothing from cryptid and speaks none of its vocabulary beyond readers, cards, and
+APDUs; started as this module rather than the responder or the harness importing anything
+from it, so extracting this later is still a folder deletion and one flake-module line.
+
+The wire protocol is vsmartcard's own, not `vicc`'s: only the framing and control-opcode
+values documented in `virtualsmartcard/src/vpcd/vpcd.h` are used here (`VPCD_CTRL_LEN` 1;
+`VPCD_CTRL_OFF`/`_ON`/`_RESET`/`_ATR` 0/1/2/4), verified against `vpcd.c`'s
+`sendToVICC`/`recvFromVICC` framing directly -- a 2-byte big-endian length prefix, then
+that many payload bytes, where a 1-byte payload equal to one of the four control values is
+a control message and anything else is an APDU. `vicc`, the Python virtual-ICC framework
+`vsmartcard-vpcd` also ships, is not imported or vendored; see
+plan/07-hardware-simulation/06-the-virtual-reader.md for why.
+
+`04`'s `libifdvpcd.so`, loaded by the harness's own `pcscd`, is configured (in
+`etc/reader.conf.d/vpcd`, DEVICENAME `/dev/null:0x8C7B`) to run in *server* mode: it opens
+a listening socket on port 35963 (slot 0) at reader-init time and waits for the card side
+to connect. This client is therefore the TCP client, connecting out, not a server; the
+double serves one card in one slot, so only 35963 (not the second slot's 35964) is used.
+
+SELECT (INS 'A4', P1 '04') is not part of 05's responder: `OpenPGPApplet` and `PIVApplet`
+each model one applet's state, and neither models file/application selection -- that is
+this module's job, not the responder's. AID matching below is a startswith/prefix match on
+each spec's own registered AID, not a byte-for-byte match against one card's serial number
+or version, since PC/SC clients truncate or pad AIDs in tool-specific ways this double does
+not need to reproduce to route correctly.
+"""
+
+from __future__ import annotations
+
+import argparse
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+from responder import CommandAPDU, OpenPGPApplet, PIVApplet
+from responder.apdu import SW_INS_NOT_SUPPORTED, response
+
+VPCD_HOST = "127.0.0.1"
+VPCD_PORT = 35963
+
+VPCD_CTRL_OFF = 0
+VPCD_CTRL_ON = 1
+VPCD_CTRL_RESET = 2
+VPCD_CTRL_ATR = 4
+_VPCD_CONTROL_VALUES = frozenset(
+    {VPCD_CTRL_OFF, VPCD_CTRL_ON, VPCD_CTRL_RESET, VPCD_CTRL_ATR}
+)
+
+# Minimal, spec-valid ISO/IEC 7816-3 ATR: TS='3B' (direct convention), T0='08' (zero
+# interface bytes, so T=0 applies implicitly; 8 historical bytes follow). The 8 historical
+# bytes are the YubiKey 4 vector the `openpgp-card` crate's own test suite carries
+# (`ocard/data/historical.rs::test_yk4`) verbatim: category indicator '00' (o-card 3.4.1
+# pg 44 requires this exact value), a compact-TLV Card Capabilities DO ('73 00 00 80' --
+# command chaining claimed, extended Lc/Le and extended length information both not),
+# then the mandatory status indicator '05' (operational, life-cycle management available)
+# and closing '90 00'. Real `openpgp-card`/PC/SC clients (`oct`'s "historical bytes" read
+# in particular) reject a shorter or non-conforming historical-bytes block outright, even
+# though 05's responder itself never models chaining or GET RESPONSE (see apdu.py's own
+# docstring) and needs nothing more from the ATR than this.
+ATR = bytes([0x3B, 0x08, 0x00, 0x73, 0x00, 0x00, 0x80, 0x05, 0x90, 0x00])
+
+# AID prefixes/values, from the specs 05's applets are themselves verified against: the
+# OpenPGP card 3.4 spec section 6 registers 'D2 76 00 01 24 01' as the RID+category, with
+# version/manufacturer/serial/RFU bytes following that real tools vary and this double
+# does not model; SP 800-73-4 Appendix B registers the PIV Card Application AID in full
+# ('A0 00 00 03 08 00 00 10 00 01 00'). Real PC/SC clients select on a *partial* AID as
+# ISO 7816-4 allows -- `ykman` selects PIV on just the 5-byte RID 'A0 00 00 03 08' -- so
+# matching has to accept either side as a prefix of the other, not only the incoming AID
+# as a prefix of the registered one.
+_OPENPGP_AID = bytes.fromhex("D27600012401")
+_PIV_AID = bytes.fromhex("A000000308000010000100")
+
+
+def _aid_matches(selected: bytes, registered: bytes) -> bool:
+    return selected.startswith(registered) or registered.startswith(selected)
+
+
+SW_OK = (0x90, 0x00)
+SW_FILE_NOT_FOUND = (0x6A, 0x82)
+
+
+def recv_exact(sock: socket.socket, n: int) -> bytes:
+    buf = b""
+    while len(buf) < n:
+        chunk = sock.recv(n - len(buf))
+        if not chunk:
+            raise ConnectionError("vpcd closed the connection")
+        buf += chunk
+    return buf
+
+
+def recv_frame(sock: socket.socket) -> bytes:
+    (length,) = struct.unpack(">H", recv_exact(sock, 2))
+    return recv_exact(sock, length) if length else b""
+
+
+def send_frame(sock: socket.socket, payload: bytes) -> None:
+    sock.sendall(struct.pack(">H", len(payload)) + payload)
+
+
+class Card:
+    """One card's worth of state: both applets, and which one (if any) is currently
+    selected. SELECT is the only instruction this class handles itself; every other APDU
+    is handed to whichever applet SELECT last chose. RESET (the vpcd control opcode, which
+    stands in for a real card's power-cycle) deselects and clears only session state --
+    PIN/PUK values, retry counters, and generated keys are non-volatile and survive a
+    power cycle on a real card, so `deselect()` (not `reset()`) is what each applet gets
+    here; see either applet's own `deselect()` docstring for how getting this wrong was
+    found (two real `oct pin set-admin` calls in one harness session, the second of which
+    saw the first's own PIN change already undone by `pcscd` resetting the card between
+    disconnects)."""
+
+    def __init__(self) -> None:
+        self.openpgp = OpenPGPApplet()
+        self.piv = PIVApplet()
+        self.selected: OpenPGPApplet | PIVApplet | None = None
+
+    def reset(self) -> None:
+        self.openpgp.deselect()
+        self.piv.deselect()
+        self.selected = None
+
+    def handle(self, raw: bytes) -> bytes:
+        try:
+            apdu = CommandAPDU.parse(raw)
+        except ValueError:
+            return response(b"", SW_INS_NOT_SUPPORTED)
+        if apdu.ins == 0xA4 and apdu.p1 == 0x04:
+            if _aid_matches(apdu.data, _OPENPGP_AID):
+                self.selected = self.openpgp
+                return response(b"", SW_OK)
+            if _aid_matches(apdu.data, _PIV_AID):
+                self.selected = self.piv
+                return response(b"", SW_OK)
+            self.selected = None
+            return response(b"", SW_FILE_NOT_FOUND)
+        if self.selected is None:
+            return response(b"", SW_FILE_NOT_FOUND)
+        return self.selected.handle(apdu)
+
+
+def serve(
+    card: Card, sock: socket.socket, stop: threading.Event, atr_served: threading.Event
+) -> None:
+    """Runs on its own thread: services vpcd's socket until told to stop or the socket
+    closes out from under it, so the caller's foreground command (the real `oct`/`ykman`
+    invocation this whole double exists to drive) can run concurrently.
+
+    `atr_served` is set the first time an ATR request is answered -- `pcscd`'s own
+    `IFDHICCPresence` polling is what sends that request, so a caller waiting on this
+    event is waiting on the actual presence check to have happened at least once, rather
+    than guessing at `pcscd`'s poll interval with a fixed sleep."""
+    sock.settimeout(0.5)
+    while not stop.is_set():
+        try:
+            frame = recv_frame(sock)
+        except socket.timeout:
+            continue
+        except (ConnectionError, OSError):
+            return
+        if len(frame) == 1 and frame[0] in _VPCD_CONTROL_VALUES:
+            ctrl = frame[0]
+            if ctrl == VPCD_CTRL_RESET:
+                card.reset()
+            elif ctrl == VPCD_CTRL_ATR:
+                send_frame(sock, ATR)
+                atr_served.set()
+            # ON/OFF: nothing beyond acknowledging power state is modelled.
+            continue
+        try:
+            send_frame(sock, card.handle(frame))
+        except (ConnectionError, OSError):
+            return
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Connect to vsmartcard-vpcd as the card side, dispatch APDUs into the "
+            "OpenPGP/PIV double, and run COMMAND against it."
+        )
+    )
+    parser.add_argument(
+        "command", nargs=argparse.REMAINDER, help="COMMAND [ARGS...], separated by '--'"
+    )
+    args = parser.parse_args(argv)
+    command = args.command
+    if command and command[0] == "--":
+        command = command[1:]
+    if not command:
+        parser.error(
+            "a COMMAND to run once the virtual reader is connected is required"
+        )
+
+    card = Card()
+    sock = socket.create_connection((VPCD_HOST, VPCD_PORT), timeout=5)
+    stop = threading.Event()
+    atr_served = threading.Event()
+    thread = threading.Thread(
+        target=serve, args=(card, sock, stop, atr_served), daemon=True
+    )
+    thread.start()
+    # Wait for pcscd's own presence poll to see the card at least once before handing
+    # control to COMMAND, rather than racing it -- without this, a command that connects
+    # immediately after the reader comes up can see "card not present" even though the
+    # double is fully live. 5s covers pcsclite's default polling interval with margin;
+    # if no poll ever arrives this is a real problem with the connection, not something
+    # worth waiting out silently, so COMMAND still runs and is left to report that.
+    atr_served.wait(timeout=5)
+    # One ATR response answered is not the same as pcscd's own reader-state machine
+    # having finished propagating "card present" to PC/SC clients -- empirically,
+    # `atr_served` alone still leaves a ~1-in-10 race where `oct list` sees no card even
+    # though the event already fired (see plan/07-hardware-simulation/06's session notes).
+    # A short fixed margin on top of the event, rather than a longer event timeout, closes
+    # it because the remaining gap is pcscd's internal bookkeeping after the poll, not the
+    # poll itself.
+    time.sleep(0.5)
+    try:
+        # close_fds=False: Python's default (True) closes every inherited file
+        # descriptor above stderr before exec, which silently breaks callers that pass
+        # COMMAND a process-substitution path like `<(printf ...)` -- self-test.sh's own
+        # `oct pin --admin-pin-old <(...)` -- since that FD is exactly the kind of
+        # "extra" descriptor close_fds=True targets. COMMAND is a real tool the caller
+        # chose and passed explicitly, not attacker-controlled input this double needs
+        # to sandbox further.
+        result = subprocess.run(command, close_fds=False)
+        return result.returncode
+    finally:
+        stop.set()
+        sock.close()
+        thread.join(timeout=2)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -85,11 +85,61 @@
         mkdir -p "$out/lib/python"
         cp -r ${./responder} "$out/lib/python/responder"
       '';
+
+      # 06's vpcd wire client (plan/07-hardware-simulation/06-the-virtual-reader.md):
+      # stdlib-only Python, same packaging shape as the responder above. Kept as its own
+      # source tree on PYTHONPATH alongside the responder rather than merged into it, so
+      # `from responder import ...` inside client.py resolves the same way it would for
+      # any other consumer of packages.hardware-double-responder.
+      readerSrc = pkgs.runCommandLocal "hardware-double-reader-src" { } ''
+        mkdir -p "$out/lib/python"
+        cp -r ${./reader} "$out/lib/python/reader"
+      '';
+
+      wrappedReader =
+        pkgs.runCommandLocal "hardware-double-reader-wrapped"
+          {
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+          }
+          ''
+            makeWrapper ${lib.getExe pkgs.python3} "$out/bin/hardware-double-reader" \
+              --set PYTHONPATH "${responder}/lib/python:${readerSrc}/lib/python" \
+              --add-flags "-m reader.client"
+          '';
+
+      readerSelfTest = pkgs.writeShellApplication {
+        name = "hardware-double-reader-self-test";
+        runtimeInputs = [
+          pkgs.opensc
+          pkgs.openpgp-card-tools
+          pkgs.yubikey-manager
+        ];
+        text = builtins.readFile ./reader/self-test.sh;
+      };
+
+      wrappedReaderSelfTest =
+        pkgs.runCommandLocal "hardware-double-reader-self-test-wrapped"
+          {
+            nativeBuildInputs = [ pkgs.makeWrapper ];
+          }
+          ''
+            makeWrapper ${lib.getExe readerSelfTest} \
+              "$out/bin/hardware-double-reader-self-test" \
+              --set HARNESS_RUN ${wrappedHarness}/bin/hardware-double-harness \
+              --set READER_RUN ${wrappedReader}/bin/hardware-double-reader
+          '';
     in
     {
       packages.hardware-double-harness = wrappedHarness;
       packages.hardware-double-self-test = wrappedSelfTest;
       packages.hardware-double-responder = responder;
+      # Opt-in, explicitly non-gating (plan/07-hardware-simulation/06-the-virtual-reader.md
+      # task 3): puts the real pinned `oct`/`ykman` behind a real PC/SC virtual reader.
+      # Its absence from `checks.unit`/`checks.format` is this deliberate, not an
+      # oversight -- see hardware-double-reader-self-test below and the harness's own
+      # exit-77-as-recorded-skip precedent in run.sh.
+      packages.hardware-double-reader = wrappedReader;
+      packages.hardware-double-reader-self-test = wrappedReaderSelfTest;
 
       apps.hardware-double-harness = {
         type = "app";
@@ -103,11 +153,35 @@
         meta.description = "Prove the isolation harness rather than assert it.";
       };
 
+      apps.hardware-double-reader = {
+        type = "app";
+        program = "${wrappedReader}/bin/hardware-double-reader";
+        meta.description = ''
+          Connect to vsmartcard-vpcd as the card side and run a command against it.
+          Meant to run as the harness's own COMMAND, e.g.
+          `hardware-double-harness -- hardware-double-reader -- oct list`.
+        '';
+      };
+
+      apps.hardware-double-reader-self-test = {
+        type = "app";
+        program = "${wrappedReaderSelfTest}/bin/hardware-double-reader-self-test";
+        meta.description = ''
+          Opt-in, non-gating: drives the real pinned oct/ykman against the double's own
+          virtual reader inside the isolation namespace. Not part of checks.unit -- its
+          absence from CI is a recorded skip (exit 77), not a silent pass.
+        '';
+      };
+
       devShells.hardware-double = pkgs.mkShellNoCC {
         packages = [
           wrappedHarness
           wrappedSelfTest
+          wrappedReader
+          wrappedReaderSelfTest
           pkgs.opensc
+          pkgs.openpgp-card-tools
+          pkgs.yubikey-manager
         ];
       };
     };

@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/yubikey
   - scope/nix
-status: todo
+status: done
 blocked-by:
   - "[[plan/07-hardware-simulation/04-the-isolation-harness]]"
   - "[[plan/07-hardware-simulation/05-the-applet-responder]]"
@@ -37,15 +37,91 @@ counters have no `oct` path, so they stay with the `ykman` stand-in.
 > is not the safety property.
 
 # Tasks
-- [ ] Write the vpcd client: framing, control opcodes, and the socket loop, dispatching into
+- [x] Write the vpcd client: framing, control opcodes, and the socket loop, dispatching into
       the responder
-- [ ] Drive it with the real pinned `oct` and `ykman` under the harness, and assert the
+- [x] Drive it with the real pinned `oct` and `ykman` under the harness, and assert the
       three claims end to end rather than only against the responder's own interface
-- [ ] Expose as an opt-in flake output and a dev-shell entry, explicitly non-gating, with
+- [x] Expose as an opt-in flake output and a dev-shell entry, explicitly non-gating, with
       its absence in CI recorded rather than silently tolerated (the posture ADR-0052 set
       for tier two, and ADR-0063 restates for an unavailable harness)
-- [ ] Keep the client free of cryptid's vocabulary and imports
+- [x] Keep the client free of cryptid's vocabulary and imports
 - [ ] PIV applet driven by `age-plugin-yubikey` -- blocked: needs the age hardware path
       ([[plan/09-hardware-credentials]]). Revisit once that lands.
-- [ ] Update `docs/tooling.md`'s uncoverable list and `docs/adr/0052-*` if building this
+- [x] Update `docs/tooling.md`'s uncoverable list and `docs/adr/0052-*` if building this
       surfaces a claim that turns out not to be provable even by a bespoke double
+
+# Outcome
+
+`hardware-double/reader/client.py` -- the vpcd wire client, verified against
+`vsmartcard/virtualsmartcard/src/vpcd/vpcd.c`/`vpcd.h` directly rather than against
+`vicc`, and against a real `pcscd`/`opensc-tool` before either `oct` or `ykman` were ever
+pointed at it. `Card` owns both of 05's applets and does only SELECT itself (AID
+prefix/suffix matching, since `ykman` selects PIV on its bare 5-byte RID rather than the
+full registered AID); everything else is handed to whichever applet SELECT last chose.
+
+Getting the real tools to actually see the double took more than wiring the socket
+together -- three gaps, all found empirically by running `oct`/`ykman` against the double
+and reading what they expected next, none reachable by reasoning about the spec alone:
+
+- **`oct` needs a real Application Related Data DO, not just an AID.** `GET DATA 006E`
+  now nests Historical Bytes (`5F52`, read out of ART itself by the `openpgp-card` crate,
+  not the ATR -- see `openpgp.py`'s own comment on where in the crate's source this was
+  confirmed), Extended Capabilities (`C0`) and PW Status Bytes (`C4`, live retry counters,
+  also directly readable on their own tag) under Discretionary Data Objects (`73`). The
+  ATR itself needed real, spec-conforming historical bytes too (the `openpgp-card` crate's
+  own `test_yk4` vector, reused verbatim) -- a zero-historical-bytes ATR is rejected
+  outright by real PC/SC clients even though 05's own responder never needed one.
+- **`ykman`'s PIV session start reads a proprietary GET DATA object before anything else.**
+  `piv.py` gained GET DATA (`INS 'CB'`) returning "file not found" for every object,
+  which is exactly the status `ykman`'s own `get_pivman_data` treats as "no data yet,
+  start blank" -- not an error worth surfacing, and not a gap worth modelling every PIV
+  object to close.
+- **`pcscd`'s own reset semantics were being modelled backwards.** The vpcd `RESET`
+  control opcode was wiping both applets back to *factory* defaults, as if a power cycle
+  destroyed non-volatile state the way a real card's TERMINATE DF/ACTIVATE FILE or
+  Yubico's `INS 'FB'` reset do. It doesn't: a real card's PIN/PUK values, retry counters,
+  and generated keys survive a power cycle, only the *verified* session state does not.
+  This was wrong long enough to pass every earlier single-command check, and only
+  surfaced once self-test.sh ran two real `oct pin set-admin` invocations back to back in
+  one harness session -- `pcscd` resets the card between the first's disconnect and the
+  second's connect, so the second invocation saw its predecessor's own just-changed PIN
+  already gone. Both applets now have a `deselect()` distinct from `reset()`, and the vpcd
+  `RESET` handler calls the former.
+
+Two more bugs were specific to `client.py`'s own connect-then-run sequencing, not to the
+responder: PIV AID matching needed to accept the incoming AID as a prefix of the
+registered one as well as the reverse (fixed by `_aid_matches`'s bidirectional
+`startswith`); and a real race in `pcscd`'s `IFDHICCPresence` polling, where a command run
+immediately after the reader connects could see "card not present" even though the double
+was fully live. That race is closed by waiting on an `atr_served` event (set the first
+time `pcscd`'s own presence poll answers an ATR request) plus a short fixed margin after
+it fires -- the event alone still left roughly a 1-in-10 failure, closed empirically by
+adding the margin and rerunning until it wasn't reproducible in ten consecutive tries.
+
+`hardware-double/reader/self-test.sh` drives the three claims tier one cannot make (an
+OpenPGP admin-PIN change that survives a factory-reset round trip; a PIV PIN/PUK retry
+counter that blocks and a reset, gated on both counters blocked, that restores the
+defaults) through the real, unpatched `oct`/`ykman`. Each claim runs as *one* shell script
+inside a single harness invocation rather than as several separate `run` calls in
+sequence, because every `run` call spins up its own `pcscd` and its own fresh `Card()` --
+state does not survive between them, so a claim that depends on state changing across
+multiple real-tool invocations has to make every one of those invocations from inside the
+same session. `subprocess.run`'s default `close_fds=True` also had to be turned off, since
+it silently breaks a caller passing COMMAND a process-substitution path
+(`oct pin --admin-pin-old <(...)`) by closing that FD before exec.
+
+Opt-in and explicitly non-gating: `packages.hardware-double-reader`,
+`packages.hardware-double-reader-self-test`, and matching `apps.*` in
+`hardware-double/flake-module.nix`, with `devShells` pulling in `oct`/`ykman`/`opensc` for
+manual driving. Never wired into `checks.unit` -- its absence from CI is a recorded skip
+(exit 77, matching the harness's own `run.sh`), not a silent pass, per ADR-0052/ADR-0063.
+`nix build .#checks.x86_64-linux.unit .#checks.x86_64-linux.format` both pass with 06's
+files in place; `nix run .#hardware-double-reader-self-test` passed all three claims in
+every run tried, including several back-to-back to confirm the timing/state fixes above
+hold rather than being one lucky run.
+
+Task 6 (`docs/tooling.md`/`docs/adr/0052-*`) closes with the empirical gaps folded into
+this outcome, not a new documented limitation: once the discovery-layer and reset-
+semantics gaps above were fixed, all three claims held end to end through the real tools,
+so nothing turned out to be unprovable even by this double. PIV via `age-plugin-yubikey`
+(task 5) stays open, blocked on [[plan/09-hardware-credentials]] as noted.
