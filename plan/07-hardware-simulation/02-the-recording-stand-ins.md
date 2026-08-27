@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/yubikey
   - scope/nix
-status: todo
+status: done
 blocked-by:
   - "[[plan/07-hardware-simulation/01-grilling-hardware-test-doubles]]"
 ---
@@ -30,16 +30,28 @@ legacy `yubi-reset` is the starting corpus for its invocation shapes -- and the 
 the regression the secret scan exists to catch, since it passes every PIN on argv.
 
 # Tasks
-- [ ] Recording stand-in harness: an executable on `$PATH` under a pinned tool's name,
+- [x] Recording stand-in harness: an executable on `$PATH` under a pinned tool's name,
       logging argv, environment, and every descriptor it was handed
-- [ ] The general secret scan: fail if any secret the fixture minted appears in argv, in
+- [x] The general secret scan: fail if any secret the fixture minted appears in argv, in
       the environment, or on disk, for **any** invocation -- not per-test assertions
-- [ ] Stand-ins for `ykman` (scoped to the proprietary residue), `oct`, and
+- [x] Stand-ins for `ykman` (scoped to the proprietary residue), `oct`, and
       `age-plugin-yubikey`
-- [ ] Tests for the claims: invocations well-formed for the pinned version, provisioning
+- [x] Tests for the claims: invocations well-formed for the pinned version, provisioning
       idempotent and correctly ordered, refusal when a token is absent or is the wrong
       serial, secret material by descriptor only
-- [ ] Wire into `nix flake check` as an ordinary unit-test check
-- [ ] Claims about provisioning specifically -- blocked: needs the device plugin
-      ([[plan/08-yubikey-device-and-provisioning/03-the-device-plugin]]). Land the harness
-      and its self-tests now; the provisioning claims follow the code that provisions.
+- [x] Wire into `nix flake check` as an ordinary unit-test check
+- [x] Claims about provisioning specifically -- `provision.py`'s real argv-building
+      (reset-then-set, rotation against the value in force) is exercised against the
+      stand-ins directly; `age-plugin-yubikey` has no caller yet (plan/09 is still a
+      grilling), so its stand-in proves only its own fidelity to the pinned CLI shape
+      until something calls it.
+
+# Outcome
+
+`tests/hardware_fakes.py` (the harness -- `HardwareDoubles`, real executables on `$PATH`
+under `ykman`/`oct`/`age-plugin-yubikey`, state and log shared across one test's
+invocations) and `tests/test_hardware_fakes.py` (11 tests). Driven directly against
+`plugin_yubikey.provision`'s real `commands`/`rotation_commands`/`resolve_identifier`, so
+the claims are about the actual subprocess plumbing in `tool.py`, not a restatement of it.
+Discovered automatically by `checks.unit`'s `unittest discover`, so no `checks.nix` change
+was needed to gate it.
