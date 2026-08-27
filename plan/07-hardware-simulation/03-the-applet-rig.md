@@ -36,14 +36,14 @@ stand-in.
       timeboxed on purpose; see Outcome
 - [ ] Drive it with the real `oct`: PIN change, touch policy, keygen, factory reset --
       **N/A**, moved to the bespoke double, see
-      [[plan/07-hardware-simulation/04-the-bespoke-applet-double]]
+      [[plan/07-hardware-simulation/06-the-virtual-reader]]
 - [ ] Expose as an opt-in flake output and a dev-shell entry, explicitly non-gating, with
-      its absence in CI recorded rather than silently tolerated -- **N/A**, see 04
-- [ ] Keep the rig free of cryptid's vocabulary and imports -- **N/A**, see 04
-- [ ] Package a PIV applet and drive it with `age-plugin-yubikey` -- **N/A**, see 04
+      its absence in CI recorded rather than silently tolerated -- **N/A**, see 06
+- [ ] Keep the rig free of cryptid's vocabulary and imports -- **N/A**, see 05 and 06
+- [ ] Package a PIV applet and drive it with `age-plugin-yubikey` -- **N/A**, see 06
 - [x] If the timebox expires: build the bespoke applet-level double instead, and amend
       ADR-0052 with which route was taken and why -- ADR-0052 amended (below); the double
-      itself is [[plan/07-hardware-simulation/04-the-bespoke-applet-double|its own task]]
+      itself is [[plan/07-hardware-simulation/05-the-applet-responder|its own tasks]]
 
 # Outcome
 
@@ -65,6 +65,7 @@ Recorded as an amendment to
 The fallback it already named -- a bespoke applet-level double, still driven by the real
 `oct`/`ykman` over a real `vsmartcard-vpcd` -- is real implementation work in its own
 right (an APDU responder for the OpenPGP and PIV command subset those two tools send), so
-it is split into its own task,
-[[plan/07-hardware-simulation/04-the-bespoke-applet-double]], rather than continuing to
-accrete onto this one's now-superseded checklist.
+it is split out rather than left to accrete onto this one's now-superseded checklist:
+[[plan/07-hardware-simulation/04-the-isolation-harness]],
+[[plan/07-hardware-simulation/05-the-applet-responder]], and
+[[plan/07-hardware-simulation/06-the-virtual-reader]].

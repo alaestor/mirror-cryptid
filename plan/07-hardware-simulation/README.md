@@ -50,6 +50,19 @@ consumed where needed -- vendored the way nucleus is, and held at arm's length s
 extracting it later is a folder deletion and a few lines of `flake.nix`. The task note
 records the reasoning and the constraint that keeps that true.
 
+**Tier two is bespoke, and the table's candidates are closed.** The jCardSim route died in
+03 on a licensing wall rather than a packaging one: every open Java Card applet compiles
+against Oracle's Java Card Development Kit, which is neither fetchable from a sandboxed
+build nor vendorable into this repository. `vsmartcard-vpcd` survives as the transport.
+Tier two is therefore three tasks -- a harness, a responder, and a reader -- rather than one.
+
+**Tier two is isolated by namespace, not by addressing.** It drives the destructive subset
+of the real `oct` and `ykman` on machines where a real token is plugged in and a system
+`pcscd` is already serving git signing, so the safety property has to be that no path to
+real hardware exists inside the harness, rather than that no command names one. See
+[[docs/adr/0063-a-hardware-double-is-isolated-by-namespace-not-by-addressing|ADR-0063]].
+The harness is 04 because it lands before anything that could need it.
+
 Background survey:
 `__git-ignored-legacy-files/YubiKey Mocking and Simulation Tools.json`.
 
