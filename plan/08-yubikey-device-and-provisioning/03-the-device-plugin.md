@@ -35,7 +35,9 @@ counters, `config usb`/`config nfc`, `piv reset`, `fido reset`, serial, and atte
 - [ ] `describe`/`plan`/`apply`/`probe`/`export`/`recover`/`proof` for a device target
 - [x] `plan` distinguishes a reset step from a rotation step and never mixes them
       (`plugin_yubikey/verbs.py`'s `_is_rotation`, ADR-0056)
-- [ ] Core annotates a reset with the credential names that declared the device
+- [x] Core annotates a reset with the credential names that declared the device
+      (`endangered.py`, joined applet-scoped against each credential plugin's `describe`;
+      empty until a credential plugin lands on hardware in segment 09, ADR-0062)
 - [ ] Per-applet device-secret artifacts, and the derived per-device materialization with
       its exposure warning in its own header
 - [ ] `recover` rendered from the artifacts, documenting the materialized file's existence

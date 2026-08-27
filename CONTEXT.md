@@ -163,6 +163,18 @@ that PIN's [[Device secret]] applied without a reset. See
 _Avoid_: device setup, initialization (both blur the applet boundary), convergence (there is
 none here)
 
+**Endangered credentials**:
+The credentials a reset would take with it: those declared onto the same device *and* the
+same [[Applet]] the reset is scoped to. Enumerated by core, never by the device plugin,
+which is barred from knowing what a credential is — core joins `credentials.<name>.device`
+against the applet each credential plugin names in its own `describe`. Applet-scoped, not
+device-wide: wiping PIV does not endanger the OpenPGP subkeys on the same token, and saying
+it does is the false alarm
+[ADR-0055](docs/adr/0055-cryptid-touches-only-the-applets-it-was-told-to-touch.md) exists to
+prevent. Named in `plan`'s output and in the sentence `apply` asks the operator to agree to.
+_Avoid_: affected, impacted, at-risk — they blur "will be destroyed" into "is somehow
+involved"
+
 **Landing**:
 Writing a credential's key material to a slot on an applet. Independent of
 [[Provisioning]]: cryptid may land a credential on an applet it does not provision,
@@ -239,10 +251,11 @@ a plugin has no visibility into the rest of the invocation, so it declares only 
 totals, never order. It is declared twice, for two audiences: `describe`'s per-verb block
 is a **ceiling** — the most that verb could need over any target — which core prechecks
 capability against before it has resolved anything, and which the [[Conformance harness]]
-reads to pick a verb's tier. `plan`'s block is **binding**: computed against resolved
-targets, and what core actually budgets and prompts from. A plugin reached without its
-declared requirements met is being called wrong and raises, rather than answering
-`not-applicable`. See
+reads to pick a verb's tier. A ceiling is a bound, not a precondition: `plan` declares
+`vault-unlocked` and is called with the vault shut as a matter of course. `plan`'s block is
+**binding**: computed against resolved targets, and what core actually budgets and prompts
+from. A plugin reached without its *binding* requirements met is being called wrong and
+raises, rather than answering `not-applicable`. See
 [ADR-0049](docs/adr/0049-requires-is-a-ceiling-in-describe-and-binding-in-plan.md).
 _Avoid_: reading tier eligibility off `plan` — that makes it depend on the fixture in hand
 

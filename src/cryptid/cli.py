@@ -24,6 +24,7 @@ from pathlib import Path
 from . import (
     __version__,
     cascade,
+    endangered,
     explain,
     plugins,
     proof,
@@ -167,14 +168,42 @@ def run_vault(home: Home, verb: str) -> int:
     return 0
 
 
+def endangerment(
+    answers: list[plugins.Answer], manifest: Manifest, home: Home
+) -> dict[str, tuple[str, ...]]:
+    """Per destructive target, the credentials that reset would take with it.
+
+    Only destructive answers are joined: the enumeration costs a `describe` call per
+    credential type on the token, and nothing else in a plan has a blast radius to name.
+    """
+    return {
+        answer.target.name: endangered.by(answer.target, manifest, home)
+        for answer in answers
+        if answer.is_destructive
+    }
+
+
 def report(
-    answers: list[plugins.Answer], budget: session.Budget, commands: bool = False
+    answers: list[plugins.Answer],
+    budget: session.Budget,
+    manifest: Manifest,
+    home: Home,
+    commands: bool = False,
 ) -> None:
-    """The derived/generative split, which is what plan output exists to surface."""
+    """The derived/generative split, which is what plan output exists to surface, plus the
+    destructive/not one layered over it — a reset is both, so it gets its own mark rather
+    than a third value of `kind`."""
+    threatened = endangerment(answers, manifest, home)
+
     for answer in answers:
         for action in answer.actions:
             mark = "!" if action.kind == GENERATIVE else "-"
+            mark = mark * 2 if action.destructive else mark
             print(f"{mark} {answer.target.name}: {action.summary}")
+
+            if action.destructive:
+                for name in threatened.get(answer.target.name, ()):
+                    print(f"    endangers {name}")
 
             if not commands:
                 continue
@@ -186,6 +215,15 @@ def report(
 
     print(f"requires {budget.describe()}")
 
+    if not home.vault_is_open:
+        # Said once, in core's voice: the vault is shut for every target in the run or for
+        # none of them, and a plan computed without it may overstate the work — never
+        # understate it (docs/plugins.md, "What `plan` may say").
+        print(
+            "planned with the vault closed; what apply does depends on what it finds "
+            "once the vault opens"
+        )
+
 
 def run_plan(home: Home, targets: list[str], print_commands: bool = False) -> int:
     manifest = Manifest.read(home)
@@ -195,7 +233,7 @@ def run_plan(home: Home, targets: list[str], print_commands: bool = False) -> in
 
     answers = [plugins.ask("plan", target, manifest, home) for target in resolved]
 
-    report(answers, session.Budget.of(answers), print_commands)
+    report(answers, session.Budget.of(answers), manifest, home, print_commands)
 
     return 0
 
@@ -228,6 +266,34 @@ def print_cascade(start: tuple[Target, ...], resolved: tuple[Target, ...]) -> No
         print(f"cascade -> {', '.join(added)}")
 
 
+def consequence(answers: list[plugins.Answer], manifest: Manifest, home: Home) -> str:
+    """The sentence the operator is actually answering.
+
+    The endangered names belong in the question, not only in the report scrolled above it:
+    a wipe that costs three named credentials is a different proposition from one that
+    costs nothing, and the report is where an operator looks *after* deciding.
+    """
+    threatened = sorted(
+        {
+            name
+            for names in endangerment(answers, manifest, home).values()
+            for name in names
+        }
+    )
+
+    if threatened:
+        return (
+            "this destroys "
+            + ", ".join(threatened)
+            + ", and creates material that cannot be recovered"
+        )
+
+    if any(answer.is_destructive for answer in answers):
+        return "this wipes an applet and creates material that cannot be recovered"
+
+    return "this creates material that cannot be recovered"
+
+
 def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     manifest = Manifest.read(home)
     print_scope(manifest, targets)
@@ -240,12 +306,10 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     answers = [plugins.ask("plan", target, manifest, home) for target in resolved]
     budget = session.Budget.of(answers)
 
-    report(answers, budget)
+    report(answers, budget, manifest, home)
 
     if any(answer.is_generative for answer in answers) and not assume_yes:
-        if input(
-            "this creates material that cannot be recovered; proceed? [y/N] "
-        ) not in (
+        if input(f"{consequence(answers, manifest, home)}; proceed? [y/N] ") not in (
             "y",
             "Y",
         ):

@@ -18,7 +18,11 @@ a wrong guess could not safely recover from.
 stock -- the never-provisioned applet, or one whose declared role set has drifted from
 what is on file) and a rotation (the declared role set matches what is on file exactly, so
 only the PIN-like values themselves need refreshing). `_is_rotation` is where the two are
-told apart, at the only signal cryptid ever learns the shape of.
+told apart, at the only signal cryptid ever learns the shape of -- and where a shut vault
+is refused rather than guessed around, since the pessimistic guess is a wipe the operator
+would be asked to agree to (`_refuse_a_shut_vault`). Only the reset step is reported
+`destructive`; a rotation leaves the applet's contents alone (ADR-0056), and core's own
+enumeration of what a reset endangers hangs off that flag.
 """
 
 import os
@@ -129,6 +133,20 @@ def read_secret(descriptor: int) -> str:
         return stream.read().decode()
 
 
+def _refuse_a_shut_vault(home: Home) -> None:
+    """`plan` may overstate the work it would do and must never understate it, and it may
+    never overstate *destruction* (docs/plugins.md#the-plugin-verb-contract). Those two
+    halves point opposite ways here. With the vault shut, `_is_rotation` cannot read what
+    is on file, and the pessimistic answer -- a reset -- is an overstatement of destruction:
+    the operator would be told a wipe is coming, and agree to it, when a rotation is what
+    was actually declared. A plugin that cannot tell refuses instead of guessing."""
+    if not home.vault_is_open:
+        raise Refused(
+            "the vault is shut, so what is already provisioned cannot be read, and a "
+            "rotation cannot be told from a reset without it; open the vault and plan again"
+        )
+
+
 def _is_rotation(home: Home, device: str, applet: str, names: list[str]) -> bool:
     """ADR-0056 draws the reset-versus-rotation line at the only signal cryptid ever
     learns the shape of: the declared role set. Cryptid never learns a policy field's
@@ -136,8 +154,7 @@ def _is_rotation(home: Home, device: str, applet: str, names: list[str]) -> bool
     so it has nothing finer to diff. Same role set on file as declared: a rotation. A
     different one, or nothing on file yet: a reset (ADR-0056 -- provisioning mints over a
     secret that is sitting right there, it does not refuse it)."""
-    if not home.vault_is_open:
-        return False
+    _refuse_a_shut_vault(home)
 
     existing = roles.current(scope.device_secret_artifact(home, device, applet))
     return existing is not None and sorted(existing) == names
@@ -181,6 +198,9 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
         "actions": [
             {
                 "kind": "generative",
+                # Both axes, and they are independent: minting the values is generative,
+                # wiping the applet they go onto is destructive (plugins.py's `Action`).
+                "destructive": True,
                 "summary": (
                     f"provision the {applet} applet on {device}: reset it, then set "
                     f"{', '.join(names) if names else 'nothing'}"

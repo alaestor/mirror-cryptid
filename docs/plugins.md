@@ -259,10 +259,19 @@ to a reset needs to know what that costs in terms they declared, not in terms of
 they may not think of by that name. Enumerating "which credentials live on this applet" is
 exactly the hub behaviour the no-hub warning above forbids the device plugin from doing —
 it would mean the device plugin knowing about every credential type's landing facts. So
-**core** does the enumeration, from the `device =` edges credential plugins already declare,
-and annotates the reset step in `plan`'s output with the credentials it names. The device
-plugin still originates and executes the reset; it just never has to know what is riding on
-it.
+**core** does the enumeration, from two edges neither plugin has to learn the other's half
+of: `credentials.<name>.device` names the token, and the credential plugin's own `describe`
+names the applet it lands on. Core joins them, and annotates the reset step in `plan`'s
+output — and the sentence `apply` asks the operator to agree to — with the credentials it
+names. The device plugin still originates and executes the reset; it just never has to know
+what is riding on it.
+
+The join is applet-scoped, because the reset is: wiping PIV does not endanger the OpenPGP
+subkeys on the same token, and naming them would be the false alarm this section exists to
+prevent. A credential type that lands nothing on hardware names no applet and is never
+endangered. Which step is a reset at all is the plugin's own report rather than core's
+inference — see
+[ADR-0062](adr/0062-a-plugin-reports-destructiveness-rather-than-core-inferring-it.md).
 
 ### The credential verb contract, applied to a device
 
@@ -322,6 +331,37 @@ already made for the schema. It is a single monotonic integer. Core refuses one 
 recognise, loudly, and never negotiates: there is one implementation of core, and a semver
 range whose failure mode is a silent non-match is less legible than a refusal naming two
 numbers.
+
+### What `plan` may say, and in which direction it may be wrong
+
+`plan` is called before anything is unlocked or resolved — routinely with the vault shut,
+because it is the one verb that costs nothing to run and opening the vault to answer it
+would end that. So a plugin will sometimes be asked what it would do without being able to
+see what is already there, and the contract fixes which way it may err.
+
+**`plan` may overstate the work it would do, and must never understate it.** With the vault
+closed, `ssh` cannot tell whether a key already exists, so it reports the mint and declares
+the unlock; `apply` re-checks with the vault open and does nothing if the key is there.
+Overstating is free because the work is idempotent — the same reason `mkdir -p` on an
+existing directory is not a lie — and understating is not, because core's confirmation
+before generative work is gated on what `plan` said. A plugin that could understate would
+make "no irreversible work without agreeing to it first" conditional on a guess.
+
+**`plan` may never overstate destruction.** The direction reverses here, because a wipe is
+not idempotent and the operator will have *already agreed to it* by the time `apply` finds
+out it was unnecessary. A plugin that cannot tell whether a step is destructive refuses and
+says why, rather than assuming the worst. `plugin_yubikey` is the specimen: with the vault
+shut it cannot read which roles are already provisioned, cannot tell a rotation from a
+reset, and refuses `plan` outright rather than announcing a wipe that was never declared.
+
+**An action says whether it destroys something**, in a `destructive` boolean alongside
+`kind`. It is deliberately not a third value of `kind`: a reset is *both* generative and
+destructive, and one field carrying both would lose whichever it did not say. Absent means
+not destructive. The plugin reports it rather than core inferring it, because the plugin is
+the only thing that knows and a second derivation in core would be free to disagree — the
+same argument [ADR-0031](adr/0031-a-plugin-supplies-the-commands-core-prints.md) makes about
+printed commands. See
+[ADR-0062](adr/0062-a-plugin-reports-destructiveness-rather-than-core-inferring-it.md).
 
 ### Who owns an artifact's bytes
 

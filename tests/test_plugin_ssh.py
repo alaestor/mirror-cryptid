@@ -230,7 +230,9 @@ class Plan(Plugin):
         answer = self.run_verb("plan")
 
         self.assertEqual(answer["requires"], ["vault-unlocked"])
-        self.assertIn("the vault is closed", answer["actions"][0]["summary"])
+        self.assertEqual(answer["actions"][0]["kind"], "generative")
+        # The caveat itself is core's line to say, once for the whole run.
+        self.assertNotIn("the vault is closed", answer["actions"][0]["summary"])
 
     def test_prints_the_public_sibling_it_will_have_to_discard(self):
         # `ssh-keygen` writes `<f>.pub` beside the private key with no flag to stop it, and

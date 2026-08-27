@@ -88,8 +88,10 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     """What `apply` would do. Never mutates, and never opens the vault to find out.
 
     With the vault closed there is no honest way to tell whether the key already exists, so
-    this reports the generative case and declares the unlock. `apply` re-checks with the
-    vault open and does nothing if the key is already there.
+    this reports the generative case and declares the unlock: `plan` may overstate the work
+    and never understate it (docs/plugins.md#what-plan-may-say-and-in-which-direction-it-may-be-wrong).
+    `apply` re-checks with the vault open and does nothing if the key is already there, and
+    core says once, in its own voice, that the plan was computed with the vault shut.
 
     `apply`'s round-trip proof spends nothing beyond what minting already needed — it is
     software only, so it costs no touch and needs no requirement of its own here; ADR-0044
@@ -111,9 +113,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                     "kind": "generative",
                     "summary": (
                         f"mint a {attributes['algorithm']} identity and its recipient "
-                        "for "
-                        f"'{target['name']}' (the vault is closed, so whether one "
-                        "already exists cannot be read from here)"
+                        f"for '{target['name']}'"
                     ),
                     "commands": mint.mint_commands(home, target["name"], attributes),
                 }

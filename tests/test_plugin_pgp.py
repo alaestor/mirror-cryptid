@@ -232,7 +232,9 @@ class Plan(Plugin):
         planned = self.run_verb("plan")
 
         self.assertEqual(planned["requires"], ["vault-unlocked"])
-        self.assertIn("vault is closed", planned["actions"][0]["summary"])
+        self.assertEqual(planned["actions"][0]["kind"], "generative")
+        # The caveat itself is core's line to say, once for the whole run.
+        self.assertNotIn("vault is closed", planned["actions"][0]["summary"])
 
     def test_names_the_userids_it_would_mint_under(self):
         self.open_vault()

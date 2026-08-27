@@ -44,7 +44,9 @@ EXECUTABLE = "cryptid-plugin-{type}"
 VERBS = ("describe", "plan", "apply", "probe", "export", "recover", "proof")
 
 # Work a plan may contain. The split is what `plan` output exists to surface: routine
-# regeneration reads differently from minting something irreplaceable.
+# regeneration reads differently from minting something irreplaceable. Destructiveness is a
+# separate axis and deliberately not a third value here: a reset is both generative and
+# destructive, and one field cannot carry both without losing whichever it does not say.
 DERIVED = "derived"
 GENERATIVE = "generative"
 
@@ -102,11 +104,18 @@ class Action:
     The commands come from the plugin because the plugin is what runs them, which is the
     only arrangement in which the printed sequence cannot drift from the performed one
     (ADR-0031). Core renders them and never composes them.
+
+    `destructive` is the plugin's own answer to "does this step destroy something that was
+    already there", reported rather than inferred: the plugin is the only thing that knows,
+    and core re-deriving it would be a second source free to disagree. Absent means not
+    destructive — there is no contract version separating "no" from "never asked", because
+    at 0.0.0 there is no deployed plugin to have missed the question.
     """
 
     kind: str
     summary: str
     commands: tuple[Command, ...] = ()
+    destructive: bool = False
 
     @classmethod
     def parse(cls, entry: Any) -> "Action":
@@ -123,7 +132,12 @@ class Action:
         except ValueError as error:
             raise PluginError(f"{error}") from error
 
-        return cls(entry["kind"], str(entry.get("summary", "")), commands)
+        destructive = entry.get("destructive", False)
+
+        if not isinstance(destructive, bool):
+            raise PluginError(f"'{destructive}' is not a boolean 'destructive'")
+
+        return cls(entry["kind"], str(entry.get("summary", "")), commands, destructive)
 
 
 @dataclass(frozen=True)
@@ -141,6 +155,10 @@ class Answer:
     @property
     def is_generative(self) -> bool:
         return any(action.kind == GENERATIVE for action in self.actions)
+
+    @property
+    def is_destructive(self) -> bool:
+        return any(action.destructive for action in self.actions)
 
 
 @dataclass(frozen=True)
@@ -276,24 +294,43 @@ def call(
 
 
 @functools.lru_cache(maxsize=None)
-def ceiling(target_type: str, home: Home) -> dict[str, tuple[Requirement, ...]]:
-    """`describe`'s per-verb requirement ceiling (ADR-0049): the most a verb could ever
-    need, over any target. Core prechecks capability against this before it has resolved
-    a target, and it is what the conformance harness reads to decide which tier a verb is
-    eligible for.
+def described(target_type: str, home: Home) -> dict[str, Any]:
+    """One plugin's whole `describe` answer, cached for the life of the process.
 
     `describe` needs no resolved target and no schema to answer, so a bare synthetic
     target and an empty manifest are enough to ask it — this adds one call per plugin
-    `type` actually touched, cached for the life of the process, never one per target or
-    per verb.
+    `type` actually touched, never one per target or per verb.
     """
     target = Target(name="", kind="credentials", type=target_type, attributes={})
-    described = call("describe", target, Manifest({}), home)
 
+    return call("describe", target, Manifest({}), home)
+
+
+def ceiling(target_type: str, home: Home) -> dict[str, tuple[Requirement, ...]]:
+    """`describe`'s per-verb requirement ceiling (ADR-0049): the most a verb could ever
+    need, over any target. It is a *bound*, not a precondition — core prechecks capability
+    against it before it has resolved a target, and the conformance harness reads it to
+    decide which tier a verb is eligible for, but a verb is not refused for being called
+    with the ceiling unmet. `plan` in particular is called with the vault shut as a matter
+    of course, and answers pessimistically rather than opening it.
+    """
     return {
         verb: tuple(Requirement.parse(entry) for entry in entries)
-        for verb, entries in described.get("requires", {}).items()
+        for verb, entries in described(target_type, home).get("requires", {}).items()
     }
+
+
+def applet(target_type: str, home: Home) -> str | None:
+    """Which applet this credential type lands on, as the plugin itself reports it.
+
+    The one fact core needs to narrow a reset's blast radius from a device to an applet
+    (ADR-0055): `credentials.<name>.device` names the token, and this names the applet, so
+    core can join the two without either plugin learning about the other. A plugin that
+    lands nothing on hardware answers nothing, and is never endangered by a reset.
+    """
+    landing = described(target_type, home).get("applet")
+
+    return str(landing) if landing else None
 
 
 def steps(target: Target, manifest: Manifest, home: Home) -> tuple[Step, ...]:

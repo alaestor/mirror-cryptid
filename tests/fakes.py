@@ -50,6 +50,7 @@ print(json.dumps({
     "requires": (
         {verb: requires for verb in VERBS} if verb == "describe" else requires
     ),
+    "applet": os.environ.get("FAKE_APPLET"),
     "actions": json.loads(os.environ.get("FAKE_ACTIONS", "[]")),
     "steps": json.loads(os.environ.get("FAKE_STEPS", "[]")),
     "operations": json.loads(os.environ.get("FAKE_OPERATIONS", "[]")),
@@ -97,6 +98,7 @@ class Plugged(unittest.TestCase):
         reason="",
         fail=None,
         gibberish=None,
+        applet=None,
     ):
         """Tell the fake what to say next."""
         settings = {
@@ -105,6 +107,11 @@ class Plugged(unittest.TestCase):
             "FAKE_STEPS": json.dumps(steps or []),
             "FAKE_OPERATIONS": json.dumps(operations or []),
         }
+
+        if applet is not None:
+            # `describe`'s landing applet: the half of the endangered-credentials join
+            # that belongs to the credential plugin (ADR-0055).
+            settings["FAKE_APPLET"] = applet
 
         if proof is not None:
             settings["FAKE_PROOF_RESULT"] = proof

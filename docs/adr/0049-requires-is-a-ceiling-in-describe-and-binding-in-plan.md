@@ -13,15 +13,21 @@ is "fail before any mutation" being false).
 So the declaration splits by what each consumer needs. **`describe`'s per-verb `requires:`
 is a ceiling** — the most this verb could ever need, over any target — and is what core uses
 for capability prechecks before it has resolved a target, and what the conformance harness
-reads to decide which tier a verb is eligible for. **`plan`'s `requires:` is binding**: it
+reads to decide which tier a verb is eligible for. A ceiling is a *bound*, not a
+precondition: core does not satisfy it before calling a verb, and a verb is not refused for
+being reached with it unmet. `plan` is the standing example — it declares `vault-unlocked`
+and is called with the vault shut as a matter of course, because opening the vault to answer
+the one verb that costs nothing to run would end that property. **`plan`'s `requires:` is binding**: it
 is computed against resolved targets, it is what core budgets and prompts from, and it is
 what `apply` will actually spend. `plan` already reports `requires:` and already receives
 the resolved target, so this adds no verb and no round trip; it names which of the two
 answers is authoritative for which question.
 
 The corollary settles a behaviour two plugins disagreed about. With the requirement declared
-and core prechecking it, **a plugin reached without its declared requirements met is being
-called wrong**, and raises. It does not answer `not-applicable`. ADR-0043's tri-state is for
+and core prechecking it, **a plugin reached without its *binding* requirements met is being
+called wrong**, and raises. Binding, not ceiling: the requirements at issue are the ones
+`plan` computed against a resolved target and core then budgeted and prompted for, which
+`apply` is entitled to assume were spent. It does not answer `not-applicable`. ADR-0043's tri-state is for
 facts about a *target* — `not-applicable` means there is nothing about this target to prove,
 permanently — and using it for "ask me again with the vault open" overloads the one channel
 core reads into a place it cannot be distinguished from the other meaning. `plugin_ssh`

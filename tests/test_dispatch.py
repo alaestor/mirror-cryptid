@@ -46,8 +46,37 @@ MANIFEST_WITH_GROUP = {
     "outputs": {},
 }
 
+MANIFEST_WITH_DEVICE = {
+    "schemaVersion": 1,
+    "vault": {"provider": "fake"},
+    "identities": {},
+    "credentials": {
+        "alice/token": {
+            "type": "fake",
+            "class": "secret",
+            "device": "yubikey-primary",
+        }
+    },
+    "deviceSecrets": {
+        "yubikey-primary.openpgp": {
+            "type": "fake",
+            "class": "secret",
+            "device": "yubikey-primary",
+            "applet": "openpgp",
+        }
+    },
+    "outputs": {},
+}
+
 DERIVED = [{"kind": "derived", "summary": "regenerate recipients.txt"}]
 GENERATIVE = [{"kind": "generative", "summary": "mint a new key"}]
+DESTRUCTIVE = [
+    {
+        "kind": "generative",
+        "destructive": True,
+        "summary": "reset the openpgp applet on yubikey-primary",
+    }
+]
 
 
 class Container(Vault):
@@ -741,6 +770,107 @@ class Cascade(Plugged):
         _, printed = self.invoke("plan", "alice/one")
 
         self.assertEqual(printed.splitlines()[0], "cascade -> alice/pair")
+
+
+class Destruction(Plugged):
+    """A destructive step is marked, and named with what it endangers (ADR-0055/0062)."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = Home(self.root / "home")
+        self.home.create()
+        self.vault = Container(self.home, is_open=True)
+
+        for target, replacement in (
+            ("Manifest.read", lambda _: Manifest(MANIFEST_WITH_DEVICE)),
+            ("open_vault", lambda _: self.vault),
+        ):
+            patcher = patch(f"cryptid.cli.{target}", replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        # `describe` is cached per plugin type for the life of the process, and each test
+        # tells the fake a different applet to land on.
+        plugins.described.cache_clear()
+        self.addCleanup(plugins.described.cache_clear)
+
+    def invoke(self, *argv, answer="y"):
+        output = io.StringIO()
+        self.prompts: list[str] = []
+
+        def prompt(text):
+            self.prompts.append(text)
+            return answer
+
+        with patch("builtins.input", prompt):
+            with redirect_stdout(output), redirect_stderr(io.StringIO()):
+                code = cli.main(["--home", str(self.home.root), *argv])
+
+        return code, output.getvalue()
+
+    def test_a_destructive_step_is_marked_apart_from_a_merely_generative_one(self):
+        self.answers(actions=DESTRUCTIVE, applet="openpgp")
+
+        code, printed = self.invoke("plan", "yubikey-primary.openpgp")
+
+        self.assertEqual(code, 0)
+        self.assertIn("!! yubikey-primary.openpgp:", printed)
+
+    def test_a_reset_names_the_credentials_it_endangers(self):
+        self.answers(actions=DESTRUCTIVE, applet="openpgp")
+
+        _, printed = self.invoke("plan", "yubikey-primary.openpgp")
+
+        self.assertIn("endangers alice/token", printed)
+
+    def test_a_credential_on_another_applet_is_not_endangered(self):
+        # The reset is applet-scoped, so a credential landing on PIV survives an OpenPGP
+        # wipe and saying otherwise is the false alarm ADR-0055 exists to prevent.
+        self.answers(actions=DESTRUCTIVE, applet="piv")
+
+        _, printed = self.invoke("plan", "yubikey-primary.openpgp")
+
+        self.assertIn("!! yubikey-primary.openpgp:", printed)
+        self.assertNotIn("endangers", printed)
+
+    def test_a_merely_generative_step_endangers_nothing_and_is_marked_once(self):
+        self.answers(actions=GENERATIVE, applet="openpgp")
+
+        _, printed = self.invoke("plan", "yubikey-primary.openpgp")
+
+        self.assertIn("! yubikey-primary.openpgp:", printed)
+        self.assertNotIn("!!", printed)
+        self.assertNotIn("endangers", printed)
+
+    def test_the_confirmation_names_what_it_destroys(self):
+        self.answers(actions=DESTRUCTIVE, applet="openpgp")
+
+        self.invoke("apply", "yubikey-primary.openpgp")
+
+        self.assertIn("this destroys alice/token", self.prompts[0])
+
+    def test_the_ordinary_confirmation_is_unchanged_without_a_destructive_step(self):
+        self.answers(actions=GENERATIVE, applet="openpgp")
+
+        self.invoke("apply", "yubikey-primary.openpgp")
+
+        self.assertIn("cannot be recovered", self.prompts[0])
+        self.assertNotIn("destroys", self.prompts[0])
+
+    def test_planning_with_the_vault_shut_says_so_once(self):
+        self.answers(actions=GENERATIVE, applet="openpgp")
+
+        _, printed = self.invoke("plan", "yubikey-primary.openpgp")
+
+        self.assertEqual(printed.count("planned with the vault closed"), 1)
+
+    def test_an_open_vault_prints_no_such_note(self):
+        self.home.private.mkdir(exist_ok=True)
+        self.answers(actions=GENERATIVE, applet="openpgp")
+
+        _, printed = self.invoke("plan", "yubikey-primary.openpgp")
+
+        self.assertNotIn("planned with the vault closed", printed)
 
 
 if __name__ == "__main__":

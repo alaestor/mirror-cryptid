@@ -75,9 +75,12 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     """What `apply` would do. Never mutates, and never opens the vault to find out.
 
     With the vault closed there is no honest way to tell whether the key already exists, so
-    this reports the generative case and declares the unlock. `apply` re-checks with the
-    vault open and does nothing if the key is already there, which is why guessing high
-    here costs a prompt rather than a key.
+    this reports the generative case and declares the unlock: `plan` may overstate the work
+    and never understate it
+    (docs/plugins.md#what-plan-may-say-and-in-which-direction-it-may-be-wrong). `apply`
+    re-checks with the vault open and does nothing if the key is already there, which is why
+    guessing high here costs a prompt rather than a key. Core says once, in its own voice,
+    that the plan was computed with the vault shut.
     """
     target = request["target"]
 
@@ -96,8 +99,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                     "kind": "generative",
                     "summary": (
                         f"mint a certify-only {attributes['algorithm']} primary for "
-                        f"{', '.join(identities)} (the vault is closed, so whether one "
-                        "already exists cannot be read from here)"
+                        f"{', '.join(identities)}"
                     ),
                     "commands": mint.mint_commands(
                         home, target["name"], attributes, identities

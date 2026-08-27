@@ -122,8 +122,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                     "kind": "generative",
                     "summary": (
                         f"mint a {attributes['algorithm']} key and its public line for "
-                        f"'{target['name']}' (the vault is closed, so whether one "
-                        "already exists cannot be read from here)"
+                        f"'{target['name']}'"
                     ),
                     "commands": mint.mint_commands(home, target["name"], attributes),
                 }

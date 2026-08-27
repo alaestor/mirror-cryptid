@@ -232,6 +232,7 @@ class PlanAndApply(unittest.TestCase):
         }
 
     def test_plan_requires_the_vault_and_a_new_pin_per_role(self):
+        self.home.private.mkdir(exist_ok=True)
         with patch.object(
             tool,
             "oct",
@@ -243,6 +244,14 @@ class PlanAndApply(unittest.TestCase):
         self.assertIn({"new-pin": "yubikey-primary.openpgp.admin"}, answer["requires"])
         self.assertIn({"new-pin": "yubikey-primary.openpgp.user"}, answer["requires"])
         self.assertTrue(answer["actions"][0]["commands"])
+        # From stock: nothing is on file, so this is a reset and says so structurally.
+        self.assertTrue(answer["actions"][0]["destructive"])
+
+    def test_plan_refuses_a_shut_vault_rather_than_calling_it_a_reset(self):
+        # The pessimistic guess would be a wipe the operator is then asked to agree to,
+        # which is the one direction `plan` may not overstate.
+        with self.assertRaises(Refused):
+            verbs.plan(self.request())
 
     def test_plan_resets_when_the_declared_role_set_has_drifted(self):
         # Only "admin" is on file, but the declaration names "admin" and "user" both --
@@ -263,6 +272,7 @@ class PlanAndApply(unittest.TestCase):
 
         self.assertIn("factory-reset", str(answer["actions"][0]["commands"]))
         self.assertNotIn({"pin": "yubikey-primary.openpgp.admin"}, answer["requires"])
+        self.assertTrue(answer["actions"][0]["destructive"])
 
     def test_plan_rotates_when_the_declared_role_set_matches_what_is_on_file(self):
         self.home.private.mkdir(exist_ok=True)
@@ -284,6 +294,9 @@ class PlanAndApply(unittest.TestCase):
         self.assertIn({"new-pin": "yubikey-primary.openpgp.admin"}, answer["requires"])
         self.assertIn("rotate", answer["actions"][0]["summary"])
         self.assertNotIn("factory-reset", str(answer["actions"][0]["commands"]))
+        # A rotation leaves the applet's contents alone (ADR-0056), so nothing is
+        # endangered and core has nothing to enumerate.
+        self.assertNotIn("destructive", answer["actions"][0])
 
     def test_apply_refuses_when_the_vault_is_closed(self):
         with self.assertRaises(Refused):
