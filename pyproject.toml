@@ -13,6 +13,10 @@ cryptid = "cryptid.cli:main"
 "cryptid-plugin-pgp" = "cryptid.plugin_pgp:main"
 "cryptid-plugin-age" = "cryptid.plugin_age:main"
 "cryptid-plugin-ssh" = "cryptid.plugin_ssh:main"
+# A device plugin, not a credential type -- found the same way, by `$PATH` convention
+# (ADR-0021), but deliberately not composed into the `type` enum (ADR-0041's builder is
+# for a credential plugin; see modules/plugins/yubikey.nix).
+"cryptid-plugin-yubikey" = "cryptid.plugin_yubikey:main"
 
 [build-system]
 requires = ["setuptools>=77"]

@@ -47,7 +47,15 @@
             throw "cryptid: plugin package '${pkg.pname}' is not named `${pluginPrefix}<name>` (ADR-0041)";
 
         composed = config.cryptid.official-plugins ++ config.cryptid.thirdparty-plugins;
-        names = map pluginName composed;
+        # A device plugin (docs/plugins.md#device-plugins-the-token-itself) shares the
+        # credential plugins' `$PATH` convention -- core finds it the same way, by
+        # `cryptid-plugin-<name>` (ADR-0021) -- but it is not a credential `type`, so it
+        # is composed separately from `official-plugins ++ thirdparty-plugins` rather than
+        # folded in: that list is also eval.nix's `plugins` argument, which *is* the
+        # credential `type` enum (ADR-0022), and a device plugin publishing a schema
+        # module there would put its name in an enum it has no business in.
+        allNamed = composed ++ config.cryptid.device-plugins;
+        names = map pluginName allNamed;
         duplicated = lib.unique (lib.subtractLists (lib.unique names) names);
       in
       {
@@ -71,6 +79,19 @@
           description = "Third-party plugin packages, composed alongside `official-plugins`.";
         };
 
+        options.cryptid.device-plugins = lib.mkOption {
+          type = lib.types.listOf lib.types.package;
+          default = [ ];
+          description = ''
+            Device plugin packages (docs/plugins.md#device-plugins-the-token-itself) --
+            found on the composed `$PATH` exactly like a credential plugin, but never fed
+            to the schema evaluator's `plugins` argument, because that set doubles as the
+            credential `type` enum (ADR-0022) and a device is not one. Not built with
+            `mkCryptidPlugin` (ADR-0041's builder always attaches a `type`-enum schema
+            module), for the same reason.
+          '';
+        };
+
         options.cryptid.pluginPackages = lib.mkOption {
           type = lib.types.listOf lib.types.package;
           default =
@@ -79,10 +100,25 @@
             else
               throw "cryptid: two composed plugin packages share the name(s) ${lib.concatStringsSep ", " duplicated} (ADR-0041)";
           description = ''
-            `official-plugins ++ thirdparty-plugins`, asserted collision-free by name at
+            `official-plugins ++ thirdparty-plugins`, asserted collision-free by name
+            (also against `device-plugins`, since all three land on the same `$PATH`) at
             the point they compose — no building required, since `pname` is a plain
-            derivation attribute. What the generated schema evaluator and the composed
-            `$PATH` are built from.
+            derivation attribute. What the generated schema evaluator is built from; see
+            `devicePluginPackages` for the sibling list the composed `$PATH` also draws on.
+          '';
+        };
+
+        options.cryptid.devicePluginPackages = lib.mkOption {
+          type = lib.types.listOf lib.types.package;
+          default =
+            if duplicated == [ ] then
+              config.cryptid.device-plugins
+            else
+              throw "cryptid: two composed plugin packages share the name(s) ${lib.concatStringsSep ", " duplicated} (ADR-0041)";
+          description = ''
+            `device-plugins`, asserted collision-free the same way `pluginPackages` is.
+            The composed `$PATH` is `pluginPackages ++ devicePluginPackages`; only the
+            former is also the schema evaluator's `type` enum.
           '';
         };
       };

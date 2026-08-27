@@ -122,6 +122,7 @@ top@{ ... }:
             rm -f "$out/bin/cryptid-plugin-pgp"
             rm -f "$out/bin/cryptid-plugin-age"
             rm -f "$out/bin/cryptid-plugin-ssh"
+            rm -f "$out/bin/cryptid-plugin-yubikey"
           '';
 
           makeWrapperArgs = [
@@ -129,13 +130,21 @@ top@{ ... }:
             "PATH"
             ":"
             (lib.makeBinPath (lib.attrValues config.cryptid.tools))
-            # Every plugin, first- or third-party, is found by an ordinary `$PATH`
-            # lookup for `cryptid-plugin-<type>` (ADR-0021), on the composed set
+            # Every credential plugin, first- or third-party, is found by an ordinary
+            # `$PATH` lookup for `cryptid-plugin-<type>` (ADR-0021), on the composed set
             # `official-plugins ++ thirdparty-plugins` settles at build time (ADR-0041).
             "--prefix"
             "PATH"
             ":"
             (lib.makeBinPath config.cryptid.pluginPackages)
+            # A device plugin is found the same way and lands on the same `$PATH`, but is
+            # composed from its own list -- it never reaches the schema evaluator above,
+            # because that one doubles as the credential `type` enum and a device is not
+            # one (modules/core/schema.nix).
+            "--prefix"
+            "PATH"
+            ":"
+            (lib.makeBinPath config.cryptid.devicePluginPackages)
             "--set"
             "CRYPTID_SCHEMA_EVALUATOR"
             "${evaluator}"

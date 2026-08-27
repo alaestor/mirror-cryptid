@@ -95,6 +95,25 @@ reads it. There is no `$PATH`-external boundary to cross, so nothing here genera
 `vault.provider`, which stays exactly as
 [ADR-0016](0016-vault-provider-enum-derived-from-build-composition.md) already settled it.
 
+**Amendment (yubikey device plugin, plan/08):** this ADR's "the name is load-bearing
+twice over" holds for a *credential* plugin, whose name is genuinely both the `$PATH`
+executable and a `type` enum entry. A device plugin
+([plugins.md](../plugins.md#device-plugins-the-token-itself)) is found on `$PATH` the
+same way, by `cryptid-plugin-<name>`, but is never a `type` — `devices`, `deviceSecrets`,
+and `materializations` are schema core already owns
+([ADR-0022](0022-composed-plugin-set-derives-the-type-enum.md) governs the credential
+`type` enum specifically, not every plugin package cryptid ever runs). Composing it
+through `official-plugins`/`thirdparty-plugins` would force it into that enum anyway,
+since that same list is also the schema evaluator's `plugins` argument. `cryptid-plugin-
+yubikey` is therefore composed through a third, parallel list, `cryptid.device-plugins`
+(`modules/core/schema.nix`), which contributes to the composed `$PATH` exactly like
+`pluginPackages` does but is never read by the evaluator. It is not built with
+`mkCryptidPlugin` either — that builder's whole job is attaching the `share/cryptid/
+<name>/plugin.nix` a `type`-enum entry needs, which a device plugin has no use for — so
+`modules/plugins/yubikey.nix` builds it as an ordinary `buildPythonApplication` instead,
+naming it `cryptid-plugin-yubikey` by hand to keep the one executable-name convention
+this ADR still holds it to.
+
 **Considered:** discovering a plugin's name and layout by `readDir`ing its `share/`
 output at flake-eval time, letting a plugin package be shaped however it wants under a
 convention rather than a builder. Rejected — this requires import-from-derivation, which

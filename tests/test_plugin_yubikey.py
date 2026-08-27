@@ -1,12 +1,13 @@
 """The YubiKey device plugin, as far as it goes.
 
-This plugin is still partial (see `plugin_yubikey/__init__.py`): `probe`, `export`,
-`recover`, and `proof` for a device secret are not implemented, and `plan`/`apply` only
-answer the never-provisioned case -- an applet already on file needs the
-reset-versus-rotation classification `scope.py` does not have yet. What is tested here is
-what is real: the plumbing (`tool`, `scope`, `provision`), `describe`, `proof` for the
-materialization target, and `plan`/`apply` for a `deviceSecrets` target's initial
-provisioning.
+This plugin is still partial (see `plugin_yubikey/__init__.py`): `proof` for a device
+secret is not implemented (it needs unverified `ykman`/`oct` CLI surface), and `plan`/
+`apply` for a `deviceSecrets` target only answer the never-provisioned case -- an applet
+already on file needs the reset-versus-rotation classification `scope.py` does not have
+yet. Every verb is otherwise real for both target kinds: the plumbing (`tool`, `scope`,
+`provision`), `describe`, `probe`/`export`/`recover`/`proof` for both a device secret and
+its per-device materialization, and `plan`/`apply` for a `deviceSecrets` target's initial
+provisioning and for a `materializations` target.
 """
 
 import io
@@ -254,6 +255,198 @@ class PlanAndApply(unittest.TestCase):
 
         with self.assertRaises(Refused):
             verbs.apply(self.request())
+
+
+class DeviceSecretVerbs(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.home = Home(Path(self.directory.name))
+        self.home.create()
+        self.target = {
+            "kind": "deviceSecrets",
+            "name": "yubikey-primary.openpgp",
+            "attributes": {
+                "device": "yubikey-primary",
+                "applet": "openpgp",
+                "pins": {
+                    "admin": {"prompt": False, "command": ["echo", "12345678"]},
+                    "user": {"prompt": True, "command": None},
+                },
+            },
+        }
+
+    def request(self):
+        return {"target": self.target, "home": {"root": str(self.home.root)}}
+
+    def provision(self):
+        self.home.private.mkdir(exist_ok=True)
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        with generations.stage(artifact) as staged:
+            (staged.path / roles.FILE).write_text(
+                roles.render({"admin": "12345678", "user": "123456"})
+            )
+            staged.commit()
+
+    def test_probe_reports_nothing_knowable_with_the_vault_closed(self):
+        answer = verbs.probe(self.request())
+
+        self.assertIsNone(answer["observed"]["generation"])
+        self.assertFalse(answer["facts"]["exists"])
+        self.assertEqual(answer["findings"][0]["level"], "warning")
+
+    def test_probe_finds_every_declared_role_present(self):
+        self.provision()
+
+        answer = verbs.probe(self.request())
+
+        self.assertTrue(answer["facts"]["exists"])
+        self.assertEqual(answer["observed"]["roles"], ["admin", "user"])
+        self.assertEqual(answer["findings"][0]["level"], "ok")
+
+    def test_probe_flags_a_role_mismatch(self):
+        self.home.private.mkdir(exist_ok=True)
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        with generations.stage(artifact) as staged:
+            (staged.path / roles.FILE).write_text(roles.render({"admin": "12345678"}))
+            staged.commit()
+
+        answer = verbs.probe(self.request())
+
+        self.assertEqual(answer["findings"][0]["level"], "problem")
+
+    def test_export_is_refused_a_device_secret_has_no_public_half(self):
+        with self.assertRaises(Refused):
+            verbs.export(self.request())
+
+    def test_recover_says_nothing_provisioned_yet(self):
+        answer = verbs.recover(self.request())
+
+        self.assertIn("nothing", answer["steps"][0]["title"])
+
+    def test_recover_names_the_secret_payload_once_provisioned(self):
+        self.provision()
+
+        answer = verbs.recover(self.request())
+
+        self.assertEqual(len(answer["steps"]), 2)
+        self.assertIn(roles.FILE, str(answer["steps"][1]["commands"]))
+
+
+class MaterializationVerbs(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.home = Home(Path(self.directory.name))
+        self.home.create()
+        self.target = {
+            "kind": "materializations",
+            "name": "yubikey-primary",
+            "attributes": {
+                "materializedBy": "yubikey",
+                "class": "secret",
+                "members": ["openpgp", "piv"],
+                "output": "yubikey-primary.env",
+                "path": "private/yubikey/yubikey-primary.env",
+            },
+        }
+
+    def request(self):
+        return {"target": self.target, "home": {"root": str(self.home.root)}}
+
+    def provision_applet(self, applet, **values):
+        self.home.private.mkdir(exist_ok=True)
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", applet)
+        with generations.stage(artifact) as staged:
+            (staged.path / roles.FILE).write_text(roles.render(values))
+            staged.commit()
+
+    def test_plan_refuses_when_a_member_is_not_provisioned(self):
+        self.provision_applet("openpgp", admin="12345678")
+
+        with self.assertRaises(Refused):
+            verbs.materialization_plan(self.request())
+
+    def test_plan_requires_the_vault(self):
+        self.provision_applet("openpgp", admin="12345678")
+        self.provision_applet("piv", pin="123456")
+
+        answer = verbs.materialization_plan(self.request())
+
+        self.assertIn("vault-unlocked", answer["requires"])
+
+    def test_apply_refuses_when_the_vault_is_closed(self):
+        with self.assertRaises(Refused):
+            verbs.materialization_apply(self.request())
+
+    def test_apply_merges_every_member_namespaced_by_applet(self):
+        self.provision_applet("openpgp", admin="12345678", user="123456")
+        self.provision_applet("piv", pin="123456", puk="87654321")
+
+        answer = verbs.materialization_apply(self.request())
+
+        self.assertIn("materialized", answer["actions"][0]["summary"])
+
+        current = generations.current(
+            scope.materialization_artifact(self.home, "yubikey-primary")
+        )
+        payload = roles.parse((current.path / "yubikey-primary.env").read_text())
+        self.assertEqual(
+            payload,
+            {
+                "OPENPGP_ADMIN": "12345678",
+                "OPENPGP_USER": "123456",
+                "PIV_PIN": "123456",
+                "PIV_PUK": "87654321",
+            },
+        )
+
+    def test_probe_matches_after_apply(self):
+        self.provision_applet("openpgp", admin="12345678", user="123456")
+        self.provision_applet("piv", pin="123456", puk="87654321")
+        verbs.materialization_apply(self.request())
+
+        answer = verbs.probe(self.request())
+
+        self.assertTrue(answer["facts"]["exists"])
+        self.assertTrue(any(f["level"] == "ok" for f in answer["findings"]))
+
+    def test_probe_flags_drift_after_a_member_rotates(self):
+        self.provision_applet("openpgp", admin="12345678", user="123456")
+        self.provision_applet("piv", pin="123456", puk="87654321")
+        verbs.materialization_apply(self.request())
+        self.provision_applet("piv", pin="654321", puk="87654321")
+
+        answer = verbs.probe(self.request())
+
+        self.assertTrue(any(f["level"] == "problem" for f in answer["findings"]))
+
+    def test_export_is_refused_the_file_is_entirely_secret(self):
+        with self.assertRaises(Refused):
+            verbs.export(self.request())
+
+    def test_recover_says_nothing_materialized_yet(self):
+        answer = verbs.recover(self.request())
+
+        self.assertIn("nothing", answer["steps"][0]["title"])
+
+    def test_recover_names_the_merged_file_once_materialized(self):
+        self.provision_applet("openpgp", admin="12345678", user="123456")
+        self.provision_applet("piv", pin="123456", puk="87654321")
+        verbs.materialization_apply(self.request())
+
+        answer = verbs.recover(self.request())
+
+        self.assertEqual(len(answer["steps"]), 2)
+        self.assertIn("yubikey-primary.env", str(answer["steps"][1]["commands"]))
+
+
+class DescribeAndProof(unittest.TestCase):
+    def test_describe_names_probe_export_recover_in_the_dispatch_table(self):
+        self.assertEqual(
+            set(verbs.VERBS),
+            {"describe", "plan", "apply", "probe", "export", "recover", "proof"},
+        )
 
 
 if __name__ == "__main__":

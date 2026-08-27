@@ -2,14 +2,22 @@
 `recover`, `proof`. Everything above this module is plumbing; this is the plugin's actual
 contract surface.
 
-`session.py` now resolves a `pin`/`new-pin` producer to bytes and delivers it by
-descriptor, keyed by the requirement's own spelling (ADR-0060, ADR-0061) -- the seam this
-module was blocked on is closed. `describe`, `proof` (for the materialization target),
-`plan`, and `apply` (for a `deviceSecrets` target, initial provisioning only) are
-implemented below. Still not implemented: `probe`, `export`, `recover`, `proof` for a
-device secret, and `plan`/`apply` for an already-provisioned applet (that needs the
-reset-versus-rotation classification `scope.py` does not have yet) or for a
-`materializations` target. See `.claude/handoff.md`.
+`session.py` resolves a `pin`/`new-pin` producer to bytes and delivers it by descriptor,
+keyed by the requirement's own spelling (ADR-0060, ADR-0061). `describe`, `plan`, `apply`,
+`probe`, `export`, and `recover` are implemented for both target kinds this plugin owns --
+a `deviceSecrets` target (one applet's PIN-like values) and a `materializations` target
+(the derived, per-device merged file, ADR-0058). `proof` is implemented for the
+materialization (`not-applicable`, ADR-0043 -- the merged file has nothing of its own to
+authenticate) but still honestly unimplemented for a device secret: proving a PIN spends a
+retry against the token, and the exact `ykman`/`oct` invocation for a non-mutating check is
+part of the pinned-CLI verification `provision.py` already flags as unverified (see
+`.claude/handoff.md`, item 1) -- inventing one here would be guessing at hardware behaviour
+a wrong guess could not safely recover from.
+
+`plan`/`apply` for a `deviceSecrets` target still only answer the never-provisioned case --
+an applet with a device secret already on file needs the reset-versus-rotation
+classification `scope.py` does not have yet (ADR-0056), so that case is refused rather than
+guessed at.
 """
 
 import os
@@ -18,9 +26,16 @@ from typing import Any
 
 from .. import generations, roles
 from ..home import Home
+from ..manual import Command, Step
 from . import provision, scope, tool
-from .constants import APPLETS, PIN_CONSTRAINTS
+from .constants import APPLETS, MATERIALIZATION_HEADER, PIN_CONSTRAINTS
 from .errors import Refused
+
+
+def materialization_key(applet: str, role: str) -> str:
+    """One role's key inside the per-device materialization: namespaced by applet so two
+    applets never collide on a PIN name (docs/plugins.md#the-device-secrets-file)."""
+    return f"{applet.upper()}_{role.upper().replace('-', '_')}"
 
 
 def describe(_request: dict[str, Any]) -> dict[str, Any]:
@@ -53,10 +68,11 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
     `deviceSecrets` targets -- the derived materialization has nothing of its own to
     authenticate against (docs/plugins.md#the-credential-verb-contract-applied-to-a-device).
 
-    Not yet implemented for either target: proving a PIN against the token needs the same
-    producer-to-bytes resolution `plan`/`apply` are blocked on above, and `not-applicable`
-    would be a false answer for a `deviceSecrets` target this plugin is fully in scope for
-    -- ADR-0043's tri-state exists so a plugin never has to lie about which is true.
+    Not yet implemented for a device secret: proving a PIN against the token means running
+    a non-mutating check against the pinned `ykman`/`oct` CLI, and that surface is not
+    verified yet (see the module docstring). `not-applicable` would be a false answer for a
+    `deviceSecrets` target this plugin is fully in scope for -- ADR-0043's tri-state exists
+    so a plugin never has to lie about which is true.
     """
     target = request["target"]
 
@@ -71,8 +87,9 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "result": "failed",
-        "reason": "not implemented yet: proving a PIN spends a retry and needs the "
-        "producer-resolution mechanism plan/apply are also blocked on",
+        "reason": "not implemented yet: proving a PIN spends a retry against the token, "
+        "and the non-mutating check's exact ykman/oct invocation is unverified CLI "
+        "surface (see provision.py's [!WARNING] and .claude/handoff.md, item 1)",
     }
 
 
@@ -195,9 +212,383 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def probe(request: dict[str, Any]) -> dict[str, Any]:
+    """Observed reality: which target kind decides whether that is one applet's device
+    secret or the derived per-device materialization."""
+    target = request["target"]
+
+    if target["kind"] == "materializations":
+        return materialization_probe(request)
+
+    device, applet, attributes = _device_and_applet(target)
+    home = Home(Path(request["home"]["root"]))
+    box = home.prospective("secret", "yubikey", f"{device}/{applet}")
+
+    observed: dict[str, Any] = {"generation": None, "roles": None}
+
+    if home.vault_is_open:
+        current = generations.current(box)
+        observed["generation"] = current.name if current else None
+        secret = roles.current(box)
+        observed["roles"] = sorted(secret) if secret is not None else None
+
+    exists = observed["generation"] is not None
+    findings: list[dict[str, str]] = []
+
+    if not home.vault_is_open:
+        # A device secret has no public half -- unlike a credential's public/secret
+        # split, there is nothing readable here with the vault shut, so this run truly
+        # cannot say whether it exists rather than merely declining to look further.
+        findings.append(
+            {
+                "level": "warning",
+                "message": (
+                    "the vault is closed, and a device secret has no public half to "
+                    "read; this run could not observe anything"
+                ),
+            }
+        )
+    elif exists:
+        declared = sorted(attributes.get("pins", {}))
+
+        if declared and observed["roles"] != declared:
+            findings.append(
+                {
+                    "level": "problem",
+                    "message": (
+                        f"{device}.{applet} holds {observed['roles']} but declares "
+                        f"{declared}; this needs a plan and an apply, and verify will "
+                        "not heal it"
+                    ),
+                }
+            )
+        else:
+            findings.append(
+                {
+                    "level": "ok",
+                    "message": f"{device}.{applet} holds every declared PIN-like value",
+                }
+            )
+
+    return {
+        "requires": [],
+        "actions": [],
+        "observed": observed,
+        "facts": {"exists": exists},
+        "findings": findings,
+    }
+
+
+def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
+    """Observed reality of a device's materialization: does the file on disk still name
+    exactly its members' current device secrets (docs/plugins.md#the-device-secrets-file).
+    """
+    target = request["target"]
+    attributes = target["attributes"]
+    device = target["name"]
+    members = sorted(attributes["members"])
+    home = Home(Path(request["home"]["root"]))
+    box = home.prospective("secret", "yubikey", device)
+
+    observed: dict[str, Any] = {"generation": None, "roles": None}
+    merged: dict[str, str] | None = None
+
+    if home.vault_is_open:
+        current = generations.current(box)
+        observed["generation"] = current.name if current else None
+
+        if current is not None:
+            merged = roles.parse((current.path / attributes["output"]).read_text())
+            observed["roles"] = sorted(merged)
+
+    exists = observed["generation"] is not None
+    findings: list[dict[str, str]] = []
+
+    if not home.vault_is_open:
+        findings.append(
+            {
+                "level": "warning",
+                "message": (
+                    "the vault is closed, and this file is entirely secret material; "
+                    "this run could not observe anything"
+                ),
+            }
+        )
+    else:
+        expected: dict[str, str] = {}
+        unprovisioned = []
+
+        for applet in members:
+            secret = roles.current(scope.device_secret_artifact(home, device, applet))
+
+            if secret is None:
+                unprovisioned.append(applet)
+                continue
+
+            expected.update(
+                {
+                    materialization_key(applet, role): value
+                    for role, value in secret.items()
+                }
+            )
+
+        findings += [
+            {
+                "level": "problem",
+                "message": (
+                    f"{device}.{applet} has no device secret yet; "
+                    f"{attributes['output']} cannot reflect it"
+                ),
+            }
+            for applet in unprovisioned
+        ]
+
+        if exists and not unprovisioned:
+            # Values are compared here, not only role names -- a rotated PIN with the
+            # same role never changes the key set, only the value under it.
+            if expected != merged:
+                findings.append(
+                    {
+                        "level": "problem",
+                        "message": (
+                            f"{attributes['output']} does not match its members' "
+                            "current device secrets; this needs a plan and an apply, "
+                            "and verify will not heal it"
+                        ),
+                    }
+                )
+            else:
+                findings.append(
+                    {
+                        "level": "ok",
+                        "message": (
+                            f"{attributes['output']} matches its members' current "
+                            "device secrets"
+                        ),
+                    }
+                )
+
+    return {
+        "requires": [],
+        "actions": [],
+        "observed": observed,
+        "facts": {"exists": exists},
+        "findings": findings,
+    }
+
+
+def materialization_plan(request: dict[str, Any]) -> dict[str, Any]:
+    """What materializing this device would do: merge every declared applet's current
+    device secret into one operator-facing file."""
+    target = request["target"]
+    attributes = target["attributes"]
+    device = target["name"]
+    members = sorted(attributes["members"])
+    home = Home(Path(request["home"]["root"]))
+
+    missing = []
+    if home.vault_is_open:
+        missing = [
+            applet
+            for applet in members
+            if roles.current(scope.device_secret_artifact(home, device, applet)) is None
+        ]
+
+    if missing:
+        raise Refused(
+            f"{device} cannot be materialized yet: {', '.join(missing)} not provisioned"
+        )
+
+    return {
+        "requires": ["vault-unlocked"],
+        "actions": [
+            {
+                "kind": "derived",
+                "summary": (
+                    f"merge {len(members)} applet('s) device secret(s) into "
+                    f"{attributes['output']}"
+                ),
+            }
+        ],
+    }
+
+
+def materialization_apply(request: dict[str, Any]) -> dict[str, Any]:
+    """Materialize the device: merge every declared applet's current device secret into
+    one `KEY=value` file, namespaced by applet (ADR-0058). Never generative -- nothing
+    here is minted, only re-derived from what each applet's own device secret already
+    holds."""
+    target = request["target"]
+    attributes = target["attributes"]
+    device = target["name"]
+    members = sorted(attributes["members"])
+    home = Home(Path(request["home"]["root"]))
+
+    if not home.vault_is_open:
+        raise Refused("the vault is closed; a materialization has nowhere to go")
+
+    values: dict[str, str] = {}
+
+    for applet in members:
+        secret = roles.current(scope.device_secret_artifact(home, device, applet))
+
+        if secret is None:
+            raise Refused(
+                f"{device}.{applet} has no device secret to materialize yet; "
+                "provision it first"
+            )
+
+        for role, value in secret.items():
+            values[materialization_key(applet, role)] = value
+
+    box = scope.materialization_artifact(home, device)
+
+    with generations.stage(box) as staged:
+        payload = MATERIALIZATION_HEADER + "\n" + roles.render(values)
+        (staged.path / attributes["output"]).write_text(payload)
+        minted = staged.commit()
+
+    return {
+        "requires": [],
+        "actions": [
+            {
+                "kind": "derived",
+                "summary": (
+                    f"materialized {device} as {minted.name}/{attributes['output']}"
+                ),
+            }
+        ],
+    }
+
+
+def export(request: dict[str, Any]) -> dict[str, Any]:
+    """Neither target kind has anything public to emit: a device secret is PIN-like
+    material end to end, and its materialization is a merge of exactly that -- unlike
+    `pgp`'s certificate or `age`'s recipient, there is no half of this that is safe to
+    hand anyone (docs/plugins.md's verb table: `export` emits *public* material)."""
+    kind = request["target"]["kind"]
+    raise Refused(f"a {kind} target has no public material to export")
+
+
+def recover(request: dict[str, Any]) -> dict[str, Any]:
+    """How to use this device's material with cryptid gone, rendered from the artifacts
+    rather than pointing at the materialization (ADR-0058) -- nothing here names cryptid
+    or any of its verbs."""
+    target = request["target"]
+
+    if target["kind"] == "materializations":
+        return materialization_recover(request)
+
+    device, applet, _ = _device_and_applet(target)
+    home = Home(Path(request["home"]["root"]))
+    box = home.prospective("secret", "yubikey", f"{device}/{applet}")
+    current = generations.current(box) if home.vault_is_open else None
+
+    if current is None:
+        return {
+            "steps": [
+                Step(
+                    title=f"{device}.{applet}: nothing has been provisioned yet",
+                    body=(
+                        "This applet is declared but has no device secret on file, so "
+                        "there is nothing here to recover."
+                    ),
+                ).emit()
+            ]
+        }
+
+    where = Step(
+        title=f"{device}.{applet}: where the material is",
+        body=(
+            f"Every version of this applet's PIN-like values is a directory named "
+            f"`<when>@<n>`, newest last, under {box}. It holds `{roles.FILE}`, plain "
+            "`role=value` text -- no cryptid tooling needed to read it."
+        ),
+        commands=(Command(("ls", "-1", str(box)), "the versions of this file"),),
+    )
+
+    read = Step(
+        title=f"{device}.{applet}: read what it is",
+        body=(
+            f"`{roles.FILE}` names every PIN-like value this applet needs, by role -- "
+            "`user`/`admin` for OpenPGP, `pin`/`puk`/`management-key` for PIV. `cat` it "
+            "directly, or `source` it to load the values into your shell."
+        ),
+        commands=(Command(("cat", str(current.path / roles.FILE))),),
+    )
+
+    return {"steps": [step.emit() for step in (where, read)]}
+
+
+def materialization_recover(request: dict[str, Any]) -> dict[str, Any]:
+    """How to use a device's merged file with cryptid gone."""
+    target = request["target"]
+    attributes = target["attributes"]
+    device = target["name"]
+    home = Home(Path(request["home"]["root"]))
+    box = home.prospective("secret", "yubikey", device)
+    current = generations.current(box) if home.vault_is_open else None
+
+    if current is None:
+        return {
+            "steps": [
+                Step(
+                    title=f"{device}: nothing has been materialized yet",
+                    body=(
+                        "This device's merged file has never been built, so there is "
+                        "nothing here to recover. Each applet's own device secret, if "
+                        "any, is recovered from its own deviceSecrets target."
+                    ),
+                ).emit()
+            ]
+        }
+
+    output = current.path / attributes["output"]
+
+    where = Step(
+        title=f"{device}: where the material is",
+        body=(
+            f"Every version of this file is a directory named `<when>@<n>`, newest "
+            f"last, under {box}. It holds `{attributes['output']}`, one `KEY=value` "
+            "line per PIN-like value across every provisioned applet, namespaced by "
+            "applet so two applets never collide on a role name."
+        ),
+        commands=(Command(("ls", "-1", str(box)), "the versions of this file"),),
+    )
+
+    read = Step(
+        title=f"{device}: read what it is",
+        body=(
+            "The file is plain text, legible by eye. `cat` it directly, or `source` it "
+            "to load every value into your shell -- the file's own header states what "
+            "that costs."
+        ),
+        commands=(Command(("cat", str(output))),),
+    )
+
+    return {"steps": [step.emit() for step in (where, read)]}
+
+
+def _dispatch_plan(request: dict[str, Any]) -> dict[str, Any]:
+    if request["target"]["kind"] == "materializations":
+        return materialization_plan(request)
+
+    return plan(request)
+
+
+def _dispatch_apply(request: dict[str, Any]) -> dict[str, Any]:
+    if request["target"]["kind"] == "materializations":
+        return materialization_apply(request)
+
+    return apply(request)
+
+
 VERBS = {
     "describe": describe,
-    "plan": plan,
-    "apply": apply,
+    "plan": _dispatch_plan,
+    "apply": _dispatch_apply,
+    "probe": probe,
+    "export": export,
+    "recover": recover,
     "proof": proof,
 }
