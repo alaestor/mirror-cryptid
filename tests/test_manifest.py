@@ -31,6 +31,21 @@ FALLBACK = {
         }
     },
     "groups": {"signers": {"materializedBy": "pgp", "members": ["alice/primary"]}},
+    "deviceSecrets": {
+        "yubikey-primary.openpgp": {
+            "type": "yubikey",
+            "class": "secret",
+            "device": "yubikey-primary",
+            "applet": "openpgp",
+        }
+    },
+    "materializations": {
+        "yubikey-primary": {
+            "materializedBy": "yubikey",
+            "members": ["openpgp"],
+            "output": "yubikey-primary.env",
+        }
+    },
     "outputs": {"paper-primary": {"type": "pgp", "mechanism": "paperkey"}},
 }
 
@@ -60,6 +75,25 @@ class Resolution(unittest.TestCase):
 
         self.assertEqual(target.kind, "groups")
         self.assertEqual(target.type, "pgp")
+
+    def test_a_device_secret_resolves_to_the_fixed_device_plugin(self):
+        # Against the fallback shape, not `self.manifest`: no schema fixture provisions a
+        # device yet (the plugin that would execute against it does not exist), so the
+        # real evaluated manifest `checks.unit` substitutes in has none to resolve.
+        target = manifest.Manifest(FALLBACK).resolve("yubikey-primary.openpgp")
+
+        # There is exactly one device plugin, so unlike a credential's `type` this is a
+        # literal rather than something drawn from an enum.
+        self.assertEqual(target.kind, "deviceSecrets")
+        self.assertEqual(target.type, "yubikey")
+
+    def test_a_devices_materialization_resolves_through_its_derived_materializer(self):
+        # Like a group's, a device's per-token file names no `type` of its own. See the
+        # note above: exercised against the fallback shape, for the same reason.
+        target = manifest.Manifest(FALLBACK).resolve("yubikey-primary")
+
+        self.assertEqual(target.kind, "materializations")
+        self.assertEqual(target.type, "yubikey")
 
     def test_an_output_target_is_refused_legibly(self):
         # Mechanism plugins do not exist, so an output is not a dispatchable target yet.

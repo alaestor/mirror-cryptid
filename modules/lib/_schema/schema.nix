@@ -13,6 +13,7 @@
   vaultProviders,
   credentialEdges,
   recipes,
+  rawDevices ? { },
   ...
 }:
 let
@@ -22,6 +23,56 @@ let
     hardware = 1;
     host-resident = 2;
   };
+
+  # A YubiKey's own transports (tooling.md); disabling both is what "stranded" means for
+  # an applet declared under `provision` -- there is nothing left to reach it through.
+  knownTransports = [
+    "nfc"
+    "usb"
+  ];
+
+  # `provision.<applet>` is declared by presence (ADR-0054): an empty block asks for
+  # provisioning without saying what to provision. The module system fills in every
+  # option's default before this module ever sees `config`, which is exactly the
+  # information an "was this written empty" check needs, so this reads the *raw*
+  # declaration passed down from eval.nix rather than the evaluated submodule.
+  deviceAssertions = lib.concatLists (
+    lib.mapAttrsToList (
+      device: declaration:
+      lib.mapAttrsToList (applet: raw: {
+        assertion = raw != { };
+        message = "device '${device}' declares provision.${applet} empty; say what to provision, or omit it";
+      }) (declaration.provision or { })
+    ) rawDevices
+  );
+
+  transportAssertions = lib.concatLists (
+    lib.mapAttrsToList (
+      device: declaration:
+      lib.mapAttrsToList (applet: settings: {
+        assertion = !(lib.all (transport: lib.elem transport settings.transports) knownTransports);
+        message = "device '${device}' disables every transport for provision.${applet}, stranding it";
+      }) declaration.provision
+    ) config.devices
+  );
+
+  # ADR-0059: exactly one of `prompt`/`command`, no default. Checked post-default, unlike
+  # `deviceAssertions` above, because "unselected" is `prompt == false && command == null`
+  # regardless of whether that came from an explicit write or from the defaults.
+  pinProducerAssertions = lib.concatLists (
+    lib.mapAttrsToList (
+      device: declaration:
+      lib.concatLists (
+        lib.mapAttrsToList (
+          applet: settings:
+          lib.mapAttrsToList (pin: producer: {
+            assertion = producer.prompt != (producer.command != null);
+            message = "device '${device}' provision.${applet}.pins.${pin} names no producer; declare exactly one of `prompt` or `command`";
+          }) settings.pins
+        ) declaration.provision
+      )
+    ) config.devices
+  );
 
   memberTypes = group: lib.unique (map (member: credentials.${member.name}.type) group.members);
 
@@ -181,9 +232,75 @@ in
       description = "Hardware tokens credentials may name. Nothing is inferred from a device's name.";
       type = lib.types.attrsOf (
         lib.types.submodule {
-          options.meta.description = lib.mkOption {
-            type = lib.types.str;
-            default = "";
+          options = {
+            meta.description = lib.mkOption {
+              type = lib.types.str;
+              default = "";
+            };
+
+            serial = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              description = "The token's serial, as the device plugin enumerates it. Public.";
+            };
+
+            provision = lib.mkOption {
+              default = { };
+              description = ''
+                Declared per applet, and declared by presence (ADR-0054): a block here is
+                the instruction to provision that applet -- PINs, PUK, retry counters,
+                policies -- and omission is the instruction not to. There is no `false`.
+              '';
+              type = lib.types.attrsOf (
+                lib.types.submodule {
+                  # The applet's own policy fields (touch policy, retry counters, ...) are
+                  # not cryptid's vocabulary to validate (ADR-0056/tooling.md) -- only
+                  # `pins` and `transports`, cryptid's own escape hatches onto that policy,
+                  # get typed options; anything else the applet understands passes through.
+                  freeformType = lib.types.attrsOf lib.types.anything;
+
+                  options = {
+                    transports = lib.mkOption {
+                      type = lib.types.listOf (lib.types.enum knownTransports);
+                      default = [ ];
+                      description = ''
+                        Transports to disable for this applet, named explicitly. Never a
+                        sweep (ADR-0055): disabling every transport a token has strands a
+                        declared applet, and evaluation refuses that.
+                      '';
+                    };
+
+                    pins = lib.mkOption {
+                      default = { };
+                      description = ''
+                        One producer declaration per PIN-like value this applet needs
+                        (ADR-0059): exactly one of `prompt` or `command`, no default.
+                      '';
+                      type = lib.types.attrsOf (
+                        lib.types.submodule {
+                          options = {
+                            prompt = lib.mkOption {
+                              type = lib.types.bool;
+                              default = false;
+                              description = "An operator-typed value, obtained interactively.";
+                            };
+
+                            command = lib.mkOption {
+                              type = lib.types.nullOr (lib.types.listOf lib.types.str);
+                              default = null;
+                              description = ''
+                                Argv, read from a pipe and shown verbatim in `plan`. Never
+                                a shell string, so there is no implicit shell.
+                              '';
+                            };
+                          };
+                        }
+                      );
+                    };
+                  };
+                }
+              );
+            };
           };
         }
       );
@@ -331,5 +448,11 @@ in
   };
 
   config.assertions =
-    credentialAssertions ++ groupAssertions ++ outputAssertions ++ referenceAssertions;
+    credentialAssertions
+    ++ groupAssertions
+    ++ outputAssertions
+    ++ referenceAssertions
+    ++ deviceAssertions
+    ++ transportAssertions
+    ++ pinProducerAssertions;
 }

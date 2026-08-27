@@ -102,6 +102,7 @@ let
           credentialEdges
           recipes
           ;
+        rawDevices = raw.devices or { };
       };
       modules = [
         ./schema.nix
@@ -125,6 +126,12 @@ let
       artifactType (lib.head top.groups.${name}.members).name
     else
       artifactType (lib.head top.outputs.${name}.inputs);
+
+  # Wholly derived, never declared (docs/plugins.md#device-secrets): a device names no
+  # `materializedBy` and no per-applet secret list, only `provision.<applet>` blocks, and
+  # cryptid reads those the same way it already reads a group's members to find its own
+  # materializer.
+  provisionedDevices = lib.filterAttrs (_: device: device.provision != { }) top.devices;
 
   manifest =
     builtins.removeAttrs top [
@@ -164,6 +171,41 @@ let
           directory = "${tree output.class}/${artifactType name}";
         }
       ) top.outputs;
+
+      # There is exactly one device plugin, so `type`/`materializedBy` below is the
+      # literal "yubikey" rather than something derived from an enum the way a
+      # credential's or a group's is.
+
+      # One target per provisioned applet -- a device secret (ADR-0057), scoped and
+      # versioned independently of its sibling applets on the same token.
+      deviceSecrets = lib.listToAttrs (
+        lib.concatLists (
+          lib.mapAttrsToList (
+            name: device:
+            lib.mapAttrsToList (applet: _: {
+              name = "${name}.${applet}";
+              value = {
+                type = "yubikey";
+                class = "secret";
+                device = name;
+                applet = applet;
+                path = "private/yubikey/${name}/${applet}";
+              };
+            }) device.provision
+          ) provisionedDevices
+        )
+      );
+
+      # The one merged, operator-facing file per token (ADR-0058), an ordinary
+      # materialization exactly like a group's, whose members are the applets that
+      # device's own `provision` names rather than anything an operator writes here.
+      materializations = lib.mapAttrs (name: device: {
+        materializedBy = "yubikey";
+        class = "secret";
+        members = lib.attrNames device.provision;
+        output = "${name}.env";
+        path = "private/yubikey/${name}.env";
+      }) provisionedDevices;
     };
 in
 if refusals == [ ] then
