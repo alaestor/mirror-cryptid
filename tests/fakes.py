@@ -47,6 +47,7 @@ requires = json.loads(os.environ.get("FAKE_REQUIRES", "[]"))
 VERBS = ("describe", "plan", "apply", "probe", "export", "recover", "proof")
 
 print(json.dumps({
+    "contract": json.loads(os.environ.get("FAKE_CONTRACT", "1")),
     "requires": (
         {verb: requires for verb in VERBS} if verb == "describe" else requires
     ),
@@ -56,6 +57,8 @@ print(json.dumps({
     "operations": json.loads(os.environ.get("FAKE_OPERATIONS", "[]")),
     "result": os.environ.get("FAKE_PROOF_RESULT"),
     "reason": os.environ.get("FAKE_PROOF_REASON", ""),
+    "observed": json.loads(os.environ.get("FAKE_OBSERVED", "{}")),
+    "facts": {"exists": json.loads(os.environ.get("FAKE_EXISTS", "true"))},
 }))
 """
 
@@ -99,6 +102,9 @@ class Plugged(unittest.TestCase):
         fail=None,
         gibberish=None,
         applet=None,
+        contract=None,
+        exists=True,
+        observed=None,
     ):
         """Tell the fake what to say next."""
         settings = {
@@ -106,7 +112,12 @@ class Plugged(unittest.TestCase):
             "FAKE_ACTIONS": json.dumps(actions or []),
             "FAKE_STEPS": json.dumps(steps or []),
             "FAKE_OPERATIONS": json.dumps(operations or []),
+            "FAKE_EXISTS": json.dumps(exists),
+            "FAKE_OBSERVED": json.dumps(observed or {}),
         }
+
+        if contract is not None:
+            settings["FAKE_CONTRACT"] = json.dumps(contract)
 
         if applet is not None:
             # `describe`'s landing applet: the half of the endangered-credentials join

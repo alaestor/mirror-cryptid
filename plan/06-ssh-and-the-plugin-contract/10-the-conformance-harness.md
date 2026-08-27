@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/core
-status: todo
+status: done
 blocked-by:
   - "[[plan/06-ssh-and-the-plugin-contract/06-migrate-the-plugins-to-recipes]]"
   - "[[plan/06-ssh-and-the-plugin-contract/07-requires-ceiling-and-binding]]"
@@ -46,13 +46,26 @@ the first grilling round before it:
   numbers.
 
 # Tasks
-- [ ] The harness: per-verb assertions over the contract's wire shape, tri-state verdicts
-- [ ] Tier selection off the `describe` ceiling; the fake-core tier implemented here
-- [ ] Aggregation to a per-plugin verdict; declining counts as conformant
-- [ ] Ships as a package and as a flake check; all three first-party plugins pass
-- [ ] The prose beside it: what conformance means and what it deliberately does not assert
-- [ ] The shut-vault fixture state for `plan` and `probe` (plan/11/02): a `plan` answer
+- [x] The harness: per-verb assertions over the contract's wire shape, tri-state verdicts
+- [x] Tier selection off the `describe` ceiling; the fake-core tier implemented here
+- [x] Aggregation to a per-plugin verdict; declining counts as conformant
+- [x] Ships as a package and as a flake check; all three first-party plugins pass
+- [x] The prose beside it: what conformance means and what it deliberately does not assert
+- [x] The shut-vault fixture state for `plan` and `probe` (plan/11/02): a `plan` answer
       never understates work or overstates destruction with the vault shut, and a `probe`
       answer never reports `exists: false` in place of `exists: null` for a target with no
       public half. A fixture-state case, not a hardware one, so it costs nothing to run at
       every tier.
+
+Landed as `src/cryptid/conformance.py` (`cryptid conformance FIXTURE.json`) plus
+`checks.conformance` (`modules/core/checks.nix`), fixtures at `tests/conformance/*.json`,
+prose in `docs/plugins.md`'s new "The conformance harness" section. `describe`'s `contract`
+field did not exist anywhere before this landed — added to `plugins.py` (`CONTRACT_VERSION`,
+`KNOWN_CONTRACTS`, enforced in `described()`) and to all four first-party plugins'
+`describe()`, since ADR-0047 committed core to refusing an unrecognised version and nothing
+implemented that yet. "Never understate work" (the other half of `plan`'s discipline,
+alongside "never overstate destruction") is not separately asserted: a generic harness
+handed one fixture cannot tell an understated `plan` from a correctly narrow one without
+already knowing what full coverage looks like — that half stays a property review-time
+judgment checks, not this harness's. The `plan` vault-shut destructive-refusal exception
+(ADR-0062) is read leniently, `skipped` rather than `nonconformant`, for the same reason.

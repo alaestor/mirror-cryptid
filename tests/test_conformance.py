@@ -1,0 +1,149 @@
+"""The conformance harness (plan/06/10): wire-shape assertions over a plugin executable,
+never its vocabulary."""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from cryptid import conformance, manifest, plugins
+from cryptid.manifest import Manifest, Target
+
+from fakes import Plugged
+
+
+class TierSelection(unittest.TestCase):
+    """`eligible_tier` is a pure function of a verb's `describe` ceiling, per ADR-0049 —
+    never hardcoded, never read off `plan`."""
+
+    def test_vault_only_is_the_fake_tier(self):
+        ceiling = (plugins.Requirement("vault-unlocked"),)
+        self.assertEqual(conformance.eligible_tier(ceiling), conformance.FAKE)
+
+    def test_no_requirement_is_the_fake_tier(self):
+        self.assertEqual(conformance.eligible_tier(()), conformance.FAKE)
+
+    def test_a_pin_or_touch_defaults_to_simulated_not_real(self):
+        ceiling = (plugins.Requirement("vault-unlocked"), plugins.Requirement("pin"))
+        self.assertEqual(conformance.eligible_tier(ceiling), conformance.SIMULATED)
+
+
+class Run(Plugged):
+    def setUp(self):
+        super().setUp()
+        self.target = Target(
+            name="conformance", kind="credentials", type="fake", attributes={}
+        )
+        self.manifest = Manifest({})
+        self.work = tempfile.TemporaryDirectory()
+        self.addCleanup(self.work.cleanup)
+
+    def run_report(self) -> conformance.Report:
+        return conformance.run("fake", self.target, self.manifest, Path(self.work.name))
+
+    def test_a_fake_answering_the_contract_shape_is_conformant(self):
+        self.answers(proof="proved")
+
+        report = self.run_report()
+
+        self.assertEqual(report.verdict, conformance.Status.CONFORMANT)
+        # Both vault states are exercised for every fake-tier verb.
+        labels = {(check.verb, check.name) for check in report.checks}
+        self.assertIn(("plan", "vault-shut"), labels)
+        self.assertIn(("plan", "vault-open"), labels)
+
+    def test_an_unrecognised_contract_version_is_nonconformant(self):
+        self.answers(proof="proved", contract=99)
+
+        report = self.run_report()
+
+        self.assertEqual(report.verdict, conformance.Status.NONCONFORMANT)
+        self.assertTrue(any(check.name == "contract" for check in report.checks))
+
+    def test_a_hardware_verb_is_skipped_not_failed(self):
+        self.answers(requires=["pin"], proof="proved")
+
+        report = self.run_report()
+
+        # apply's ceiling now includes 'pin', so it is skipped rather than run at fake
+        # tier, and a skip never turns the aggregate nonconformant.
+        skipped = [
+            check
+            for check in report.checks
+            if check.verb == "apply" and check.status is conformance.Status.SKIPPED
+        ]
+        self.assertTrue(skipped)
+        self.assertEqual(report.verdict, conformance.Status.CONFORMANT)
+
+    def test_a_destructive_plan_with_the_vault_shut_is_nonconformant(self):
+        self.answers(
+            proof="proved",
+            actions=[{"kind": "generative", "summary": "reset", "destructive": True}],
+        )
+
+        report = self.run_report()
+
+        self.assertEqual(report.verdict, conformance.Status.NONCONFORMANT)
+        violated = [
+            check
+            for check in report.checks
+            if check.verb == "plan" and check.name == "vault-shut"
+        ]
+        self.assertEqual(violated[0].status, conformance.Status.NONCONFORMANT)
+        self.assertIn("destructive", violated[0].detail)
+
+    def test_probe_reporting_false_for_a_vault_only_target_is_nonconformant(self):
+        self.answers(requires=["vault-unlocked"], proof="proved", exists=False)
+
+        report = self.run_report()
+
+        self.assertEqual(report.verdict, conformance.Status.NONCONFORMANT)
+        shut = [
+            check
+            for check in report.checks
+            if check.verb == "probe" and check.name == "vault-shut"
+        ]
+        self.assertEqual(shut[0].status, conformance.Status.NONCONFORMANT)
+
+    def test_a_bad_proof_result_is_nonconformant(self):
+        self.answers(proof="maybe")
+
+        report = self.run_report()
+
+        self.assertEqual(report.verdict, conformance.Status.NONCONFORMANT)
+
+    def test_gibberish_is_nonconformant_not_a_crash(self):
+        self.answers(proof="proved", gibberish="probe")
+
+        report = self.run_report()
+
+        self.assertEqual(report.verdict, conformance.Status.NONCONFORMANT)
+
+
+class Fixture(unittest.TestCase):
+    def test_load_fixture_reads_a_target_and_schema(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fixture.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "target": {
+                            "name": "alice/laptop-age",
+                            "kind": "credentials",
+                            "type": "age",
+                            "attributes": {"purpose": "encryption"},
+                        },
+                        "schema": {"schemaVersion": 1},
+                    }
+                )
+            )
+
+            plugin_type, target, loaded_manifest = conformance.load_fixture(path)
+
+            self.assertEqual(plugin_type, "age")
+            self.assertEqual(target.name, "alice/laptop-age")
+            self.assertEqual(loaded_manifest.data["schemaVersion"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

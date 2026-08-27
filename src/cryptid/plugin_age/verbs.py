@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import generations
+from .. import generations, plugins
 from ..home import Home
 from ..manual import Command, Step
 from . import group, mint, roundtrip, scope, tool
@@ -24,6 +24,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
     touchless and read only what a closed vault already exposes.
     """
     return {
+        "contract": plugins.CONTRACT_VERSION,
         "purposes": [PURPOSE],
         "exposures": [EXPOSURE],
         "algorithms": sorted(KEYGEN_FLAG),

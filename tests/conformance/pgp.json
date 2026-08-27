@@ -1,0 +1,28 @@
+{
+  "target": {
+    "name": "alice/primary",
+    "kind": "credentials",
+    "type": "pgp",
+    "attributes": {
+      "class": "secret",
+      "purpose": "certification",
+      "exposure": "offline",
+      "identity": "alice",
+      "rotationCadence": "13mo",
+      "device": null,
+      "host": null,
+      "recovery": null,
+      "config": {
+        "algorithm": "ed25519",
+        "expiry": null,
+        "userids": ["Alice Adams <alice@example.org>"]
+      }
+    }
+  },
+  "schema": {
+    "schemaVersion": 1,
+    "vault": { "provider": "age-tarball" },
+    "identities": { "alice": { "meta": { "description": "" } } },
+    "credentials": {}
+  }
+}

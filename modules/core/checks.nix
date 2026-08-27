@@ -33,6 +33,25 @@ top@{ inputs, ... }:
         ${lib.getExe config.packages.cryptid} selftest | tee $out
       '';
 
+      # `cryptid conformance` against each first-party plugin's own fixture (plan/06/10):
+      # the fake tier only, since simulated hardware has no double yet
+      # ([[plan/07-hardware-simulation]] owes that). A hardware verb's ceiling makes it
+      # ineligible for this tier and the harness reports it `skipped`, which is not a
+      # failure -- only `nonconformant` is.
+      # `config.packages.cryptid`'s own wrapper already prefixes `$PATH` with both the
+      # pinned toolchain and every composed plugin package (modules/core/package.nix), so
+      # nothing more needs composing here to reach the real `cryptid-plugin-{pgp,age,ssh}`.
+      checks.conformance = pkgs.runCommandLocal "check-conformance" { } ''
+        status=0
+        for plugin in pgp age ssh; do
+          echo "== $plugin =="
+          ${lib.getExe config.packages.cryptid} conformance \
+            ${../../tests/conformance}/"$plugin".json || status=1
+        done
+        (( status == 0 )) || exit 1
+        touch $out
+      '';
+
       checks.schema =
         let
           corpus = import ../../tests/schema {

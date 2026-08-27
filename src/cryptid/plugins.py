@@ -43,6 +43,12 @@ EXECUTABLE = "cryptid-plugin-{type}"
 # declines by answering, never by omission.
 VERBS = ("describe", "plan", "apply", "probe", "export", "recover", "proof")
 
+# The contract's own version (ADR-0047): one monotonic integer, in `describe`'s answer.
+# `KNOWN` is every version this core can still speak; an answer outside it is refused
+# loudly, naming both numbers, rather than negotiated.
+CONTRACT_VERSION = 1
+KNOWN_CONTRACTS = (1,)
+
 # Work a plan may contain. The split is what `plan` output exists to surface: routine
 # regeneration reads differently from minting something irreplaceable. Destructiveness is a
 # separate axis and deliberately not a third value here: a reset is both generative and
@@ -302,8 +308,17 @@ def described(target_type: str, home: Home) -> dict[str, Any]:
     `type` actually touched, never one per target or per verb.
     """
     target = Target(name="", kind="credentials", type=target_type, attributes={})
+    answer = call("describe", target, Manifest({}), home)
+    contract = answer.get("contract")
 
-    return call("describe", target, Manifest({}), home)
+    if contract not in KNOWN_CONTRACTS:
+        known = ", ".join(str(version) for version in KNOWN_CONTRACTS)
+        raise PluginError(
+            f"{target_type} describe answered contract {contract!r}; this cryptid "
+            f"knows {known}"
+        )
+
+    return answer
 
 
 def ceiling(target_type: str, home: Home) -> dict[str, tuple[Requirement, ...]]:

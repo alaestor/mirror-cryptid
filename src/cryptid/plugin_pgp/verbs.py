@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .. import generations
+from .. import generations, plugins
 from ..home import Home
 from ..manual import Command, Step
 from . import group, mint, scope, tool
@@ -38,6 +38,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
     return {
         "purposes": [PURPOSE],
         "exposures": [EXPOSURE],
+        "contract": plugins.CONTRACT_VERSION,
         "algorithms": sorted(CIPHER_SUITES),
         "attributes": ["algorithm", "expiry", "purpose", "exposure"],
         "verbs": sorted(VERBS),

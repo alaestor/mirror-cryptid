@@ -24,6 +24,7 @@ from pathlib import Path
 from . import (
     __version__,
     cascade,
+    conformance,
     endangered,
     explain,
     plugins,
@@ -113,6 +114,13 @@ def parser() -> argparse.ArgumentParser:
     )
 
     commands.add_parser("selftest", help="exercise the pinned toolchain")
+
+    conforms = commands.add_parser(
+        "conformance", help="assert a plugin executable answers the contract's shape"
+    )
+    conforms.add_argument(
+        "fixture", metavar="FIXTURE", type=Path, help="a target/schema fixture, as JSON"
+    )
 
     container = commands.add_parser("vault", help="the vault's own lifecycle")
     container.add_argument("verb", choices=("init", "open", "close", "status", "rekey"))
@@ -411,6 +419,8 @@ def main(argv: list[str] | None = None) -> int:
         match arguments.command:
             case "selftest":
                 return selftest.main()
+            case "conformance":
+                return conformance.main([str(arguments.fixture)])
             case "vault":
                 return run_vault(home, arguments.verb)
             case "plan":

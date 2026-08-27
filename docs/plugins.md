@@ -327,10 +327,55 @@ a plugin whose `export` returns a key core has never heard of is conformant. See
 
 A plugin declares its contract version in `describe`'s answer — one fact, one source, the
 call [ADR-0029](adr/0029-the-schema-is-evaluated-at-runtime-not-frozen-into-the-build.md)
-already made for the schema. It is a single monotonic integer. Core refuses one it does not
-recognise, loudly, and never negotiates: there is one implementation of core, and a semver
-range whose failure mode is a silent non-match is less legible than a refusal naming two
-numbers.
+already made for the schema. It is a single monotonic integer, `contract`. Core refuses one
+it does not recognise, loudly, and never negotiates: there is one implementation of core,
+and a semver range whose failure mode is a silent non-match is less legible than a refusal
+naming two numbers. `plugins.described` is where core does this — an unrecognised version
+fails there, before any other verb is even attempted.
+
+### The conformance harness
+
+`cryptid conformance FIXTURE.json` is what "conformant" cashes out to (`src/cryptid/
+conformance.py`, plan/06/10). Point it at any plugin executable on `$PATH` — a fixture
+names the executable's `type`, one target it should recognise, and the schema fragment
+that target lives in — and it calls every verb the contract names, in the order core would
+(`apply` before `probe`/`export`/`recover`/`proof`, so the later ones have real material to
+answer about), and checks only what "What the contract is" above says is contract: the
+shape of `requires`/`actions`, `probe`'s `facts.exists` tri-state, `proof`'s tri-state,
+`export` and `recover`'s outer shape, and the two shut-vault rules below. It never inspects
+`observed`, `export`'s inner keys, or any other convention — a plugin whose `export`
+returns a key this harness has never heard of is conformant, on purpose.
+
+Two rules get their own check because they are the contract's, not convention's:
+
+- **`plan` may never overstate destruction with the vault shut** ([ADR-0062](
+  adr/0062-a-plugin-reports-destructiveness-rather-than-core-inferring-it.md)): no
+  `destructive: true` action is answered against a pristine, unopened vault. A plugin
+  that instead refuses `plan` outright there is not failed for it — declining rather than
+  guessing is the sanctioned alternative, and a generic harness has no vocabulary to tell
+  that refusal apart from a broken plugin, so it is reported and does not affect the
+  verdict.
+- **`probe` may never report a definite `exists` it cannot know**: if a verb's own
+  `describe` ceiling requires `vault-unlocked`, its answer against a pristine, unopened
+  vault must report `facts.exists: null`, never `true` or `false`.
+
+Three tiers exist: a fake core (asserting wire shape only, against throwaway material this
+harness owns), simulated hardware, and real hardware. Only the fake tier runs today —
+[[plan/07-hardware-simulation]] owes the doubles the other two need, this module owes only
+the selection mechanism. A verb's eligible tier is read off its `describe` ceiling, never
+hardcoded and never read off `plan`: anything beyond `vault-unlocked` in that ceiling makes
+it a hardware verb, and a hardware verb's eligible tier is `simulated` by default, never
+`real` — a suite that defaulted to spending real touches or retries could not run
+unattended. Until a tier's provider exists, its verbs are reported `skipped`, which is not
+a failure; only `nonconformant` is. Per-verb checks aggregate to one verdict per plugin,
+`nonconformant` if anything is, `conformant` otherwise — a plugin that declines a verb
+outright for every target (`not-applicable`, ADR-0043) is conformant, same as core reads it.
+
+Ships two ways: `cryptid conformance` is the subcommand a third-party author runs against
+their own executable, and `checks.conformance` is cryptid's own composition, running all
+three first-party plugins' fixtures (`tests/conformance/*.json`) against the pinned
+toolchain, so a break in any of them fails `nix flake check` the same way a break in
+`selftest` does.
 
 ### What `plan` may say, and in which direction it may be wrong
 

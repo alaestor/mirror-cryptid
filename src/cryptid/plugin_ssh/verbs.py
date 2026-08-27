@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import generations
+from .. import generations, plugins
 from ..home import Home
 from ..manual import Command, Step
 from . import group, mint, scope, sign, tool
@@ -34,6 +34,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
     return {
         "purposes": [PURPOSE],
         "exposures": [EXPOSURE],
+        "contract": plugins.CONTRACT_VERSION,
         "algorithms": sorted(KEYGEN_FLAGS),
         "attributes": ["algorithm", "purpose", "exposure"],
         "verbs": sorted(VERBS),

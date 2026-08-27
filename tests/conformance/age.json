@@ -1,0 +1,24 @@
+{
+  "target": {
+    "name": "alice/laptop-age",
+    "kind": "credentials",
+    "type": "age",
+    "attributes": {
+      "class": "secret",
+      "purpose": "encryption",
+      "exposure": "offline",
+      "identity": "alice",
+      "rotationCadence": "1y",
+      "device": null,
+      "host": null,
+      "recovery": null,
+      "config": { "algorithm": "x25519" }
+    }
+  },
+  "schema": {
+    "schemaVersion": 1,
+    "vault": { "provider": "age-tarball" },
+    "identities": { "alice": { "meta": { "description": "" } } },
+    "credentials": {}
+  }
+}

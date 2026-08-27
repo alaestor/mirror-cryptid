@@ -29,7 +29,7 @@ import os
 from pathlib import Path
 from typing import Any
 
-from .. import generations, roles
+from .. import generations, plugins, roles
 from ..home import Home
 from ..manual import Command, Step
 from . import provision, scope
@@ -56,6 +56,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
     about the target it is handed, not a ceiling `describe` can state in advance.
     """
     return {
+        "contract": plugins.CONTRACT_VERSION,
         "applets": list(APPLETS),
         "pins": {
             applet: list(constraints) for applet, constraints in PIN_CONSTRAINTS.items()
