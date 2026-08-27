@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/yubikey
   - scope/schema
-status: todo
+status: done
 blocked-by:
   - "[[plan/07-hardware-simulation]]"
 ---
@@ -92,17 +92,58 @@ path cryptid itself takes.
 > convention.
 
 # Tasks
-- [ ] Read `docs/plugins.md`'s device sections, ADR-0019, `docs/state.md`'s layout,
+- [x] Read `docs/plugins.md`'s device sections, ADR-0019, `docs/state.md`'s layout,
       `docs/tooling.md`'s PIN-handling section, and the legacy `yubi-reset` /
       `load-secrets` / `list-yubicodes` scripts
-- [ ] Settle whether the device plugin uses the credential verb contract unchanged
-- [ ] Settle what the schema declares about a token, and what it refuses
-- [ ] Settle what `plan` says when convergence requires a destructive reset
-- [ ] Settle the secrets file: artifact or not, class, granularity, format, and readers
-- [ ] Settle where sourcing the file is supported and where it is merely tolerated,
+- [x] Settle whether the device plugin uses the credential verb contract unchanged
+- [x] Settle what the schema declares about a token, and what it refuses
+- [x] Settle what `plan` says when convergence requires a destructive reset
+- [x] Settle the secrets file: artifact or not, class, granularity, format, and readers
+- [x] Settle where sourcing the file is supported and where it is merely tolerated,
       and write its exposure down where the operator will actually read it
-- [ ] Settle rotation and partial-failure behaviour
-- [ ] ADR for declarative device provisioning, and one for the secrets file if the
+- [x] Settle rotation and partial-failure behaviour
+- [x] ADR for declarative device provisioning, and one for the secrets file if the
       answers diverge from ADR-0019's existing device-secret story
-- [ ] Patch `docs/plugins.md`, `docs/schema.md`, and `docs/state.md` to match
-- [ ] Write the implementation task(s) this grilling turns out to need
+- [ ] Patch `docs/plugins.md`, `docs/schema.md`, and `docs/state.md` to match -- deferred
+      to [[plan/08-yubikey-device-and-provisioning/02-reconcile-the-docs]], which also owes
+      `docs/artifact-model.md` a pass. Split out because the grilling session that produced
+      the ADRs had no room left to patch prose it had not read, and patching a doc unread is
+      how claims drift.
+- [x] Write the implementation task(s) this grilling turns out to need
+
+# Outcome
+
+Four ADRs, none of which displaces ADR-0019 -- they answer the granularity, mechanism, and
+production questions it left open.
+
+- **[[docs/adr/0056-provisioning-is-a-wipe-and-rotation-is-the-only-in-place-operation|ADR-0056]]**
+  Provisioning resets the applet and configures from stock; there is no in-place fixup for a
+  policy field and no partial-applet provisioning. Policy fields drift and cost a reset;
+  secrets age and rotate in place. A minted secret is persisted *before* it is applied to the
+  token, which is what makes the unrecoverable failure unreachable.
+- **[[docs/adr/0057-device-secrets-are-per-applet-with-a-derived-per-device-materialization|ADR-0057]]**
+  One `secret`-class artifact per applet, plus a per-device materialization derived from the
+  `provision` declarations -- the same relationship `recipients.txt` has to its members.
+  Derived, but named, so it is a verb target and reachable by a typed edge.
+- **[[docs/adr/0058-the-secrets-file-is-operator-facing-and-cryptid-never-reads-it-back|ADR-0058]]**
+  `KEY=value` for the recovery invariant; cryptid resolves from the artifact and never parses
+  the file. Sourcing is a documented convenience carrying its own exposure warning. `recover`
+  renders from the same artifacts rather than pointing at the file.
+- **[[docs/adr/0059-a-secrets-producer-is-declared-and-its-output-is-validated|ADR-0059]]**
+  The plugin publishes the applet's format constraint; the operator declares `prompt` or an
+  argv `command`; stdout is validated before use. No default, no shipped generator list.
+  `prompt` is a producer, not a special case, so mint-versus-prompt is a distinction core
+  never makes.
+
+Settled in prose rather than by ADR, for the doc task to carry: the device uses the
+credential verb contract unchanged, with `proof` meaning "the stored secret authenticates"
+and costing a retry decrement rather than a touch; and **core**, not the device plugin,
+annotates a reset with the names of the credentials that declared that device, since
+enumerating them inside the device plugin is the hub behaviour `plugins.md` forbids.
+
+> [!NOTE]
+> Verify against the pinned `ykman` during implementation: whether
+> `ykman openpgp access set-retries` resets the PINs to defaults as a side effect. ADR-0056
+> cites it as an example of why a per-field convergence table is unknowable; if it turns out
+> to be false the argument stands on the PIV touch-policy case alone, but the claim should
+> not stay in an ADR unverified.

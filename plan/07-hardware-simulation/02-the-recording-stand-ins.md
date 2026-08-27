@@ -40,6 +40,6 @@ the regression the secret scan exists to catch, since it passes every PIN on arg
       idempotent and correctly ordered, refusal when a token is absent or is the wrong
       serial, secret material by descriptor only
 - [ ] Wire into `nix flake check` as an ordinary unit-test check
-- [ ] Claims about provisioning specifically -- blocked: there is no device plugin to
-      exercise yet ([[plan/08-yubikey-device-and-provisioning]]). Land the harness and its
-      self-tests now; the provisioning claims follow the code that provisions.
+- [ ] Claims about provisioning specifically -- blocked: needs the device plugin
+      ([[plan/08-yubikey-device-and-provisioning/03-the-device-plugin]]). Land the harness
+      and its self-tests now; the provisioning claims follow the code that provisions.

@@ -63,7 +63,8 @@ failure.
 > [!NOTE]
 > Unblocks a deferred item in [[plan/07-hardware-simulation/02-the-recording-stand-ins]]:
 > the provisioning claims the tier-one stand-ins exist to prove need a device plugin to
-> exercise. Check it off there once this segment's implementation lands.
+> exercise. [[plan/08-yubikey-device-and-provisioning/03-the-device-plugin]] carries the
+> reverse pointer; check it off there once that lands.
 
 # Associated Tasks
 
