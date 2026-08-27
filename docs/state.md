@@ -58,7 +58,11 @@ credential inventory — PGP, age, SSH — is what currently populates that seco
 a new plugin adds a new subdirectory, nothing else changes. A device plugin follows the
 same rule: `private/yubikey/<device-name>/` holds that token's device secrets (PIN,
 PUK, management key), keyed by the device plugin's own name exactly like a credential
-type is. See [plugins.md](plugins.md#device-secrets).
+type is. It holds records only for the applets that token declares under `provision`,
+since cryptid mints an applet's PINs precisely when it provisions that applet; the absence
+of a record is the on-disk expression of the same fact the schema declares, and needs no
+placeholder saying so. See [plugins.md](plugins.md#device-secrets) and
+[ADR-0054](adr/0054-applet-provisioning-is-declared-by-presence.md).
 
 Inside its own `<class>/<type>/` box, a plugin owns the specific filenames it produces.
 Cryptid doesn't template or guess a plugin's internal structure; it only enforces the

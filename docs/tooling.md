@@ -3,7 +3,8 @@
 ## Surface
 
 **Owns:** tool selection and rationale, version pinning, the self-test requirement, Nix's
-role, and the recovery-without-Nix constraint.
+role, the recovery-without-Nix constraint, what simulated hardware may and may not prove,
+and which operations require a YubiKey specifically.
 
 **Defers:** everything conceptual → the other docs. This is the layer where reality
 intrudes.
@@ -233,6 +234,73 @@ not a separate bespoke command someone has to remember to also run.
 > check to operator discipline. The whole point of self-test is failing fast, and that
 > only holds if it's actually in `apply`'s failure path. See
 > [ADR-0018](adr/0018-selftest-gates-generative-apply-and-is-a-flake-check.md).
+
+## Simulated hardware, and what it may not prove
+
+Everything hardware-shaped is a provisioning story, so the cost of an untested mistake is a
+bricked token rather than a red test. Doubles are therefore layered, with the seam at the
+applet boundary, and each layer is allowed to prove different things. See
+[ADR-0052](adr/0052-simulated-hardware-is-layered-at-the-applet-boundary.md).
+
+**Tier one** is a recording stand-in for a pinned tool — a fake `ykman`, `oct`, or
+`age-plugin-yubikey` on `$PATH` that logs argv, environment, and descriptor reads. It
+proves claims about cryptid: that invocations are well-formed for the pinned version, that
+provisioning is idempotent and correctly ordered, that a plugin refuses sensibly when a
+token is absent or is the wrong serial, and that secret material arrives by descriptor and
+never by argv. It is hermetic and gates `nix flake check`. Its broadest assertion is that
+no secret the fixture minted appears in argv, in the environment, or on disk, for any
+invocation — the legacy scripts passed every PIN on argv, and that is the regression worth
+catching generically rather than one test at a time.
+
+**Tier two** is a real open applet in a Java Card runtime behind `vsmartcard`'s virtual
+reader, driven by the real pinned tools. It proves claims about the token's state machine:
+that a sequence leaves the applet holding a subkey, that a retry counter decrements, that a
+reset destroys keys. It wants `pcscd` and a JDK, so it is an opt-in output rather than a
+sandboxed check.
+
+Neither tier is selectable from inside cryptid. Substitution happens at `$PATH` and beneath
+the real binaries at the PC/SC layer; there is no environment variable, schema field, or
+flag that names a double, because such a switch is a way to forge provisioning state. A
+hardware `selftest` check under simulation therefore stays `unreachable` and never `pass`.
+See [ADR-0053](adr/0053-a-double-is-substituted-outside-cryptids-code.md).
+
+**Uncoverable by any double:**
+
+| Claim | Why |
+|---|---|
+| Touch policy *enforcement* | No Java Card API reaches GPIO; there is no touch event to fire. An applet stores a policy, it cannot enforce one. |
+| Attestation against Yubico's roots | A double holds no Yubico attestation key. |
+| Real entropy | A simulator's randomness is a simulator's randomness. |
+| Firmware behaviour | Not modelled by any applet. |
+| FIDO2 applet state | The only non-browser CTAP2 double is beta, unpackaged, and presents a virtual USB device — out of reach of a sandboxed check. SSH resident keys get tier one only. |
+
+The honest complement is a manual checklist run against a real token, covering exactly this
+list and nothing else. It is deferred to the first live-fire migration onto real hardware,
+since a checklist nobody is in a position to run is not a control.
+
+## What requires a YubiKey, and what does not
+
+Cryptid should not demand a YubiKey for work that any conformant card or authenticator can
+do. Verified against the pinned tools: `oct` administers any OpenPGP card — PINs
+(`oct pin`, with `--admin-pin` taking a file), touch policy (`oct admin touch`), signing-PIN
+validity, on-card keygen and import, and `oct system factory-reset`. `ssh-keygen -sk` works
+with any FIDO2 authenticator.
+
+What is Yubico-only, and therefore what a non-Yubico token cannot opt into:
+
+| Operation | Tool |
+|---|---|
+| Retry counters | `ykman openpgp access set-retries`, `ykman piv access set-retries` |
+| Transport configuration | `ykman config usb`, `ykman config nfc` |
+| PIV and FIDO applet reset | `ykman piv reset`, `ykman fido reset` |
+| Serial enumeration | `ykman` |
+| Attestation | `ykman`, `oct attestation` (marked Yubico-only) |
+
+A non-Yubico card that declares provisioning needing one of these is refused with the
+vendor named, rather than left to produce a confusing `ykman` error. Splitting the
+`yubikey` plugin into a generic card plugin and a Yubico one is deferred until a second
+vendor's proprietary surface actually needs modelling; writing the boundary down now is
+what makes that split cheap.
 
 ## Migrating the legacy scripts
 

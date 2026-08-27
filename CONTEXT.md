@@ -143,6 +143,34 @@ kept as one record per token rather than repeated on every credential that happe
 live there. A credential's `device = "yubikey-primary"` field references this record by
 name; it doesn't restate the token's facts. Public, unlike [[Device secret]].
 
+**Applet**:
+One of the independent applications resident on a token — OpenPGP, PIV, FIDO2 — each with
+its own PINs, its own key slots, and its own reset. The unit at which cryptid decides what
+it may touch: ownership is per applet, not per token, since a token may hold credentials
+from more than one source. Contrast [[Provisioning]].
+
+**Provisioning**:
+Bringing an *applet* to a declared configuration — its PINs, PUK, retry counters, and
+policies — as distinct from [[Landing]] a credential onto it. Declared per applet by the
+presence of a `provision.<applet>` block; an applet with no such block is one cryptid never
+provisions and holds no secrets for. See
+[ADR-0054](docs/adr/0054-applet-provisioning-is-declared-by-presence.md).
+_Avoid_: device setup, initialization (both blur the applet boundary)
+
+**Landing**:
+Writing a credential's key material to a slot on an applet. Independent of
+[[Provisioning]]: cryptid may land a credential on an applet it does not provision,
+prompting for that applet's PIN rather than resolving one it holds.
+
+**Double**:
+A stand-in for hardware in a test. *Tier one* records a pinned tool's invocation at the
+process boundary and proves claims about cryptid; *tier two* runs a real open applet in a
+Java Card runtime and proves claims about a token's state machine. Never selectable from
+inside cryptid — a switch that chooses a double is a way to forge provisioning state. See
+[ADR-0052](docs/adr/0052-simulated-hardware-is-layered-at-the-applet-boundary.md) and
+[ADR-0053](docs/adr/0053-a-double-is-substituted-outside-cryptids-code.md).
+_Avoid_: mock, simulator, fake (used loosely and interchangeably elsewhere)
+
 **Device secret**:
 The vault-resident PIN/PUK/management-key material for a physical token, produced by the
 device plugin's own provisioning step the first time a token is set up. The private
@@ -154,7 +182,9 @@ delivered to a dependent credential plugin's `requires:` block by resolving it f
 open vault rather than re-prompting the operator every session. Not a `Credential` — it
 authenticates the operator to the device, not on anyone's behalf, and can't be `verify`d
 for content-correctness since PINs and PUKs aren't readable off hardware, only whether
-one is set. Not schema-declared, keeping secret material out of Nix source. Lives at
+one is set. Not schema-declared, keeping secret material out of Nix source. Exists per
+[[Applet]], and only for applets the token declares under `provision` — cryptid mints an
+applet's PINs exactly when it provisions that applet. Lives at
 `private/yubikey/<device-name>/`, per [state.md](docs/state.md). See
 [ADR-0019](docs/adr/0019-device-secrets-are-vault-resident-artifacts.md).
 _Avoid_: credential (this isn't one), PIN file

@@ -141,6 +141,40 @@ regenerated. See [tooling.md](tooling.md#pin-puk-and-management-key-handling) fo
 `oct`/`ykman` actually receive this material once resolved, and
 [ADR-0019](adr/0019-device-secrets-are-vault-resident-artifacts.md).
 
+### Applet provisioning is per applet, and declared by presence
+
+A token is not necessarily cryptid's. An operator may want the OpenPGP applet provisioned
+while PIV holds credentials issued by an employer, or may want nothing provisioned at all
+and merely to name an existing FIDO2 key. Provisioning is therefore declared per applet, by
+the presence of a `provision.<applet>` block on the device
+([schema.md](schema.md#devices)); omission is the signal, and there is no `false` to write.
+
+A declared applet is one this plugin provisions — PINs, PUK, retry counters, policies —
+which means it minted that material and holds it as a device secret. `private/yubikey/<device-name>/`
+therefore holds records only for provisioned applets, and its absence for an applet is the
+on-disk expression of the same fact the schema declares.
+
+**Whether cryptid holds an applet's PINs is not declared separately; it follows.** For a
+provisioned applet, PINs resolve from the open vault and a pinentry prompt is a *failure* —
+the material was supposed to be there. For an unprovisioned applet, every PIN is an
+operator interaction, obtained interactively and then delivered onward by descriptor
+exactly as a vault-resolved one is. Provenance changes nothing after the moment of
+acquisition.
+
+**Landing a credential is orthogonal to provisioning the applet.** `apply` on a credential
+targeting an unprovisioned applet is legal: cryptid writes the slot and prompts for the
+PIN, and touches no PIN, PUK, retry counter, or reset. This is the strongest form of the
+no-hub warning above — the device plugin's provisioning story and the credential plugins'
+landing stories are independent axes, and the only thing coupling them (PIN provenance) is
+resolved in core's precheck rather than in either plugin.
+
+**Cryptid touches only the applets it was told to touch.** Convergence is applet-scoped
+(`oct system factory-reset`, `ykman piv reset`), never device-wide, on any token with an
+applet cryptid was not told to provision; transports are disabled by explicit enumeration
+rather than `--disable-all`; and `plan` names, per applet, what each step destroys. See
+[ADR-0054](adr/0054-applet-provisioning-is-declared-by-presence.md) and
+[ADR-0055](adr/0055-cryptid-touches-only-the-applets-it-was-told-to-touch.md).
+
 ## Plugin verb contract
 
 | Verb | Purpose |
@@ -420,7 +454,7 @@ A multi-target invocation can then:
    unavailable
 3. prompt once for everything: passphrase, PINs
 4. hold credentials for the session, then discard them
-5. batch and *announce* touches: `touch 3 of 7`
+5. batch and *announce* interactions: `one PIN prompt, then touch 3 of 7`
 
 A requirement core does not yet know how to satisfy fails the precheck rather than being
 passed over: "fail before any mutation" has to mean failing on the requirement core cannot
@@ -430,6 +464,14 @@ This converts "twenty scattered prompts you cannot anticipate" into "one unlock 
 predictable drumbeat of touches." It is the single largest UX improvement over the legacy
 scripts, and it is only possible because requirements are *declared* rather than
 discovered by running the operation.
+
+A PIN prompt is an interaction of the same kind as a touch — predictable, declarable, worth
+announcing — and differs only in being satisfiable from stored material when there is any.
+So `requires:` gains no term for it: `pin: admin` stays the requirement, the device's
+`provision` declaration decides how it is satisfied, and core resolves that during the same
+precheck that already fails before any mutation. An unprovisioned applet's PINs join the
+announcement rather than surprising the operator mid-run. See
+[ADR-0054](adr/0054-applet-provisioning-is-declared-by-presence.md).
 
 ### PIN delivery
 
@@ -455,7 +497,10 @@ otherwise the first tool that demands a path becomes the precedent that erodes i
 For hardware-tier operations, the PIN, PUK, or management key being delivered here is
 usually a [device secret](#device-secrets) resolved from the open vault, not something
 freshly typed by the operator — see that section for where the material actually comes
-from.
+from. Where it *is* freshly typed, because the applet is one cryptid does not provision,
+delivery is identical: cached in memory for the duration of one invocation, keyed by device,
+applet, and PIN role, handed onward by descriptor, and discarded at exit. No agent and no
+persistence, whatever the provenance.
 
 ### Partial failure
 

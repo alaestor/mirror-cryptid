@@ -104,7 +104,16 @@ here.
 
   vault.provider = "age-tarball";
 
-  devices.yubikey-primary.meta.description = "Daily-driver token.";
+  devices.yubikey-primary = {
+    meta.description = "Daily-driver token.";
+    serial = "12345678";
+    provision.openpgp = {
+      # what cryptid sets on this applet; declaring it at all is the instruction
+      touchPolicy = "cached";
+      retries = { user = 5; admin = 3; reset = 3; };
+    };
+    # PIV is absent: cryptid neither provisions nor resets it, and holds none of its PINs.
+  };
 
   identities.alice.meta.description = "Personal identity.";
 
@@ -247,6 +256,25 @@ to the credentials that name it, uniformly for every command
 |---|---|
 | `meta.description` | Free text. An identity carries nothing else; nothing is inferred from its name. |
 
+### Device
+
+One inventory record per physical token, referenced by name from a hardware-tier
+credential's `device` field. Inventory is public — it holds the facts a credential needs to
+name the token, never secret material.
+
+| Attribute | Notes |
+|---|---|
+| `meta.description` | Free text. |
+| `serial` | The token's serial, as the device plugin enumerates it. Public. |
+| `provision.<applet>` | Declared per applet, and **declared by presence**: a block here is the instruction to provision that applet, and omission is the instruction not to. There is no `false`, the same way an undeclared SSH key is not an SSH key declared off. Its fields carry no defaults per [ADR-0005](adr/0005-no-protocol-level-defaults.md), so an empty block is refused. |
+| `provision.<applet>.transports` | Where an applet's reachability is configurable, the transports to disable, **enumerated explicitly**. Never a sweep: `--disable-all` has a blast radius defined by whatever happens to be on the token. |
+
+Declaring `provision` for an applet is what makes cryptid hold that applet's PINs; nothing
+declares that separately, because it follows. An applet cryptid does not provision is one
+whose PINs are an operator interaction and whose keys cryptid will not reset. See
+[ADR-0054](adr/0054-applet-provisioning-is-declared-by-presence.md) and
+[plugins.md](plugins.md#device-secrets).
+
 ### Group
 
 | Attribute | Notes |
@@ -379,6 +407,10 @@ pinning. The schema should refuse to evaluate when:
   through a credential's plugin reference exactly as it is through an output's `inputs`
   ([ADR-0040](adr/0040-credential-references-are-typed-edges-a-plugin-declares.md))
 - a credential requiring hardware names a device that isn't declared
+- a `provision.<applet>` block is empty, which asks for provisioning without saying what to
+  provision — refused naming the fields that want values, because on the path that resets
+  applets, guessing at intent is the wrong instinct
+- a declared transport disable would strand an applet the same device declares
 - a group requires mutual encryptability and its members' algorithms are incompatible
 - a credential omits `rotationCadence` or `algorithm`, or the schema omits `schemaVersion`
 - a reference dangles: a `recovery`, a group member, a credential's `identity`, or any
@@ -397,7 +429,9 @@ disk is `verify`'s job.
 
 Catching these at eval — before touching hardware — is most of the point. Every entry
 here has a fixture under `tests/schema/refused/` that must fail to evaluate; a validator
-with no failing test proves nothing. The fixtures are inputs to `checks.schema`, so they
+with no failing test proves nothing. The two `provision` entries are the exception, and a
+deliberate one: `devices.<name>.provision` is designed and not yet built, so those refusals
+land with the device plugin, and their fixtures land with them. The fixtures are inputs to `checks.schema`, so they
 change with the evaluator that reads them, not with this document.
 
 ## Nothing is inferred
