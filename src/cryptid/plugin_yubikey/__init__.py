@@ -1,10 +1,11 @@
 """The YubiKey device plugin: applet provisioning, PINs, and the per-device secrets file.
 
-**This package is a stub, not a finished plugin.** `describe` and `proof` (for the
-materialization target only) are real answers; `plan`, `apply`, `probe`, `export`, and
-`recover`, and `proof` for a device secret, are not implemented, because they all need a
-PIN producer resolved to bytes before this plugin ever sees them, and that resolution is
-`session.py`'s job (see `verbs.py`'s module docstring and `.claude/handoff.md`).
+**This package is partial, not a finished plugin.** `describe`, `proof` (for the
+materialization target), and `plan`/`apply` for a `deviceSecrets` target's initial
+provisioning are real answers. `probe`, `export`, `recover`, `proof` for a device secret,
+and `plan`/`apply` for an already-provisioned applet (which needs the reset-versus-
+rotation classification `scope.py` does not have yet) or for a `materializations` target
+are not implemented (see `verbs.py`'s module docstring and `.claude/handoff.md`).
 
 Owns the *device* lifecycle only: PIN/PUK/management-key policy, retry counters, transport
 configuration, applet provisioning and reset. It has no business knowing what age or PGP

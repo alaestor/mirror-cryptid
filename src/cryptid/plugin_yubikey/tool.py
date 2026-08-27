@@ -12,6 +12,7 @@ takes it the same way. Neither tool gets an explicit, ephemeral home the way `sq
 both are smart-card tools with no local keyring state to isolate from.
 """
 
+import os
 import shlex
 import subprocess
 
@@ -37,10 +38,19 @@ def oct(*args: str) -> str:
     return run(oct_invocation(*args))
 
 
-def run(argv: list[str]) -> str:
-    """Run one built invocation, and hand back what it printed."""
+def run(argv: list[str], env: dict[str, str] | None = None) -> str:
+    """Run one built invocation, and hand back what it printed.
+
+    `env`, when given, is merged over the process's own environment rather than
+    replacing it -- a PIN-like value delivered this way (provision.py) travels
+    alongside `$PATH` and everything else the tool needs, not instead of it.
+    """
     try:
-        completed = subprocess.run(argv, capture_output=True)
+        completed = subprocess.run(
+            argv,
+            capture_output=True,
+            env={**os.environ, **env} if env else None,
+        )
     except OSError as error:
         raise Refused(f"{argv[0]}: {error}") from error
 
