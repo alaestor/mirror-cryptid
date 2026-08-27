@@ -140,6 +140,16 @@ not to do that" is not.
   keeping derived tool state on tmpfs — full operational guidance belongs in a top-level
   usage guide cryptid should advertise up front (not yet written; today this is a
   placeholder pointer, to be filled in later).
+- **RISK: the vault passphrase in the environment.** `CRYPTID_VAULT_PASSPHRASE` is an
+  operator-supplied convenience for the operator who opens the vault, inspects `private/`,
+  and closes it across separate invocations. Where it is exported, the passphrase is
+  readable in `/proc/<pid>/environ` by anything running as the operator, is inherited by
+  every tool cryptid spawns — `age`, `sq`, `ykman` — and lands in shell history if it is
+  typed inline rather than read from a prompt into an exported variable. Accepted rather
+  than solved: the alternative is an unclosable vault for that operator, and cryptid
+  persists nothing itself
+  ([ADR-0028](adr/0028-sealing-a-vault-needs-the-passphrase-that-opened-it.md)). Unset is
+  the default and prompts as before.
 - **RISK: `RECOVERY.md` staleness.** Hand edits to the app home directory made outside
   cryptid — which no-lock-in requires to keep working — aren't reflected until the next
   state-mutating cryptid invocation regenerates it. Accepted rather than solved: detecting
