@@ -72,3 +72,28 @@ one.
 
 **Considered:** SoftHSM2, which is packaged and mature. Rejected — it mocks PKCS#11, and
 cryptid talks to applets, not to PKCS#11. It would prove nothing cryptid does.
+
+**Amendment (the applet rig, plan/07/03): the timebox expired before a line of Nix was
+written, on the licensing question rather than the packaging one.** jCardSim itself is no
+obstacle — `com.licel:jcardsim` ships a self-contained "-all" jar on Maven Central,
+fetchable by URL, no Maven dependency resolution needed. The applets are the obstacle one
+layer down: every open Java Card applet (SmartPGP, PivApplet, NeoPGP) compiles against the
+Java Card Development Kit, which Oracle distributes only behind a click-through EULA — no
+stable URL, and its redistribution terms are conditional (bundling and indemnification
+obligations), not an open license. A sandboxed `nix build` has no network and could not
+accept that EULA even if it did; vendoring the JCDK into this repository would carry
+Oracle's redistribution terms into it. This is the same shape of problem that keeps
+nixpkgs itself from packaging Oracle's JDK and shipping OpenJDK instead — except Java Card
+has no OpenJDK-equivalent free reimplementation of the platform API to compile against.
+That is a licensing wall, not a fragile build a patch or two would fix, so the timebox
+closes here rather than after a round of trial and error against it.
+
+Tier two is therefore the **bespoke applet-level double**, per the fallback this decision
+already named: a fake speaking only the APDU subset `oct`/`ykman` actually send for the
+claims tier one cannot make (a retry counter actually decrementing, a reset actually
+destroying key material), built and maintained in this repository rather than borrowed.
+Its lower fidelity to a real applet's state machine is the stated cost of this outcome,
+not a silently discovered one. `vsmartcard-vpcd` remains the transport — the finding is
+about the applet, not the reader — so a bespoke double still gets driven by the real
+pinned `oct`/`ykman` over a real PC/SC virtual reader, which is the fidelity that mattered
+most to begin with.

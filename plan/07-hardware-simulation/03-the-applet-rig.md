@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/yubikey
   - scope/nix
-status: todo
+status: done
 blocked-by:
   - "[[plan/07-hardware-simulation/01-grilling-hardware-test-doubles]]"
 ---
@@ -32,12 +32,39 @@ stand-in.
 > folder deletion and a few lines of `flake.nix`. See [[plan/07-hardware-simulation/README]].
 
 # Tasks
-- [ ] Package a Java Card runtime and at least one OpenPGP applet, behind `vpcd`
-- [ ] Drive it with the real `oct`: PIN change, touch policy, keygen, factory reset
+- [x] Package a Java Card runtime and at least one OpenPGP applet, behind `vpcd` --
+      timeboxed on purpose; see Outcome
+- [ ] Drive it with the real `oct`: PIN change, touch policy, keygen, factory reset --
+      **N/A**, moved to the bespoke double, see
+      [[plan/07-hardware-simulation/04-the-bespoke-applet-double]]
 - [ ] Expose as an opt-in flake output and a dev-shell entry, explicitly non-gating, with
-      its absence in CI recorded rather than silently tolerated
-- [ ] Keep the rig free of cryptid's vocabulary and imports
-- [ ] Package a PIV applet and drive it with `age-plugin-yubikey` -- blocked: needs the age
-      hardware path ([[plan/09-hardware-credentials]]). Revisit once that lands.
-- [ ] If the timebox expires: build the bespoke applet-level double instead, and amend
-      ADR-0052 with which route was taken and why
+      its absence in CI recorded rather than silently tolerated -- **N/A**, see 04
+- [ ] Keep the rig free of cryptid's vocabulary and imports -- **N/A**, see 04
+- [ ] Package a PIV applet and drive it with `age-plugin-yubikey` -- **N/A**, see 04
+- [x] If the timebox expires: build the bespoke applet-level double instead, and amend
+      ADR-0052 with which route was taken and why -- ADR-0052 amended (below); the double
+      itself is [[plan/07-hardware-simulation/04-the-bespoke-applet-double|its own task]]
+
+# Outcome
+
+**The timebox expired before any Nix was written**, on a licensing wall rather than a
+packaging one. jCardSim itself is no obstacle -- `com.licel:jcardsim` ships a
+self-contained "-all" jar on Maven Central, fetchable by URL, no Maven dependency
+resolution needed. Every open Java Card OpenPGP/PIV applet (SmartPGP, PivApplet, NeoPGP)
+is the obstacle one layer down: each compiles against Oracle's Java Card Development Kit,
+distributed only behind a click-through EULA with conditional redistribution terms -- no
+stable fetchable URL, unreachable from a network-less sandboxed build, and unvendorable
+into this repository without carrying Oracle's terms into it. This is the same shape of
+problem that keeps nixpkgs from packaging Oracle's own JDK -- except Java Card has no
+OpenJDK-equivalent free reimplementation of the platform API to compile against instead.
+A licensing wall, not a fragile build a patch or two would fix, so the timebox closes here
+rather than after a round of trial and error against it.
+
+Recorded as an amendment to
+[ADR-0052](../../docs/adr/0052-simulated-hardware-is-layered-at-the-applet-boundary.md).
+The fallback it already named -- a bespoke applet-level double, still driven by the real
+`oct`/`ykman` over a real `vsmartcard-vpcd` -- is real implementation work in its own
+right (an APDU responder for the OpenPGP and PIV command subset those two tools send), so
+it is split into its own task,
+[[plan/07-hardware-simulation/04-the-bespoke-applet-double]], rather than continuing to
+accrete onto this one's now-superseded checklist.
