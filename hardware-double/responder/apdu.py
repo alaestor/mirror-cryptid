@@ -16,6 +16,7 @@ SW_WRONG_LENGTH = (0x67, 0x00)
 SW_SECURITY_NOT_SATISFIED = (0x69, 0x82)
 SW_AUTH_METHOD_BLOCKED = (0x69, 0x83)
 SW_CONDITIONS_NOT_SATISFIED = (0x69, 0x85)
+SW_FILE_NOT_FOUND = (0x6A, 0x82)
 SW_INCORRECT_PARAMETERS = (0x6A, 0x80)
 SW_KEY_REFERENCE_NOT_FOUND = (0x6A, 0x88)
 SW_WRONG_P1P2 = (0x6B, 0x00)
@@ -51,3 +52,18 @@ class CommandAPDU:
 
 def response(data: bytes, sw: tuple[int, int]) -> bytes:
     return data + bytes(sw)
+
+
+def tlv(tag: int, value: bytes) -> bytes:
+    """BER-TLV encoding of one data object: a 1- or 2-byte tag (2-byte tags are those
+    whose low byte of the first byte would be '1F', per ISO/IEC 7816-4 -- OpenPGP's own
+    two-byte tags like '5F 52' follow this), a short-form length (every DO either applet
+    returns is well under 128 bytes -- see the module docstring on chaining/GET RESPONSE
+    not being modelled), then the value itself."""
+    if tag > 0xFF:
+        tag_bytes = tag.to_bytes(2, "big")
+    else:
+        tag_bytes = bytes([tag])
+    if len(value) >= 0x80:
+        raise ValueError("only short-form BER-TLV lengths are modelled")
+    return tag_bytes + bytes([len(value)]) + value

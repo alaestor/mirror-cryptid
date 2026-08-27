@@ -134,6 +134,61 @@ class OpenPGPKeyGeneration(unittest.TestCase):
         )
 
 
+class OpenPGPGetData(unittest.TestCase):
+    """06's vpcd client -- and every real client it fronts for `oct`/`ykman` -- reads
+    Application Related Data (tag '00 6E') to identify the card before doing anything
+    else; a card that can't answer GET DATA can't be discovered at all."""
+
+    def test_application_related_data_contains_a_well_formed_aid(self):
+        applet = OpenPGPApplet()
+        resp = applet.handle(_c(0x00, 0xCA, 0x00, 0x6E))
+        self.assertEqual(resp[-2:], SW_OK)
+        body = resp[:-2]
+        self.assertEqual(body[0], 0x6E)
+        inner_len = body[1]
+        self.assertEqual(len(body) - 2, inner_len)
+        self.assertEqual(body[2], 0x4F)
+        aid_len = body[3]
+        aid = body[4 : 4 + aid_len]
+        self.assertEqual(aid_len, 16)
+        self.assertEqual(aid[:6], bytes.fromhex("D27600012401"))
+
+    def test_application_identifier_readable_directly(self):
+        applet = OpenPGPApplet()
+        resp = applet.handle(_c(0x00, 0xCA, 0x00, 0x4F))
+        self.assertEqual(resp[-2:], SW_OK)
+        self.assertEqual(resp[0], 0x4F)
+        self.assertEqual(resp[1], 16)
+
+    def test_application_related_data_carries_historical_bytes(self):
+        # `openpgp-card` reads Historical Bytes ('5F52') back out of Application Related
+        # Data itself, not the ATR -- found empirically, see openpgp.py's own comment.
+        applet = OpenPGPApplet()
+        resp = applet.handle(_c(0x00, 0xCA, 0x00, 0x6E))
+        body = resp[:-2]
+        self.assertIn(bytes([0x5F, 0x52]), body)
+
+    def test_pw_status_bytes_reflect_live_retry_counters(self):
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"wrong"))
+        resp = applet.handle(_c(0x00, 0xCA, 0x00, 0xC4))
+        self.assertEqual(resp[-2:], SW_OK)
+        # Byte 7 (index 6) of PW Status Bytes is PW3's current retry counter.
+        self.assertEqual(resp[6], 2)
+
+
+class PIVGetVersion(unittest.TestCase):
+    """`ykman` (via yubikit's `PivSession`) sends this immediately after SELECT, before
+    anything else -- see the module docstring on why the version reported is old."""
+
+    def test_reports_a_version_below_every_proprietary_feature_gate(self):
+        applet = PIVApplet()
+        resp = applet.handle(_c(0x00, 0xFD, 0x00, 0x00))
+        self.assertEqual(resp[-2:], SW_OK)
+        major, minor, patch = resp[0], resp[1], resp[2]
+        self.assertLess((major, minor, patch), (5, 3, 0))
+
+
 class PIVVerify(unittest.TestCase):
     def test_correct_pin_verifies(self):
         applet = PIVApplet()
@@ -280,6 +335,46 @@ class PIVReset(unittest.TestCase):
         self.assertEqual(applet.keys, {})
         self.assertTrue(applet.pin.check(b"123456\xff\xff"))
         self.assertTrue(applet.puk.check(b"12345678"))
+
+
+class PIVGetData(unittest.TestCase):
+    """`ykman`'s PIV session start reads a proprietary object (pivman's own bookkeeping
+    data) before doing anything else; "file not found" is what its own error handling
+    treats as "no data yet", not a failure worth surfacing."""
+
+    def test_unmodelled_object_reports_file_not_found(self):
+        applet = PIVApplet()
+        resp = applet.handle(
+            _c(0x00, 0xCB, 0x3F, 0xFF, bytes([0x5C, 0x03, 0x5F, 0xC1, 0x09]))
+        )
+        self.assertEqual(resp, b"\x6a\x82")
+
+
+class Deselect(unittest.TestCase):
+    """The vpcd `RESET` control opcode (a power cycle, not a factory reset) clears only
+    session state: values, retry counters, and generated keys are non-volatile and
+    survive a real card's power cycle, unlike `reset()` (TERMINATE DF/ACTIVATE FILE, or
+    PIV's `INS 'FB'`), which wipes everything back to factory defaults."""
+
+    def test_openpgp_deselect_clears_verification_but_not_state(self):
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x24, 0x00, 0x83, b"1234567899999999"))
+        self.assertTrue(applet.pw3.verified)
+
+        applet.deselect()
+
+        self.assertFalse(applet.pw3.verified)
+        self.assertEqual(applet.pw3.value, "99999999")
+
+    def test_piv_deselect_clears_verification_but_not_state(self):
+        applet = PIVApplet()
+        applet.handle(_c(0x00, 0x24, 0x00, 0x80, b"123456\xff\xff111111\xff\xff"))
+        self.assertTrue(applet.pin_verified)
+
+        applet.deselect()
+
+        self.assertFalse(applet.pin_verified)
+        self.assertTrue(applet.pin.check(b"111111\xff\xff"))
 
 
 if __name__ == "__main__":

@@ -28,6 +28,11 @@ source:
   document defines it. It only succeeds once both the PIN's and the PUK's retry counters
   are at zero, which is the "reset destroys key material" claim this responder exists to
   let a test make.
+- GET VERSION (INS 'FD', P1/P2 '00'/'00') is likewise proprietary, and precedes
+  everything else `ykman` sends -- yubikit's `PivSession` connects by selecting PIV, then
+  immediately sending this and gating every later proprietary feature (extended-length
+  APDUs, management-key metadata, bio/attestation) on the version it gets back. See
+  `_REPORTED_VERSION`'s own comment for why the value reported is deliberately old.
 - Status words: '90 00' success, '63 CX' verification failed with X retries left, '69 83'
   authentication method / reference-data-change blocked, '69 82' security status not
   satisfied, '6A 80' incorrect parameter, all from section 3.2's response tables.
@@ -40,6 +45,7 @@ from dataclasses import dataclass, field
 from .apdu import (
     SW_AUTH_METHOD_BLOCKED,
     SW_CONDITIONS_NOT_SATISFIED,
+    SW_FILE_NOT_FOUND,
     SW_INCORRECT_PARAMETERS,
     SW_INS_NOT_SUPPORTED,
     SW_OK,
@@ -62,6 +68,16 @@ _KEY_REF_PIN = 0x80
 _KEY_REF_PUK = 0x81
 _KEY_REF_MGMT = 0x9B
 _CRT_TO_SLOT = {0x9A: "auth", 0x9C: "sign", 0x9D: "keyMgmt", 0x9E: "cardAuth"}
+
+# GET VERSION (INS 'FD') is proprietary to YubiKey's PIV applet, like reset -- every real
+# client built against yubikit (`ykman` included) sends it immediately after SELECT,
+# before anything else, to decide which further proprietary commands it is safe to try
+# (extended-length APDUs from 4.3.0, management-key metadata from 5.3.0, bio/attestation
+# features later still). Reporting a version below all of those gates keeps every other
+# real command this responder doesn't model from ever being attempted, rather than this
+# double having to also implement them; a version this low still accepts everything the
+# task's own three claims need.
+_REPORTED_VERSION = bytes([4, 0, 0])
 
 
 def _pad(data: bytes) -> bytes:
@@ -107,6 +123,16 @@ class PIVApplet:
         self.keys = {}
         self._pending_witness = None
 
+    def deselect(self) -> None:
+        """What a real card actually does across a power cycle (ATR reset): PIN/PUK
+        values, retry counters, and generated keys are non-volatile and survive; only
+        session state (PIN verification, management-key authentication, an in-progress
+        GENERAL AUTHENTICATE handshake) is cleared -- see `OpenPGPApplet.deselect()`'s
+        own docstring for how this was found empirically, not reasoned out in advance."""
+        self.pin_verified = False
+        self.management_key_authenticated = False
+        self._pending_witness = None
+
     def handle(self, apdu: CommandAPDU) -> bytes:
         if apdu.ins == 0x20:
             return self._verify(apdu)
@@ -118,8 +144,12 @@ class PIVApplet:
             return self._general_authenticate(apdu)
         if apdu.ins == 0xFB:
             return self._reset_applet(apdu)
+        if apdu.ins == 0xFD:
+            return self._get_version(apdu)
         if apdu.ins == 0x47:
             return self._generate_asymmetric_key_pair(apdu)
+        if apdu.ins == 0xCB:
+            return self._get_data(apdu)
         return response(b"", SW_INS_NOT_SUPPORTED)
 
     def _verify(self, apdu: CommandAPDU) -> bytes:
@@ -218,6 +248,22 @@ class PIVApplet:
             return response(b"", SW_CONDITIONS_NOT_SATISFIED)
         self.reset()
         return response(b"", SW_OK)
+
+    def _get_version(self, apdu: CommandAPDU) -> bytes:
+        if apdu.p1 != 0x00 or apdu.p2 != 0x00:
+            return response(b"", SW_WRONG_P1P2)
+        return response(_REPORTED_VERSION, SW_OK)
+
+    def _get_data(self, apdu: CommandAPDU) -> bytes:
+        # GET DATA (INS 'CB'), P1/P2 '3F FF', section 3.1.2: every object `ykman`'s PIV
+        # CLI probes for at session-start (pivman's own bookkeeping object, chuid,
+        # discovery) is one this responder does not model, so this always reports the
+        # object absent -- '6A 82', not '6D 00' -- which is exactly the status
+        # `get_pivman_data`'s own `except ApduError` branch treats as "no data yet,
+        # start blank" rather than an error worth surfacing.
+        if apdu.p1 != 0x3F or apdu.p2 != 0xFF:
+            return response(b"", SW_WRONG_P1P2)
+        return response(b"", SW_FILE_NOT_FOUND)
 
     def _generate_asymmetric_key_pair(self, apdu: CommandAPDU) -> bytes:
         slot = _CRT_TO_SLOT.get(apdu.p2)
