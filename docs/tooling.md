@@ -263,11 +263,20 @@ no secret the fixture minted appears in argv, in the environment, or on disk, fo
 invocation — the legacy scripts passed every PIN on argv, and that is the regression worth
 catching generically rather than one test at a time.
 
-**Tier two** is a real open applet in a Java Card runtime behind `vsmartcard`'s virtual
-reader, driven by the real pinned tools. It proves claims about the token's state machine:
-that a sequence leaves the applet holding a subkey, that a retry counter decrements, that a
-reset destroys keys. It wants `pcscd` and a JDK, so it is an opt-in output rather than a
-sandboxed check.
+**Tier two** is a bespoke applet double behind `vsmartcard`'s virtual reader, driven by the
+real pinned tools. It proves claims about the token's state machine: that a sequence leaves
+the applet holding a subkey, that a retry counter decrements, that a reset destroys keys.
+The open-applet route it was originally meant to take is closed — every one of them compiles
+against Oracle's Java Card Development Kit, which a sandboxed build cannot fetch and this
+repository cannot vendor — so the double is ours, and its lower fidelity to a real applet is
+a stated cost rather than a discovered one. It wants `pcscd` and a namespace, so it is an
+opt-in output rather than a sandboxed check.
+
+Tier two never runs outside an isolation harness. The tools it drives are the destructive
+ones and the machines it runs on have real tokens plugged in, so the harness shadows
+`/run`, raw USB, and the hidraw nodes: no path to real hardware exists inside it,
+rather than no command naming one. The reader name is not the safety property. See
+[ADR-0063](adr/0063-a-hardware-double-is-isolated-by-namespace-not-by-addressing.md).
 
 Neither tier is selectable from inside cryptid. Substitution happens at `$PATH` and beneath
 the real binaries at the PC/SC layer; there is no environment variable, schema field, or
@@ -279,7 +288,7 @@ See [ADR-0053](adr/0053-a-double-is-substituted-outside-cryptids-code.md).
 
 | Claim | Why |
 |---|---|
-| Touch policy *enforcement* | No Java Card API reaches GPIO; there is no touch event to fire. An applet stores a policy, it cannot enforce one. |
+| Touch policy *enforcement* | Nothing simulated has a button. A double can store a policy and could be written to pretend to enforce one, which proves only that we wrote it that way. |
 | Attestation against Yubico's roots | A double holds no Yubico attestation key. |
 | Real entropy | A simulator's randomness is a simulator's randomness. |
 | Firmware behaviour | Not modelled by any applet. |

@@ -182,12 +182,20 @@ prompting for that applet's PIN rather than resolving one it holds.
 
 **Double**:
 A stand-in for hardware in a test. *Tier one* records a pinned tool's invocation at the
-process boundary and proves claims about cryptid; *tier two* runs a real open applet in a
-Java Card runtime and proves claims about a token's state machine. Never selectable from
-inside cryptid — a switch that chooses a double is a way to forge provisioning state. See
-[ADR-0052](docs/adr/0052-simulated-hardware-is-layered-at-the-applet-boundary.md) and
+process boundary and proves claims about cryptid; *tier two* answers the real tools' APDUs
+behind a virtual reader and proves claims about a token's state machine. Never selectable
+from inside cryptid — a switch that chooses a double is a way to forge provisioning state.
+See [ADR-0052](docs/adr/0052-simulated-hardware-is-layered-at-the-applet-boundary.md) and
 [ADR-0053](docs/adr/0053-a-double-is-substituted-outside-cryptids-code.md).
 _Avoid_: mock, simulator, fake (used loosely and interchangeably elsewhere)
+
+**Isolation harness**:
+The environment a tier-two [[Double]] runs inside, in which no path to real hardware exists
+— not a reader the tools are pointed away from, but a place where none is reachable. The
+guarantee belongs to the harness rather than to any invocation's correctness. See
+[ADR-0063](docs/adr/0063-a-hardware-double-is-isolated-by-namespace-not-by-addressing.md).
+_Avoid_: bare "harness", which is the [[Conformance harness]] elsewhere; sandbox, which is
+Nix's word here
 
 **Device secret**:
 The vault-resident PIN/PUK/management-key material for one *applet* on a physical token —
