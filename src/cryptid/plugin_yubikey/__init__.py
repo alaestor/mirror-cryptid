@@ -1,11 +1,12 @@
 """The YubiKey device plugin: applet provisioning, PINs, and the per-device secrets file.
 
 **This package is partial, not a finished plugin.** Every verb answers for both target
-kinds this plugin owns. What is still not real: `proof` for a device secret (proving a PIN
-spends a retry, and the non-mutating `ykman`/`oct` invocation is unverified CLI surface),
-and `plan`/`apply` for an already-provisioned applet, which needs the reset-versus-rotation
-classification `scope.py` does not have yet (ADR-0056). See `verbs.py`'s module docstring
-and `.claude/handoff.md`.
+kinds this plugin owns, including both cases ADR-0056 names for `plan`/`apply` (a reset
+and a rotation, see `verbs.py`'s `_is_rotation`). What is still not real: `proof` for a
+device secret (proving a PIN spends a retry, and the non-mutating `ykman`/`oct` invocation
+is unverified CLI surface), and `resolve_identifier`'s `oct list` card lookup (see
+`provision.py`), which is unverified against a live card. See `verbs.py`'s module
+docstring.
 
 Owns the *device* lifecycle only: PIN/PUK/management-key policy, retry counters, transport
 configuration, applet provisioning and reset. It has no business knowing what age or PGP
@@ -26,8 +27,9 @@ Two kinds of target, both derived rather than declared (docs/plugins.md#device-s
   provisioned applet's device secret, namespaced by applet so two applets never collide on
   a PIN name.
 
-Provisioning is a wipe; rotation is the one in-place exception (ADR-0056) -- neither is
-implemented yet, so that distinction has no code to point at.
+Provisioning is a wipe; rotation is the one in-place exception (ADR-0056) -- `verbs.py`'s
+`_is_rotation` is where the two are told apart, and `provision.py` builds each one's
+command sequence separately.
 
 ## The Yubico/generic boundary (docs/tooling.md)
 

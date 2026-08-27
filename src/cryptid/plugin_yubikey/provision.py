@@ -10,10 +10,13 @@ that sequence is assembled, so it is restated here too: the recoverable failure 
 secret cryptid holds that the token has not accepted; the reverse is unrecoverable, and
 the ordering is the only thing preventing it.
 
-Only the initial-provisioning case is built here -- an applet with no device secret yet.
-An already-provisioned applet needs the reset-versus-rotation classification the task's
-own checklist still lists as open work; `verbs.py` refuses that case explicitly rather
-than guessing which one an operator meant.
+Both cases ADR-0056 names are built here: the never-provisioned applet (`commands`,
+`printable_sequence` -- reset, then set every role from its factory default) and a
+rotation of an already-provisioned applet whose declared role set has not changed
+(`rotation_commands`, `printable_rotation_sequence` -- no reset, every role set again from
+the value actually in force). `verbs.py` is what tells the two apart, by comparing the
+declared role set against what is on file (ADR-0056 draws no line finer than that: policy
+fields it never learns the shape of are not its business to diff).
 
 Every command below is scoped to one physical token by an `identifier` string --
 `resolve_identifier` is what turns the schema's `serial` into the identifier the applet's
@@ -153,46 +156,71 @@ def _default(applet: str, role: str) -> str:
 def printable_sequence(
     applet: str, roles: list[str], identifier: str
 ) -> list[dict[str, Any]]:
-    """The sequence as `plan` prints it, before any producer has run and before any
-    value exists to attach to it."""
+    """The sequence as `plan` prints it for the never-provisioned case: a reset, then
+    every role set from its factory default -- before any producer has run and before
+    any value exists to attach to it."""
     sequence = [
         {
             "argv": reset_command(applet, identifier),
             "summary": f"reset the {applet} applet on {identifier} to stock",
         }
     ]
-
-    for role in sorted(roles):
-        sequence.append(
-            {
-                "argv": set_command(applet, role, identifier),
-                "summary": f"set '{role}' from the delivered producer",
-            }
-        )
-
+    sequence += printable_rotation_sequence(applet, roles, identifier)
     return sequence
+
+
+def printable_rotation_sequence(
+    applet: str, roles: list[str], identifier: str
+) -> list[dict[str, Any]]:
+    """The sequence as `plan` prints it for a rotation (ADR-0056): every role set again,
+    with no reset step -- applet contents untouched, only the PIN-like values change."""
+    return [
+        {
+            "argv": set_command(applet, role, identifier),
+            "summary": f"set '{role}' from the delivered producer",
+        }
+        for role in sorted(roles)
+    ]
 
 
 def commands(
     applet: str, identifier: str, values: dict[str, str]
 ) -> list[Callable[[], str]]:
-    """The sequence `apply` runs: a zero-argument step per `printable_sequence` entry,
-    already bound to the real values and identifier -- calling each one in order performs
-    it."""
+    """The sequence `apply` runs for the never-provisioned case: a zero-argument step per
+    `printable_sequence` entry, already bound to the real values and identifier -- calling
+    each one in order performs it. Every role's "old" value is its factory default
+    (`DEFAULTS`), valid because the reset step just ran."""
     sequence: list[Callable[[], str]] = [
         lambda argv=reset_command(applet, identifier): tool.run(argv)
     ]
 
     for role in sorted(values):
-        sequence.append(_set_step(applet, role, identifier, values[role]))
+        sequence.append(
+            _set_step(applet, role, identifier, _default(applet, role), values[role])
+        )
 
     return sequence
 
 
+def rotation_commands(
+    applet: str,
+    identifier: str,
+    current_values: dict[str, str],
+    new_values: dict[str, str],
+) -> list[Callable[[], str]]:
+    """The sequence `apply` runs for a rotation (ADR-0056): no reset step, and every
+    role's "old" value is the value actually in force (`current_values`, a `pin:`
+    requirement's delivered value) rather than a factory default -- the applet was never
+    wiped, so the default is not what is on it."""
+    return [
+        _set_step(applet, role, identifier, current_values[role], new_values[role])
+        for role in sorted(new_values)
+    ]
+
+
 def _set_step(
-    applet: str, role: str, identifier: str, new_value: str
+    applet: str, role: str, identifier: str, old_value: str, new_value: str
 ) -> Callable[[], str]:
-    old_value = _default(applet, role)
     argv = set_command(applet, role, identifier)
 
     if applet == OPENPGP:

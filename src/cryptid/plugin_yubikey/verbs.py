@@ -14,10 +14,11 @@ part of the pinned-CLI verification `provision.py` already flags as unverified (
 `.claude/handoff.md`, item 1) -- inventing one here would be guessing at hardware behaviour
 a wrong guess could not safely recover from.
 
-`plan`/`apply` for a `deviceSecrets` target still only answer the never-provisioned case --
-an applet with a device secret already on file needs the reset-versus-rotation
-classification `scope.py` does not have yet (ADR-0056), so that case is refused rather than
-guessed at.
+`plan`/`apply` for a `deviceSecrets` target answer both cases ADR-0056 names: a reset (from
+stock -- the never-provisioned applet, or one whose declared role set has drifted from
+what is on file) and a rotation (the declared role set matches what is on file exactly, so
+only the PIN-like values themselves need refreshing). `_is_rotation` is where the two are
+told apart, at the only signal cryptid ever learns the shape of.
 """
 
 import os
@@ -128,29 +129,49 @@ def read_secret(descriptor: int) -> str:
         return stream.read().decode()
 
 
-def plan(request: dict[str, Any]) -> dict[str, Any]:
-    """What `apply` would do: reset the applet and set every PIN-like value it declares.
+def _is_rotation(home: Home, device: str, applet: str, names: list[str]) -> bool:
+    """ADR-0056 draws the reset-versus-rotation line at the only signal cryptid ever
+    learns the shape of: the declared role set. Cryptid never learns a policy field's
+    shape (touch policy, retry counters -- ADR-0003 forbids the table that would let it),
+    so it has nothing finer to diff. Same role set on file as declared: a rotation. A
+    different one, or nothing on file yet: a reset (ADR-0056 -- provisioning mints over a
+    secret that is sitting right there, it does not refuse it)."""
+    if not home.vault_is_open:
+        return False
 
-    Only the never-provisioned case is answered -- an applet with a device secret already
-    on file needs the reset-versus-rotation classification `scope.py` does not have yet
-    (see the module docstring), so that case is refused rather than guessed at.
-    """
+    existing = roles.current(scope.device_secret_artifact(home, device, applet))
+    return existing is not None and sorted(existing) == names
+
+
+def plan(request: dict[str, Any]) -> dict[str, Any]:
+    """What `apply` would do: a rotation if the applet is already provisioned with
+    exactly the declared role set, a reset (from stock) otherwise -- ADR-0056's line, and
+    `apply` draws it the same way so the two never disagree."""
     device, applet, attributes = _device_and_applet(request["target"])
     names = sorted(attributes.get("pins", {}))
     home = Home(Path(request["home"]["root"]))
-
-    if home.vault_is_open:
-        existing = generations.current(
-            scope.device_secret_artifact(home, device, applet)
-        )
-
-        if existing is not None:
-            raise Refused(
-                f"{device}.{applet} is already provisioned as {existing.name}; "
-                "reset-versus-rotation classification is not implemented yet"
-            )
-
     identifier = _identifier(applet, attributes)
+
+    if _is_rotation(home, device, applet, names):
+        return {
+            "requires": [
+                "vault-unlocked",
+                *({"pin": f"{device}.{applet}.{role}"} for role in names),
+                *({"new-pin": f"{device}.{applet}.{role}"} for role in names),
+            ],
+            "actions": [
+                {
+                    "kind": "generative",
+                    "summary": (
+                        f"rotate the {applet} applet on {device}: refresh "
+                        f"{', '.join(names) if names else 'nothing'}"
+                    ),
+                    "commands": provision.printable_rotation_sequence(
+                        applet, names, identifier
+                    ),
+                }
+            ],
+        }
 
     return {
         "requires": [
@@ -172,8 +193,8 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
 
 def apply(request: dict[str, Any]) -> dict[str, Any]:
     """Persist the minted device secret, then apply it to the token (ADR-0056's ordering,
-    the task's own caution). Refuses rather than reprovisions an applet already on file.
-    """
+    the task's own caution) -- a rotation or a reset, classified the same way `plan` does
+    (`_is_rotation`)."""
     device, applet, attributes = _device_and_applet(request["target"])
     names = sorted(attributes.get("pins", {}))
     home = Home(Path(request["home"]["root"]))
@@ -181,17 +202,11 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     if not home.vault_is_open:
         raise Refused("the vault is closed; a device secret has nowhere to go")
 
+    rotation = _is_rotation(home, device, applet, names)
     artifact = scope.device_secret_artifact(home, device, applet)
-
-    if (existing := generations.current(artifact)) is not None:
-        raise Refused(
-            f"{device}.{applet} is already provisioned as {existing.name}; "
-            "reset-versus-rotation classification is not implemented yet"
-        )
-
     identifier = _identifier(applet, attributes)
     delivered = request.get("secrets", {})
-    values: dict[str, str] = {}
+    new_values: dict[str, str] = {}
 
     for role in names:
         key = f"new-pin:{device}.{applet}.{role}"
@@ -207,25 +222,42 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
                 f"the '{role}' value for {applet} does not conform: {description}"
             )
 
-        values[role] = value
+        new_values[role] = value
+
+    current_values: dict[str, str] = {}
+
+    if rotation:
+        for role in names:
+            key = f"pin:{device}.{applet}.{role}"
+
+            if key not in delivered:
+                raise Refused(
+                    f"{key} was not delivered; a rotation cannot authenticate to the "
+                    "token without the value in force"
+                )
+
+            current_values[role] = read_secret(delivered[key])
 
     with generations.stage(artifact) as staged:
-        (staged.path / roles.FILE).write_text(roles.render(values))
+        (staged.path / roles.FILE).write_text(roles.render(new_values))
         minted = staged.commit()
 
     # The generation above is committed -- the token has not been touched yet. Only now
     # does anything irreversible happen (ADR-0056's ordering).
-    for step in provision.commands(applet, identifier, values):
-        step()
+    if rotation:
+        for step in provision.rotation_commands(
+            applet, identifier, current_values, new_values
+        ):
+            step()
+        summary = f"rotated {device}.{applet} as {minted.name}"
+    else:
+        for step in provision.commands(applet, identifier, new_values):
+            step()
+        summary = f"provisioned {device}.{applet} as {minted.name}"
 
     return {
         "requires": [],
-        "actions": [
-            {
-                "kind": "generative",
-                "summary": f"provisioned {device}.{applet} as {minted.name}",
-            }
-        ],
+        "actions": [{"kind": "generative", "summary": summary}],
     }
 
 

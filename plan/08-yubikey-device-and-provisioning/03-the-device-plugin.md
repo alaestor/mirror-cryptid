@@ -33,8 +33,9 @@ counters, `config usb`/`config nfc`, `piv reset`, `fido reset`, serial, and atte
 - [ ] Verify against the pinned `ykman` whether `openpgp access set-retries` resets PINs as
       a side effect, and correct ADR-0056's example if it does not
 - [ ] `describe`/`plan`/`apply`/`probe`/`export`/`recover`/`proof` for a device target
-- [ ] `plan` distinguishes a reset step from a rotation step and never mixes them; core
-      annotates a reset with the credential names that declared the device
+- [x] `plan` distinguishes a reset step from a rotation step and never mixes them
+      (`plugin_yubikey/verbs.py`'s `_is_rotation`, ADR-0056)
+- [ ] Core annotates a reset with the credential names that declared the device
 - [ ] Per-applet device-secret artifacts, and the derived per-device materialization with
       its exposure warning in its own header
 - [ ] `recover` rendered from the artifacts, documenting the materialized file's existence

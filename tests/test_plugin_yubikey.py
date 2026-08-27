@@ -244,15 +244,46 @@ class PlanAndApply(unittest.TestCase):
         self.assertIn({"new-pin": "yubikey-primary.openpgp.user"}, answer["requires"])
         self.assertTrue(answer["actions"][0]["commands"])
 
-    def test_plan_refuses_an_already_provisioned_applet(self):
+    def test_plan_resets_when_the_declared_role_set_has_drifted(self):
+        # Only "admin" is on file, but the declaration names "admin" and "user" both --
+        # a different role set than what is provisioned, so ADR-0056 says reset, not
+        # refuse (a reset mints over a secret that is sitting right there).
         self.home.private.mkdir(exist_ok=True)
         artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
         with generations.stage(artifact) as staged:
             (staged.path / roles.FILE).write_text(roles.render({"admin": "12345678"}))
             staged.commit()
 
-        with self.assertRaises(Refused):
-            verbs.plan(self.request())
+        with patch.object(
+            tool,
+            "oct",
+            return_value='[{"ident": "card-1", "application_id": {"serial": "1"}}]',
+        ):
+            answer = verbs.plan(self.request())
+
+        self.assertIn("factory-reset", str(answer["actions"][0]["commands"]))
+        self.assertNotIn({"pin": "yubikey-primary.openpgp.admin"}, answer["requires"])
+
+    def test_plan_rotates_when_the_declared_role_set_matches_what_is_on_file(self):
+        self.home.private.mkdir(exist_ok=True)
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        with generations.stage(artifact) as staged:
+            (staged.path / roles.FILE).write_text(
+                roles.render({"admin": "12345678", "user": "123456"})
+            )
+            staged.commit()
+
+        with patch.object(
+            tool,
+            "oct",
+            return_value='[{"ident": "card-1", "application_id": {"serial": "1"}}]',
+        ):
+            answer = verbs.plan(self.request())
+
+        self.assertIn({"pin": "yubikey-primary.openpgp.admin"}, answer["requires"])
+        self.assertIn({"new-pin": "yubikey-primary.openpgp.admin"}, answer["requires"])
+        self.assertIn("rotate", answer["actions"][0]["summary"])
+        self.assertNotIn("factory-reset", str(answer["actions"][0]["commands"]))
 
     def test_apply_refuses_when_the_vault_is_closed(self):
         with self.assertRaises(Refused):
@@ -291,6 +322,70 @@ class PlanAndApply(unittest.TestCase):
         self.assertEqual(
             roles.current(artifact), {"admin": "12345678", "user": "123456"}
         )
+
+    def test_apply_rotates_in_place_when_the_role_set_matches(self):
+        self.home.private.mkdir(exist_ok=True)
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        with generations.stage(artifact) as staged:
+            (staged.path / roles.FILE).write_text(
+                roles.render({"admin": "12345678", "user": "123456"})
+            )
+            staged.commit()
+
+        with (
+            patch.object(
+                tool,
+                "oct",
+                return_value='[{"ident": "card-1", "application_id": {"serial": "1"}}]',
+            ),
+            patch.object(tool, "run") as run,
+            patch.object(tool, "run_fd_paths", return_value="") as run_fd_paths,
+        ):
+            answer = verbs.apply(
+                self.request(
+                    **{
+                        "pin:yubikey-primary.openpgp.admin": deliver("12345678"),
+                        "pin:yubikey-primary.openpgp.user": deliver("123456"),
+                        "new-pin:yubikey-primary.openpgp.admin": deliver("87654321"),
+                        "new-pin:yubikey-primary.openpgp.user": deliver("654321"),
+                    }
+                )
+            )
+
+        run.assert_not_called()  # no reset step in a rotation
+        self.assertEqual(run_fd_paths.call_count, 2)
+        self.assertIn("rotated", answer["actions"][0]["summary"])
+        self.assertEqual(
+            roles.current(artifact), {"admin": "87654321", "user": "654321"}
+        )
+
+    def test_apply_rotation_refuses_when_the_value_in_force_was_not_delivered(self):
+        self.home.private.mkdir(exist_ok=True)
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        with generations.stage(artifact) as staged:
+            (staged.path / roles.FILE).write_text(
+                roles.render({"admin": "12345678", "user": "123456"})
+            )
+            staged.commit()
+
+        with patch.object(
+            tool,
+            "oct",
+            return_value='[{"ident": "card-1", "application_id": {"serial": "1"}}]',
+        ):
+            with self.assertRaises(Refused) as refusal:
+                verbs.apply(
+                    self.request(
+                        **{
+                            "new-pin:yubikey-primary.openpgp.admin": deliver(
+                                "87654321"
+                            ),
+                            "new-pin:yubikey-primary.openpgp.user": deliver("654321"),
+                        }
+                    )
+                )
+
+        self.assertIn("was not delivered", str(refusal.exception))
 
     def test_apply_refuses_a_producer_output_that_fails_the_published_constraint(self):
         # The deferred 4th schema refusal (plan/08's task list, item 3): a producer's
