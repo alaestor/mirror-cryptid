@@ -82,6 +82,18 @@ class Requirement:
     def describe(self) -> str:
         return self.kind if self.value is True else f"{self.kind}: {self.value}"
 
+    @property
+    def name(self) -> str:
+        """The key a secret satisfying this requirement is delivered under.
+
+        The requirement *is* the name, spelled `kind:value`, so a plugin looks its own
+        material up by the same string it declared and there is no delivery convention to
+        drift between core and a plugin. It also keeps two requirements that differ only
+        in kind — the PIN in force versus the one about to replace it, during a rotation —
+        in separate slots rather than one overwriting the other.
+        """
+        return self.kind if self.value is True else f"{self.kind}:{self.value}"
+
 
 @dataclass(frozen=True)
 class Action:

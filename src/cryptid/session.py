@@ -13,13 +13,24 @@ The refusal has to happen before *any* mutation, which is why the union is compu
 > Touch budgeting is counted here and not yet announced: nothing in this segment requires a
 > touch, so the drumbeat would be untested by construction. The count is the seam it lands
 > in when the device plugin arrives.
+
+A PIN is the second thing core satisfies, and it is satisfied here for the same reason the
+passphrase is: the drumbeat is core's, so `{ prompt = true; }` cannot be a plugin's private
+business without core losing the ability to announce it (ADR-0059). Resolution runs in the
+order that costs the operator least — everything that can fail without asking them anything
+fails first, and prompts come last, so nobody types three PINs and is then told the fourth
+producer is not on `$PATH`.
 """
 
 import getpass
+import subprocess
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
+from typing import Any
 
-from .home import Home
+from . import roles
+from .home import Home, Refused as HomeRefused
+from .manifest import Manifest
 from .plugins import Answer, Requirement
 from .vault import Vault, VaultError
 
@@ -28,7 +39,23 @@ from .vault import Vault, VaultError
 # core cannot check, not only on the one it can.
 UNLOCKED = "vault-unlocked"
 TOUCH = "touch"
-KNOWN = (UNLOCKED, TOUCH)
+
+# Two PIN-like kinds, because a value has two things a plugin can want of it and no way to
+# tell them apart from the outside. `pin` is the value in force — what `pgp` needs to move
+# a subkey onto a card, and what a rotation authenticates itself with. `new-pin` is a fresh
+# value from the declared producer — what provisioning writes, and what a rotation changes
+# *to*. Which one is wanted cannot be inferred from whether an artifact happens to exist:
+# re-provisioning a drifted applet mints over a secret that is sitting right there
+# (ADR-0056), and a rotation needs both at once.
+PIN = "pin"
+NEW_PIN = "new-pin"
+PINS = (PIN, NEW_PIN)
+
+KNOWN = (UNLOCKED, TOUCH, *PINS)
+
+# The kind that holds a device secret's producers, keyed `<device>.<applet>` and derived by
+# the evaluator (ADR-0057). A `pin:` value names one of those, plus the role inside it.
+DEVICE_SECRETS = "deviceSecrets"
 
 
 class Refused(Exception):
@@ -69,7 +96,22 @@ class Budget:
 
     @property
     def needs_vault(self) -> bool:
-        return any(requirement.kind == UNLOCKED for requirement in self.requirements)
+        """Declared, or implied by a PIN.
+
+        A device secret lives in the vault, so core cannot satisfy `pin:` with it shut —
+        and a plugin should not have to know that to be served. Where core's own way of
+        meeting a requirement needs the vault, core says so rather than making every
+        plugin declare an implementation detail of core's it cannot see.
+        """
+        return any(
+            requirement.kind in (UNLOCKED, *PINS) for requirement in self.requirements
+        )
+
+    @property
+    def pins(self) -> tuple[Requirement, ...]:
+        return tuple(
+            requirement for requirement in self.requirements if requirement.kind in PINS
+        )
 
     def describe(self) -> str:
         if not self.requirements:
@@ -88,6 +130,7 @@ class Session:
 
     home: Home
     vault: Vault
+    manifest: Manifest
     prompt: Callable[[str], str] = getpass.getpass
     secrets: dict[str, bytes] = field(default_factory=dict)
 
@@ -105,6 +148,143 @@ class Session:
 
         if budget.needs_vault:
             self.unlock()
+
+        self.resolve(budget.pins)
+
+    def resolve(self, requirements: Iterable[Requirement]) -> None:
+        """Every PIN the budget named, held under the name its requirement spells.
+
+        Two passes, and the order is the point: everything resolvable without the operator
+        runs first, so a producer that is missing, broken, or empty refuses while they are
+        still only waiting. Only then does anything ask them to type.
+        """
+        deferred: list[tuple[Requirement, str]] = []
+
+        for requirement in requirements:
+            secret, role = self.producer(requirement)
+
+            if secret is None:
+                # An applet cryptid does not provision has no producer to declare and no
+                # artifact to read: there is nothing to do but ask (plugins.md#pin-delivery).
+                deferred.append((requirement, f"{role} for {requirement.value}"))
+                continue
+
+            if requirement.kind == PIN:
+                stored = self.stored(secret, role)
+
+                if stored is not None:
+                    self.hold(requirement, stored)
+                    continue
+
+            producer = secret.get("pins", {}).get(role)
+
+            if producer is None:
+                raise Refused(
+                    f"{requirement.describe()}: '{role}' is not a PIN this applet "
+                    "declares a producer for"
+                )
+
+            if producer.get("command"):
+                self.hold(requirement, self.run(requirement, producer["command"]))
+                continue
+
+            if not producer.get("prompt"):
+                raise Refused(
+                    f"{requirement.describe()}: neither `prompt` nor `command` is set"
+                )
+
+            deferred.append((requirement, f"{role} for {requirement.value}"))
+
+        for requirement, text in deferred:
+            self.hold(requirement, self.prompt(f"{text}: "))
+
+    def producer(self, requirement: Requirement) -> tuple[dict[str, Any] | None, str]:
+        """The device secret a `pin:` names, and the role inside it.
+
+        The value is `<device secret>.<role>` — a name the evaluator already declared, plus
+        one more segment. It is split from the right and then matched exactly against the
+        namespace, so core never parses a device or applet name out of it and a device name
+        containing a dot resolves the same as any other.
+        """
+        value = str(requirement.value)
+        name, _, role = value.rpartition(".")
+
+        if not name or not role:
+            raise Refused(
+                f"{requirement.describe()} is not a device secret and a role in it; "
+                "a PIN is named '<device>.<applet>.<role>'"
+            )
+
+        return self.manifest.data.get(DEVICE_SECRETS, {}).get(name), role
+
+    def stored(self, secret: dict[str, Any], role: str) -> str | None:
+        """The role's current value, if this applet has ever been provisioned.
+
+        Read here rather than by whoever needs it, because the plugin that needs a PIN is
+        usually not the plugin that minted it, and a plugin reading another plugin's
+        artifacts is the coupling ADR-0050 rules out. See roles.py for the payload.
+        """
+        try:
+            artifact = self.home.artifact(
+                secret["class"],
+                secret["type"],
+                f"{secret['device']}/{secret['applet']}",
+            )
+            values = roles.current(artifact)
+        except HomeRefused as error:
+            raise Refused(str(error)) from error
+
+        return None if values is None else values.get(role)
+
+    def run(self, requirement: Requirement, command: list[str]) -> str:
+        """A `command` producer, run once. Argv, so there is no shell (ADR-0059).
+
+        Once, and held: entropy spent twice is two different PINs, so this cannot be
+        re-run later to check what it said the first time.
+        """
+        try:
+            completed = subprocess.run(command, capture_output=True)
+        except OSError as error:
+            raise Refused(f"{requirement.describe()}: {command[0]}: {error}") from error
+
+        if completed.returncode != 0:
+            detail = completed.stderr.decode(errors="replace").strip()
+            raise Refused(
+                f"{requirement.describe()}: {detail or 'the producer failed'}"
+            )
+
+        try:
+            produced = completed.stdout.decode()
+        except UnicodeDecodeError as error:
+            raise Refused(
+                f"{requirement.describe()}: the producer emitted no usable text"
+            ) from error
+
+        # The line terminator is this transport's, not the value's; anything else the
+        # producer emitted is the value, and whether it is *acceptable* is the applet's
+        # to say and the plugin's to check against its own published constraint.
+        return produced.rstrip("\r\n")
+
+    def hold(self, requirement: Requirement, value: str) -> None:
+        if not value:
+            raise Refused(f"{requirement.describe()} resolved to nothing")
+
+        self.secrets[requirement.name] = value.encode()
+
+    def for_target(self, requirements: Iterable[Requirement]) -> dict[str, bytes]:
+        """Only what this target's own `plan` asked for.
+
+        The session holds every secret the invocation needs; a plugin has no business
+        seeing the ones another target declared, and `requires:` already says exactly which
+        are its own (ADR-0049).
+        """
+        held = {}
+
+        for requirement in requirements:
+            if requirement.name in self.secrets:
+                held[requirement.name] = self.secrets[requirement.name]
+
+        return held
 
     def unlock(self) -> None:
         """One prompt, for the one passphrase, and only if the vault is not already open."""

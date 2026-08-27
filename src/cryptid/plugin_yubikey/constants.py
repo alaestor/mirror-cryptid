@@ -34,10 +34,6 @@ PIN_CONSTRAINTS: dict[str, dict[str, tuple[re.Pattern[str], str]]] = {
 # counters and transport configuration are Yubico-only regardless of applet.
 GENERIC_TOOL = {OPENPGP: "oct"}
 
-# The per-applet device secret's own filename, inside its `private/yubikey/<device>/
-# <applet>/<generation>/` box (docs/plugins.md#device-secrets).
-SECRETS_FILE = "secrets.env"
-
 # The header written at the top of the derived per-device materialization
 # (docs/plugins.md#the-device-secrets-file, ADR-0058): every PIN in a process environment
 # is the cost of sourcing it, stated here rather than left for the operator to discover.

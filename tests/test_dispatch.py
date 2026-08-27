@@ -6,12 +6,13 @@ before any mutation, one prompt covers the invocation, and `apply` never runs wi
 """
 
 import io
+import tempfile
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from cryptid import cli, plugins, session
+from cryptid import cli, generations, plugins, roles, session
 from cryptid.home import Home
 from cryptid.manifest import Manifest, Target
 from cryptid.manual import Command, Step
@@ -143,6 +144,7 @@ class Prechecks(unittest.TestCase):
         return session.Session(
             self.home,
             self.vault,
+            Manifest(MANIFEST),
             prompt=lambda text: (self.prompts.append(text), "hunter2")[1],
         )
 
@@ -168,6 +170,211 @@ class Prechecks(unittest.TestCase):
 
         self.assertIn("card-present", str(refusal.exception))
         self.assertEqual(self.prompts, [])
+
+    def test_a_pin_naming_no_device_secret_is_refused_rather_than_prompted(self):
+        with self.open(is_open=True) as interaction:
+            with self.assertRaises(session.Refused) as refusal:
+                interaction.prepare(
+                    session.Budget.of([answer("a", [{"pin": "admin"}])])
+                )
+
+        self.assertIn("device secret", str(refusal.exception))
+        self.assertEqual(self.prompts, [])
+
+
+class Pins(unittest.TestCase):
+    """Resolving a `pin:` requirement: the vault first, then the declared producer.
+
+    The two are not interchangeable and cannot be told apart by looking at the tree, which
+    is why `pin` and `new-pin` are separate kinds rather than one kind and a heuristic.
+    """
+
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.home = Home(Path(self.directory.name))
+        self.home.create()
+        # The vault is open for every test here: core resolves a PIN out of a vault-
+        # resident artifact, so a shut vault is a different test.
+        self.home.private.mkdir(exist_ok=True)
+        self.vault = Container(self.home, is_open=True)
+        self.prompts: list[str] = []
+        self.manifest = Manifest(
+            {
+                **MANIFEST,
+                "deviceSecrets": {
+                    "yubikey-primary.openpgp": {
+                        "type": "yubikey",
+                        "class": "secret",
+                        "device": "yubikey-primary",
+                        "applet": "openpgp",
+                        "path": "private/yubikey/yubikey-primary/openpgp",
+                        "pins": {
+                            "admin": {"prompt": False, "command": ["echo", "87654321"]},
+                            "user": {"prompt": True, "command": None},
+                        },
+                    }
+                },
+            }
+        )
+
+    def session(self):
+        return session.Session(
+            self.home,
+            self.vault,
+            self.manifest,
+            prompt=lambda text: (self.prompts.append(text), "typed")[1],
+        )
+
+    def provision(self, values):
+        """A committed generation of the device secret, as provisioning would leave it."""
+        artifact = self.home.artifact("secret", "yubikey", "yubikey-primary/openpgp")
+        with generations.stage(artifact) as staging:
+            (staging.path / roles.FILE).write_text(roles.render(values))
+
+    def prepare(self, *requires):
+        interaction = self.session()
+        interaction.prepare(session.Budget.of([answer("a", list(requires))]))
+        return interaction
+
+    def test_a_provisioned_pin_comes_out_of_the_vault_without_asking(self):
+        self.provision({"admin": "12345678", "user": "123456"})
+
+        interaction = self.prepare({"pin": "yubikey-primary.openpgp.admin"})
+
+        self.assertEqual(
+            interaction.secrets["pin:yubikey-primary.openpgp.admin"], b"12345678"
+        )
+        self.assertEqual(self.prompts, [])
+
+    def test_a_new_pin_runs_the_producer_even_where_one_is_already_stored(self):
+        self.provision({"admin": "12345678"})
+
+        interaction = self.prepare({"new-pin": "yubikey-primary.openpgp.admin"})
+
+        self.assertEqual(
+            interaction.secrets["new-pin:yubikey-primary.openpgp.admin"], b"87654321"
+        )
+
+    def test_a_rotation_holds_the_old_and_the_new_value_at_once(self):
+        self.provision({"admin": "12345678"})
+
+        interaction = self.prepare(
+            {"pin": "yubikey-primary.openpgp.admin"},
+            {"new-pin": "yubikey-primary.openpgp.admin"},
+        )
+
+        self.assertEqual(
+            interaction.secrets,
+            {
+                "pin:yubikey-primary.openpgp.admin": b"12345678",
+                "new-pin:yubikey-primary.openpgp.admin": b"87654321",
+            },
+        )
+
+    def test_an_unminted_pin_falls_through_to_its_producer(self):
+        interaction = self.prepare({"pin": "yubikey-primary.openpgp.admin"})
+
+        self.assertEqual(
+            interaction.secrets["pin:yubikey-primary.openpgp.admin"], b"87654321"
+        )
+
+    def test_a_prompt_producer_is_an_interaction_like_any_other(self):
+        interaction = self.prepare({"pin": "yubikey-primary.openpgp.user"})
+
+        self.assertEqual(self.prompts, ["user for yubikey-primary.openpgp.user: "])
+        self.assertEqual(
+            interaction.secrets["pin:yubikey-primary.openpgp.user"], b"typed"
+        )
+
+    def test_an_applet_cryptid_does_not_provision_is_asked_for(self):
+        interaction = self.prepare({"pin": "yubikey-spare.piv.pin"})
+
+        self.assertEqual(self.prompts, ["pin for yubikey-spare.piv.pin: "])
+        self.assertEqual(interaction.secrets["pin:yubikey-spare.piv.pin"], b"typed")
+
+    def test_a_broken_producer_refuses_before_anyone_is_asked_to_type(self):
+        self.manifest.data["deviceSecrets"]["yubikey-primary.openpgp"]["pins"][
+            "admin"
+        ] = {"prompt": False, "command": ["cryptid-no-such-producer"]}
+
+        with self.assertRaises(session.Refused) as refusal:
+            self.prepare(
+                {"pin": "yubikey-primary.openpgp.user"},
+                {"pin": "yubikey-primary.openpgp.admin"},
+            )
+
+        self.assertIn("cryptid-no-such-producer", str(refusal.exception))
+        # The `user` prompt is declared first and still never happened: nothing is typed
+        # until everything that can refuse without asking has had its turn.
+        self.assertEqual(self.prompts, [])
+
+    def test_a_producer_that_fails_refuses_with_what_it_said(self):
+        self.manifest.data["deviceSecrets"]["yubikey-primary.openpgp"]["pins"][
+            "admin"
+        ] = {"prompt": False, "command": ["sh", "-c", "echo no dice >&2; exit 3"]}
+
+        with self.assertRaises(session.Refused) as refusal:
+            self.prepare({"pin": "yubikey-primary.openpgp.admin"})
+
+        self.assertIn("no dice", str(refusal.exception))
+
+    def test_a_producer_that_says_nothing_resolved_nothing(self):
+        self.manifest.data["deviceSecrets"]["yubikey-primary.openpgp"]["pins"][
+            "admin"
+        ] = {"prompt": False, "command": ["true"]}
+
+        with self.assertRaises(session.Refused) as refusal:
+            self.prepare({"pin": "yubikey-primary.openpgp.admin"})
+
+        self.assertIn("resolved to nothing", str(refusal.exception))
+
+    def test_the_line_terminator_is_the_transports_and_the_rest_is_the_value(self):
+        self.manifest.data["deviceSecrets"]["yubikey-primary.openpgp"]["pins"][
+            "admin"
+        ] = {"prompt": False, "command": ["printf", "correct horse\n"]}
+
+        interaction = self.prepare({"pin": "yubikey-primary.openpgp.admin"})
+
+        self.assertEqual(
+            interaction.secrets["pin:yubikey-primary.openpgp.admin"], b"correct horse"
+        )
+
+    def test_a_role_the_applet_never_declared_is_refused(self):
+        with self.assertRaises(session.Refused) as refusal:
+            self.prepare({"pin": "yubikey-primary.openpgp.puk"})
+
+        self.assertIn("puk", str(refusal.exception))
+
+    def test_a_pin_implies_the_vault_without_a_plugin_declaring_it(self):
+        self.assertTrue(
+            session.Budget.of(
+                [answer("a", [{"pin": "yubikey-primary.openpgp.admin"}])]
+            ).needs_vault
+        )
+
+    def test_a_target_is_handed_only_what_its_own_plan_asked_for(self):
+        self.provision({"admin": "12345678"})
+
+        interaction = self.prepare(
+            {"pin": "yubikey-primary.openpgp.admin"},
+            {"pin": "yubikey-primary.openpgp.user"},
+        )
+        mine = plugins.Requirement("pin", "yubikey-primary.openpgp.user")
+
+        self.assertEqual(
+            interaction.for_target([mine]),
+            {"pin:yubikey-primary.openpgp.user": b"typed"},
+        )
+
+
+class Sessions(unittest.TestCase):
+    def setUp(self):
+        self.home = Home(Path("/nonexistent"))
+        self.vault = Container(self.home)
+
+    def open(self):
+        return session.Session(self.home, self.vault, Manifest(MANIFEST))
 
     def test_what_a_session_held_does_not_outlive_it(self):
         interaction = self.open()
@@ -252,7 +459,9 @@ class Surface(Plugged):
         self.assertTrue(any("regenerate recipients.txt" in line for line in lines[1:]))
 
     def test_an_unsatisfiable_requirement_fails_before_anything_is_applied(self):
-        self.answers(requires=[{"pin": "admin"}], actions=DERIVED)
+        # A kind core has no way to check at all. `pin` used to stand here and no longer
+        # can: core satisfies it now, so it would test the opposite of what it says.
+        self.answers(requires=[{"card-present": "yubikey"}], actions=DERIVED)
 
         code, _ = self.invoke("apply", "alice/primary")
 
@@ -448,8 +657,8 @@ class Prove(Plugged):
 
         real_session = session.Session
 
-        def prompted(home, vault):
-            return real_session(home, vault, prompt=lambda _: "hunter2")
+        def prompted(home, vault, manifest):
+            return real_session(home, vault, manifest, prompt=lambda _: "hunter2")
 
         with patch("cryptid.session.Session", prompted):
             code, printed = self.invoke("proof", "alice/one")

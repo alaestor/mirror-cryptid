@@ -254,12 +254,19 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
 
     container = open_vault(home)
 
-    with session.Session(home, container) as interaction:
+    with session.Session(home, container, manifest) as interaction:
         interaction.prepare(budget)
 
         for answer in answers:
             applied = plugins.ask(
-                "apply", answer.target, manifest, home, **interaction.secrets
+                "apply",
+                answer.target,
+                manifest,
+                home,
+                # This target's own declared requirements, never the invocation's whole
+                # keyring: a `pgp` apply has no business seeing the PIN a device secret
+                # elsewhere in the same run resolved.
+                **interaction.for_target(answer.requires),
             )
             for action in applied.actions:
                 print(f"{answer.target.name}: {action.summary}")
@@ -305,12 +312,17 @@ def run_proof(home: Home, targets: list[str]) -> int:
 
     container = open_vault(home)
 
-    with session.Session(home, container) as interaction:
+    with session.Session(home, container, manifest) as interaction:
         interaction.prepare(budget)
 
         proved = [
-            plugins.prove(target, manifest, home, **interaction.secrets)
-            for target in resolved
+            plugins.prove(
+                answer.target,
+                manifest,
+                home,
+                **interaction.for_target(answer.requires),
+            )
+            for answer in answers
         ]
 
     for result in proved:

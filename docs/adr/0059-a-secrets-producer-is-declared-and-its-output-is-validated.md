@@ -24,10 +24,21 @@ pins.puk   = { command = [ "sh" "-c" "tr -dc 0-9 </dev/urandom | head -c 8" ]; }
 
 Argv rather than a shell string, so there is no implicit shell and the command appears
 verbatim in `plan` before the operator agrees to anything. Stdout is read from a pipe, never
-disk, and **validated against the constraint before it goes near the token**; a
-non-conforming producer is a refusal at `plan` time. There is no default: an unselected
-producer is refused, so the operator's split is always explicit and the legacy split is one
-valid spelling of it rather than something inherited silently.
+disk, and **validated against the constraint before it goes near the token**. There is no
+default: an unselected producer is refused, so the operator's split is always explicit and
+the legacy split is one valid spelling of it rather than something inherited silently.
+
+An unselected producer is refused at evaluation time, where it is visible. A
+*non-conforming* one cannot be: a `command` producer has no output until it runs, and it
+can only run once,
+since entropy spent twice is two different PINs and there is no running it for `plan` and
+again for `apply`. So core runs each producer exactly once, while it is satisfying the
+interaction budget and before any verb has mutated anything, and the plugin checks what came
+out against the constraint at the top of `apply`, before the first hardware call. The
+guarantee that matters — nothing reaches the token unchecked, and nothing has been touched
+when the refusal lands — is intact; the moment is `apply`'s first act rather than `plan`'s.
+An earlier version of this ADR said `plan` time, which was written before the ordering was
+implemented and could not have been true.
 
 `prompt` is not a special case in core — it is a producer whose implementation is an
 operator interaction, so it joins the drumbeat alongside touches

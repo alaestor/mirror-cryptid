@@ -182,7 +182,7 @@ let
         lib.concatLists (
           lib.mapAttrsToList (
             name: device:
-            lib.mapAttrsToList (applet: _: {
+            lib.mapAttrsToList (applet: settings: {
               name = "${name}.${applet}";
               value = {
                 type = "yubikey";
@@ -190,6 +190,12 @@ let
                 device = name;
                 applet = applet;
                 path = "private/yubikey/${name}/${applet}";
+                # The producers, carried on the target rather than left for a reader to
+                # walk `devices.<name>.provision.<applet>` back to (ADR-0059). Core
+                # resolves a `pin:` requirement against a resolved target's attributes
+                # like it does everything else, and never learns the shape of a device
+                # declaration to do it.
+                pins = settings.pins;
               };
             }) device.provision
           ) provisionedDevices

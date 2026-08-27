@@ -154,20 +154,38 @@ plugin publishes the applet's own format constraint — a PIV PIN is 6–8 digit
 PIN is 6 or more characters, a PUK is 8 digits, a management key is 24 bytes — and the
 operator declares how it is produced: `{ prompt = true; }` for an interactive value, or
 `{ command = [...]; }`, an argv read from a pipe and never a shell string, so it appears
-verbatim in `plan` before anything runs. The plugin validates the producer's output against
-its published constraint before it goes near the token; a non-conforming producer, or one
-left unselected, is refused at `plan` time rather than discovered against hardware. The
-constraint is a floor on format, never on entropy — cryptid cannot tell a weak producer from
-a strong one, and an operator naming an external command owns whether it is on `$PATH`.
-`prompt` is not special-cased in core: it is a producer whose implementation is an operator
-interaction, joining the touch/PIN drumbeat below exactly like a vault-resolved PIN does.
+verbatim in `plan` before anything runs. The plugin validates the producer's output
+against its published constraint before it goes near the token; a producer left unselected
+is refused at evaluation time, and one whose output does not conform is refused before the
+value reaches hardware rather than by discovering it there. Those are two different
+moments on purpose: an unselected producer is visible in the schema, while a `command`
+producer's *output* is not knowable until it runs, and it can only run once — entropy
+spent twice is two different PINs, so there is no running it for `plan` and again for
+`apply`. Core runs each producer exactly once, when it satisfies the budget and before any
+verb has mutated anything; the plugin checks what came out against its own published
+constraint at the top of `apply`, before the first hardware call. The constraint is a
+floor on format, never on entropy — cryptid cannot tell a weak producer from a strong one,
+and an operator naming an external command owns whether it is on `$PATH`. `prompt` is not
+special-cased in core: it is a producer whose implementation is an operator interaction,
+joining the touch/PIN drumbeat below exactly like a vault-resolved PIN does.
 See [ADR-0059](adr/0059-a-secrets-producer-is-declared-and-its-output-is-validated.md).
 
-Once provisioned, a credential plugin that declares `pin: admin` or similar in its
-`requires:` block gets that material resolved from the open vault automatically, not by
-re-prompting the operator every session — the vault already holds it, so there's nothing
-to ask for after the first time. A missing device secret is a decision the same way a
-missing minted credential is (the operator provisions it), never something silently
+A device secret holds several values at once, and the plugin that mints them is usually
+not the plugin that needs them — `pgp` moving a subkey onto a card wants an admin PIN
+`yubikey` wrote. So the payload's shape is **core's convention, not the minting plugin's**:
+`role=value`, one per line, in a file core names. Roles stay opaque to core, which knows
+only how to pull one named value out and hand it to whoever declared `pin:` for it; what
+roles an applet has and what shape each must take remain the device plugin's. The
+alternative — a credential plugin reading a device plugin's artifacts — is the coupling
+[ADR-0050](adr/0050-no-shared-plugin-library-yet.md) rules out. See
+[ADR-0061](adr/0061-a-role-keyed-secret-payload-is-cores-convention.md).
+
+Once provisioned, a credential plugin that declares `pin: yubikey-primary.openpgp.admin`
+or similar in its `requires:` block gets that material resolved from the open vault
+automatically, not by re-prompting the operator every session — the vault already holds
+it, so there's nothing to ask for after the first time. A missing device secret is a
+decision the same way a missing minted credential is (the operator provisions it), never
+something silently
 regenerated. See [tooling.md](tooling.md#pin-puk-and-management-key-handling) for how
 `oct`/`ykman` actually receive this material once resolved, and
 [ADR-0019](adr/0019-device-secrets-are-vault-resident-artifacts.md) — amended by
@@ -490,7 +508,7 @@ Every plugin verb — not every plugin — declares its requirements up front:
 requires:
   - vault-unlocked
   - card-present: yubikey-primary
-  - pin: admin
+  - pin: yubikey-primary.openpgp.admin
   - touch: 2
 ```
 
@@ -548,11 +566,30 @@ discovered by running the operation.
 
 A PIN prompt is an interaction of the same kind as a touch — predictable, declarable, worth
 announcing — and differs only in being satisfiable from stored material when there is any.
-So `requires:` gains no term for it: `pin: admin` stays the requirement, the device's
-`provision` declaration decides how it is satisfied, and core resolves that during the same
-precheck that already fails before any mutation. An unprovisioned applet's PINs join the
+So `requires:` gains no term for *when* it is asked for: the device's `provision`
+declaration decides how a PIN is satisfied, and core resolves that during the same precheck
+that already fails before any mutation. An unprovisioned applet's PINs join the
 announcement rather than surprising the operator mid-run. See
 [ADR-0054](adr/0054-applet-provisioning-is-declared-by-presence.md).
+
+What the requirement *says* is `<device secret>.<role>` — the name the evaluator derived
+for that applet's device secret, plus the role in it, as in
+`pin: yubikey-primary.openpgp.admin`. A bare `admin` names nothing in particular: two
+tokens that
+both provision an admin PIN would union into one budget line and one cached value handed to
+both. Core matches everything but the last segment against the `deviceSecrets` namespace
+exactly, so it never parses a device or applet name out of the string, and the applet
+vocabulary stays the device plugin's.
+
+There are two PIN kinds, because a plugin can want two different things and nothing on disk
+distinguishes them. `pin:` is **the value in force** — the artifact's current generation if
+the applet is provisioned, the declared producer if it is not, a prompt if cryptid does not
+provision that applet at all. `new-pin:` is **a fresh value from the declared producer**,
+which is what provisioning writes and what a rotation changes to. Re-provisioning a drifted
+applet mints over a secret that already exists, and a rotation needs the old value and the
+new one at the same time, so "produce it only if nothing is stored" is not a rule that
+survives either. See
+[ADR-0060](adr/0060-a-pin-requirement-names-a-device-secret-and-a-role.md).
 
 ### PIN delivery
 
@@ -582,6 +619,14 @@ from. Where it *is* freshly typed, because the applet is one cryptid does not pr
 delivery is identical: cached in memory for the duration of one invocation, keyed by device,
 applet, and PIN role, handed onward by descriptor, and discarded at exit. No agent and no
 persistence, whatever the provenance.
+
+**A secret is delivered under the name of the requirement that asked for it**, spelled
+`kind:value` — `pin:yubikey-primary.openpgp.admin`. A plugin looks its own material up in
+the request's `secrets` map by the same string it wrote in `requires:`, so there is no
+naming convention between core and a plugin to keep in step, and the PIN in force during a
+rotation does not collide with the one replacing it. A plugin is handed only what its own
+`plan` declared: the session holds every secret the invocation needs, and a target has no
+business seeing what another target asked for.
 
 ### Partial failure
 

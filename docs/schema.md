@@ -271,7 +271,7 @@ name the token, never secret material.
 | `provision.<applet>` | Declared per applet, and **declared by presence**: a block here is the instruction to provision that applet, and omission is the instruction not to. There is no `false`, the same way an undeclared SSH key is not an SSH key declared off. Its fields carry no defaults per [ADR-0005](adr/0005-no-protocol-level-defaults.md), so an empty block is refused. |
 | `provision.<applet>.touchPolicy`, `.retries`, … | The applet's own policy fields — touch policy, retry counters, and whatever else that applet's `oct`/`ykman` surface exposes. Cryptid invents no vocabulary here; these are the applet's own settings, stated because [ADR-0005](adr/0005-no-protocol-level-defaults.md) leaves them with no default. Provisioning is a wipe: `apply` on a drifted, already-provisioned applet resets it and reapplies these from stock, never converges a single field. See [ADR-0056](adr/0056-provisioning-is-a-wipe-and-rotation-is-the-only-in-place-operation.md). |
 | `provision.<applet>.transports` | Where an applet's reachability is configurable, the transports to disable, **enumerated explicitly**. Never a sweep: `--disable-all` has a blast radius defined by whatever happens to be on the token. |
-| `provision.<applet>.pins.<name>` | One producer declaration per PIN-like value the applet needs (a PIV `pins.user`/`pins.puk`, an OpenPGP `pins.user`/`pins.admin`/`pins.reset`, a management key). Exactly one of two spellings, no default: `{ prompt = true; }` for an operator-typed value, or `{ command = [ "argv" "..." ]; }`, read from a pipe and shown verbatim in `plan`. The applet's own format constraint (digit count, byte length, minimum length) is published by the plugin and validated against the producer's output at `plan` time, before anything reaches the token. See [ADR-0059](adr/0059-a-secrets-producer-is-declared-and-its-output-is-validated.md). |
+| `provision.<applet>.pins.<name>` | One producer declaration per PIN-like value the applet needs (a PIV `pins.user`/`pins.puk`, an OpenPGP `pins.user`/`pins.admin`/`pins.reset`, a management key). Exactly one of two spellings, no default: `{ prompt = true; }` for an operator-typed value, or `{ command = [ "argv" "..." ]; }`, read from a pipe and shown verbatim in `plan`. The applet's own format constraint (digit count, byte length, minimum length) is published by the plugin and validated against the producer's output before anything reaches the token — core runs each producer exactly once while satisfying the interaction budget, since a `command` producer's output cannot be known without running it and running it twice would mint two different values. See [ADR-0059](adr/0059-a-secrets-producer-is-declared-and-its-output-is-validated.md). |
 
 Declaring `provision` for an applet is what makes cryptid hold that applet's PINs; nothing
 declares that separately, because it follows. An applet cryptid does not provision is one
@@ -429,9 +429,12 @@ pinning. The schema should refuse to evaluate when:
   neither `prompt` nor `command` — since there is no default spelling
   ([ADR-0059](adr/0059-a-secrets-producer-is-declared-and-its-output-is-validated.md))
 - a `provision.<applet>.pins.<name>` producer's output fails the applet's published format
-  constraint — this one is not a pure evaluation-time check, since a `command` producer
-  runs, but it is refused before the value goes near the token, at the same `plan`-time
-  point every other refusal here occupies
+  constraint — this one is not an evaluation-time check at all, since a `command` producer
+  has to run to have an output and can only be run once
+  ([ADR-0060](adr/0060-a-pin-requirement-names-a-device-secret-and-a-role.md)). It is
+  refused where it can be: core runs the producer while satisfying the interaction budget,
+  before any verb has mutated anything, and the plugin checks the result against the
+  constraint at the top of `apply`, before the first hardware call
 - a group requires mutual encryptability and its members' algorithms are incompatible
 - a credential omits `rotationCadence` or `algorithm`, or the schema omits `schemaVersion`
 - a reference dangles: a `recovery`, a group member, a credential's `identity`, or any
