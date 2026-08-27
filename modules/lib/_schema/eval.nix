@@ -190,6 +190,12 @@ let
                 device = name;
                 applet = applet;
                 path = "private/yubikey/${name}/${applet}";
+                # Carried the same way `pins` is, and for the same reason (ADR-0059):
+                # the plugin scopes every invocation it makes to one physical token, and
+                # it never learns the shape of `devices.<name>` to look this back up
+                # itself. `null` when undeclared -- the plugin's own job to refuse an
+                # unscoped operation, not this evaluator's to invent a value for.
+                serial = device.serial;
                 # The producers, carried on the target rather than left for a reader to
                 # walk `devices.<name>.provision.<applet>` back to (ADR-0059). Core
                 # resolves a `pin:` requirement against a resolved target's attributes
@@ -211,6 +217,10 @@ let
         members = lib.attrNames device.provision;
         output = "${name}.env";
         path = "private/yubikey/${name}.env";
+        # See `deviceSecrets.serial` above -- carried for the same reason, even though
+        # the materialization itself never touches the token; a member device secret's
+        # `apply` is what actually needs it.
+        serial = device.serial;
       }) provisionedDevices;
     };
 in

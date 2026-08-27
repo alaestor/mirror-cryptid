@@ -292,7 +292,7 @@ class DeviceSecretVerbs(unittest.TestCase):
         answer = verbs.probe(self.request())
 
         self.assertIsNone(answer["observed"]["generation"])
-        self.assertFalse(answer["facts"]["exists"])
+        self.assertIsNone(answer["facts"]["exists"])
         self.assertEqual(answer["findings"][0]["level"], "warning")
 
     def test_probe_finds_every_declared_role_present(self):
@@ -400,6 +400,13 @@ class MaterializationVerbs(unittest.TestCase):
                 "PIV_PUK": "87654321",
             },
         )
+
+    def test_probe_reports_nothing_knowable_with_the_vault_closed(self):
+        answer = verbs.probe(self.request())
+
+        self.assertIsNone(answer["observed"]["generation"])
+        self.assertIsNone(answer["facts"]["exists"])
+        self.assertEqual(answer["findings"][0]["level"], "warning")
 
     def test_probe_matches_after_apply(self):
         self.provision_applet("openpgp", admin="12345678", user="123456")

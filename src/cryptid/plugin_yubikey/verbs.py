@@ -232,13 +232,17 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         secret = roles.current(box)
         observed["roles"] = sorted(secret) if secret is not None else None
 
-    exists = observed["generation"] is not None
+    exists: bool | None = observed["generation"] is not None
     findings: list[dict[str, str]] = []
 
     if not home.vault_is_open:
         # A device secret has no public half -- unlike a credential's public/secret
         # split, there is nothing readable here with the vault shut, so this run truly
         # cannot say whether it exists rather than merely declining to look further.
+        # `None`, not `False`: "unknown" and "missing" are different facts, and
+        # verify.declared_exists tells them apart (a previously-provisioned applet must
+        # not read as a PROBLEM just because the vault happens to be shut).
+        exists = None
         findings.append(
             {
                 "level": "warning",
@@ -301,10 +305,14 @@ def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
             merged = roles.parse((current.path / attributes["output"]).read_text())
             observed["roles"] = sorted(merged)
 
-    exists = observed["generation"] is not None
+    exists: bool | None = observed["generation"] is not None
     findings: list[dict[str, str]] = []
 
     if not home.vault_is_open:
+        # See the sibling `probe`'s comment: `None`, not `False` -- this file has no
+        # public half either, so the vault being shut makes existence unknown, not
+        # absent.
+        exists = None
         findings.append(
             {
                 "level": "warning",

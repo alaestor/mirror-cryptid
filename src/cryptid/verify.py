@@ -98,8 +98,29 @@ def heal(target: Target, home: Home) -> list[Finding]:
 
 
 def declared_exists(target: Target, facts: dict, home: Home) -> list[Finding]:
-    """Every declared artifact exists, and the secret half is reported rather than assumed."""
-    if not facts.get("exists"):
+    """Every declared artifact exists, and the secret half is reported rather than assumed.
+
+    `exists` is a tri-state, not a bool: most plugins can always answer it from a public
+    half that reads regardless of vault state, so `False` here means what it says --
+    nothing was observed, so declaring a PROBLEM is warranted. A target with no public
+    half at all (a device secret, a materialization -- ADR-0057/ADR-0058) has nothing to
+    read with the vault shut, so its `probe` reports `exists: None` rather than guessing
+    `False`; that is "unknown," not "missing," and gets a WARNING instead of a false
+    PROBLEM for a perfectly healthy target this run simply could not see.
+    """
+    exists = facts.get("exists")
+
+    if exists is None:
+        return [
+            Finding(
+                Level.WARNING,
+                target.name,
+                "the vault is closed, and this target has no public half to read; this "
+                "run could not observe whether it exists",
+            )
+        ]
+
+    if not exists:
         return [
             Finding(
                 Level.PROBLEM,

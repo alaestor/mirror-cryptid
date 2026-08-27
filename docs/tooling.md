@@ -156,12 +156,23 @@ delimits it.
 
 ### PIN, PUK, and management-key handling
 
-Both `oct` and `ykman` accept secret material (PINs, PUKs, management keys) via file
-descriptor or environment variable — which one a given plugin uses is that plugin's own
-implementation choice, not a core policy, as long as the material never touches disk in
-cleartext. This is the mechanism underlying `plugins.md`'s "reliable off-disk delivery"
-contract: core's obligation stops at getting the material to the plugin process; how the
-plugin hands it to `oct`/`ykman` from there is not core's concern.
+`oct` and `ykman` do not take secret material the same way, and neither takes it by
+environment variable — verified against the pinned `oct 0.11.13`/`ykman 5.9.2`, not
+assumed from either tool's prose docs. `oct pin set-user`/`set-admin` take the current
+and new PIN each as a file path (`--user-pin-old`/`--user-pin-new`, `--admin-pin-old`/
+`--admin-pin-new`), so a plugin points that path at `/proc/self/fd/<n>` for a value it
+was handed by descriptor. `ykman`'s `piv access change-pin`/`change-puk`/
+`change-management-key` take `-P`/`-n`/etc. as literal argv text *only* if given — the
+plugin must never pass a secret this way, since `ps` makes argv as visible as a disk
+write. Omit the flag instead: `ykman`'s own prompt helper special-cases a non-interactive
+stdin, reading exactly one line per prompt with no confirmation re-ask (`ykman`'s
+`_cli/util.py:click_prompt`), so the off-argv, off-disk path for `ykman` is piping each
+value as a line on stdin, in prompt order, with the corresponding flag omitted. Which
+mechanism a given plugin uses for which tool is that plugin's own implementation choice,
+not a core policy, as long as the material never touches disk in cleartext or argv. This
+is the mechanism underlying `plugins.md`'s "reliable off-disk delivery" contract: core's
+obligation stops at getting the material to the plugin process; how the plugin hands it
+to `oct`/`ykman` from there is not core's concern.
 
 Where that material comes from in the first place — a vault-resident **device secret**,
 provisioned once per token rather than re-entered every session — is

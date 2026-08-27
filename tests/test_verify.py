@@ -7,6 +7,7 @@ between healing a record and inventing one.
 """
 
 import shutil
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -131,6 +132,58 @@ class DeclaredArtifactsExist(Verify):
 
         self.assertFalse(verify.failed(findings))
         self.assertIn("the secret half was not read", self.messages(findings))
+
+
+class DeclaredExistsTriState(unittest.TestCase):
+    """`declared_exists` as a pure function -- no real plugin, since the tri-state it
+    interprets is `probe`'s to report and core's only job is not to misread it. A real,
+    vault-closed `Home` still stands in for `home`, since the "secret half unread"
+    warning it can add for a `class: secret` target does look at `vault_is_open`.
+    """
+
+    def setUp(self):
+        from cryptid.home import Home
+
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.home = Home(Path(self.directory.name))
+        self.home.create()
+
+    def target(self, **attributes):
+        return manifest.Target(
+            name="yubikey-primary.openpgp",
+            kind="deviceSecrets",
+            type="yubikey",
+            attributes={"class": "secret", **attributes},
+        )
+
+    def test_exists_true_is_ok(self):
+        findings = verify.declared_exists(self.target(), {"exists": True}, self.home)
+
+        self.assertEqual(findings[0].level, verify.Level.OK)
+
+    def test_exists_false_is_a_problem(self):
+        findings = verify.declared_exists(self.target(), {"exists": False}, self.home)
+
+        self.assertEqual(findings[0].level, verify.Level.PROBLEM)
+        self.assertIn("never been applied", findings[0].message)
+
+    def test_exists_none_is_a_warning_not_a_problem(self):
+        # A target with no public half (a device secret, a materialization) cannot say
+        # whether it exists with the vault shut -- that is "unknown," not "missing," and
+        # must not read as the same PROBLEM a genuinely absent target gets.
+        findings = verify.declared_exists(self.target(), {"exists": None}, self.home)
+
+        self.assertEqual(findings[0].level, verify.Level.WARNING)
+        self.assertNotIn(verify.Level.PROBLEM, {finding.level for finding in findings})
+        self.assertIn("could not observe whether it exists", findings[0].message)
+
+    def test_exists_missing_from_facts_is_treated_as_none(self):
+        # A probe that omits the key entirely reads the same as an explicit `None` --
+        # `.get` already gives us that, this just pins the behaviour.
+        findings = verify.declared_exists(self.target(), {}, self.home)
+
+        self.assertEqual(findings[0].level, verify.Level.WARNING)
 
 
 class SecretsStayInTheVault(Verify):
