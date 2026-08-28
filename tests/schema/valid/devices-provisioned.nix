@@ -8,7 +8,6 @@
     meta.description = "Daily-driver token.";
     serial = "12345678";
     provision.openpgp = {
-      touchPolicy = "cached";
       retries = {
         user = 5;
         admin = 3;

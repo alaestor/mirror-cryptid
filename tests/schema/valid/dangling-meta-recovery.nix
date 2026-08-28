@@ -1,4 +1,5 @@
-# `recovery` names another declared credential. Nothing is conjured into existence.
+# `meta.recovery` is exposition only -- checked by nothing, unlike a `landing`'s `recipe`
+# or a group's `recipe`. Naming a credential that does not exist is not a refusal.
 {
   schemaVersion = 1;
   vault.provider = "luks";
@@ -7,7 +8,7 @@
     purpose = "certification";
     exposure = "offline";
     rotationCadence = "13mo";
-    recovery = "alice/primary-bg";
+    meta.recovery = "alice/primary-bg";
     config.algorithm = "ed25519";
   };
 }

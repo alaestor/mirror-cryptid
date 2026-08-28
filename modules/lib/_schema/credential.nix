@@ -5,7 +5,6 @@
   lib,
   credentialTypes,
   purposes,
-  devices,
   identities,
   pluginCredential ? { },
 }:
@@ -40,12 +39,6 @@
       description = "Where the secret material is allowed to be. See threat-model.md.";
     };
 
-    device = lib.mkOption {
-      type = lib.types.nullOr lib.types.str;
-      default = null;
-      description = "The declared device holding this credential. Required by `hardware` exposure.";
-    };
-
     host = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
@@ -63,12 +56,16 @@
       '';
     };
 
-    recovery = lib.mkOption {
+    meta.recovery = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
       default = null;
       description = ''
-        Another declared credential that recovers this one. A name, never a keyword:
-        nothing is inferred and nothing is conjured into existence.
+        Another declared credential's name, or absent. Never a keyword: nothing is
+        inferred and nothing is conjured into existence. Exposition only -- it constrains
+        nothing, is checked by nothing, and no proof depends on it; the compatibility
+        guarantee comes from a group's recipe proof and only from there. It exists so
+        `explain` and `recover` can name which vault credential to reach for when a token
+        is gone, which a group's undirected membership set cannot say.
       '';
     };
 
@@ -77,11 +74,12 @@
         "secret"
         "public"
       ];
-      default = if config.exposure == "hardware" then "public" else "secret";
-      defaultText = lib.literalExpression ''"public" for `hardware` exposure, "secret" otherwise'';
+      default = "secret";
       description = ''
-        Which half of the app home this credential's artifacts live in. Hardware-resident
-        material never lands on disk at all, so only its public half is stored.
+        Which half of the app home this credential's own artifacts live in. A `hardware`
+        credential has no artifacts of its own here -- both halves belong to its
+        landings, each carrying the class its producing plugin declares, so there is no
+        `hardware` => `public` default to give this field (ADR-0067).
       '';
     };
 
@@ -126,16 +124,8 @@
       message = "credential '${name}' declares purpose '${config.purpose}', which the '${config.type}' plugin does not implement";
     }
     {
-      assertion = config.exposure != "hardware" || config.device != null;
-      message = "credential '${name}' is hardware-resident but names no device";
-    }
-    {
       assertion = config.exposure != "host-resident" || config.host != null;
       message = "credential '${name}' is host-resident but names no host";
-    }
-    {
-      assertion = config.device == null || lib.elem config.device devices;
-      message = "credential '${name}' names device '${toString config.device}', which is not declared";
     }
     {
       assertion = config.identity == null || lib.elem config.identity identities;

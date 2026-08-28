@@ -26,9 +26,8 @@
       identity = "alice";
       purpose = "signing";
       exposure = "hardware";
-      device = "yubikey-primary";
       rotationCadence = "13mo";
-      recovery = "alice/primary";
+      meta.recovery = "alice/primary";
       config.algorithm = "ed25519";
     };
 

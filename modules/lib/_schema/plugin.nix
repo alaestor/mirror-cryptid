@@ -69,5 +69,29 @@
         ingredient may carry -- empty for a recipe that takes its members unqualified.
       '';
     };
+
+    landing = lib.mkOption {
+      type = lib.types.deferredModule;
+      default = { };
+      description = ''
+        Options nested under `config` on every landing whose credential resolves to this
+        plugin -- the applet's own vocabulary (`touchPolicy`, `slot`, ...), in the same
+        `config` layering a credential's plugin-owned options already use (ADR-0037,
+        ADR-0064). A landing's shape does not vary with its `recipe` (ADR-0065), so unlike
+        a group's ingredient this is one fixed module, not one per recipe.
+      '';
+    };
+
+    landingRecipes = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = ''
+        The names a landing of this plugin's credentials may give `recipe`
+        (ADR-0065): `generate-on-card`, `copy-to-card`, and so on. Naming one absent from
+        this list is refused at evaluation -- the same unrepresentable-recipe refusal a
+        group's `recipe` already gets, just keyed by the credential's `type` instead of by
+        the members' shared one.
+      '';
+    };
   };
 }

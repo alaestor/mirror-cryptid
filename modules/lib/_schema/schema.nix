@@ -13,6 +13,8 @@
   vaultProviders,
   credentialEdges,
   recipes,
+  landingsByCredential,
+  landingRecipes,
   rawDevices ? { },
   ...
 }:
@@ -183,13 +185,50 @@ let
     ]) config.outputs
   );
 
-  credentialAssertions = lib.concatLists (
-    lib.mapAttrsToList (name: credential: [
-      {
-        assertion = credential.recovery == null || credentials ? ${credential.recovery};
-        message = "credential '${name}' names recovery credential '${toString credential.recovery}', which is not declared";
-      }
-    ]) credentials
+  # Two refusals belong here rather than in `landing.nix` itself, for the same reason a
+  # group's `recipe` is checked here and not in the group submodule: both need to see
+  # sibling declarations `landing.nix`'s own submodule never learns about -- every other
+  # landing of the same credential, for the `generate-on-card` count, and the credential's
+  # own `type`, to pick the right plugin's menu (ADR-0064, ADR-0065).
+  landingAssertions = lib.concatLists (
+    lib.mapAttrsToList (
+      credentialName: perDevice:
+      let
+        declared = credentials ? ${credentialName};
+        generateOnCardCount = lib.length (
+          lib.filter (landing: landing.recipe == "generate-on-card") (lib.attrValues perDevice)
+        );
+      in
+      lib.concatLists (
+        lib.mapAttrsToList (deviceName: landing: [
+          {
+            assertion = declared;
+            message = "landing '${credentialName}'.'${deviceName}' names credential '${credentialName}', which is not declared";
+          }
+          {
+            assertion = lib.elem deviceName (lib.attrNames config.devices);
+            message = "landing '${credentialName}'.'${deviceName}' names device '${deviceName}', which is not declared";
+          }
+          {
+            assertion =
+              !declared || lib.elem landing.recipe (landingRecipes.${credentials.${credentialName}.type} or [ ]);
+            message = "landing '${credentialName}'.'${deviceName}' selects recipe '${landing.recipe}', which ${
+              if !declared then
+                "cannot be resolved against a plugin: '${credentialName}' is not declared"
+              else
+                "the '${credentials.${credentialName}.type}' plugin does not publish"
+            }";
+          }
+          {
+            # ADR-0065: generating on-card twice mints two different keys wearing one
+            # name, breaking generations, the fingerprint comparison `probe` performs,
+            # and every merged public file. The refusal names its remedy.
+            assertion = landing.recipe != "generate-on-card" || generateOnCardCount <= 1;
+            message = "landing '${credentialName}'.'${deviceName}' selects `generate-on-card`, but another landing of '${credentialName}' already does; material cannot leave a token it was generated on, so it cannot be on two -- use `copy-to-card` instead, and note that a vault copy makes '${credentialName}' `offline` rather than `hardware`";
+          }
+        ]) perDevice
+      )
+    ) landingsByCredential
   );
 
   # Folded into the same graph `outputAssertions` walks, so a cycle through a credential
@@ -448,7 +487,7 @@ in
   };
 
   config.assertions =
-    credentialAssertions
+    landingAssertions
     ++ groupAssertions
     ++ outputAssertions
     ++ referenceAssertions

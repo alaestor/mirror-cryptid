@@ -8,7 +8,6 @@
       type = "pgp";
       purpose = "signing";
       exposure = "hardware";
-      device = "yubikey-primary";
       rotationCadence = "13mo";
       config.algorithm = "ed25519";
     };

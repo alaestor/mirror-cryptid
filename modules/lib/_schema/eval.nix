@@ -35,7 +35,6 @@ let
   composed = lib.mapAttrs (_: evalPlugin) plugins;
   credentialTypes = lib.attrNames composed;
   vaultProviders = lib.attrNames backends;
-  devices = lib.attrNames (raw.devices or { });
   identities = lib.attrNames (raw.identities or { });
 
   credentials = lib.mapAttrs (
@@ -50,7 +49,6 @@ let
           inherit
             lib
             credentialTypes
-            devices
             identities
             ;
           purposes = if plugin == null then [ ] else plugin.purposes;
@@ -60,6 +58,39 @@ let
       ];
     }).config
   ) (raw.credentials or { });
+
+  # `landings.<credential>.<device>`, evaluated the same way `credentials` is and for the
+  # same reason: which plugin's `landing` module applies is only known once the
+  # credential's own `type` has been read, which is a level of indirection the module
+  # system's own `imports` cannot express (ADR-0064, ADR-0037). An undeclared credential
+  # resolves no plugin, so its landings validate against the empty module -- the "names a
+  # declared credential" refusal below is what actually catches that, not this lookup.
+  landingsByCredential = lib.mapAttrs (
+    credentialName: perDevice:
+    let
+      plugin =
+        if credentials ? ${credentialName} then
+          composed.${credentials.${credentialName}.type} or null
+        else
+          null;
+    in
+    lib.mapAttrs (
+      _deviceName: declaration:
+      (lib.evalModules {
+        modules = [
+          (import ./landing.nix {
+            inherit lib;
+            pluginLanding = if plugin == null then { } else plugin.landing;
+          })
+          { config = declaration; }
+        ];
+      }).config
+    ) perDevice
+  ) (raw.landings or { });
+
+  # Credential type -> the recipe names that type's plugin publishes for a landing
+  # (ADR-0065), the landing-specific counterpart of `recipes` below.
+  landingRecipes = lib.mapAttrs (_: plugin: plugin.landingRecipes) composed;
 
   # A reference's value shape decides its cardinality; the path itself is resolved
   # against the credential's own `config`, where the plugin's options actually live.
@@ -101,12 +132,14 @@ let
           vaultProviders
           credentialEdges
           recipes
+          landingsByCredential
+          landingRecipes
           ;
         rawDevices = raw.devices or { };
       };
       modules = [
         ./schema.nix
-        { config = builtins.removeAttrs raw [ "credentials" ]; }
+        { config = builtins.removeAttrs raw [ "credentials" "landings" ]; }
       ]
       ++ map (plugin: plugin.schema) (lib.attrValues composed);
     }).config;
@@ -171,6 +204,29 @@ let
           directory = "${tree output.class}/${artifactType name}";
         }
       ) top.outputs;
+
+      # `landings.<credential>.<device>`, flattened to one target per pair, named
+      # `<credential>/<device>` -- a slash-joined name resolves through
+      # `home.artifact_name` exactly as a credential's own does, which is what lets a
+      # landing's artifacts land at `<class>/<type>/<credential>/<device>/<generation>/`
+      # with no path logic of its own (ADR-0064). No single `class` here: a landing has
+      # artifacts on both sides (ADR-0067), so `class` is a question for the side being
+      # written, not for the target as a whole.
+      landings = lib.listToAttrs (
+        lib.concatLists (
+          lib.mapAttrsToList (
+            credentialName: perDevice:
+            lib.mapAttrsToList (deviceName: landing: {
+              name = "${credentialName}/${deviceName}";
+              value = landing // {
+                type = credentials.${credentialName}.type;
+                credential = credentialName;
+                device = deviceName;
+              };
+            }) perDevice
+          ) landingsByCredential
+        )
+      );
 
       # There is exactly one device plugin, so `type`/`materializedBy` below is the
       # literal "yubikey" rather than something derived from an enum the way a

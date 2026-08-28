@@ -4,7 +4,6 @@
   schemaVersion = 1;
   vault.provider = "luks";
   devices.yubikey-primary.provision.openpgp = {
-    touchPolicy = "cached";
     pins.user = { };
   };
 }
