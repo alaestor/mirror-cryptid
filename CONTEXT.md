@@ -38,6 +38,11 @@ per its exposure tier. Paired with a break-glass key when the credential require
 Distinct private key material, kept in the vault, backing up a resident key's
 *capability* (not a copy of the resident key itself). Exists only where backup is
 policy-required; must be algorithm-compatible with the resident key it backs up.
+Break-glass is an operator's convention, never cryptid's structure: it is an ordinary
+declared credential that joins a group only by being listed. An earlier draft had `meta.recovery = "breakglass"` conjure one
+implicitly, and that is recorded as the wrong call ([principles.md](docs/principles.md)).
+Where a credential's only copy is on one token, cryptid emits a [[Diagnostic]] and leaves the
+judgment to the operator ([ADR-0070](docs/adr/0070-pgp-accepts-hardware-exposure-for-a-primary-and-the-sig-collision-is-unrepresentable.md)).
 
 ### Artifact model
 
@@ -453,6 +458,45 @@ automatic, and is purely ephemeral: no recorded outcome. Every plugin implements
 answer is per [[Target]]: `proved`, `failed`, or **not-applicable**, the last being a real
 answer about a target with no joint operation to perform, distinguishable from a failure.
 _Avoid_: "optional per plugin" (applicability is the target's property, not the plugin's)
+
+**Presence**:
+Whether *that* physical token -- the serial a [[Device inventory]] record holds -- is in the
+reader. Core asks a device plugin through a **targetless verb**, the way `describe` is asked,
+handing it a serial and taking back a tri-state: `present`, `absent`, or `unable-to-look`.
+Not a [[Target]] and not an artifact: it has no path, no class, no generation, and nothing to
+version -- it is an observation that is stale the moment it is given. The tri-state carries
+the same distinction `probe`'s `exists: null` does, because an empty answer from a tool that
+could not look is not the same fact as an absent token. Resolved in the interaction budget
+beside a PIN, once per distinct device, so a wrong token refuses an invocation before
+anything moves. See [ADR-0069](docs/adr/0069-presence-is-a-targetless-device-verb-answering-a-tri-state.md).
+_Avoid_: serial enumeration (the mechanism one applet family happens to use, not the concept)
+
+**Diagnostic**:
+One of cryptid's own findings, carrying a **name**, whose level the operator sets --
+`settings.diagnostics.<name>` over `off | debug | info | warn | error`. The name set is
+core's and closed; an unknown name is refused at evaluation rather than silently ignored,
+because a policy the operator believes they set and did not is the failure this vocabulary
+exists to prevent. Governs cryptid's findings only, never what a wrapped tool prints. Distinct
+from `warnings-as-errors` and `--werror`, which say how strict *one run* is rather than what a
+finding is worth. See [ADR-0073](docs/adr/0073-diagnostics-are-named-and-levelled-individually-by-the-operator.md)
+and [ADR-0036](docs/adr/0036-verify-severity-is-an-operator-setting-not-a-property-of-a-finding.md).
+
+**Rekeying**:
+Re-encrypting private material for delivery to a specific host -- agenix-style. A first-party
+[[Plugin]] of the *mechanism* kind, not an external tool: it is the one step that moves a
+private key out of the [[Vault]], and so the last step that should be unplannable and
+unprovable. Its result is an ordinary artifact with declared [[Input]]s, generation-numbered
+and garbage-collected like any other. See
+[ADR-0071](docs/adr/0071-host-material-rekeying-is-a-first-party-mechanism-plugin.md).
+
+**Deployment projection**:
+Naming existing artifacts and placing them, unchanged, into a layout the operator chooses
+outside the [[App home directory]]. Distinct from an [[Output]] on every axis that matters: it
+produces no new material, has no [[Proof]], is idempotent, and manifests where cryptid's own
+state invariants stop applying. It names a [[Generation]], which is what makes it reproducible
+rather than a snapshot of whatever was current. Its shape is not yet settled -- see
+`plan/13-deployment-projection`.
+_Avoid_: calling it an output, or modelling it per-artifact
 
 **Downstream closure**:
 The set of steps `plan` adds beyond the names the operator typed: every declared artifact

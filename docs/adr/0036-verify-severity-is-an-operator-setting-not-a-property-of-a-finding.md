@@ -1,3 +1,7 @@
+---
+status: amended by ADR-0073 (per-diagnostic naming and levels)
+---
+
 # `verify` severity is an operator setting, and governs cryptid's own findings only
 
 A `verify` warning with no teeth is easy to ignore indefinitely, but making any individual
