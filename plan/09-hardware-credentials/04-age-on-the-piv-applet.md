@@ -34,12 +34,11 @@ than an opaque tool error.
 > applet driven by `age-plugin-yubikey`. Check it off there once this lands.
 
 > [!NOTE]
-> Deferred a checklist item from [[plan/09-hardware-credentials/02-landings-in-schema-and-core]]:
-> "Invocation ordering by (device, applet), with the cached-PIN fallback where ordering
-> cannot preserve the applet session." That task's Nix/core work landed without it --
-> nothing in `cascade.py`/`session.py` orders a multi-target invocation yet. The
-> `--pin-policy once` item below assumes the ordering exists by the time this task runs;
-> if it still doesn't, build it here rather than deferring again.
+> [[plan/09-hardware-credentials/02-landings-in-schema-and-core]]'s invocation-ordering
+> item has since landed (`ordering.by_applet`) -- the `--pin-policy once` item below can
+> assume it exists. What that task's checklist left to confirm *here* is that a real
+> device-side cache actually behaves the way ADR-0068 predicts once `age-plugin-yubikey`
+> is a real call this task makes, not core scheduling logic.
 
 # Tasks
 - [ ] Publish `generate-on-card` in the age schema module; PIV cannot import, so there is no

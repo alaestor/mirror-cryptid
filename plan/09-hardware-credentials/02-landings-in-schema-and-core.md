@@ -44,11 +44,16 @@ decides. `docs/schema.md#landing` is the reference for the option shapes.
 - [ ] `card-present: <device>` as a serial assertion in core's precheck -- no requirement
       kind or serial-enumeration call exists yet; genuinely new plugin-facing surface, not
       attempted this pass
-- [ ] Invocation ordering by (device, applet), with the cached-PIN fallback where ordering
-      cannot preserve the applet session -- nothing in `cascade.py`/`session.py` orders a
-      multi-target invocation at all yet; see the confirming checklist item in
-      [[plan/09-hardware-credentials/04-age-on-the-piv-applet]], which assumes this exists
-      by the time it runs
+- [x] Invocation ordering by (device, applet): `ordering.by_applet` (new module) is a
+      stable partition of a resolved target list, wired into `run_plan`/`run_apply`/
+      `run_proof` right after the cascade/proof-walk that produces the list it orders.
+      The cached-PIN fallback for a target that genuinely spans applets is *not* separate
+      new work -- `session.py`'s Session-wide secrets dict already resolves every PIN once
+      for the whole invocation regardless of order (see its own docstring), so the
+      "fallback" is that existing mechanism, not something this item still owes. What
+      remains is confirming a real device-side cache (`age-plugin-yubikey --pin-policy
+      once`) actually behaves this way once one exists --
+      [[plan/09-hardware-credentials/04-age-on-the-piv-applet]]'s own checklist item.
 - [ ] Reset annotation enumerates landings on the applet, slot-scoped where the applet has
       slots -- `endangered.by` now walks `landings` (was `credentials.<name>.device`) and
       names the right credentials; it does not yet carry `landing.config.slot` into the
