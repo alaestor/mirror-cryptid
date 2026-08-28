@@ -10,7 +10,7 @@ from typing import Any
 from .. import generations, plugins
 from ..home import Home
 from ..manual import Command, Step
-from . import group, mint, scope, tool
+from . import group, landing, mint, scope, tool
 from .constants import (
     ALGORITHMS,
     CERT,
@@ -88,6 +88,9 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     if target["kind"] == "groups":
         return group.group_plan(request)
 
+    if target["kind"] == "landings":
+        return landing.landing_plan(request)
+
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
     identities = attributes["userids"]
@@ -141,6 +144,9 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 
     if target["kind"] == "groups":
         return group.group_apply(request)
+
+    if target["kind"] == "landings":
+        return landing.landing_apply(request)
 
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
@@ -218,6 +224,9 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
 
     if target["kind"] == "groups":
         return group.group_probe(request)
+
+    if target["kind"] == "landings":
+        return landing.landing_probe(request)
 
     home = Home(Path(request["home"]["root"]))
 

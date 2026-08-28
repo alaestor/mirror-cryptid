@@ -67,3 +67,50 @@ OPERATIONS = ("apply",)
 # it. This plugin judges it, so the date is normalized here rather than leaving that
 # judgment to learn one tool's prose.
 EXPIRES = re.compile(r"\A(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC")
+
+# --- Landing a card subkey (SIG/DEC/AUT), on the OpenPGP applet -----------------------
+#
+# Provisional (see `landing.py`'s module docstring): not yet the subject of an ADR.
+
+GENERATE_ON_CARD = "generate-on-card"
+COPY_TO_CARD = "copy-to-card"
+
+# `plugin_yubikey.constants.OPENPGP`'s own spelling, duplicated rather than imported —
+# no plugin reaches into another's box.
+APPLET = "openpgp"
+
+# The purpose a landed `pgp` credential may declare, to `oct status`'s own field name for
+# that slot and the flag that skips generating it (`None` for SIG, which `admin generate`
+# has no flag to skip -- see `landing.py`). One-to-one from `purpose`
+# (ADR-0064/schema.md#landing): there is no `slot` field to declare, so this is the only
+# place that mapping lives.
+PURPOSE_SLOT = {
+    "signing": ("signature_key", None),
+    "encryption": ("decryption_key", "--no-dec"),
+    "authentication": ("authentication_key", "--no-aut"),
+}
+
+# `oct admin touch`'s own `--key` vocabulary for the same three purposes
+# (`BasePlusAttKeySlot`, `#[value(rename_all = "UPPER")]` in `openpgp-card-tools`' own
+# source) -- a separate spelling from `PURPOSE_SLOT`'s `oct status` field names, so kept
+# as its own mapping rather than derived from one.
+PURPOSE_TOUCH_SLOT = {
+    "signing": "SIG",
+    "encryption": "DEC",
+    "authentication": "AUT",
+}
+
+# The schema's `algorithm` (this plugin's own vocabulary, ADR-0038) to `oct admin
+# generate`'s `--algo` value, read from `nixpkgs#openpgp-card-tools.src`'s own
+# `commands/admin.rs` (`enum Algo`, clap's default kebab-case rendering) rather than
+# guessed from `--help`. A different vocabulary from `CIPHER_SUITES` above: that one is
+# `sq`'s, this one is `oct`'s, and they are not required to agree in spelling.
+OCT_ALGORITHMS = {
+    "ed25519": "curve25519",
+    "rsa4096": "rsa4096",
+}
+
+# The record this plugin writes for a landing it minted or adopted -- never a secret-class
+# stub, because `oct` keeps no keyring of its own to point at (ADR-0067). What it holds is
+# exactly what `oct status` reports back, unauthenticated, so `probe` never needs a PIN.
+LANDING_RECORD = "landing.json"
