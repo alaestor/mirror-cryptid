@@ -16,6 +16,7 @@ and hands the result over, since Nix cannot run inside a build sandbox. The fall
 this file runnable outside that check and is the same shape by construction.
 """
 
+import base64
 import copy
 import json
 import os
@@ -808,14 +809,18 @@ class Tool(unittest.TestCase):
                 tool.age_plugin_yubikey("--identity", "--serial", "1"), b"ok"
             )
 
-        run.assert_called_once_with(["age-plugin-yubikey", "--identity", "--serial", "1"])
+        run.assert_called_once_with(
+            ["age-plugin-yubikey", "--identity", "--serial", "1"]
+        )
 
     def test_run_stdin_feeds_lines_in_order_and_never_on_argv(self):
         with patch("subprocess.run") as run:
             run.return_value.returncode = 0
             run.return_value.stdout = b"ok"
 
-            tool.run_stdin(["ykman", "piv", "keys", "generate"], ["123456", "management"])
+            tool.run_stdin(
+                ["ykman", "piv", "keys", "generate"], ["123456", "management"]
+            )
 
         argv, kwargs = run.call_args
         self.assertEqual(argv[0], ["ykman", "piv", "keys", "generate"])
@@ -892,6 +897,332 @@ class ThroughCore(Plugin):
 
         self.assertEqual(proved.result, "proved")
         self.assertFalse(proved.failed)
+
+
+LANDING_DEVICE = "yubikey-primary"
+LANDING_SERIAL = "1234567"
+LANDING_SLOT = "82"
+LANDING_CREDENTIAL = "alice/card-encrypt"
+LANDING_NAME = f"{LANDING_CREDENTIAL}/{LANDING_DEVICE}"
+
+# A real `ykman piv keys generate -a eccp256 ... -F pem -` PEM: a genuine P-256 SPKI
+# (`openssl ecparam -name prime256v1 -genkey`, then `openssl ec -pubout -conv_form
+# uncompressed`), not a byte string invented to look like one -- `p256.uncompressed_point`
+# parses real ASN.1 framing, and a fake would only prove this test agrees with itself.
+LANDING_PUBKEY_DER = bytes.fromhex(
+    "3059301306072a8648ce3d020106082a8648ce3d03010703420004b23cccd785b923a5c22caced2fe4"
+    "f11b45561b58e0f7200e44c2e38dec2bb80f4e6767eed0e409e6c6c333308d1dfed0e648019a176ddbd"
+    "9d24ac9c911d6da91"
+)
+
+
+def landing_pubkey_pem() -> bytes:
+    encoded = base64.b64encode(LANDING_PUBKEY_DER).decode()
+    lines = [encoded[i : i + 64] for i in range(0, len(encoded), 64)]
+    return (
+        "-----BEGIN PUBLIC KEY-----\n"
+        + "\n".join(lines)
+        + "\n-----END PUBLIC KEY-----\n"
+    ).encode()
+
+
+def landing_expected() -> tuple[str, str]:
+    """The stub and recipient this plugin's own `p256`/`bech32` modules derive from
+    `landing_pubkey_pem()`, for a landing on `LANDING_SLOT` of `LANDING_SERIAL` -- computed
+    through this plugin's own code, not hand-encoded, because what these tests check is
+    that `landing.py` calls that code correctly, not that Bech32 itself is right (`bech32`
+    and `p256`'s own tests, checked against a real `bech32` crate and `openssl`, own that)."""
+    point = plugin_age.p256.uncompressed_point(landing_pubkey_pem())
+    compressed = plugin_age.p256.compress(point)
+    stub = plugin_age.p256.stub(int(LANDING_SERIAL), int(LANDING_SLOT, 16), compressed)
+    recipient = plugin_age.p256.recipient(compressed)
+    return stub, recipient
+
+
+def identity_metadata(
+    stub: str, recipient: str, pin_policy="Once", touch_policy="Cached"
+) -> bytes:
+    """`age-plugin-yubikey --identity`'s own printed shape (`i18n/en-US/
+    age_plugin_yubikey.ftl`'s `yubikey-identity`/`yubikey-metadata`), close enough for
+    `landing.observe`'s regexes to read -- not a byte-exact transcript of a real run."""
+    return (
+        f"#       Serial: {LANDING_SERIAL}, Slot: 1\n"
+        "#         Name: age-plugin-yubikey\n"
+        "#      Created: 2026-08-28T00:00:00Z\n"
+        f"#   PIN policy: {pin_policy}\n"
+        f"# Touch policy: {touch_policy}\n"
+        f"#    Recipient: {recipient}\n"
+        f"{stub}\n"
+    ).encode()
+
+
+def landing_schema() -> dict:
+    """Built by hand, the way `test_plugin_pgp.py`'s own `landing_schema` is -- Nix cannot
+    run inside a unit test, and this shape is what `manifest.Manifest.resolve` expects
+    regardless of which evaluator produced it."""
+    return {
+        "schemaVersion": 1,
+        "vault": {"provider": "age-tarball"},
+        "identities": {},
+        "devices": {
+            LANDING_DEVICE: {"meta": {"description": ""}, "serial": LANDING_SERIAL}
+        },
+        "credentials": {
+            LANDING_CREDENTIAL: {
+                "type": "age",
+                "purpose": "encryption",
+                "exposure": "hardware",
+                "config": {"algorithm": "x25519"},
+            }
+        },
+        "landings": {
+            LANDING_NAME: {
+                "type": "age",
+                "credential": LANDING_CREDENTIAL,
+                "device": LANDING_DEVICE,
+                "recipe": "generate-on-card",
+                "serial": LANDING_SERIAL,
+                "config": {
+                    "slot": LANDING_SLOT,
+                    "pinPolicy": "once",
+                    "touchPolicy": "cached",
+                },
+            }
+        },
+    }
+
+
+class Landing(unittest.TestCase):
+    """`landings`-kind `plan`/`apply`/`probe`, driven against mocked `tool.run_stdin`/
+    `.age_plugin_yubikey` -- there is no hardware double reachable from a unit run
+    (`plugin_age.landing`'s own module docstring: the PIV responder's GENERATE is still a
+    stub), the same idiom `test_plugin_pgp.py`'s own `Landing` class uses for `oct`.
+    """
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+
+        self.root = Path(directory.name)
+        self.home = Home(self.root)
+        self.home.create()
+        self.schema = landing_schema()
+        self.manifest = manifest.Manifest(self.schema)
+
+    def request(self, verb: str, secrets: dict | None = None) -> dict:
+        target = self.manifest.resolve(LANDING_NAME)
+        encoded = plugins.request(verb, target, self.manifest, self.home, secrets or {})
+        return json.loads(encoded)
+
+    def run_verb(self, verb: str, secrets: dict | None = None) -> dict:
+        return plugin_age.verbs.VERBS[verb](self.request(verb, secrets))
+
+    def mock_identity(self, present: bool, stub: str = "", recipient: str = ""):
+        def answer(*args):
+            if present:
+                return identity_metadata(stub, recipient)
+            raise Refused("SlotHasNoIdentity")
+
+        return patch.object(plugin_age.tool, "age_plugin_yubikey", side_effect=answer)
+
+    def seed_record(self, stub: str, recipient: str) -> None:
+        box = self.home.artifact("public", "age", LANDING_NAME)
+        with generations.stage(box) as staged:
+            (staged.path / plugin_age.landing.LANDING_RECORD).write_text(
+                json.dumps(
+                    {
+                        "identity": stub,
+                        "recipient": recipient,
+                        "pin_policy": "Once",
+                        "touch_policy": "Cached",
+                    }
+                )
+            )
+            staged.commit()
+
+    def test_slot_ui_converts_the_piv_byte_to_a_one_based_index(self):
+        self.assertEqual(plugin_age.landing.slot_ui("82"), "1")
+        self.assertEqual(plugin_age.landing.slot_ui("95"), "20")
+
+    def test_subject_is_never_the_plugins_own(self):
+        subject = plugin_age.landing.subject_for(LANDING_NAME)
+        self.assertNotIn("age-plugin-yubikey", subject)
+
+    def test_an_empty_slot_plans_a_destructive_generate(self):
+        with self.mock_identity(present=False):
+            planned = self.run_verb("plan")
+
+        self.assertEqual(planned["actions"][0]["kind"], "generative")
+        self.assertTrue(planned["actions"][0]["destructive"])
+        self.assertIn(
+            {"pin": f"{LANDING_DEVICE}.piv.management-key"}, planned["requires"]
+        )
+        self.assertIn({"pin": f"{LANDING_DEVICE}.piv.pin"}, planned["requires"])
+
+    def test_a_slot_already_recorded_and_matching_is_a_noop(self):
+        stub, recipient = landing_expected()
+        self.seed_record(stub, recipient)
+
+        with self.mock_identity(present=True, stub=stub, recipient=recipient):
+            applied = self.run_verb("apply")
+
+        self.assertEqual(applied["actions"], [])
+
+    def test_a_populated_slot_with_no_record_is_adopted_without_regenerating(self):
+        self.home.private.mkdir(exist_ok=True)
+        stub, recipient = landing_expected()
+
+        with (
+            self.mock_identity(present=True, stub=stub, recipient=recipient),
+            patch.object(plugin_age.tool, "run_stdin") as run_stdin,
+        ):
+            applied = self.run_verb("apply")
+
+        run_stdin.assert_not_called()
+        self.assertIn("adopted", applied["actions"][0]["summary"])
+
+        record = json.loads(
+            (
+                generations.current(
+                    self.home.artifact("public", "age", LANDING_NAME)
+                ).path
+                / plugin_age.landing.LANDING_RECORD
+            ).read_text()
+        )
+        self.assertEqual(record["identity"], stub)
+
+        stub_file = (
+            generations.current(self.home.artifact("secret", "age", LANDING_NAME)).path
+            / plugin_age.landing.STUB
+        )
+        self.assertEqual(stub_file.read_text().strip(), stub)
+
+    def test_a_recorded_identity_disagreeing_with_the_card_is_drifted_not_healed(self):
+        stub, recipient = landing_expected()
+        self.seed_record("AGE-PLUGIN-YUBIKEY-1STALE", "age1yubikey1stale")
+
+        with self.mock_identity(present=True, stub=stub, recipient=recipient):
+            with self.assertRaises(Refused) as refusal:
+                self.run_verb("apply")
+
+        self.assertIn("investigation", str(refusal.exception))
+
+    def test_apply_generates_authenticating_with_the_management_key_before_the_pin(
+        self,
+    ):
+        self.home.private.mkdir(exist_ok=True)
+        stub, recipient = landing_expected()
+        secrets, _ = plugins.deliver(
+            {
+                f"pin:{LANDING_DEVICE}.piv.management-key": b"010203040506070801020304050607080102030405060708",
+                f"pin:{LANDING_DEVICE}.piv.pin": b"123456",
+            }
+        )
+
+        calls = []
+        # The card only starts reporting an identity once `ykman` has actually run, the
+        # way real hardware would -- a single mock with a call-order-sensitive
+        # `side_effect`, not two statically-nested `mock_identity`s, which would leave
+        # only the innermost one active for the whole `apply` and never exercise the
+        # "generate" shape `_decide` is supposed to see first.
+        generated = False
+
+        def run_stdin(argv, lines):
+            nonlocal generated
+            calls.append((argv, lines))
+            if "keys" in argv:
+                generated = True
+                return landing_pubkey_pem()
+            return b""
+
+        def identity(*args):
+            if generated:
+                return identity_metadata(stub, recipient)
+            raise Refused("SlotHasNoIdentity")
+
+        with (
+            patch.object(plugin_age.tool, "age_plugin_yubikey", side_effect=identity),
+            patch.object(plugin_age.tool, "run_stdin", side_effect=run_stdin),
+        ):
+            applied = self.run_verb("apply", secrets)
+
+        self.assertEqual(len(calls), 2)
+        for argv, lines in calls:
+            self.assertEqual(
+                lines, ["010203040506070801020304050607080102030405060708", "123456"]
+            )
+        self.assertIn("keys", calls[0][0])
+        self.assertIn("certificates", calls[1][0])
+
+        self.assertEqual(applied["observed"]["identity"], stub)
+        self.assertTrue(applied["actions"][0]["destructive"])
+
+        stub_file = (
+            generations.current(self.home.artifact("secret", "age", LANDING_NAME)).path
+            / plugin_age.landing.STUB
+        )
+        self.assertEqual(stub_file.read_text().strip(), stub)
+
+    def test_apply_refuses_a_derived_stub_mismatch(self):
+        self.home.private.mkdir(exist_ok=True)
+        wrong_stub, wrong_recipient = "AGE-PLUGIN-YUBIKEY-1WRONG", "age1yubikey1wrong"
+        secrets, _ = plugins.deliver(
+            {
+                f"pin:{LANDING_DEVICE}.piv.management-key": b"010203040506070801020304050607080102030405060708",
+                f"pin:{LANDING_DEVICE}.piv.pin": b"123456",
+            }
+        )
+
+        generated = False
+
+        def run_stdin(argv, lines):
+            nonlocal generated
+            if "keys" in argv:
+                generated = True
+                return landing_pubkey_pem()
+            return b""
+
+        def identity(*args):
+            if generated:
+                return identity_metadata(wrong_stub, wrong_recipient)
+            raise Refused("SlotHasNoIdentity")
+
+        with (
+            patch.object(plugin_age.tool, "age_plugin_yubikey", side_effect=identity),
+            patch.object(plugin_age.tool, "run_stdin", side_effect=run_stdin),
+        ):
+            with self.assertRaises(Refused) as refusal:
+                self.run_verb("apply", secrets)
+
+        self.assertIn("mismatch", str(refusal.exception))
+
+    def test_probe_reports_unobservable_policy_drift_without_attestation(self):
+        stub, recipient = landing_expected()
+        self.seed_record(stub, recipient)
+
+        def answer(*args):
+            return (
+                f"#       Serial: {LANDING_SERIAL}, Slot: 1\n"
+                f"#    Recipient: {recipient}\n"
+                f"{stub}\n"
+            ).encode()
+
+        with patch.object(plugin_age.tool, "age_plugin_yubikey", side_effect=answer):
+            probed = self.run_verb("probe")
+
+        messages = [finding["message"] for finding in probed["findings"]]
+        self.assertTrue(any("unobservable" in message for message in messages))
+
+    def test_probe_reports_ok_when_recorded_and_observed_agree(self):
+        stub, recipient = landing_expected()
+        self.seed_record(stub, recipient)
+
+        with self.mock_identity(present=True, stub=stub, recipient=recipient):
+            probed = self.run_verb("probe")
+
+        levels = {finding["level"] for finding in probed["findings"]}
+        self.assertIn("ok", levels)
+        self.assertTrue(probed["facts"]["exists"])
 
 
 if __name__ == "__main__":

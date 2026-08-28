@@ -9,8 +9,16 @@ from typing import Any
 from .. import generations, plugins
 from ..home import Home
 from ..manual import Command, Step
-from . import group, mint, roundtrip, scope, tool
-from .constants import EXPOSURE, IDENTITY, KEYGEN_FLAG, OPERATIONS, PURPOSE, RECIPIENT
+from . import group, landing, mint, roundtrip, scope, tool
+from .constants import (
+    APPLET,
+    EXPOSURE,
+    IDENTITY,
+    KEYGEN_FLAG,
+    OPERATIONS,
+    PURPOSE,
+    RECIPIENT,
+)
 from .errors import Refused
 
 
@@ -22,6 +30,11 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
     secret identity for both a lone credential's own round trip and a group's joint one,
     so it needs the vault too. `describe`, `probe`, `export`, and `recover` are all
     touchless and read only what a closed vault already exposes.
+
+    `applet` names where a landing of this plugin's material lands (ADR-0055), the same
+    reason `plugin_pgp.verbs.describe` carries one: an identity landed on the PIV applet
+    has to be visible to a PIV or FIDO2 applet reset's blast radius, or `endangered.py`
+    would have no way to know it exists.
     """
     return {
         "contract": plugins.CONTRACT_VERSION,
@@ -40,6 +53,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
             "apply": ["vault-unlocked"],
             "proof": ["vault-unlocked"],
         },
+        "applet": APPLET,
     }
 
 
@@ -103,6 +117,9 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     if target["kind"] == "groups":
         return group.group_plan(request)
 
+    if target["kind"] == "landings":
+        return landing.landing_plan(request)
+
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
 
@@ -151,6 +168,9 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 
     if target["kind"] == "groups":
         return group.group_apply(request)
+
+    if target["kind"] == "landings":
+        return landing.landing_apply(request)
 
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
@@ -217,6 +237,9 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
 
     if target["kind"] == "groups":
         return group.group_probe(request)
+
+    if target["kind"] == "landings":
+        return landing.landing_probe(request)
 
     home = Home(Path(request["home"]["root"]))
 

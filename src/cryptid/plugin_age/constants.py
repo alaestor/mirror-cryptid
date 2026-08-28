@@ -33,3 +33,26 @@ PAYLOAD_SIZE = 32
 # The operations this plugin can be asked to explain. One, so far, and it is the one that
 # creates the key: rotation and the rest arrive with the segments that implement them.
 OPERATIONS = ("apply",)
+
+# --- Landing an identity on the PIV applet (plan/09-hardware-credentials/04) ----------
+
+GENERATE_ON_CARD = "generate-on-card"
+
+# `plugin_yubikey.constants.PIV`'s own spelling, duplicated rather than imported -- no
+# plugin reaches into another's box (`plugin_pgp.constants.APPLET`'s own comment carries
+# the same reasoning for OpenPGP).
+APPLET = "piv"
+
+# `age-plugin-yubikey`'s own Bech32 HRPs (`main.rs`'s `IDENTITY_PREFIX`/
+# `RECIPIENT_PREFIX`, `nixpkgs#age-plugin-yubikey.src`, pinned 0.5.1). The identity's own
+# HRP already ends in the hyphen the format's examples show; the recipient's does not --
+# `bech32.encode` adds the `1` separator either way.
+IDENTITY_STUB_PREFIX = "age-plugin-yubikey-"
+RECIPIENT_PREFIX = "age1yubikey"
+
+# What a landing writes, inside its own secret/public boxes (ADR-0067: the identity stub
+# is `secret`-class, the same "represents a secret, deployed with secrets" reasoning that
+# stub carries for any hardware credential -- unlike `plugin_pgp.landing`, which never
+# gets one at all, `oct` keeping no keyring to derive one from).
+STUB = "identity.txt"
+LANDING_RECORD = "landing.json"
