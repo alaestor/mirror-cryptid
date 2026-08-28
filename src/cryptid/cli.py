@@ -27,6 +27,7 @@ from . import (
     conformance,
     endangered,
     explain,
+    ordering,
     plugins,
     proof,
     recovery,
@@ -244,7 +245,7 @@ def report(
 def run_plan(home: Home, targets: list[str], print_commands: bool = False) -> int:
     manifest = Manifest.read(home)
     start = manifest.resolve_all(targets)
-    resolved = cascade.downstream(start, manifest)
+    resolved = ordering.by_applet(cascade.downstream(start, manifest), home)
     print_cascade(start, resolved)
 
     answers = [plugins.ask("plan", target, manifest, home) for target in resolved]
@@ -314,7 +315,7 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     manifest = Manifest.read(home)
     print_scope(manifest, targets)
     start = manifest.resolve_all(targets)
-    resolved = cascade.downstream(start, manifest)
+    resolved = ordering.by_applet(cascade.downstream(start, manifest), home)
     print_cascade(start, resolved)
 
     # `plan` first, always: it is the verb that cannot mutate, and its answer is where the
@@ -385,7 +386,7 @@ def run_proof(home: Home, targets: list[str]) -> int:
     is not a failure: only a plugin that actually answered `failed` makes the exit non-zero.
     """
     manifest = Manifest.read(home)
-    resolved = proof.walk(targets, manifest)
+    resolved = ordering.by_applet(proof.walk(targets, manifest), home)
 
     answers = [plugins.ask("plan", target, manifest, home) for target in resolved]
     budget = session.Budget.of(answers)
