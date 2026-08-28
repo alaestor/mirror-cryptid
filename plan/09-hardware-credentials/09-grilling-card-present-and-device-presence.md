@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/core
   - scope/yubikey
-status: todo
+status: done
 ---
 
 Settle how core asks "is *that* physical token in the reader" before it is willing to run
@@ -58,8 +58,41 @@ the PIV responder's ECDSA gap are parked on user input rather than built solo.
   way rather than silence.
 
 # Tasks
-- [ ] Decide the target kind / verb shape core asks a device plugin through
-- [ ] Confirm the PIV-side serial-enumeration call against the pinned `ykman`, the way
-      `resolve_identifier`'s OpenPGP path was confirmed against a live card
-- [ ] Write the ADR
-- [ ] Hand `card-present`'s implementation item in `02` back, unblocked
+- [x] Decide the target kind / verb shape core asks a device plugin through -- a
+      **targetless verb**, not a target kind, answering a **tri-state** for the serial it
+      is handed (ADR-0069)
+- [x] Confirm the PIV-side serial-enumeration call against the pinned `ykman`, the way
+      `resolve_identifier`'s OpenPGP path was confirmed against a live card -- confirmed,
+      and the answer was negative in a useful way; see the Outcome
+- [x] Write the ADR -- [ADR-0069](../../docs/adr/0069-presence-is-a-targetless-device-verb-answering-a-tri-state.md)
+- [x] Hand `card-present`'s implementation item in `02` back, unblocked
+
+# Outcome
+
+Settled in a grilling session; the mechanism is ADR-0069 and `02`'s item is unblocked.
+
+The `ykman` half was verified empirically rather than from `--help`, inside the isolation
+harness against the double:
+
+```
+$ ykman list --readers
+Virtual PCD 00 00
+Virtual PCD 00 01
+$ ykman list --serials
+                       # nothing. exit 0.
+```
+
+`ykman list --serials` exists in the pinned `ykman 5.9.2` and is the obvious candidate, and
+it is the wrong one twice over. It enumerates *devices* rather than answering for the card
+in a named reader, which is what every other hardware call this project makes does
+(`oct --card <ident>`, `ykman -r <reader>`); and against the double it prints nothing, because
+`reader/client.py` deliberately does not reproduce Yubico's PID/ATR allowlisting, so `ykman`
+sees the vpcd slots as readers but not as YubiKeys. An empty list is indistinguishable from an
+absent token, which is precisely the ambiguity ADR-0068 exists to kill -- hence the tri-state
+in ADR-0069, and hence [[plan/07-hardware-simulation/07-the-reader-wears-a-yubikey-atr]],
+which this session filed as the prerequisite for testing the PIV half at all.
+
+The multi-applet-over-a-hub question in the section above answered itself once the shape
+did: a tri-state is asked per (device, serial) and each applet family answers with its own
+reader-scoped primitive, so a device presenting one applet and not another is reported by
+whichever plugin path is asked, with no cross-applet claim to get wrong.

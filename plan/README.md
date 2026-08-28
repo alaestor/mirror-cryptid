@@ -164,3 +164,35 @@ designing around the guess is not.
 benefit (`scope/core/schema`), while commit scopes stay flat (`schema`). See AGENTS.md for
 the rule connecting them. A tag whose segments contain no valid scope is a mistake in one
 place or the other.
+
+## The v0.1.0 milestone
+
+v0.1.0 is a **working product**: the `pgp`, `age`, and `ssh` plugins, YubiKey support, a
+vault backend, enough schema expressiveness to state an operator's real policy, and a way
+to get artifacts out of the app home and into a deployment. Its acceptance criterion is not
+a checklist -- it is
+[[plan/14-v0-1-0-acceptance/02-live-fire-on-real-hardware]]: the operator's own protocol,
+provisioned onto a real token, with nothing surprising them. Every segment below is a
+prerequisite to that.
+
+The protocol itself is written down, in the schema's own language, at
+`tests/schema/milestone/protocol-v0.1.0.nix`. It does not evaluate yet, and that is the
+point: each way it fails is a named gap. `tests/schema/default.nix` scans only `valid/` and
+`refused/`, so it gates nothing until it graduates
+([[plan/14-v0-1-0-acceptance/01-the-protocol-fixture-graduates]]).
+
+Segments, in dependency order:
+
+| Segment | What it owes v0.1.0 |
+| --- | --- |
+| [[plan/07-hardware-simulation]] | The two double gaps that block simulated coverage: a YubiKey-shaped ATR (`07`) and PIV GENERATE (`08`, ADR-0072) |
+| [[plan/09-hardware-credentials]] | All three credential types landing, proving, and recovering; `card-present` (ADR-0069); `pgp`'s widened scope (ADR-0070); dispatchable `outputs`; the `settings` block (ADR-0073) |
+| [[plan/12-host-material-rekeying]] | The `rekey` mechanism plugin (ADR-0071) -- the first mechanism, and the only step that moves private material out of the vault |
+| [[plan/13-deployment-projection]] | Artifacts projected into an operator-chosen layout. Opens with a grilling task; shape deliberately undecided |
+| [[plan/10-documentation-reconciliation]] | The drift audit. A release whose docs describe a different program is not one |
+| [[plan/11-vault-session-ergonomics]] | Closing a vault across invocations, and the honesty audit |
+| [[plan/14-v0-1-0-acceptance]] | The gate itself |
+
+Narrative order and dependency order disagree here on purpose: `10` and `11` are numbered
+before the segments they follow, because `blocked-by` is the dependency graph and the
+prefixes are only the order the work reads in.

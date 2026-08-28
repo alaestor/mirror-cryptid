@@ -41,11 +41,18 @@ decides. `docs/schema.md#landing` is the reference for the option shapes.
 - [x] Verb dispatch on a landing as a target, through the credential's `type`
 - [x] Stale-landing detection in `verify`: a landing behind the credential's current
       generation is a PROBLEM, never drift that self-heals
-- [ ] `card-present: <device>` as a serial assertion in core's precheck -- no requirement
-      kind or serial-enumeration call exists yet; genuinely new plugin-facing surface,
-      blocked behind
-      [[plan/09-hardware-credentials/09-grilling-card-present-and-device-presence]] rather
-      than invented ahead of it
+- [ ] `card-present: <device>` as a serial assertion in core's precheck -- **unblocked**:
+      [ADR-0069](../../docs/adr/0069-presence-is-a-targetless-device-verb-answering-a-tri-state.md)
+      settled the mechanism. A **targetless** device-plugin verb, asked the way `describe`
+      is, handed a serial and answering the tri-state `present` / `absent` /
+      `unable-to-look`; resolved in `session.py`'s budget beside `pin:`, one question per
+      distinct device (`ordering.key` already knows every target's `(device, applet)`), so a
+      wrong token refuses the invocation before anything moves. Read-only verbs carve out:
+      `probe`/`verify` answer `exists: null` with a finding rather than failing. The OpenPGP
+      path is `resolve_identifier`'s existing `oct info` lookup; the PIV path needs
+      [[plan/07-hardware-simulation/07-the-reader-wears-a-yubikey-atr]] before it can be
+      tested against the double at all (`ykman list --serials` prints nothing there, and is
+      the wrong primitive regardless -- see `09`'s Outcome)
 - [x] Invocation ordering by (device, applet): `ordering.by_applet` (new module) is a
       stable partition of a resolved target list, wired into `run_plan`/`run_apply`/
       `run_proof` right after the cascade/proof-walk that produces the list it orders.
