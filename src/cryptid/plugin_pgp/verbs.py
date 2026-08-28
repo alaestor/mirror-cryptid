@@ -13,6 +13,7 @@ from ..manual import Command, Step
 from . import group, landing, mint, scope, tool
 from .constants import (
     ALGORITHMS,
+    APPLET,
     CERT,
     CIPHER_SUITES,
     EXPIRES,
@@ -34,6 +35,12 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
     nothing — it answers `not-applicable` for every target this plugin is ever handed
     (ADR-0043), which is a fact about this plugin's scope, not a requirement unmet.
     `describe`, `probe`, `export`, and `recover` are all touchless.
+
+    `applet` names where a landing of this plugin's material lands (ADR-0055): a card
+    subkey lives on the OpenPGP applet, so `plugins.applet` — and the reset annotation
+    `endangered.py` builds from it — has something to read. Missing this key would make a
+    landed SIG/DEC/AUT subkey invisible to a PIV or FIDO2 applet reset's blast radius, the
+    exact silent gap ADR-0055 exists to close.
     """
     return {
         "purposes": [PURPOSE],
@@ -51,6 +58,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
             "plan": ["vault-unlocked"],
             "apply": ["vault-unlocked"],
         },
+        "applet": APPLET,
     }
 
 

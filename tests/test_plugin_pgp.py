@@ -215,6 +215,12 @@ class Describe(Plugin):
         self.assertEqual(artifacts["secret"], ["key.pgp"])
         self.assertEqual(sorted(artifacts["public"]), ["cert.pgp", "revocation.pgp"])
 
+    def test_names_the_applet_a_landing_lands_on(self):
+        # `plugins.applet` reads this to scope a reset's blast radius (ADR-0055); a card
+        # subkey lives on the OpenPGP applet, and a missing key here would make it
+        # invisible to a PIV or FIDO2 reset's endangerment enumeration.
+        self.assertEqual(plugin_pgp.verbs.describe({})["applet"], "openpgp")
+
 
 class Plan(Plugin):
     def test_nothing_minted_is_generative_work(self):
