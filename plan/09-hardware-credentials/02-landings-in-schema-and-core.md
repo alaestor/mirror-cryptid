@@ -42,8 +42,10 @@ decides. `docs/schema.md#landing` is the reference for the option shapes.
 - [x] Stale-landing detection in `verify`: a landing behind the credential's current
       generation is a PROBLEM, never drift that self-heals
 - [ ] `card-present: <device>` as a serial assertion in core's precheck -- no requirement
-      kind or serial-enumeration call exists yet; genuinely new plugin-facing surface, not
-      attempted this pass
+      kind or serial-enumeration call exists yet; genuinely new plugin-facing surface,
+      blocked behind
+      [[plan/09-hardware-credentials/09-grilling-card-present-and-device-presence]] rather
+      than invented ahead of it
 - [x] Invocation ordering by (device, applet): `ordering.by_applet` (new module) is a
       stable partition of a resolved target list, wired into `run_plan`/`run_apply`/
       `run_proof` right after the cascade/proof-walk that produces the list it orders.
