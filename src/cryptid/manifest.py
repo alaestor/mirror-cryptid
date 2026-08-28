@@ -34,19 +34,26 @@ SCHEMA = "default.nix"
 # `outputs` are disjoint by construction, since the schema refuses a name declared twice
 # among them; `materializations` and `deviceSecrets` are evaluator-derived from `devices`
 # rather than declared in that same namespace (docs/plugins.md#device-secrets), so a
-# device name colliding with a credential or group name is not yet a refusal.
-KINDS = ("credentials", "groups", "materializations", "deviceSecrets", "outputs")
+# device name colliding with a credential or group name is not yet a refusal. `landings`
+# is likewise evaluator-flattened, from `landings.<credential>.<device>` to one target
+# named `<credential>/<device>` per pair (ADR-0064) -- a slash-joined name, so it resolves
+# through the same path derivation a credential's own name already does, and collides with
+# nothing else in this namespace by construction (no other kind's name embeds a device).
+KINDS = ("credentials", "landings", "groups", "materializations", "deviceSecrets", "outputs")
 
 # The attribute that names the plugin a kind dispatches to. A credential declares `type`;
 # a group never does (ADR-0042) — the evaluator derives `materializedBy` from the one type
 # its members share, so core reads that instead. A device secret and its per-device
 # materialization both dispatch to `type`/`materializedBy` = "yubikey" literally: there is
-# exactly one device plugin, so nothing is derived from an enum the way a group's is.
+# exactly one device plugin, so nothing is derived from an enum the way a group's is. A
+# landing dispatches through its credential's `type`, carried onto it by the evaluator for
+# exactly this reason -- a landing has no `type` field of its own to write (ADR-0064).
 # `declared()` still walks `outputs` with `type`, the attribute the evaluator gives every
 # kind for path derivation (ADR-0023); only `resolve()` refuses to hand one back, since
 # outputs are not yet dispatchable.
 TYPE_FIELD = {
     "credentials": "type",
+    "landings": "type",
     "groups": "materializedBy",
     "materializations": "materializedBy",
     "deviceSecrets": "type",

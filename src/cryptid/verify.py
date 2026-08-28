@@ -111,6 +111,21 @@ def declared_exists(target: Target, facts: dict, home: Home) -> list[Finding]:
     exists = facts.get("exists")
 
     if exists is None:
+        if target.kind == "landings":
+            # Two different reasons a landing answers `exists: null`, neither the vault
+            # (ADR-0068): the vault has nothing to do with a token in a drawer, or with
+            # an applet cryptid was never told to hold the PIN for. `probe` stays
+            # promptless either way rather than guessing at a PIN it does not hold.
+            return [
+                Finding(
+                    Level.WARNING,
+                    target.name,
+                    "unable to look: the token is not present, or its applet needs a "
+                    "PIN cryptid does not hold; this run could not observe whether it "
+                    "exists",
+                )
+            ]
+
         return [
             Finding(
                 Level.WARNING,
@@ -196,6 +211,53 @@ def no_secret_outside_the_vault(
     return [Finding(Level.OK, target.name, "nothing secret is outside the vault")]
 
 
+def stale_landing(target: Target, facts: dict, home: Home) -> list[Finding]:
+    """A landing behind its own current generation is a PROBLEM, never drift that heals.
+
+    `declared_exists` alone cannot see this: it only asks whether *a* generation is
+    present, and a token last applied at `@3` while `apply` has since minted `@4`
+    answers `exists: true` on both counts, internally consistent on either side of the
+    diff (ADR-0064). `heal` above is no danger here either -- it only ever rewrites a
+    lost *metadata file* from a generation's own directory name, never a fact about
+    which generation is current. What would actually swallow this is treating "a
+    generation was observed" as "the right one was," so this checks the one fact that
+    tells them apart: the generation `probe` reports the token carrying,
+    `facts["generation"]`, against the newest one this landing has on disk. Absent
+    either side, this has nothing to compare and says nothing -- a plugin that does not
+    yet report `facts["generation"]` gets no false problem invented for it.
+    """
+    if target.kind != "landings":
+        return []
+
+    observed = facts.get("generation")
+    if not observed:
+        return []
+
+    current = None
+    for artifact_class in ("public", "secret"):
+        try:
+            artifact = home.artifact(artifact_class, target.type, target.name)
+        except Refused:
+            continue
+
+        found = generations.current(artifact)
+        if found is not None:
+            current = found
+            break
+
+    if current is None or current.name == observed:
+        return []
+
+    return [
+        Finding(
+            Level.PROBLEM,
+            target.name,
+            f"the token carries generation {observed}, but the current generation is "
+            f"{current.name}; re-apply this landing to bring it up to date",
+        )
+    ]
+
+
 def check(target: Target, manifest: Manifest, home: Home) -> list[Finding]:
     """Everything `verify` has to say about one declared name."""
     findings = heal(target, home)
@@ -228,6 +290,7 @@ def check(target: Target, manifest: Manifest, home: Home) -> list[Finding]:
     secret_files = described.get("artifacts", {}).get("secret", [])
 
     findings += declared_exists(target, facts, home)
+    findings += stale_landing(target, facts, home)
     findings += plugin_findings(target, answered)
     findings += no_secret_outside_the_vault(target, home, secret_files)
 

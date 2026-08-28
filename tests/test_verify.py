@@ -185,6 +185,106 @@ class DeclaredExistsTriState(unittest.TestCase):
 
         self.assertEqual(findings[0].level, verify.Level.WARNING)
 
+    def test_a_landings_exists_none_does_not_blame_the_vault(self):
+        # ADR-0068: a landing's `exists: null` has nothing to do with the vault -- the
+        # token may simply not be present, or its applet may need a PIN cryptid does not
+        # hold. `probe` stays promptless either way rather than asking for it.
+        landing = manifest.Target(
+            name="alice/token/yubikey-primary",
+            kind="landings",
+            type="fake",
+            attributes={"class": "secret"},
+        )
+
+        findings = verify.declared_exists(landing, {"exists": None}, self.home)
+
+        self.assertEqual(findings[0].level, verify.Level.WARNING)
+        self.assertNotIn("the vault is closed", findings[0].message)
+        self.assertIn("PIN cryptid does not hold", findings[0].message)
+
+
+class StaleLanding(unittest.TestCase):
+    """`stale_landing` as a pure function -- like `declared_exists` above, `probe`'s job
+    is to report `facts["generation"]`, and this checks only that verify reads it right
+    against what is actually current on disk.
+    """
+
+    def setUp(self):
+        from cryptid.home import Home
+
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.home = Home(Path(self.directory.name))
+        self.home.create()
+
+    def target(self):
+        return manifest.Target(
+            name="alice/token/yubikey-primary",
+            kind="landings",
+            type="fake",
+            attributes={"class": "secret"},
+        )
+
+    def land(self, written: str, artifact_class: str = "public"):
+        artifact = self.home.artifact(artifact_class, "fake", "alice/token/yubikey-primary")
+        with generations.stage(artifact, written=written) as staging:
+            pass
+        return staging.generation
+
+    def test_no_generation_fact_says_nothing(self):
+        # A plugin that does not yet report `facts["generation"]` (none does, this
+        # session) must not have a PROBLEM invented for it.
+        self.land("20250101T000000")
+
+        findings = verify.stale_landing(self.target(), {}, self.home)
+
+        self.assertEqual(findings, [])
+
+    def test_nothing_current_on_disk_says_nothing(self):
+        # Nothing to compare the observed generation against yet -- not a problem, just
+        # not this function's to report (`declared_exists` already covers "missing").
+        findings = verify.stale_landing(
+            self.target(), {"generation": "20250101T000000@1"}, self.home
+        )
+
+        self.assertEqual(findings, [])
+
+    def test_matching_the_current_generation_says_nothing(self):
+        current = self.land("20250101T000000")
+
+        findings = verify.stale_landing(
+            self.target(), {"generation": current.name}, self.home
+        )
+
+        self.assertEqual(findings, [])
+
+    def test_a_generation_behind_current_is_a_problem_not_healed_drift(self):
+        self.land("20250101T000000")
+        current = self.land("20250201T000000")
+
+        findings = verify.stale_landing(
+            self.target(), {"generation": "20250101T000000@1"}, self.home
+        )
+
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].level, verify.Level.PROBLEM)
+        self.assertIn(current.name, findings[0].message)
+        self.assertIn("re-apply", findings[0].message)
+
+    def test_a_non_landings_target_is_not_this_functions_business(self):
+        target = manifest.Target(
+            name="alice/token",
+            kind="credentials",
+            type="fake",
+            attributes={"class": "secret"},
+        )
+
+        findings = verify.stale_landing(
+            target, {"generation": "some-other-generation@9"}, self.home
+        )
+
+        self.assertEqual(findings, [])
+
 
 class SecretsStayInTheVault(Verify):
     def test_a_key_copied_into_the_public_tree_is_caught(self):

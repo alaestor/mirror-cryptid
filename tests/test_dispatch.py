@@ -55,7 +55,15 @@ MANIFEST_WITH_DEVICE = {
         "alice/token": {
             "type": "fake",
             "class": "secret",
+        }
+    },
+    "landings": {
+        "alice/token/yubikey-primary": {
+            "type": "fake",
+            "credential": "alice/token",
             "device": "yubikey-primary",
+            "recipe": "generate-on-card",
+            "config": {},
         }
     },
     "deviceSecrets": {
