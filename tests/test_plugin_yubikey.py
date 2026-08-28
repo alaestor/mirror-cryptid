@@ -25,6 +25,18 @@ from cryptid.plugin_yubikey import cli, provision, scope, tool, verbs
 from cryptid.plugin_yubikey.errors import Refused
 
 
+def oct_card_answers(ident: str = "card-1", serial_hex: str = "00000001") -> list[str]:
+    """The two `tool.oct` answers `resolve_identifier`'s OpenPGP path reads in order:
+    `list --idents-only` (idents only, no serial anywhere in it), then `info --card`
+    (the application ID a serial is parsed out of, second-to-last space-separated group,
+    as hex) -- the shape confirmed against a live card, see `provision.py`'s own
+    docstring."""
+    return [
+        json.dumps({"idents": [ident]}),
+        json.dumps({"application_id": f"D276000124 01 0304 0006 {serial_hex} 0000"}),
+    ]
+
+
 class Tool(unittest.TestCase):
     def test_ykman_builds_an_argv_and_runs_it(self):
         with patch.object(tool, "run", return_value="ok") as run:
@@ -143,23 +155,22 @@ class Provision(unittest.TestCase):
         self.assertEqual(provision.resolve_identifier("piv", "123456"), "123456")
 
     def test_resolve_identifier_matches_an_oct_card_by_serial(self):
-        listing = json.dumps(
-            [
-                {
-                    "ident": "D2760001240103040006deadbeef0000",
-                    "application_id": {"serial": "1"},
-                }
-            ]
+        # `list --idents-only` names idents only, never a serial (`oct`'s own JSON
+        # carries none there); `info --card` is what reports the application ID a serial
+        # is parsed out of, second-to-last space-separated group, as hex.
+        ident = "D2760001240103040006deadbeef0000"
+        listing = json.dumps({"idents": [ident]})
+        info = json.dumps(
+            {"application_id": "D276000124 01 0304 0006 00000001 0000"}
         )
 
-        with patch.object(tool, "oct", return_value=listing):
-            self.assertEqual(
-                provision.resolve_identifier("openpgp", "1"),
-                "D2760001240103040006deadbeef0000",
-            )
+        with patch.object(tool, "oct", side_effect=[listing, info]):
+            self.assertEqual(provision.resolve_identifier("openpgp", "1"), ident)
 
     def test_resolve_identifier_refuses_an_unmatched_serial(self):
-        with patch.object(tool, "oct", return_value="[]"):
+        listing = json.dumps({"idents": []})
+
+        with patch.object(tool, "oct", return_value=listing):
             with self.assertRaises(Refused):
                 provision.resolve_identifier("openpgp", "1")
 
@@ -236,7 +247,7 @@ class PlanAndApply(unittest.TestCase):
         with patch.object(
             tool,
             "oct",
-            return_value='[{"ident": "card-1", "application_id": {"serial": "1"}}]',
+            side_effect=oct_card_answers(),
         ):
             answer = verbs.plan(self.request())
 
@@ -266,7 +277,7 @@ class PlanAndApply(unittest.TestCase):
         with patch.object(
             tool,
             "oct",
-            return_value='[{"ident": "card-1", "application_id": {"serial": "1"}}]',
+            side_effect=oct_card_answers(),
         ):
             answer = verbs.plan(self.request())
 
@@ -286,7 +297,7 @@ class PlanAndApply(unittest.TestCase):
         with patch.object(
             tool,
             "oct",
-            return_value='[{"ident": "card-1", "application_id": {"serial": "1"}}]',
+            side_effect=oct_card_answers(),
         ):
             answer = verbs.plan(self.request())
 
@@ -316,7 +327,7 @@ class PlanAndApply(unittest.TestCase):
             patch.object(
                 tool,
                 "oct",
-                return_value='[{"ident": "card-1", "application_id": {"serial": "1"}}]',
+                side_effect=oct_card_answers(),
             ),
             patch.object(tool, "run", side_effect=record),
             patch.object(tool, "run_fd_paths", side_effect=record),
@@ -349,7 +360,7 @@ class PlanAndApply(unittest.TestCase):
             patch.object(
                 tool,
                 "oct",
-                return_value='[{"ident": "card-1", "application_id": {"serial": "1"}}]',
+                side_effect=oct_card_answers(),
             ),
             patch.object(tool, "run") as run,
             patch.object(tool, "run_fd_paths", return_value="") as run_fd_paths,
@@ -384,7 +395,7 @@ class PlanAndApply(unittest.TestCase):
         with patch.object(
             tool,
             "oct",
-            return_value='[{"ident": "card-1", "application_id": {"serial": "1"}}]',
+            side_effect=oct_card_answers(),
         ):
             with self.assertRaises(Refused) as refusal:
                 verbs.apply(
@@ -409,7 +420,7 @@ class PlanAndApply(unittest.TestCase):
         with patch.object(
             tool,
             "oct",
-            return_value='[{"ident": "card-1", "application_id": {"serial": "1"}}]',
+            side_effect=oct_card_answers(),
         ):
             with self.assertRaises(Refused) as refusal:
                 verbs.apply(
@@ -429,7 +440,7 @@ class PlanAndApply(unittest.TestCase):
         with patch.object(
             tool,
             "oct",
-            return_value='[{"ident": "card-1", "application_id": {"serial": "1"}}]',
+            side_effect=oct_card_answers(),
         ):
             with self.assertRaises(Refused) as refusal:
                 verbs.apply(self.request())

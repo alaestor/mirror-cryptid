@@ -162,12 +162,20 @@ def read_fd_path(path):
     with open(path) as handle:
         return handle.read()
 
-if argv[:1] == ["list"]:
-    listing = [
-        {"ident": ident, "application_id": {"serial": card["serial"]}}
-        for ident, card in cards.items()
-    ]
-    print(json.dumps(listing))
+if "list" in argv:
+    print(json.dumps({"idents": list(cards)}))
+    log({"stdin": "", "descriptors": {}, "outcome": "ok"})
+    raise SystemExit(0)
+
+if "info" in argv:
+    ident = argv[argv.index("--card") + 1]
+    card = card_for(ident)
+    # A real card's own application ID, space-separated (`RID AID version manufacturer
+    # serial RFU`) -- `resolve_identifier` reads the serial out of the second-to-last
+    # group, as hex, the same integer as the decimal serial this fake was seeded with
+    # (a YubiKey's OpenPGP serial is its USB serial, encoded as four big-endian bytes).
+    application_id = f"D276000124 01 0304 0006 {int(card['serial']):08x} 0000"
+    print(json.dumps({"application_id": application_id}))
     log({"stdin": "", "descriptors": {}, "outcome": "ok"})
     raise SystemExit(0)
 

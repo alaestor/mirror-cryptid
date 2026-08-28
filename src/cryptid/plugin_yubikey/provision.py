@@ -24,6 +24,9 @@ own tool wants (`ykman`'s is the serial itself; `oct`'s is a card ident that is 
 same string, see that function's docstring). A command built without one has no way to
 say "this token, not that one," which is the sharp edge this module used to have.
 
+`resolve_identifier`'s own OpenPGP path was verified against a live card and fixed to
+match what it actually reports; see that function's own docstring for the detail.
+
 Each command's PIN-like value travels by whichever off-argv, off-disk mechanism its own
 tool accepts (docs/tooling.md#pin-puk-and-management-key-handling, verified against the
 pinned binaries): `oct` by file-descriptor path (`tool.run_fd_paths`), `ykman` by stdin
@@ -61,21 +64,29 @@ def resolve_identifier(applet: str, serial: str) -> str:
 
     `ykman`'s `--device` flag takes the serial directly. `oct`'s `--card` flag does not:
     an OpenPGP card's AID embeds manufacturer, version, and serial together, so `oct`
-    names each card by its own `ident` string, not by the bare serial. This enumerates
-    every card `oct` can see and returns the `ident` of the one whose own reported serial
-    matches -- built against `oct`'s documented `list --output-format json` shape, but
-    **unverified against a live card**, since none has been available to test against;
-    the first thing to confirm once one is.
+    names each card by its own `ident` string, not by the bare serial. `oct list` never
+    reports a serial at all -- its JSON is only `{"idents": [...]}`, bare strings -- so
+    this asks `oct info` once per ident and reads the serial out of the application ID it
+    reports, printed space-separated as `RID AID version manufacturer serial RFU`; the
+    serial is the second-to-last group, as hex. `--output-format` is a flag on `oct`
+    itself, before the subcommand (`oct --output-format json list`), not one `list`/
+    `info` accept on their own -- both confirmed against `openpgp-card-tools`' own
+    source, and against a live card (the hardware double), rather than `--help`, which
+    left the flag's placement genuinely ambiguous. `plugin_pgp.landing.resolve_identifier`
+    carries the same fix, written independently and confirmed to agree with it.
     """
     if applet == PIV:
         return serial
 
     if applet == OPENPGP:
-        listing = json.loads(tool.oct("list", "--output-format", "json"))
+        listing = json.loads(tool.oct("--output-format", "json", "list", "--idents-only"))
 
-        for card in listing:
-            if card.get("application_id", {}).get("serial") == serial:
-                return card["ident"]
+        for ident in listing.get("idents", []):
+            info = json.loads(tool.oct("--output-format", "json", "info", "--card", ident))
+            groups = str(info.get("application_id", "")).split()
+
+            if len(groups) >= 2 and str(int(groups[-2], 16)) == str(serial):
+                return ident
 
         raise Refused(f"no oct card found with serial '{serial}'")
 
