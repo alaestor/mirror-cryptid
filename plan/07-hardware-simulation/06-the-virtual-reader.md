@@ -46,7 +46,11 @@ counters have no `oct` path, so they stay with the `ykman` stand-in.
       for tier two, and ADR-0063 restates for an unavailable harness)
 - [x] Keep the client free of cryptid's vocabulary and imports
 - [ ] PIV applet driven by `age-plugin-yubikey` -- blocked: needs the age hardware path
-      ([[plan/09-hardware-credentials]]). Revisit once that lands.
+      ([[plan/09-hardware-credentials/04-age-on-the-piv-applet]]). That task's design is
+      settled (`ykman` provisions the slot; the plugin only reads), and it names what this
+      double still cannot do: `piv.py`'s GENERATE returns an empty `7F 49 00` and there is
+      no PUT DATA, so no real P-256 key and no certificate object to discover. Reaching the
+      claim needs on-card keygen and certificate storage in the responder first.
 - [x] Update `docs/tooling.md`'s uncoverable list and `docs/adr/0052-*` if building this
       surfaces a claim that turns out not to be provable even by a bespoke double
 
