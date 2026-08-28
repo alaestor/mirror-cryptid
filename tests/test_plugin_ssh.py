@@ -841,5 +841,318 @@ class ThroughCore(Plugin):
             plugins.call("apply", target, self.manifest, self.home)
 
 
+LANDING_DEVICE = "yubikey-primary"
+LANDING_CREDENTIAL = "alice/card-login"
+LANDING_NAME = f"{LANDING_CREDENTIAL}/{LANDING_DEVICE}"
+LANDING_APPLICATION = "ssh:alice"
+
+
+def landing_schema(**config_overrides) -> dict:
+    """Built by hand, the way `test_plugin_age.py`'s/`test_plugin_pgp.py`'s own
+    `landing_schema` are -- Nix cannot run inside a unit test, and this shape (already
+    flattened to `landings.<credential>/<device>`) is what `manifest.Manifest.resolve`
+    expects regardless of which evaluator produced it (`tests/schema/valid/landing-ssh.nix`
+    is the real one this mirrors)."""
+    config = {
+        "discoverable": True,
+        "application": LANDING_APPLICATION,
+        "verifyRequired": False,
+        "touchRequired": True,
+    }
+    config.update(config_overrides)
+
+    return {
+        "schemaVersion": 1,
+        "vault": {"provider": "age-tarball"},
+        "identities": {},
+        "devices": {LANDING_DEVICE: {"meta": {"description": ""}}},
+        "credentials": {
+            LANDING_CREDENTIAL: {
+                "type": "ssh",
+                "purpose": "authentication",
+                "exposure": "hardware",
+                "config": {"algorithm": "ed25519"},
+            }
+        },
+        "landings": {
+            LANDING_NAME: {
+                "type": "ssh",
+                "credential": LANDING_CREDENTIAL,
+                "device": LANDING_DEVICE,
+                "recipe": "generate-on-card",
+                "config": config,
+            }
+        },
+    }
+
+
+class Landing(unittest.TestCase):
+    """`landings`-kind `plan`/`apply`/`probe`/`proof`, driven against a faked
+    `ssh-keygen -t *-sk` and a real `ssh-keygen -t ed25519` underneath it.
+
+    Unlike `plugin_age.landing`/`plugin_pgp.landing`'s own `Landing` classes, this does not
+    mock `tool.run` wholesale: no hardware double exists for FIDO2 at all (ADR-0052), but
+    `landing_apply` reads the `.pub` sibling off the filesystem and then runs `sign.round_trip`
+    for real (its own `-Y sign`/`-Y verify` calls, also through `tool.run`), so a fake that
+    stopped at "was `tool.run` called with the right argv" would never exercise either of
+    those. The fake below intercepts only the one call this environment cannot make real --
+    `-t ed25519-sk`/`-t ecdsa-sk` needs an actual FIDO2 token -- and re-dispatches it to the
+    real, software `-t ed25519`/`-t ecdsa` equivalent at the same `-f` path, so everything
+    downstream (the `.pub` read, the proof, the commit) runs against a real OpenSSH keypair.
+    """
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+
+        self.root = Path(directory.name)
+        self.home = Home(self.root)
+        self.home.create()
+        self.home.private.mkdir(exist_ok=True)
+        self.schema = landing_schema()
+        self.manifest = manifest.Manifest(self.schema)
+
+    def request(self, verb: str) -> dict:
+        target = self.manifest.resolve(LANDING_NAME)
+        encoded = plugins.request(verb, target, self.manifest, self.home, {})
+        return json.loads(encoded)
+
+    def run_verb(self, verb: str) -> dict:
+        return plugin_ssh.verbs.VERBS[verb](self.request(verb))
+
+    def fake_sk_keygen(self):
+        """Patches `plugin_ssh.tool.run` so a `-t *-sk` generate call actually mints a
+        real, software keypair at the requested `-f` path -- see the class docstring."""
+        real_run = plugin_ssh.tool.run
+
+        def side_effect(argv, **kwargs):
+            if "ed25519-sk" not in argv and "ecdsa-sk" not in argv:
+                return real_run(argv, **kwargs)
+
+            handle = argv[argv.index("-f") + 1]
+            comment = argv[argv.index("-C") + 1]
+            software = ["ssh-keygen", "-t", "ed25519"]
+
+            if "ecdsa-sk" in argv:
+                software = ["ssh-keygen", "-t", "ecdsa", "-b", "256"]
+
+            software += ["-N", "", "-C", comment, "-f", handle]
+            return real_run(software)
+
+        return patch.object(plugin_ssh.tool, "run", side_effect=side_effect)
+
+    def secret(self):
+        return generations.current(self.home.artifact("secret", "ssh", LANDING_NAME))
+
+    def public(self):
+        return generations.current(self.home.artifact("public", "ssh", LANDING_NAME))
+
+    def record(self):
+        return json.loads(
+            (self.public().path / plugin_ssh.landing.LANDING_RECORD).read_text()
+        )
+
+
+class LandingScope(Landing):
+    """`check_landing_scope`'s refusals, before anything runs."""
+
+    def edited(self, verb: str = "plan", **top) -> dict:
+        request = self.request(verb)
+        request["target"]["attributes"].update(top)
+        return request
+
+    def test_an_unknown_recipe(self):
+        request = self.edited()
+        request["target"]["attributes"]["recipe"] = "adopt-from-file"
+
+        with self.assertRaises(plugin_ssh.errors.Refused):
+            plugin_ssh.landing.landing_plan(request)
+
+    def test_an_undeclared_credential(self):
+        request = self.edited(credential="nobody/nothing")
+
+        with self.assertRaises(plugin_ssh.errors.Refused):
+            plugin_ssh.landing.landing_plan(request)
+
+    def test_a_credential_of_the_wrong_purpose(self):
+        schema = copy.deepcopy(self.schema)
+        schema["credentials"][LANDING_CREDENTIAL]["purpose"] = "signing"
+        self.manifest = manifest.Manifest(schema)
+        request = self.request("plan")
+
+        with self.assertRaises(plugin_ssh.errors.Refused):
+            plugin_ssh.landing.landing_plan(request)
+
+    def test_a_credential_of_the_wrong_exposure(self):
+        schema = copy.deepcopy(self.schema)
+        schema["credentials"][LANDING_CREDENTIAL]["exposure"] = "offline"
+        self.manifest = manifest.Manifest(schema)
+        request = self.request("plan")
+
+        with self.assertRaises(plugin_ssh.errors.Refused):
+            plugin_ssh.landing.landing_plan(request)
+
+    def test_an_algorithm_this_plugin_cannot_land_on_card(self):
+        schema = copy.deepcopy(self.schema)
+        schema["credentials"][LANDING_CREDENTIAL]["config"]["algorithm"] = "rsa"
+        self.manifest = manifest.Manifest(schema)
+        request = self.request("plan")
+
+        with self.assertRaises(plugin_ssh.errors.Refused):
+            plugin_ssh.landing.landing_plan(request)
+
+
+class LandingPlan(Landing):
+    def test_nothing_recorded_is_generative_and_needs_the_vault(self):
+        planned = plugin_ssh.landing.landing_plan(self.request("plan"))
+
+        self.assertEqual(planned["requires"], ["vault-unlocked"])
+        self.assertEqual(
+            [action["kind"] for action in planned["actions"]], ["generative"]
+        )
+
+    def test_never_destructive(self):
+        # Module docstring: two FIDO2 credentials with different `application` strings
+        # coexist, so a fresh landing never overwrites a specific prior one.
+        planned = plugin_ssh.landing.landing_plan(self.request("plan"))
+
+        self.assertNotIn("destructive", planned["actions"][0])
+
+    @unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+    def test_already_recorded_is_a_noop(self):
+        with self.fake_sk_keygen():
+            plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        planned = plugin_ssh.landing.landing_plan(self.request("plan"))
+
+        self.assertEqual(planned, {"requires": [], "actions": []})
+
+
+@unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+class LandingApply(Landing):
+    def test_a_closed_vault_refuses(self):
+        shutil.rmtree(self.home.private)
+
+        with self.assertRaises(plugin_ssh.errors.Refused):
+            plugin_ssh.landing.landing_apply(self.request("apply"))
+
+    def test_generates_proves_and_commits(self):
+        with self.fake_sk_keygen():
+            applied = plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        self.assertEqual(
+            [action["kind"] for action in applied["actions"]], ["generative"]
+        )
+        self.assertIsNotNone(self.secret())
+        self.assertIsNotNone(self.public())
+        self.assertTrue((self.secret().path / plugin_ssh.landing.PRIVATE).is_file())
+        self.assertTrue((self.public().path / plugin_ssh.landing.PUBLIC).is_file())
+
+        record = self.record()
+        self.assertEqual(record["application"], LANDING_APPLICATION)
+        self.assertEqual(record["algorithm"], "ed25519")
+        self.assertTrue(record["discoverable"])
+        self.assertFalse(record["verify_required"])
+        self.assertTrue(record["touch_required"])
+        self.assertIn("ssh-ed25519", record["line"])
+
+    def test_applying_twice_mints_nothing_new(self):
+        with self.fake_sk_keygen():
+            plugin_ssh.landing.landing_apply(self.request("apply"))
+            first = self.secret().name
+
+            applied = plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        self.assertEqual(applied["actions"], [])
+        self.assertEqual(self.secret().name, first)
+
+    def test_a_failed_proof_refuses_and_commits_nothing(self):
+        with (
+            self.fake_sk_keygen(),
+            patch.object(
+                plugin_ssh.sign, "round_trip", return_value=(False, "no signature")
+            ),
+        ):
+            with self.assertRaises(plugin_ssh.errors.Refused) as refusal:
+                plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        self.assertIn("failed its own proof", str(refusal.exception))
+        self.assertIsNone(self.secret())
+        self.assertIsNone(self.public())
+        self.assertEqual(list(self.home.private.rglob("*.staging")), [])
+
+
+@unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+class LandingProbe(Landing):
+    def test_nothing_landed_reports_exists_false_and_ok(self):
+        probed = plugin_ssh.landing.landing_probe(self.request("probe"))
+
+        self.assertFalse(probed["facts"]["exists"])
+        self.assertEqual(probed["findings"][0]["level"], "ok")
+
+    def test_a_recorded_landing_cannot_be_reconfirmed_live(self):
+        with self.fake_sk_keygen():
+            plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        probed = plugin_ssh.landing.landing_probe(self.request("probe"))
+
+        self.assertIsNone(probed["facts"]["exists"])
+        self.assertEqual(
+            [finding["level"] for finding in probed["findings"]], ["warning"]
+        )
+
+    def test_a_declared_versus_recorded_mismatch_is_a_problem(self):
+        with self.fake_sk_keygen():
+            plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        schema = copy.deepcopy(self.schema)
+        schema["landings"][LANDING_NAME]["config"]["application"] = "ssh:someoneelse"
+        self.manifest = manifest.Manifest(schema)
+
+        probed = plugin_ssh.landing.landing_probe(self.request("probe"))
+
+        self.assertIn(
+            "problem", [finding["level"] for finding in probed["findings"]]
+        )
+
+
+@unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+class LandingProof(Landing):
+    def test_nothing_landed_fails(self):
+        proved = plugin_ssh.landing.landing_proof(self.request("proof"))
+
+        self.assertEqual(proved["result"], "failed")
+
+    def test_landed_but_no_secret_handle_fails(self):
+        with self.fake_sk_keygen():
+            plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        shutil.rmtree(self.secret().path)
+
+        proved = plugin_ssh.landing.landing_proof(self.request("proof"))
+
+        self.assertEqual(proved["result"], "failed")
+
+    def test_landed_and_provable(self):
+        with self.fake_sk_keygen():
+            plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        proved = plugin_ssh.landing.landing_proof(self.request("proof"))
+
+        self.assertEqual(proved["result"], "proved", proved["reason"])
+
+    def test_a_failing_round_trip_fails_the_proof(self):
+        with self.fake_sk_keygen():
+            plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        with patch.object(
+            plugin_ssh.sign, "round_trip", return_value=(False, "broken")
+        ):
+            proved = plugin_ssh.landing.landing_proof(self.request("proof"))
+
+        self.assertEqual(proved["result"], "failed")
+        self.assertEqual(proved["reason"], "broken")
+
+
 if __name__ == "__main__":
     unittest.main()

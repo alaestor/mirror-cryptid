@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/ssh
-status: todo
+status: doing
 blocked-by:
   - "[[plan/09-hardware-credentials/02-landings-in-schema-and-core]]"
 ---
@@ -31,11 +31,11 @@ policy in the announcement, or the drumbeat lies about what the operator is abou
 - [x] Publish `generate-on-card` in the ssh schema module; FIDO2 cannot import
 - [x] Landing `config`: `discoverable`, `application` (validated to begin with `ssh:`),
       `verifyRequired`, `touchRequired` -- all mandatory, no defaults
-- [ ] `apply`: `ssh-keygen -t ed25519-sk` with the declared options; the handle file
+- [x] `apply`: `ssh-keygen -t ed25519-sk` with the declared options; the handle file
       committed as a `secret`-class stub
-- [ ] `probe` against the public half, and `exists: null` rather than a prompt where the
+- [x] `probe` against the public half, and `exists: null` rather than a prompt where the
       token cannot be read
-- [ ] `proof` for a landing: sign with the token, verify against the public half
+- [x] `proof` for a landing: sign with the token, verify against the public half
 - [ ] The break-glass credential per
       [ADR-0008](../../docs/adr/0008-ssh-breakglass-for-independent-revocability.md), linked
       by `meta.recovery` and **not** grouped under `mutually-encryptable` -- `ssh` publishes

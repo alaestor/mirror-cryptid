@@ -9,8 +9,9 @@ from typing import Any
 from .. import generations, plugins
 from ..home import Home
 from ..manual import Command, Step
-from . import group, mint, scope, sign, tool
+from . import group, landing, mint, scope, sign, tool
 from .constants import (
+    APPLET,
     EXPOSURE,
     KEYGEN_FLAGS,
     OPERATIONS,
@@ -30,6 +31,11 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
     needs the vault too (this plugin no longer answers `not-applicable` for a closed
     vault; see `proof` below). `describe`, `probe`, `export`, and `recover` are all
     touchless.
+
+    `applet` names where a landing of this plugin's material lands (ADR-0055), the same
+    reason `plugin_pgp.verbs.describe`/`plugin_age.verbs.describe` carry one -- a resident
+    credential on the FIDO2 applet has to be visible to a reset's blast radius, even though
+    `endangered.py` cannot yet drive that applet in any double (ADR-0052).
     """
     return {
         "purposes": [PURPOSE],
@@ -48,6 +54,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
             "apply": ["vault-unlocked"],
             "proof": ["vault-unlocked"],
         },
+        "applet": APPLET,
     }
 
 
@@ -70,6 +77,9 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
 
     if target["kind"] == "groups":
         return group.group_proof(request)
+
+    if target["kind"] == "landings":
+        return landing.landing_proof(request)
 
     home = Home(Path(request["home"]["root"]))
     name = target["name"]
@@ -111,6 +121,9 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
 
     if target["kind"] == "groups":
         return group.group_plan(request)
+
+    if target["kind"] == "landings":
+        return landing.landing_plan(request)
 
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
@@ -167,6 +180,9 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 
     if target["kind"] == "groups":
         return group.group_apply(request)
+
+    if target["kind"] == "landings":
+        return landing.landing_apply(request)
 
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
@@ -247,6 +263,9 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
 
     if target["kind"] == "groups":
         return group.group_probe(request)
+
+    if target["kind"] == "landings":
+        return landing.landing_probe(request)
 
     home = Home(Path(request["home"]["root"]))
     name = target["name"]
