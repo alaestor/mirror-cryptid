@@ -27,7 +27,7 @@ responder from [[plan/07-hardware-simulation/05-the-applet-responder]] is what t
 > vault material. This is also the mechanism for putting one subkey on a second token.
 
 # Tasks
-- [ ] Publish `generate-on-card` and `copy-to-card` as recipes in the pgp schema module
+- [x] Publish `generate-on-card` and `copy-to-card` as recipes in the pgp schema module
 - [ ] `apply` for a landing: `oct admin generate --output <cert>` or the staged import, then
       certification of the resulting subkey by the primary
 - [ ] Per-slot touch policy from the landing's `config`, in `oct`'s own vocabulary

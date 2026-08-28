@@ -28,8 +28,8 @@ so.
 policy in the announcement, or the drumbeat lies about what the operator is about to spend.
 
 # Tasks
-- [ ] Publish `generate-on-card` in the ssh schema module; FIDO2 cannot import
-- [ ] Landing `config`: `discoverable`, `application` (validated to begin with `ssh:`),
+- [x] Publish `generate-on-card` in the ssh schema module; FIDO2 cannot import
+- [x] Landing `config`: `discoverable`, `application` (validated to begin with `ssh:`),
       `verifyRequired`, `touchRequired` -- all mandatory, no defaults
 - [ ] `apply`: `ssh-keygen -t ed25519-sk` with the declared options; the handle file
       committed as a `secret`-class stub

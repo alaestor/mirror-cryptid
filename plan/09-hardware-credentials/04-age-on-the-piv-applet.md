@@ -41,9 +41,9 @@ than an opaque tool error.
 > is a real call this task makes, not core scheduling logic.
 
 # Tasks
-- [ ] Publish `generate-on-card` in the age schema module; PIV cannot import, so there is no
+- [x] Publish `generate-on-card` in the age schema module; PIV cannot import, so there is no
       second recipe
-- [ ] Landing `config`: `slot` (mandatory, one of 82-95), `pinPolicy`, `touchPolicy`
+- [x] Landing `config`: `slot` (mandatory, one of 82-95), `pinPolicy`, `touchPolicy`
 - [ ] `apply`: `age-plugin-yubikey --generate` with serial, slot, and policies from the
       landing; the identity stub committed as a `secret`-class artifact
 - [ ] `probe`: the landed identity against the credential's current generation, and observed
