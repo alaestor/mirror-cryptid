@@ -262,6 +262,87 @@ TOOLS = {
     "age-plugin-yubikey": _AGE_PLUGIN_YUBIKEY_SOURCE,
 }
 
+# `ssh-keygen` is not a hardware-specific tool the way `ykman`/`oct` are -- it is the same
+# binary `plugin_ssh`'s software path already runs for real (docs/adr/0052's caution box:
+# FIDO2 has no CTAP2 double reachable here, unpackaged and beta). So this stand-in fakes
+# only `-t ed25519-sk`/`-t ecdsa-sk`, the one invocation that needs a physical token, and
+# re-dispatches everything else -- `-t ed25519`, `-y`, `-Y sign`, `-Y verify` -- to the real
+# binary at `FAKE_REAL_SSH_KEYGEN`, so a landing's own software-key downstream (the `.pub`
+# read, `sign.round_trip`'s proof) still runs for real. `Fido2StandIn`
+# (`tests/test_plugin_ssh.py`) is `HardwareDoubles`' cousin rather than a `TOOLS` member: it
+# shadows one already-real binary rather than substituting for an entirely absent one, so it
+# does not belong in every test that pulls in `ykman`/`oct`.
+_SSH_KEYGEN_SK_SOURCE = (
+    """#!/usr/bin/env python3
+import subprocess
+TOOL = "ssh-keygen"
+"""
+    + _COMMON
+    + """
+argv = sys.argv[1:]
+state = load_state()
+tokens = state.setdefault("fido2_tokens", {})
+real = os.environ["FAKE_REAL_SSH_KEYGEN"]
+sk_types = {"ed25519-sk", "ecdsa-sk"}
+
+def token_for(serial):
+    if serial not in tokens:
+        refuse(f"no FIDO2 device connected (serial '{serial}')", code=1)
+    return tokens[serial]
+
+if "-t" in argv and argv[argv.index("-t") + 1] in sk_types:
+    serial = os.environ.get("FAKE_FIDO2_SERIAL", "default")
+    token = token_for(serial)
+
+    sk_type = argv[argv.index("-t") + 1]
+    handle = argv[argv.index("-f") + 1]
+    comment = argv[argv.index("-C") + 1]
+    applications = [
+        argv[i + 1].split("=", 1)[1]
+        for i, flag in enumerate(argv)
+        if flag == "-O" and argv[i + 1].startswith("application=")
+    ]
+    application = applications[0] if applications else None
+    verify_required = any(
+        flag == "-O" and argv[i + 1] == "verify-required"
+        for i, flag in enumerate(argv)
+    )
+
+    if verify_required and not token.get("pin_set"):
+        refuse("verify-required was asked for, but the token has no PIN set", code=1)
+
+    algorithm, extra = (
+        ("ed25519", []) if sk_type == "ed25519-sk" else ("ecdsa", ["-b", "256"])
+    )
+    completed = subprocess.run(
+        [real, "-t", algorithm, *extra, "-N", "", "-C", comment, "-f", handle]
+    )
+
+    if completed.returncode != 0:
+        refuse(
+            "the real (software) keygen underneath the stand-in failed",
+            code=completed.returncode,
+        )
+
+    token.setdefault("credentials", []).append(
+        {"application": application, "handle": os.path.basename(handle)}
+    )
+    save_state(state)
+    log(
+        {
+            "stdin": "",
+            "descriptors": {},
+            "outcome": "generate",
+            "application": application,
+            "sk_type": sk_type,
+        }
+    )
+    raise SystemExit(0)
+
+os.execv(real, [real] + argv)
+"""
+)
+
 
 class HardwareDoubles(unittest.TestCase):
     """A temporary directory holding all three recording stand-ins, on `$PATH` under

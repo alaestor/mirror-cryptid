@@ -40,5 +40,5 @@ policy in the announcement, or the drumbeat lies about what the operator is abou
       [ADR-0008](../../docs/adr/0008-ssh-breakglass-for-independent-revocability.md), linked
       by `meta.recovery` and **not** grouped under `mutually-encryptable` -- `ssh` publishes
       `grant-usable`, and the encryption question is unanswerable rather than false
-- [ ] Tier-one recording stand-ins only
+- [x] Tier-one recording stand-ins only
 - [ ] Through the conformance harness

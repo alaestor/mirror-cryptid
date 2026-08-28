@@ -37,6 +37,8 @@ from cryptid.home import Home
 from cryptid.home import Refused as HomeRefused
 from cryptid.manual import Command
 
+import hardware_fakes
+
 TARGET = "alice/laptop-ssh"
 
 FALLBACK = {
@@ -1152,6 +1154,134 @@ class LandingProof(Landing):
 
         self.assertEqual(proved["result"], "failed")
         self.assertEqual(proved["reason"], "broken")
+
+
+@unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+class Fido2StandIn(unittest.TestCase):
+    """Task 05's tier-one recording stand-in (ADR-0052): a real `ssh-keygen` executable on
+    `$PATH` fakes only `-t ed25519-sk`/`-t ecdsa-sk`, the one call this environment cannot
+    make against real hardware, and re-dispatches everything else -- the software
+    generate, `-y`, `-Y sign`/`-Y verify` `landing_apply`/`sign.round_trip` also run -- to
+    the real binary underneath it (`hardware_fakes._SSH_KEYGEN_SK_SOURCE`'s own docstring).
+
+    Unlike `Landing`'s in-process `fake_sk_keygen`, this crosses a real subprocess boundary
+    -- the same reason `hardware_fakes.HardwareDoubles` fakes `ykman`/`oct` as real
+    executables rather than mocks -- so `tool.run`'s own argv-passing is what is actually
+    under test, and the claims proved are the ones `hardware_fakes.py`'s own module
+    docstring asks of every tier-one stand-in: well-formed invocations, sensible refusal
+    when a token is absent, and no secret ever landing in argv or environment.
+    """
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+
+        self.home = Home(self.root)
+        self.home.create()
+        self.home.private.mkdir(exist_ok=True)
+        self.schema = landing_schema()
+        self.manifest = manifest.Manifest(self.schema)
+
+        real = shutil.which("ssh-keygen")
+        binaries = self.root / "bin"
+        binaries.mkdir()
+        executable = binaries / "ssh-keygen"
+        executable.write_text(
+            f"#!{sys.executable}\n{hardware_fakes._SSH_KEYGEN_SK_SOURCE}"
+        )
+        executable.chmod(executable.stat().st_mode | stat.S_IEXEC)
+
+        self.log_path = self.root / "fido2.log"
+        self.state_path = self.root / "fido2.state"
+
+        patcher = patch.dict(
+            os.environ,
+            {
+                "PATH": f"{binaries}:{os.environ['PATH']}",
+                "FAKE_LOG": str(self.log_path),
+                "FAKE_STATE": str(self.state_path),
+                "FAKE_REAL_SSH_KEYGEN": real,
+            },
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def seed(self, **state) -> None:
+        self.state_path.write_text(json.dumps(state))
+
+    def calls(self, outcome: str | None = None) -> list[dict]:
+        if not self.log_path.exists():
+            return []
+        records = [json.loads(line) for line in self.log_path.read_text().splitlines()]
+        if outcome is not None:
+            records = [record for record in records if record.get("outcome") == outcome]
+        return records
+
+    def request(self, verb: str) -> dict:
+        target = self.manifest.resolve(LANDING_NAME)
+        encoded = plugins.request(verb, target, self.manifest, self.home, {})
+        return json.loads(encoded)
+
+    def test_refuses_when_no_token_is_connected(self):
+        # No `seed()` call: an empty state file is an absent token, the same shape
+        # `hardware_fakes._YKMAN_SOURCE`'s own `device_for` refuses on.
+        with self.assertRaises(plugin_ssh.errors.Refused):
+            plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        self.assertEqual(self.calls("generate"), [])
+
+    def test_verify_required_without_a_pin_set_refuses(self):
+        schema = copy.deepcopy(self.schema)
+        schema["landings"][LANDING_NAME]["config"]["verifyRequired"] = True
+        self.manifest = manifest.Manifest(schema)
+        self.seed(fido2_tokens={"default": {"pin_set": False}})
+
+        with self.assertRaises(plugin_ssh.errors.Refused):
+            plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        self.assertEqual(self.calls("generate"), [])
+
+    def test_a_well_formed_generate_lands_through_a_real_subprocess_boundary(self):
+        self.seed(fido2_tokens={"default": {"pin_set": True}})
+
+        applied = plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        self.assertEqual(
+            [action["kind"] for action in applied["actions"]], ["generative"]
+        )
+
+        recorded = self.calls("generate")
+        self.assertEqual(len(recorded), 1)
+        self.assertEqual(recorded[0]["application"], LANDING_APPLICATION)
+        self.assertEqual(recorded[0]["sk_type"], "ed25519-sk")
+
+        secret = generations.current(self.home.artifact("secret", "ssh", LANDING_NAME))
+        public = generations.current(self.home.artifact("public", "ssh", LANDING_NAME))
+        self.assertTrue((secret.path / "key").is_file())
+        self.assertTrue((public.path / "key.pub").read_text().startswith("ssh-ed25519"))
+
+    def test_a_second_apply_mints_nothing_new_on_the_token(self):
+        self.seed(fido2_tokens={"default": {"pin_set": True}})
+        plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        applied = plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        self.assertEqual(applied["actions"], [])
+        self.assertEqual(len(self.calls("generate")), 1)
+
+    def test_no_secret_reaches_any_calls_argv_or_environment(self):
+        # This plugin's own claim (`landing.py`'s module docstring): no PIN or touch ever
+        # travels through this module at all, so the general ADR-0052 leak scan has
+        # nothing narrower to look for than the word itself never turning up structurally.
+        self.seed(fido2_tokens={"default": {"pin_set": True}})
+        plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        for record in self.calls():
+            self.assertNotIn("pin", " ".join(record["argv"]).lower())
+            self.assertNotIn(
+                "FAKE_FIDO2_PIN", record["env"], "no PIN delivery channel exists"
+            )
 
 
 if __name__ == "__main__":
