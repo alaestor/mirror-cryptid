@@ -36,7 +36,7 @@ policy in the announcement, or the drumbeat lies about what the operator is abou
 - [x] `probe` against the public half, and `exists: null` rather than a prompt where the
       token cannot be read
 - [x] `proof` for a landing: sign with the token, verify against the public half
-- [ ] The break-glass credential per
+- [x] The break-glass credential per
       [ADR-0008](../../docs/adr/0008-ssh-breakglass-for-independent-revocability.md), linked
       by `meta.recovery` and **not** grouped under `mutually-encryptable` -- `ssh` publishes
       `grant-usable`, and the encryption question is unanswerable rather than false
