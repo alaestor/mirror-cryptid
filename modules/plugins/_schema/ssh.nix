@@ -43,5 +43,57 @@
   # ADR-0048's caveat) -- so the module is empty.
   recipes.grant-usable = { };
 
+  # FIDO2 cannot import (there is no "write this exact private key" operation `ssh-keygen
+  # -sk` exposes), so unlike `pgp`, only the one origin exists to publish.
+  landingRecipes = [ "generate-on-card" ];
+
+  # `ssh-keygen -sk`'s own flag vocabulary: `-O resident`, `-O application=`, `-O
+  # verify-required`. No live tool to verify these against (FIDO2 applet state is
+  # uncoverable even in the tier-two rig, per ADR-0052 and this task's own caution above),
+  # but the flag *names* are standard, documented `ssh-keygen` behavior, safe to encode
+  # without hardware. Unlike `pgp`/`age`, this plugin has no applet-native touch-policy
+  # vocabulary to borrow (there is no `Off`/`On`/`Fixed`/`Cached` or
+  # `always`/`cached`/`never` here) -- `-O verify-required` and touch are both plain
+  # on/off, so `lib.types.bool` is the honest type rather than inventing an enum with no
+  # real intermediate values.
+  landing =
+    { lib, ... }:
+    {
+      options.discoverable = lib.mkOption {
+        type = lib.types.bool;
+        description = ''
+          Whether the credential handle is stored on the authenticator (`-O resident`).
+          Mandatory, no default: with it, `ssh-keygen -K` can regenerate the stub from the
+          token; without it, the stub on disk is the only copy of the handle, and losing it
+          makes the key unreachable with the token in hand (ADR-0065).
+        '';
+      };
+
+      options.application = lib.mkOption {
+        type = lib.types.strMatching "ssh:.*";
+        description = ''
+          The FIDO2 application string. Must begin with `ssh:` -- what lets `ssh-keygen -K`
+          keep multiple resident credentials distinct. Mandatory, no default.
+        '';
+      };
+
+      options.verifyRequired = lib.mkOption {
+        type = lib.types.bool;
+        description = ''
+          `-O verify-required`: a PIN per signature, not a touch. Kept distinct from
+          `touchRequired` -- conflating the two would make the drumbeat's announcement lie
+          about what the operator is about to spend.
+        '';
+      };
+
+      options.touchRequired = lib.mkOption {
+        type = lib.types.bool;
+        description = ''
+          Whether a touch is required per signature. Mandatory, no default, and distinct
+          from `verifyRequired` for the same reason that option's description gives.
+        '';
+      };
+    };
+
   schema = { };
 }

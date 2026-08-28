@@ -50,6 +50,37 @@
   # empty.
   recipes.mutually-encryptable = { };
 
+  # `oct` both generates on-card and imports (ADR-0065), so `pgp` is the only plugin in
+  # this segment publishing both origins -- `copy-to-card` never disturbs the vault copy
+  # it stages from, and is how one subkey lands on a second token without a second
+  # `generate-on-card` (refused: at most one landing of a credential may mint on-card).
+  landingRecipes = [
+    "generate-on-card"
+    "copy-to-card"
+  ];
+
+  # No `slot` here (ADR-0064/schema.md#landing): OpenPGP's SIG/DEC/AUT slots follow
+  # one-to-one from the credential's own `purpose`, so a field here would only let an
+  # operator declare a contradiction with what `purpose` already says.
+  landing =
+    { lib, ... }:
+    {
+      options.touchPolicy = lib.mkOption {
+        type = lib.types.enum [
+          "Off"
+          "On"
+          "Fixed"
+          "Cached"
+        ];
+        description = ''
+          `oct`'s own touch-policy vocabulary for this slot (ADR-0066). Mandatory, no
+          default -- every value here is a real, distinct policy `oct` enforces
+          differently, and inventing a default would be cryptid picking a security
+          posture the operator never declared.
+        '';
+      };
+    };
+
   schema =
     {
       lib,

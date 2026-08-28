@@ -35,6 +35,85 @@
   # recipient with -- so the module is empty.
   recipes.mutually-encryptable = { };
 
+  # PIV cannot import (there is no "write this exact private key" operation
+  # `age-plugin-yubikey` exposes), so unlike `pgp`, only the one origin exists to publish.
+  landingRecipes = [ "generate-on-card" ];
+
+  # `age-plugin-yubikey`'s own flags (verified against its `--help`, `age-plugin-yubikey
+  # 0.5.1`): `--slot`, `--pin-policy {always,once,never}`, `--touch-policy
+  # {always,cached,never}`. None default here even though the tool itself defaults two of
+  # the three -- ADR-0005 leaves no protocol-level default, and `--slot`'s own tool
+  # default ("first usable slot") is exactly the auto-allocation schema.md's landing
+  # section says cryptid must not make on the operator's behalf.
+  landing =
+    { lib, ... }:
+    {
+      options.slot = lib.mkOption {
+        # PIV's twenty retired key slots, `0x82`-`0x95`, spelled as the two lowercase hex
+        # digits schema.md's own example writes (`"82"`). Hand-written rather than derived
+        # from `lib.toHexString` (which returns uppercase, e.g. `"8A"` not `"8a"`, and would
+        # need re-lowercasing to match): a literal list is simpler and more legible than a
+        # generated one for twenty fixed values, and matches this codebase's general
+        # preference for concrete over derived-and-clever. This is the PIV slot identifier
+        # declared here, not `age-plugin-yubikey --slot`'s own argument (that tool takes a
+        # 1-20 index into this same slot range, not the slot's hex name itself -- verified
+        # against a real `age-plugin-yubikey 0.5.1`; translating between the two is the
+        # plugin's `apply`, not this schema).
+        type = lib.types.enum [
+          "82"
+          "83"
+          "84"
+          "85"
+          "86"
+          "87"
+          "88"
+          "89"
+          "8a"
+          "8b"
+          "8c"
+          "8d"
+          "8e"
+          "8f"
+          "90"
+          "91"
+          "92"
+          "93"
+          "94"
+          "95"
+        ];
+        description = ''
+          Which of PIV's twenty retired slots (82-95) this identity is generated into.
+          Mandatory, no default: auto-allocating into the first usable slot would be
+          cryptid making a durable decision the operator would later have to
+          reverse-engineer off the token itself.
+        '';
+      };
+
+      options.pinPolicy = lib.mkOption {
+        type = lib.types.enum [
+          "always"
+          "once"
+          "never"
+        ];
+        description = ''
+          `age-plugin-yubikey --pin-policy` for this slot. Mandatory, no default -- the
+          tool's own default ("once") is a real security posture, not a neutral one.
+        '';
+      };
+
+      options.touchPolicy = lib.mkOption {
+        type = lib.types.enum [
+          "always"
+          "cached"
+          "never"
+        ];
+        description = ''
+          `age-plugin-yubikey --touch-policy` for this slot (ADR-0066). Mandatory, no
+          default, for the same reason `pinPolicy` has none.
+        '';
+      };
+    };
+
   schema =
     {
       lib,
