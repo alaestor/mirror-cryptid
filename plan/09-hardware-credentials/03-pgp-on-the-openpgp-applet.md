@@ -26,15 +26,30 @@ responder from [[plan/07-hardware-simulation/05-the-applet-responder]] is what t
 > credential it came from is untouched, exactly as no other generative operation deletes
 > vault material. This is also the mechanism for putting one subkey on a second token.
 
+> [!CAUTION]
+> **Provisional, not yet an ADR.** `oct admin generate` mints the SIG subkey on *every*
+> invocation, unconditionally -- there is no flag that skips it, confirmed against
+> `openpgp-card`'s own source, not `--help`. So a landing's `generate-on-card` `apply` mints
+> *jointly* (SIG always, plus every sibling purpose still empty on the same device, for the
+> same `userids`) rather than once per landing, and reports `destructive` (ADR-0062) when
+> that joint call would remint an already-landed SIG as a side effect. `src/cryptid/
+> plugin_pgp/landing.py`'s module docstring carries the full reasoning and the grilling gap
+> it leaves open (`siblings()`'s correlation by `userids` alone); this note only marks that
+> the design below assumes it. Grilling this into an ADR is still outstanding.
+
 # Tasks
 - [x] Publish `generate-on-card` and `copy-to-card` as recipes in the pgp schema module
-- [ ] `apply` for a landing: `oct admin generate --output <cert>` or the staged import, then
-      certification of the resulting subkey by the primary
-- [ ] Per-slot touch policy from the landing's `config`, in `oct`'s own vocabulary
-- [ ] `probe` from `oct status`: `exists`, the landed fingerprint against the credential's
+- [x] `apply` for a landing's `generate-on-card` recipe: mint the on-card subkey (jointly,
+      per the `[!CAUTION]` above), recording only this landing's own slot
+- [ ] `apply` for a landing's `copy-to-card` recipe: the staged import, not implemented yet
+- [ ] Certification of a landed subkey by the offline primary -- `apply` above stages and
+      discards `oct generate`'s own `--output` certificate rather than touching the vault-
+      resident primary; this is real, separate, remaining work
+- [x] Per-slot touch policy from the landing's `config`, in `oct`'s own vocabulary
+- [x] `probe` from `oct status`: `exists`, the landed fingerprint against the credential's
       current generation, and observed touch policy as a `Finding` when it has drifted
 - [ ] `proof` for a landing: certification binding checked from the public certificate
       (free), and one touch spent on the per-purpose function check -- the cheapest proof
       that discriminates, since ADR-0044's gate makes it run on every `apply`
-- [ ] Report the landing step destructive at slot granularity, per ADR-0062
+- [x] Report the landing step destructive at slot granularity, per ADR-0062
 - [ ] Through the conformance harness from [[plan/06-ssh-and-the-plugin-contract]]
