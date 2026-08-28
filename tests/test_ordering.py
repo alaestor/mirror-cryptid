@@ -37,7 +37,9 @@ class ByApplet(Plugged):
         self.assertEqual(ordering.by_applet((one, two), self.home), (one, two))
 
     def test_a_deviceSecrets_target_is_keyed_by_its_own_attributes(self):
-        secret = self.deviceSecret("yubikey-primary.openpgp", "yubikey-primary", "openpgp")
+        secret = self.deviceSecret(
+            "yubikey-primary.openpgp", "yubikey-primary", "openpgp"
+        )
 
         self.assertEqual(
             ordering.key(secret, self.home), ("yubikey-primary", "openpgp")
@@ -45,21 +47,25 @@ class ByApplet(Plugged):
 
     def test_a_landing_resolves_its_applet_through_the_credentials_plugin(self):
         self.answers(applet="piv")
-        landing = self.landing("alice/card/yubikey-primary", "alice/card", "yubikey-primary")
-
-        self.assertEqual(
-            ordering.key(landing, self.home), ("yubikey-primary", "piv")
+        landing = self.landing(
+            "alice/card/yubikey-primary", "alice/card", "yubikey-primary"
         )
+
+        self.assertEqual(ordering.key(landing, self.home), ("yubikey-primary", "piv"))
 
     def test_a_landing_whose_plugin_publishes_no_applet_has_no_key(self):
         self.answers()  # no FAKE_APPLET set
-        landing = self.landing("alice/card/yubikey-primary", "alice/card", "yubikey-primary")
+        landing = self.landing(
+            "alice/card/yubikey-primary", "alice/card", "yubikey-primary"
+        )
 
         self.assertIsNone(ordering.key(landing, self.home))
 
     def test_later_targets_on_the_same_applet_are_pulled_forward(self):
         self.answers(applet="piv")
-        pgp_secret = self.deviceSecret("yubikey-primary.openpgp", "yubikey-primary", "openpgp")
+        pgp_secret = self.deviceSecret(
+            "yubikey-primary.openpgp", "yubikey-primary", "openpgp"
+        )
         age_landing_one = self.landing(
             "alice/age-one/yubikey-primary", "alice/age-one", "yubikey-primary"
         )

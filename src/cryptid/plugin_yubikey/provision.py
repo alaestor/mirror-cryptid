@@ -79,10 +79,14 @@ def resolve_identifier(applet: str, serial: str) -> str:
         return serial
 
     if applet == OPENPGP:
-        listing = json.loads(tool.oct("--output-format", "json", "list", "--idents-only"))
+        listing = json.loads(
+            tool.oct("--output-format", "json", "list", "--idents-only")
+        )
 
         for ident in listing.get("idents", []):
-            info = json.loads(tool.oct("--output-format", "json", "info", "--card", ident))
+            info = json.loads(
+                tool.oct("--output-format", "json", "info", "--card", ident)
+            )
             groups = str(info.get("application_id", "")).split()
 
             if len(groups) >= 2 and str(int(groups[-2], 16)) == str(serial):

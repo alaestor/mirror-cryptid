@@ -226,7 +226,9 @@ class StaleLanding(unittest.TestCase):
         )
 
     def land(self, written: str, artifact_class: str = "public"):
-        artifact = self.home.artifact(artifact_class, "fake", "alice/token/yubikey-primary")
+        artifact = self.home.artifact(
+            artifact_class, "fake", "alice/token/yubikey-primary"
+        )
         with generations.stage(artifact, written=written) as staging:
             pass
         return staging.generation

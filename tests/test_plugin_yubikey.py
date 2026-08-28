@@ -160,9 +160,7 @@ class Provision(unittest.TestCase):
         # is parsed out of, second-to-last space-separated group, as hex.
         ident = "D2760001240103040006deadbeef0000"
         listing = json.dumps({"idents": [ident]})
-        info = json.dumps(
-            {"application_id": "D276000124 01 0304 0006 00000001 0000"}
-        )
+        info = json.dumps({"application_id": "D276000124 01 0304 0006 00000001 0000"})
 
         with patch.object(tool, "oct", side_effect=[listing, info]):
             self.assertEqual(provision.resolve_identifier("openpgp", "1"), ident)

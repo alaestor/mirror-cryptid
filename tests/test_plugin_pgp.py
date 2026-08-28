@@ -814,14 +814,22 @@ def landing_schema() -> dict:
         "schemaVersion": 1,
         "vault": {"provider": "age-tarball"},
         "identities": {},
-        "devices": {LANDING_DEVICE: {"meta": {"description": ""}, "serial": LANDING_SERIAL}},
+        "devices": {
+            LANDING_DEVICE: {"meta": {"description": ""}, "serial": LANDING_SERIAL}
+        },
         "credentials": credentials,
         "landings": landings,
     }
 
 
-def landing_slot(fingerprint="AAAABBBBCCCCDDDDEEEEFFFF0000111122223333", touch_policy="Off"):
-    return {"fingerprint": fingerprint, "algorithm": "ed25519", "touch_policy": touch_policy}
+def landing_slot(
+    fingerprint="AAAABBBBCCCCDDDDEEEEFFFF0000111122223333", touch_policy="Off"
+):
+    return {
+        "fingerprint": fingerprint,
+        "algorithm": "ed25519",
+        "touch_policy": touch_policy,
+    }
 
 
 class Landing(Plugin):
@@ -876,7 +884,9 @@ class Landing(Plugin):
 
         return patch.object(plugin_pgp.tool, "oct", side_effect=answer)
 
-    def seed_record(self, name: str, fingerprint: str, touch_policy: str = "Off") -> None:
+    def seed_record(
+        self, name: str, fingerprint: str, touch_policy: str = "Off"
+    ) -> None:
         box = plugin_pgp.scope.public_artifact(self.home, name)
         with generations.stage(box) as staged:
             (staged.path / plugin_pgp.landing.LANDING_RECORD).write_text(
@@ -928,9 +938,7 @@ class Landing(Plugin):
                 plugin_pgp.tool, "run_fd_paths", return_value=""
             ) as run_fd_paths,
         ):
-            applied = self.run_verb(
-                "apply", "alice/card-sign/yubikey-primary", secrets
-            )
+            applied = self.run_verb("apply", "alice/card-sign/yubikey-primary", secrets)
 
         argv = run_fd_paths.call_args.args[0]
         self.assertIn("--userid", argv)
@@ -988,11 +996,21 @@ class Landing(Plugin):
         )
         self.assertEqual(record["fingerprint"], fingerprint)
 
-    def test_a_recorded_fingerprint_disagreeing_with_the_card_is_drifted_not_healed(self):
-        self.seed_record("alice/card-sign/yubikey-primary", "OLD0000000000000000000000000000000000AA")
+    def test_a_recorded_fingerprint_disagreeing_with_the_card_is_drifted_not_healed(
+        self,
+    ):
+        self.seed_record(
+            "alice/card-sign/yubikey-primary", "OLD0000000000000000000000000000000000AA"
+        )
 
         with self.mock_oct(
-            {0: {"signature_key": landing_slot("NEW0000000000000000000000000000000000BB")}}
+            {
+                0: {
+                    "signature_key": landing_slot(
+                        "NEW0000000000000000000000000000000000BB"
+                    )
+                }
+            }
         ):
             with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
                 self.run_verb("apply", "alice/card-sign/yubikey-primary")

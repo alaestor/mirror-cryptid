@@ -36,7 +36,8 @@ def by(target: Target, manifest: Manifest, home: Home) -> tuple[str, ...]:
     endangered = []
 
     for entry in sorted(
-        manifest.data.get("landings", {}).values(), key=lambda entry: entry["credential"]
+        manifest.data.get("landings", {}).values(),
+        key=lambda entry: entry["credential"],
     ):
         if entry.get("device") != device:
             continue

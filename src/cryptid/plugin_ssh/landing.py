@@ -48,7 +48,9 @@ from .constants import (
 from .errors import Refused
 
 
-def check_landing_scope(target: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
+def check_landing_scope(
+    target: dict[str, Any], schema: dict[str, Any]
+) -> dict[str, Any]:
     """Refuse what this module does not implement, and fold the landing's own attributes
     together with the credential's, the way `plugin_pgp.landing`/`plugin_age.landing` do."""
     attributes = target["attributes"]
@@ -285,9 +287,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
     findings: list[dict[str, str]] = []
 
     if recorded is None:
-        findings.append(
-            {"level": "ok", "message": "nothing has been landed here yet"}
-        )
+        findings.append({"level": "ok", "message": "nothing has been landed here yet"})
     else:
         findings.append(
             {

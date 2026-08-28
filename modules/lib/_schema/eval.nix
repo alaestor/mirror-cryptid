@@ -139,7 +139,12 @@ let
       };
       modules = [
         ./schema.nix
-        { config = builtins.removeAttrs raw [ "credentials" "landings" ]; }
+        {
+          config = builtins.removeAttrs raw [
+            "credentials"
+            "landings"
+          ];
+        }
       ]
       ++ map (plugin: plugin.schema) (lib.attrValues composed);
     }).config;

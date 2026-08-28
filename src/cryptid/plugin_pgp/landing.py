@@ -88,10 +88,14 @@ def status(identifier: str) -> dict[str, Any]:
     """`oct status` for one card -- read without a PIN, so `probe` and the read-only half
     of `plan`/`apply` stay touchless (task 03's own note; confirmed against
     `__git-ignored-legacy-files/oct-status-example.json`)."""
-    return json.loads(tool.oct("--output-format", "json", "status", "--card", identifier))
+    return json.loads(
+        tool.oct("--output-format", "json", "status", "--card", identifier)
+    )
 
 
-def check_landing_scope(target: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
+def check_landing_scope(
+    target: dict[str, Any], schema: dict[str, Any]
+) -> dict[str, Any]:
     """Refuse what this module does not implement, and fold the landing's own attributes
     together with the credential's -- the way `scope.check_scope` does for a lone
     credential, because a landing's `purpose`/`algorithm`/`userids` are the *credential's*,
@@ -106,7 +110,9 @@ def check_landing_scope(target: dict[str, Any], schema: dict[str, Any]) -> dict[
         )
 
     if attributes["recipe"] != GENERATE_ON_CARD:
-        raise Refused(f"'{target['name']}' selects an unknown recipe '{attributes['recipe']}'")
+        raise Refused(
+            f"'{target['name']}' selects an unknown recipe '{attributes['recipe']}'"
+        )
 
     credential = schema.get("credentials", {}).get(attributes["credential"])
 
@@ -274,7 +280,11 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
     recorded_generation = generations.current(box)
     recorded = _record(recorded_generation)
 
-    if fingerprint is not None and recorded is not None and recorded.get("fingerprint") == fingerprint:
+    if (
+        fingerprint is not None
+        and recorded is not None
+        and recorded.get("fingerprint") == fingerprint
+    ):
         return {
             "shape": "noop",
             "scoped": scoped,
@@ -309,7 +319,9 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
 
     # The slot is empty: this landing needs fresh key material, jointly with whichever
     # sibling purposes are also still empty.
-    joint = siblings(schema, scoped["device"], scoped["userids"], exclude=scoped["credential"])
+    joint = siblings(
+        schema, scoped["device"], scoped["userids"], exclude=scoped["credential"]
+    )
     include = {scoped["purpose"], "signing"}
 
     for purpose, name in joint.items():
@@ -514,9 +526,15 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 
     if decision["endangers"] is not None:
         action["destructive"] = True
-        action["summary"] += f" -- this also reminted SIG, destroying {decision['endangers']}"
+        action["summary"] += (
+            f" -- this also reminted SIG, destroying {decision['endangers']}"
+        )
 
-    return {"requires": [], "actions": [action], "observed": {"fingerprint": slot.get("fingerprint")}}
+    return {
+        "requires": [],
+        "actions": [action],
+        "observed": {"fingerprint": slot.get("fingerprint")},
+    }
 
 
 def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
@@ -555,7 +573,9 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                 ),
             }
         )
-    elif recorded is not None and recorded.get("fingerprint") != slot.get("fingerprint"):
+    elif recorded is not None and recorded.get("fingerprint") != slot.get(
+        "fingerprint"
+    ):
         findings.append(
             {
                 "level": "problem",

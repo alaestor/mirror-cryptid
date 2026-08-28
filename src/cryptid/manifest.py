@@ -39,7 +39,14 @@ SCHEMA = "default.nix"
 # named `<credential>/<device>` per pair (ADR-0064) -- a slash-joined name, so it resolves
 # through the same path derivation a credential's own name already does, and collides with
 # nothing else in this namespace by construction (no other kind's name embeds a device).
-KINDS = ("credentials", "landings", "groups", "materializations", "deviceSecrets", "outputs")
+KINDS = (
+    "credentials",
+    "landings",
+    "groups",
+    "materializations",
+    "deviceSecrets",
+    "outputs",
+)
 
 # The attribute that names the plugin a kind dispatches to. A credential declares `type`;
 # a group never does (ADR-0042) — the evaluator derives `materializedBy` from the one type

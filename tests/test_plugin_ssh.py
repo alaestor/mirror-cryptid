@@ -1113,9 +1113,7 @@ class LandingProbe(Landing):
 
         probed = plugin_ssh.landing.landing_probe(self.request("probe"))
 
-        self.assertIn(
-            "problem", [finding["level"] for finding in probed["findings"]]
-        )
+        self.assertIn("problem", [finding["level"] for finding in probed["findings"]])
 
 
 @unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
