@@ -109,7 +109,6 @@ here.
     serial = "12345678";
     provision.openpgp = {
       # what cryptid sets on this applet; declaring it at all is the instruction
-      touchPolicy = "cached";
       retries = { user = 5; admin = 3; reset = 3; };
       pins.user  = { prompt = true; };                 # operator types it, daily
       pins.admin = { command = [ "diceware" "-n" "5" ]; };   # minted, nobody types it
@@ -137,8 +136,7 @@ here.
       type = "pgp";
       identity = "alice";
       purpose = "signing";
-      exposure = "hardware";
-      device = "yubikey-primary";
+      exposure = "hardware";        # no device field: see `landings` below
       rotationCadence = "13mo";
       meta.description = "Card-resident PGP signing subkey, daily-driver.";
       config = {
@@ -166,8 +164,7 @@ here.
       identity = "alice";
       purpose = "encryption";
       exposure = "hardware";
-      device = "yubikey-primary";
-      recovery = "alice/laptop-age-bg";   # explicit link, not implicit creation
+      meta.recovery = "alice/laptop-age-bg";   # exposition; nothing checks it
       rotationCadence = "1y";
       config.algorithm = "x25519";
     };
@@ -180,6 +177,24 @@ here.
       rotationCadence = "1y";
       meta.description = "Break-glass pair for alice/laptop-age.";
       config.algorithm = "x25519";        # agreeing with its pair is the point; see below
+    };
+  };
+
+  landings = {
+    # one credential's residence on one token; keyed by the pair
+    "alice/card-sign"."yubikey-primary" = {
+      recipe = "generate-on-card";        # material never existed off the token
+      config.touchPolicy = "Cached";      # oct's vocabulary, per slot
+      # no slot field: pgp derives SIG from purpose
+    };
+
+    "alice/laptop-age"."yubikey-primary" = {
+      recipe = "generate-on-card";
+      config = {
+        slot = "82";                      # a PIV retired slot; a real choice, so written down
+        pinPolicy = "once";
+        touchPolicy = "always";
+      };
     };
   };
 
@@ -228,10 +243,10 @@ here.
 | `type` | Selects the plugin module whose extra options apply. Required. |
 | `purpose` | Capability, not mechanism: `signing`, `encryption`, `authentication`, `certification`. |
 | `exposure` | `offline` \| `hardware` \| `host-resident`. See [threat-model.md](threat-model.md#exposure-tier). |
-| `device` / `host` | Where it lives — two separate attributes, not one polymorphic field, since `exposure` already discriminates the tier. |
-| `recovery` | Explicit reference to another credential's name (or absent), never a keyword. Nothing is inferred; see [Nothing is inferred](#nothing-is-inferred) below. |
+| `host` | Which host holds a `host-resident` credential. A *hardware* credential names no device here: its residence is a [landing](#landing), declared separately, because one credential may live on more than one token and each residence has facts of its own ([ADR-0064](adr/0064-a-landing-is-a-first-class-artifact.md)). |
+| `meta.recovery` | Explicit reference to another credential's name (or absent), never a keyword. **Exposition only**: it constrains nothing, is checked by nothing, and no proof depends on it — the compatibility guarantee comes from a group's recipe proof and only from there. It exists so that `recover` can name *which* vault credential to reach for when a token is gone, which a group's membership set cannot say, being undirected. |
 | `identity` | Explicit reference to a declared identity, or absent — a device secret belongs to no person. Also the operator's selector: `verify alice` expands to every credential naming Alice ([ADR-0039](adr/0039-identity-is-a-core-entity-and-a-selector.md)). |
-| `class` | `secret` or `public`. Defaults to `public` for `hardware` exposure (the secret half never lands on disk) and `secret` otherwise; overridable. Picks the tree the credential's artifacts live in — see [ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md). |
+| `class` | `secret` or `public`. Defaults to `secret`; overridable. Picks the tree the credential's artifacts live in — see [ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md). A `hardware` credential is the case this does not summarise: it has artifacts on *both* sides — a public half in plaintext state and a [stub](#landing) in the vault — so each artifact carries the class its producing plugin declares, and there is no `hardware` ⇒ `public` default ([ADR-0067](adr/0067-a-hardware-credentials-stub-is-secret-class.md)). |
 | `rotationCadence` | A bare duration, mandatory, **no default** — carried from [protocol.md](protocol.md#rotation-and-expiry) and [ADR-0005](adr/0005-no-protocol-level-defaults.md). `"never"` is legitimate and says something the field's absence does not. Universal: every credential has a rotation policy even if it has no native cryptographic expiry to set. Purely diagnostic ([ADR-0033](adr/0033-rotation-cadence-is-a-flat-cryptid-scope-field.md)). |
 | `config` | The owning plugin's own options. Core validates the block's shape through the plugin's module and reads nothing inside it, except the references the plugin declares. |
 | `meta.description` | Free text, for exposition only. Inspectable documentation in place of ad-hoc comments; nothing reads it to decide anything. |
@@ -260,8 +275,8 @@ to the credentials that name it, uniformly for every command
 
 ### Device
 
-One inventory record per physical token, referenced by name from a hardware-tier
-credential's `device` field. Inventory is public — it holds the facts a credential needs to
+One inventory record per physical token, referenced by name from the second key of a
+[landing](#landing). Inventory is public — it holds the facts a credential needs to
 name the token, never secret material.
 
 | Attribute | Notes |
@@ -269,7 +284,7 @@ name the token, never secret material.
 | `meta.description` | Free text. |
 | `serial` | The token's serial, as the device plugin enumerates it. Public. |
 | `provision.<applet>` | Declared per applet, and **declared by presence**: a block here is the instruction to provision that applet, and omission is the instruction not to. There is no `false`, the same way an undeclared SSH key is not an SSH key declared off. Its fields carry no defaults per [ADR-0005](adr/0005-no-protocol-level-defaults.md), so an empty block is refused. |
-| `provision.<applet>.touchPolicy`, `.retries`, … | The applet's own policy fields — touch policy, retry counters, and whatever else that applet's `oct`/`ykman` surface exposes. Cryptid invents no vocabulary here; these are the applet's own settings, stated because [ADR-0005](adr/0005-no-protocol-level-defaults.md) leaves them with no default. Provisioning is a wipe: `apply` on a drifted, already-provisioned applet resets it and reapplies these from stock, never converges a single field. See [ADR-0056](adr/0056-provisioning-is-a-wipe-and-rotation-is-the-only-in-place-operation.md). |
+| `provision.<applet>.retries`, … | The applet's own policy fields — retry counters, and whatever else that applet's `oct`/`ykman` surface exposes. **Touch policy is not among them**: no applet has an applet-wide touch setting, so it is declared per [landing](#landing) instead ([ADR-0066](adr/0066-touch-policy-belongs-to-the-landing.md)). Cryptid invents no vocabulary here; these are the applet's own settings, stated because [ADR-0005](adr/0005-no-protocol-level-defaults.md) leaves them with no default. Provisioning is a wipe: `apply` on a drifted, already-provisioned applet resets it and reapplies these from stock, never converges a single field. See [ADR-0056](adr/0056-provisioning-is-a-wipe-and-rotation-is-the-only-in-place-operation.md). |
 | `provision.<applet>.transports` | Where an applet's reachability is configurable, the transports to disable, **enumerated explicitly**. Never a sweep: `--disable-all` has a blast radius defined by whatever happens to be on the token. |
 | `provision.<applet>.pins.<name>` | One producer declaration per PIN-like value the applet needs (a PIV `pins.user`/`pins.puk`, an OpenPGP `pins.user`/`pins.admin`/`pins.reset`, a management key). Exactly one of two spellings, no default: `{ prompt = true; }` for an operator-typed value, or `{ command = [ "argv" "..." ]; }`, read from a pipe and shown verbatim in `plan`. The applet's own format constraint (digit count, byte length, minimum length) is published by the plugin and validated against the producer's output before anything reaches the token — core runs each producer exactly once while satisfying the interaction budget, since a `command` producer's output cannot be known without running it and running it twice would mint two different values. See [ADR-0059](adr/0059-a-secrets-producer-is-declared-and-its-output-is-validated.md). |
 
@@ -288,6 +303,44 @@ no way for it to disagree with what was actually provisioned. See
 [ADR-0057](adr/0057-device-secrets-are-per-applet-with-a-derived-per-device-materialization.md),
 [artifact-model.md](artifact-model.md#device-secrets-and-their-materialization), and
 [plugins.md](plugins.md#device-secrets).
+
+### Landing
+
+One credential's residence on one device, declared at the top level and keyed by the pair:
+`landings.<credential>.<device>`. Not a field on a credential, because one credential may
+live on more than one token and each residence carries facts of its own — the slot, the
+touch policy that slot was configured with, the fingerprint the token reports, and its own
+generations. Keying by the pair rather than by an operator-chosen name makes uniqueness
+structural and leaves no name that could drift from what it describes. See
+[ADR-0064](adr/0064-a-landing-is-a-first-class-artifact.md).
+
+| Attribute | Notes |
+|---|---|
+| `recipe` | The published recipe this landing is produced by, naming its **origin**: `generate-on-card` (entropy consumed on the token, no copy ever existed off it) or `copy-to-card` (material that exists elsewhere, copied here without disturbing the original). `pgp` publishes both; `age` and `ssh` publish only the first, since PIV and FIDO2 cannot import. No default. See [ADR-0065](adr/0065-origin-is-a-recipe-and-discoverability-is-a-parameter.md). |
+| `config` | The owning plugin's own options for this landing, in the applet's own vocabulary. Core validates the block's shape through the plugin's module and reads nothing inside it. |
+| `config.touchPolicy` | The touch policy for this key on this slot, spelled as the applet spells it — `oct`'s `Off`/`On`/`Fixed`/`Cached`, `age-plugin-yubikey`'s `always`/`cached`/`never`. Mandatory, no default. `plan`'s binding touch count derives from it, and a token whose observed policy has drifted is a plugin `Finding`. See [ADR-0066](adr/0066-touch-policy-belongs-to-the-landing.md). |
+| `config.slot` | Declared where the slot is a choice, absent where it is a fact. `age` takes one of PIV's twenty retired slots (82–95), mandatory and with no default, because auto-allocating into the first free slot is cryptid making a durable decision the operator would later have to reverse-engineer. `pgp` offers no such field: SIG/DEC/AUT follow one-to-one from `purpose`, and a field there would let an operator declare a contradiction. FIDO2 has no slots at all. |
+| `config.application` | `ssh` only. The FIDO2 application string, which must begin with `ssh:` and is what lets `ssh-keygen -K` keep multiple resident credentials distinct. Mandatory, no default. |
+| `config.discoverable` | `ssh` only. Whether the credential handle is stored on the authenticator (`-O resident`). Mandatory, no default: with it, `ssh-keygen -K` can regenerate the stub from the token; without it, the stub on disk is the only copy of the handle and losing it makes the key unreachable with the token in hand. See [ADR-0065](adr/0065-origin-is-a-recipe-and-discoverability-is-a-parameter.md). |
+
+A landing's artifacts live at `<class>/<type>/<credential>/<device>/<generation>/`, one
+level deeper than a credential's the same way a device secret's are
+([state.md](state.md#layout)). Its public half — a certificate, a `.pub` — is plaintext
+state; its [stub](#landing), where the tool keeps one, is `secret`-class and lives in the
+vault ([ADR-0067](adr/0067-a-hardware-credentials-stub-is-secret-class.md)).
+
+Two refusals at evaluation:
+
+- **At most one landing of a credential may select `generate-on-card`.** Generating on-card
+  twice mints two different keys wearing one name, which would break generations, the
+  fingerprint comparison `probe` performs, and every merged public file. The refusal names
+  its remedy: use `copy-to-card`, and note that a vault copy makes the credential `offline`.
+- **A landing's `recipe` must be published by the plugin its credential resolves to**, the
+  same way a group's is and for the same reason.
+
+Landings move independently. A credential rotated while one of its tokens is in a drawer
+leaves that landing stale, to be re-applied when the token is next in hand; a stale landing
+is a `verify` PROBLEM rather than drift that self-heals.
 
 ### Group
 
@@ -437,7 +490,7 @@ pinning. The schema should refuse to evaluate when:
   constraint at the top of `apply`, before the first hardware call
 - a group requires mutual encryptability and its members' algorithms are incompatible
 - a credential omits `rotationCadence` or `algorithm`, or the schema omits `schemaVersion`
-- a reference dangles: a `recovery`, a group member, a credential's `identity`, or any
+- a reference dangles: a group member, a credential's `identity`, or any
   reference a plugin declared among its `config` options
   ([ADR-0040](adr/0040-credential-references-are-typed-edges-a-plugin-declares.md))
 - a plugin's own assertion fails — that a group's members require mutual
@@ -464,7 +517,7 @@ that reads them, not with this document.
 
 ## Nothing is inferred
 
-An earlier draft leaned toward `recovery = "breakglass"` implicitly creating a second
+An earlier draft leaned toward `meta.recovery = "breakglass"` implicitly creating a second
 credential, and toward break-glass credentials joining a group implicitly. Both are
 rejected. [principles.md](principles.md) forbids exactly this: convenient magic is
 precisely what the legibility invariant rules out, and a credential (or group member)
@@ -515,7 +568,7 @@ but that is entirely outside cryptid's scope. See
   `capability.{certify,sign,encrypt,authenticate}` set of booleans replacing the scalar
   `purpose` for plugins that need it (in the plugin's `config`, since a plugin needing it
   is exactly what would make it not universal) — but this raises its own question before it can be
-  built: `algorithm`, `exposure`, and the identity/`recovery` reference machinery all
+  built: `algorithm`, `exposure`, and the identity reference machinery all
   assume a credential has exactly one `purpose` to check against (a certifying primary
   must be `purpose == "certification"`), so multi-capability isn't just an
   additional field, it touches every place `purpose` is currently compared as a scalar.

@@ -5,7 +5,7 @@ The conceptual core. Everything else is a projection of this.
 > [!NOTE]
 > This doc's addressing/composition shape was a **wishlist**, not a commitment, pending
 > schema UX and feasibility. [schema.md](schema.md) has since confirmed it as workable:
-> explicit links (`recovery = "alice/laptop-age-bg"`), no implicit creation, no implicit
+> explicit links (`meta.recovery = "alice/laptop-age-bg"`), no implicit creation, no implicit
 > group membership.
 
 ## Surface
@@ -299,6 +299,78 @@ onto a piece of hardware rather than into a file changes nothing about that clas
 authenticating, spending a retry rather than a touch; see
 [plugins.md](plugins.md#the-credential-verb-contract-applied-to-a-device).
 
+## Landings
+
+A **landing** is one credential's residence on one device. It exists because a credential
+and a token do not between them hold the facts their pairing has: which slot the key
+occupies, what touch policy that slot was configured with, what fingerprint the token
+reports, and how far behind the credential this particular token has fallen. Those are
+facts about the pair, and a `device` field on the credential could carry none of them once
+a credential may live on more than one token.
+
+It is an artifact on this model's ordinary terms — an output with declared inputs, in the
+never-re-readable branch of [the only question worth asking](#the-only-question-worth-asking),
+since its inputs are entropy or existing material *plus a hardware event*. Its outputs are
+the public half the applet emits and, where the tool keeps one, a **stub**: the file a tool
+is pointed at in place of a private key, which is not key material but names a serial and a
+slot and travels wherever secrets travel, so cryptid stores it `secret`-class
+([ADR-0067](adr/0067-a-hardware-credentials-stub-is-secret-class.md)). A credential type
+whose tool keeps no stub — `pgp`, since `oct` has no keyring — simply has no such output,
+and the binding is the fingerprint in the public certificate against the card's own ident.
+
+**This answers, for a credential, the question [device secrets](#device-secrets-and-their-materialization)
+answered for a token's PINs:** the artifact is the *binding*, not the material. Nothing
+about the private half sitting on hardware rather than in a file changes its classification;
+what changes is that the output cryptid holds is a record of where the material went and a
+public half to check it against.
+
+### Generations move per landing
+
+Each landing versions on its own. Rotating a credential landed on two tokens mints a new
+generation of the credential and leaves both landings stale; each is re-applied when its
+token is next in hand. That is deliberate rather than tolerated — an operation requiring
+every token present in order to rotate would make the safe arrangement, a backup token in a
+drawer, the inconvenient one.
+
+A stale landing is a `verify` PROBLEM, not the recorded-versus-observed drift that
+[Verify](#verify) heals on its own. Both halves can be internally consistent while the token
+carries generation `@3` of a credential now at `@4`, and that divergence needs a human
+decision.
+
+### Origin, and what it costs
+
+A landing's **origin** is a published recipe rather than a field
+([ADR-0065](adr/0065-origin-is-a-recipe-and-discoverability-is-a-parameter.md)), because the
+two possibilities consume different inputs:
+
+- `generate-on-card` — entropy and a hardware event. No copy ever existed off the token,
+  which is also why **at most one landing of a credential may select it**: run twice it
+  mints two different keys wearing one name. Such a credential has no vault artifact at all;
+  its public half is produced by its landing.
+- `copy-to-card` — an existing vault credential and a hardware event. The original is not
+  disturbed, exactly as no other generative operation deletes vault material, and this is
+  what deploys one credential onto a second token.
+
+The trade is [protocol.md](protocol.md)'s backup rule applied at the finest grain: a
+credential in two places has confidentiality `min(place₁, place₂)`, so a `copy-to-card`
+credential is `offline`, not `hardware`, and says so in its `exposure`. It buys
+recoverability and multi-token deployment and it costs the guarantee that the material never
+existed off the token.
+
+### Proof runs against the landing
+
+Proving the credential without proving the landing leaves exactly the silent failure
+[ADR-0030](adr/0030-pgps-proof-is-subkey-certification-not-a-break-glass-pairing.md)
+describes: a subkey structurally present, correctly declared, and certified by the wrong
+primary or written to the wrong slot. So the landing is the proof target, and
+[ADR-0044](adr/0044-a-plugin-proof-gates-its-own-irreversible-apply.md)'s gate applies at
+that granularity — a landing's `apply` commits only if the landing's proof succeeds.
+
+Because that proof costs touches, each plugin owes the *cheapest proof that discriminates*.
+`pgp` checks the certification binding from the public certificate, which is free, and
+spends a touch only on the per-purpose function check rather than round-tripping every
+subkey because it can.
+
 ## Recipes
 
 > [!IMPORTANT]
@@ -377,6 +449,8 @@ Verify also checks the properties the model makes checkable:
 - Every declared artifact exists.
 - No `secret` artifact exists outside the vault.
 - Every group's materialization matches its members.
+- Every landing carries the credential's current generation. A stale one is a PROBLEM, not
+  drift to heal.
 - No exposure-tier policy is violated.
 
 Expiry is checked too, but by the plugin rather than by core: it is a property of the

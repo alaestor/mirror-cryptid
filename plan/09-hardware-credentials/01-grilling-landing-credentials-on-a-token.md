@@ -4,7 +4,7 @@ tags:
   - scope/pgp
   - scope/age
   - scope/ssh
-status: todo
+status: done
 blocked-by:
   - "[[plan/08-yubikey-device-and-provisioning/02-reconcile-the-docs]]"
 ---
@@ -62,15 +62,24 @@ warns about.
 > [[plan/README]]'s grilling-task convention.
 
 # Tasks
-- [ ] Read `docs/plugins.md`'s device-capability warning, `docs/protocol.md`'s three
+- [x] Read `docs/plugins.md`'s device-capability warning, `docs/protocol.md`'s three
       credential inventories, ADR-0008, ADR-0010, ADR-0017, ADR-0030, ADR-0032, and
       whatever [[plan/08-yubikey-device-and-provisioning]] settled about the secrets file
-- [ ] Settle the `requires:` mechanism and who resolves it
-- [ ] Settle how a non-exportable credential is represented in the artifact model
-- [ ] Settle `proof`'s touch cost and whether it changes the `apply`-proves decision
-- [ ] Settle touch batching's boundary between announcement and policy
-- [ ] Settle `recover` for token-resident material
-- [ ] ADR for anything hard to reverse; patch `docs/artifact-model.md` and
+- [x] Settle the `requires:` mechanism and who resolves it
+- [x] Settle how a non-exportable credential is represented in the artifact model
+- [x] Settle `proof`'s touch cost and whether it changes the `apply`-proves decision
+- [x] Settle touch batching's boundary between announcement and policy
+- [x] Settle `recover` for token-resident material
+- [x] ADR for anything hard to reverse; patch `docs/artifact-model.md` and
       `docs/plugins.md` to match
-- [ ] Write the implementation task(s) this grilling turns out to need -- expect one per
-      applet, plus one for the shared capability mechanism
+- [x] Write the implementation task(s) this grilling turns out to need -- one per applet,
+      one for the shared mechanism ([[plan/09-hardware-credentials/02-landings-in-schema-and-core]]),
+      and one for `recover`
+
+> [!NOTE]
+> The expected shape held, with one addition the questions above did not anticipate: the
+> `requires:` mechanism was already settled by ADR-0049 and ADR-0060, and what was actually
+> open was **where a hardware credential lives**. `credentials.<name>.device` could not
+> express one credential on two tokens, and the answer -- a top-level `landings` entity --
+> absorbed the artifact-model question, the touch-policy question, and the proof-target
+> question with it. See the segment README for the inherited decisions.

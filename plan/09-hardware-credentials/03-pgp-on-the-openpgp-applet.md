@@ -1,0 +1,40 @@
+---
+tags:
+  - type/plan/task
+  - scope/pgp
+status: todo
+blocked-by:
+  - "[[plan/09-hardware-credentials/02-landings-in-schema-and-core]]"
+---
+
+Card subkeys on the OpenPGP applet via `oct`, and with them PGP's `proof`, which
+[ADR-0030](../../docs/adr/0030-pgps-proof-is-subkey-certification-not-a-break-glass-pairing.md)
+has been waiting on since the walking skeleton.
+
+`pgp` is the only credential type in this segment that publishes **both** origin recipes,
+because `oct` both generates on-card and imports. The slot is derived from `purpose`
+(SIG/DEC/AUT, one-to-one) and there is no `slot` field to declare -- a field there would let
+an operator declare a contradiction.
+
+`oct status` is the whole of `probe`'s source and it reads **without a PIN**: per-slot
+fingerprint, algorithm, `touch_policy`, `status`, plus the retry counters. A worked example
+of its output sits in `__git-ignored-legacy-files/oct-status-example.json`; the applet
+responder from [[plan/07-hardware-simulation/05-the-applet-responder]] is what tests drive.
+
+> [!CAUTION]
+> `copy-to-card` must not disturb the vault copy. Stage a copy and write that; the
+> credential it came from is untouched, exactly as no other generative operation deletes
+> vault material. This is also the mechanism for putting one subkey on a second token.
+
+# Tasks
+- [ ] Publish `generate-on-card` and `copy-to-card` as recipes in the pgp schema module
+- [ ] `apply` for a landing: `oct admin generate --output <cert>` or the staged import, then
+      certification of the resulting subkey by the primary
+- [ ] Per-slot touch policy from the landing's `config`, in `oct`'s own vocabulary
+- [ ] `probe` from `oct status`: `exists`, the landed fingerprint against the credential's
+      current generation, and observed touch policy as a `Finding` when it has drifted
+- [ ] `proof` for a landing: certification binding checked from the public certificate
+      (free), and one touch spent on the per-purpose function check -- the cheapest proof
+      that discriminates, since ADR-0044's gate makes it run on every `apply`
+- [ ] Report the landing step destructive at slot granularity, per ADR-0062
+- [ ] Through the conformance harness from [[plan/06-ssh-and-the-plugin-contract]]

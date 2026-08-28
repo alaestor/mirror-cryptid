@@ -45,7 +45,7 @@ A third deliverable arrives with them, carried as a follow-up since
   operating environment it wants -- advertised up front rather than buried. This segment is
   the earliest honest moment for it, since before hardware lands the guide would describe an
   operating environment cryptid has never operated in.
-  [[plan/09-hardware-credentials/02-the-usage-guide]]
+  [[plan/09-hardware-credentials/07-the-usage-guide]]
 
 ## Inherited from [[plan/07-hardware-simulation]]
 
@@ -60,10 +60,41 @@ A third deliverable arrives with them, carried as a follow-up since
   `requires:` vocabulary gains no term for it.
   ([[docs/adr/0054-applet-provisioning-is-declared-by-presence|ADR-0054]])
 
+## Settled by [[plan/09-hardware-credentials/01-grilling-landing-credentials-on-a-token]]
+
+The grilling reached further than the segment anticipated: `credentials.<name>.device` was
+not able to say "this subkey is on my primary *and* my backup token", and following that
+through produced a new top-level entity. Inherited by every task below, not to be
+relitigated:
+
+- **A landing is a first-class artifact.** `landings.<credential>.<device>`, core's entity
+  with a plugin-owned `config`, its own generations, its own verb targets and proof. Landings
+  move independently; a stale one is a `verify` PROBLEM.
+  ([[docs/adr/0064-a-landing-is-a-first-class-artifact|ADR-0064]])
+- **Origin is a recipe, discoverability is a parameter.** `generate-on-card` vs
+  `copy-to-card`; only `pgp` offers both; `copy-to-card` never disturbs the vault copy and
+  makes the credential `offline`. At most one landing may generate on-card.
+  ([[docs/adr/0065-origin-is-a-recipe-and-discoverability-is-a-parameter|ADR-0065]])
+- **Touch policy is per landing**, in the applet's own vocabulary. No applet has an
+  applet-wide touch setting; `provision.<applet>.touchPolicy` is gone.
+  ([[docs/adr/0066-touch-policy-belongs-to-the-landing|ADR-0066]])
+- **A stub is `secret`-class, and its absence is not a gap.** `pgp` has none.
+  ([[docs/adr/0067-a-hardware-credentials-stub-is-secret-class|ADR-0067]])
+- **`card-present:` is a serial assertion**, and core orders an invocation by (device,
+  applet) to protect the PIN cache.
+  ([[docs/adr/0068-card-present-is-a-serial-assertion-and-core-orders-by-applet|ADR-0068]])
+- **`recovery` demoted to `meta.recovery`**: exposition only, checked by nothing. The
+  compatibility guarantee comes from a group's recipe proof and only from there.
+
+Ecosystem surveys the grilling argued from:
+`__git-ignored-legacy-files/YubiKey SSH Key Management Research.json` and
+`oct-status-example.json`.
+
 > [!NOTE]
 > Unblocks a deferred item in [[plan/07-hardware-simulation/06-the-virtual-reader]]: the
-> PIV applet driven by `age-plugin-yubikey`, which needs the age hardware path this segment
-> builds. Check it off there once that lands.
+> PIV applet driven by `age-plugin-yubikey`, which is
+> [[plan/09-hardware-credentials/04-age-on-the-piv-applet]]. Check it off there once that
+> lands.
 
 # Associated Tasks
 

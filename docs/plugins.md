@@ -89,7 +89,9 @@ created anew.
 
 Each owns its credential type end to end, **including how it lands on a token** — because
 each uses a different applet (OpenPGP, PIV, FIDO2) with genuinely different mechanics that
-share little worth abstracting over.
+share little worth abstracting over. What they share is the *shape* of the result, not the
+mechanics: a [landing](#landing-a-credential-on-a-token) is core's entity, and each plugin
+fills its `config` in the applet's own words.
 
 ### Device plugins — the token itself
 
@@ -108,16 +110,17 @@ and friends, and it has no business knowing what age is.
 
 ### Device inventory
 
-A hardware-tier credential names the physical token it's bound to, but not by repeating
-the token's facts on every credential entry. The device plugin owns one inventory record
-per token (name, serial, purpose); a credential's schema entry (`device =
-"yubikey-primary"`) references that record by name. Renaming a token or replacing a lost
+A hardware credential names the physical token it lives on, but not by repeating the
+token's facts on every credential entry. The device plugin owns one inventory record
+per token (name, serial, purpose); a [landing](#landing-a-credential-on-a-token)
+(`landings."alice/card-sign"."yubikey-primary"`) references that record by name. Renaming a
+token or replacing a lost
 one is a one-place edit, not a find-and-replace across every credential that lived on it.
 
 ### Device secrets
 
-Device inventory is public: name, serial, purpose, the facts a credential's `device =
-"yubikey-primary"` field references. A token also has secret administrative material —
+Device inventory is public: name, serial, purpose, the facts a landing's device key
+references. A token also has secret administrative material —
 PINs, a PUK, a management key — needed to provision or reset it, and that material doesn't
 fit the schema at all: it isn't a `Credential` (it authenticates the operator to the
 device, not on anyone's behalf), and it can't be schema-declared without putting secret
@@ -259,14 +262,14 @@ to a reset needs to know what that costs in terms they declared, not in terms of
 they may not think of by that name. Enumerating "which credentials live on this applet" is
 exactly the hub behaviour the no-hub warning above forbids the device plugin from doing —
 it would mean the device plugin knowing about every credential type's landing facts. So
-**core** does the enumeration, from two edges neither plugin has to learn the other's half
-of: `credentials.<name>.device` names the token, and the credential plugin's own `describe`
-names the applet it lands on. Core joins them, and annotates the reset step in `plan`'s
-output — and the sentence `apply` asks the operator to agree to — with the credentials it
+**core** does the enumeration, and a [landing](#landing-a-credential-on-a-token) is what it
+enumerates: `landings.<credential>.<device>` names the pair directly, and the credential
+plugin's own `describe` names the applet it lands on. Core reads them off and annotates the
+reset step in `plan`'s output — and the sentence `apply` asks the operator to agree to — with the credentials it
 names. The device plugin still originates and executes the reset; it just never has to know
 what is riding on it.
 
-The join is applet-scoped, because the reset is: wiping PIV does not endanger the OpenPGP
+The enumeration is applet-scoped, because the reset is: wiping PIV does not endanger the OpenPGP
 subkeys on the same token, and naming them would be the false alarm this section exists to
 prevent. A credential type that lands nothing on hardware names no applet and is never
 endangered. Which step is a reset at all is the plugin's own report rather than core's
@@ -282,6 +285,47 @@ management key still authenticates against the token. Unlike a credential's hard
 budget for a wrong PIN, so `proof` on a device secret is not a free, unlimited check the way
 a touchless `verify` is. `requires:` and the touch/retry announcement below account for it
 the same way they account for anything else that spends a limited resource.
+
+## Landing a credential on a token
+
+A **landing** is one credential's residence on one device, declared as
+`landings.<credential>.<device>` and addressable as a verb target of its own
+([ADR-0064](adr/0064-a-landing-is-a-first-class-artifact.md),
+[schema.md](schema.md#landing)). It is core's entity rather than a plugin's, for the reason
+the no-hub warning above gives from the other direction: core needs to read it, to enumerate
+what a reset endangers and to budget the touches a landing's policy implies, and a block core
+validates but never reads is not something core can enumerate.
+
+What lives inside it is entirely the plugin's, in the applet's vocabulary and no shared one:
+
+| | `pgp` (OpenPGP) | `age` (PIV) | `ssh` (FIDO2) |
+|---|---|---|---|
+| Origin recipes | `generate-on-card`, `copy-to-card` | `generate-on-card` | `generate-on-card` |
+| Slot | derived from `purpose` (SIG/DEC/AUT) | declared, one of the retired slots 82–95 | none; `application` discriminates |
+| Touch policy | `oct`'s `Off`/`On`/`Fixed`/`Cached`, per slot | `--touch-policy` per identity | `-O no-touch-required`'s absence |
+| Stub | none — `oct` keeps no keyring | `AGE-PLUGIN-YUBIKEY-1...` identity | the `-K`-retrievable handle file |
+| Discoverability | always | always (slots are scanned) | declared (`-O resident`) |
+
+Three consequences a plugin implementing one has to honour:
+
+- **A landing's `apply` is destructive at slot granularity.** Writing PIV retired slot `82`
+  destroys whatever was in slot 82, and writing the OpenPGP SIG slot destroys the subkey that
+  was there. The step reports itself destructive under
+  [ADR-0062](adr/0062-a-plugin-reports-destructiveness-rather-than-core-inferring-it.md), and
+  core annotates it with the landings it endangers, exactly as it does a reset — a landing
+  that silently overwrote a slot cryptid was not told to touch would be the failure
+  [ADR-0055](adr/0055-cryptid-touches-only-the-applets-it-was-told-to-touch.md) forbids one
+  level finer.
+- **`probe` reads the applet's own status, and it reads it without a PIN.** `oct status`
+  reports each slot's fingerprint, algorithm, and `touch_policy`, which is enough to answer
+  `exists`, to compare the landed generation against the credential's current one, and to
+  notice a token whose touch policy has drifted — the last returned as a `Finding`, since
+  touch policy lives in the landing's `config` and judgment follows scope
+  ([ADR-0038](adr/0038-judgment-follows-scope.md)).
+- **`proof` runs against the landing, and owes the cheapest proof that discriminates.** The
+  gate in [ADR-0044](adr/0044-a-plugin-proof-gates-its-own-irreversible-apply.md) applies at
+  this granularity, so its touches are declared in the landing's own `plan` and announced
+  before the operator agrees to anything.
 
 ## Plugin verb contract
 
@@ -653,6 +697,13 @@ invocation.
 
 A multi-target invocation can then:
 
+0. order the invocation by (device, applet), grouping every target on one applet together
+   before moving to the next — `age-plugin-yubikey`'s `--pin-policy once` cache is cleared by
+   switching applets on the same token, so an interleaved run would re-prompt mid-drumbeat
+   through no plugin's fault. This is scheduling rather than policy: it changes the order and
+   never what runs. Where ordering cannot save the cache, core caches the resolved PIN and
+   hands it onward exactly as it would a value read from a provisioned applet's device secret
+   ([ADR-0068](adr/0068-card-present-is-a-serial-assertion-and-core-orders-by-applet.md)).
 1. compute the union of requirements across every resolved target
 2. **fail before any mutation** if something is missing — wrong card inserted, vault
    unavailable
@@ -663,6 +714,19 @@ A multi-target invocation can then:
 A requirement core does not yet know how to satisfy fails the precheck rather than being
 passed over: "fail before any mutation" has to mean failing on the requirement core cannot
 check, not only on the one it can.
+
+**`card-present: <device>` is a serial assertion.** It names a device record, and a device
+record's distinguishing fact is its `serial`, so satisfying it means the token in the reader
+reports *that* serial rather than that some token is in some reader. The failure this closes
+is the quietest one available: a wrong-token `apply` lands a credential where the operator
+will never look for it, and a wrong-token `probe` reports a healthy credential as missing.
+The check is cheap, touchless, and needs nothing new. See
+[ADR-0068](adr/0068-card-present-is-a-serial-assertion-and-core-orders-by-applet.md).
+
+A read-only verb never prompts to satisfy a requirement it could not meet. `probe` on an
+applet cryptid does not provision may need a PIN cryptid does not hold; it answers
+`exists: null` rather than prompting, because `verify` must stay promptless as well as
+touchless, and "unable to look" is not "missing".
 
 This converts "twenty scattered prompts you cannot anticipate" into "one unlock and a
 predictable drumbeat of touches." It is the single largest UX improvement over the legacy

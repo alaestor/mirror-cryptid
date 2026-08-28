@@ -176,9 +176,50 @@ _Avoid_: affected, impacted, at-risk — they blur "will be destroyed" into "is 
 involved"
 
 **Landing**:
-Writing a credential's key material to a slot on an applet. Independent of
+One credential's residence on one device: the pairing of a [[Credential]] and a token,
+declared top-level as `landings.<credential>.<device>` and addressable as a verb target of
+its own. Not a property of either half -- it carries the [[Slot]], the touch policy that
+slot was configured with, and its own generations, so a credential copied onto two tokens
+has two landings that move independently and may lag each other. Independent of
 [[Provisioning]]: cryptid may land a credential on an applet it does not provision,
 prompting for that applet's PIN rather than resolving one it holds.
+_Avoid_: deployment, binding, installation
+
+**Origin**:
+Whether a landing's key material came into being on the token (`generate-on-card`, no copy
+ever existed off it) or was copied there from material that exists elsewhere
+(`copy-to-card`). A published recipe rather than a field, because the two consume different
+inputs and have different recovery stories. Choosing `copy-to-card` is choosing a weaker
+credential in exchange for recoverability and multi-token deployment; only `pgp` offers the
+choice, since PIV and FIDO2 cannot import.
+
+**Discoverability**:
+Whether a token alone can produce the reference to a key it holds, or a [[Stub]] is
+required to find it. OpenPGP and PIV are always discoverable (`oct status` reports every
+slot; `age-plugin-yubikey` scans the retired slots); FIDO2 is discoverable only with
+`ssh-keygen -O resident`, so for `ssh` alone it is a declared parameter -- and a
+load-bearing one, since a non-discoverable credential whose stub is lost is unreachable
+even with the token in hand.
+
+**Stub**:
+The file a tool keeps to reach a key it cannot hold -- `ssh-keygen -K`'s "private" file,
+which is really a FIDO2 credential handle, or `age-plugin-yubikey`'s
+`AGE-PLUGIN-YUBIKEY-1...` identity. Not key material and not a secret in the cryptographic
+sense, but shaped like one: it names a serial and a [[Slot]], it is what the tool is
+pointed at in place of a private key, and it travels wherever secrets travel. Cryptid
+therefore stores it `secret`-class, in the vault, alongside the credential's public half in
+plaintext state. A credential type whose tool keeps no stub -- `pgp`, since `oct` has no
+keyring -- simply has no such artifact; the binding is then the fingerprint in the public
+certificate against the card's own ident, which `oct status` reads back without a PIN.
+_Avoid_: handle, pointer, shadow key
+
+**Slot**:
+The addressable position on an [[Applet]] that one key occupies. Its vocabulary is the
+applet's, never cryptid's: OpenPGP has exactly three (SIG, DEC, AUT) fixed one-to-one to
+`purpose`; PIV has the twenty retired slots (82-95) `age-plugin-yubikey` scans; FIDO2 has
+none at all, and `-O application=ssh:<name>` discriminates credentials instead. Declared
+explicitly wherever it is a choice, derived wherever it is a fact of the applet, and never
+unified into one field across the three.
 
 **Double**:
 A stand-in for hardware in a test. *Tier one* records a pinned tool's invocation at the

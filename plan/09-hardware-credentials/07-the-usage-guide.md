@@ -4,7 +4,9 @@ tags:
   - scope/docs
 status: todo
 blocked-by:
-  - "[[plan/09-hardware-credentials/01-grilling-landing-credentials-on-a-token]]"
+  - "[[plan/09-hardware-credentials/03-pgp-on-the-openpgp-applet]]"
+  - "[[plan/09-hardware-credentials/04-age-on-the-piv-applet]]"
+  - "[[plan/09-hardware-credentials/05-ssh-on-the-fido2-applet]]"
 ---
 
 The top-level guide that advertises cryptid's strengths and weaknesses up front: the

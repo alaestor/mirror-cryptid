@@ -1,0 +1,49 @@
+---
+tags:
+  - type/plan/task
+  - scope/core
+  - scope/schema
+status: todo
+blocked-by:
+  - "[[plan/09-hardware-credentials/01-grilling-landing-credentials-on-a-token]]"
+---
+
+Build the `landings` entity and everything about it that is core's. This lands before any
+plugin needs it, because all three plugins in this segment fill the same block and none of
+them can be written against a shape that does not exist yet.
+
+The design is settled -- ADR-0064 through ADR-0068 -- so this task implements rather than
+decides. `docs/schema.md#landing` is the reference for the option shapes.
+
+> [!CAUTION]
+> Two of the refusals here are the kind that must be *unrepresentable* rather than checked
+> at run time. `generate-on-card` on a second landing of one credential mints a second key
+> wearing the first's name; a `recipe` the credential's plugin does not publish is the same
+> class of error a group's unpublished recipe already is. Both belong at evaluation.
+
+> [!NOTE]
+> Unblocks a deferred item in [[plan/07-hardware-simulation/06-the-virtual-reader]] only
+> indirectly: the PIV path that item waits on is
+> [[plan/09-hardware-credentials/04-age-on-the-piv-applet]]. Check it off there.
+
+# Tasks
+- [ ] `landings.<credential>.<device>` in the schema module: `recipe` and a plugin-owned
+      `config`, keyed by the pair so uniqueness is structural
+- [ ] Remove `credentials.<name>.device`; move `recovery` to `meta.recovery` with nothing
+      reading it but `explain` and `recover`
+- [ ] Remove the `hardware` => `public` default on `class`; let each artifact carry the
+      class its producing plugin declares
+- [ ] Remove `provision.<applet>.touchPolicy` from the device module
+- [ ] Evaluation-time refusals: at most one `generate-on-card` landing per credential, with
+      the remedy named in the message; a `recipe` the credential's plugin does not publish
+- [ ] Path derivation: `<class>/<type>/<credential>/<device>/<timestamp>@<N>/`, public half
+      and stub on their respective sides
+- [ ] Verb dispatch on a landing as a target, through the credential's `type`
+- [ ] Stale-landing detection in `verify`: a landing behind the credential's current
+      generation is a PROBLEM, never drift that self-heals
+- [ ] `card-present: <device>` as a serial assertion in core's precheck
+- [ ] Invocation ordering by (device, applet), with the cached-PIN fallback where ordering
+      cannot preserve the applet session
+- [ ] Reset annotation enumerates landings on the applet, slot-scoped where the applet has
+      slots
+- [ ] A read-only verb never prompts: `probe` answers `exists: null` where it would have to

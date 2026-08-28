@@ -57,9 +57,12 @@ in the schema — not a default cryptid applies silently. See
 - **Primary key** — `offline`. Certify-only, never leaves the vault, used exclusively to
   issue and revoke subkeys and to extend expiry. May be more than one — see
   [Multiple identities](#multiple-identities).
-- **Card subkeys** (sign / encrypt / auth) — `hardware`, on the YubiKey OpenPGP applet.
-  Not backed up; the primary can always mint replacements. Bound to a specific physical
-  token — see [Hardware token identity](#hardware-token-identity).
+- **Card subkeys** (sign / encrypt / auth) — on the YubiKey OpenPGP applet. Generated
+  on-card, so `hardware` and not backed up; the primary can always mint replacements. Bound
+  to a specific physical token — see [Hardware token identity](#hardware-token-identity).
+  A subkey may instead be *copied* to a card from vault-resident material, which is a
+  materially different credential and says so in its `exposure` — see
+  [On generating versus copying](#on-generating-versus-copying).
 - **Host signing subkey(s)** — `host-resident`. One per host that must sign
   autonomously. Not backed up. Short expiry, declared explicitly with no default. See
   tier note below.
@@ -140,6 +143,12 @@ whose value is a bare duration and nothing else
 in the schema, with **no default**: an operator who hasn't decided a cadence hasn't
 finished declaring the credential. See [ADR-0005](adr/0005-no-protocol-level-defaults.md).
 
+Rotating a credential that lives on more than one token does not require every token to be
+present. The credential rotates; each landing goes stale and is brought forward when its
+token is next in hand, since a backup token in a drawer is the arrangement this design wants
+to encourage rather than penalise. A stale landing is reported, not silently tolerated — see
+[artifact-model.md](artifact-model.md#landings).
+
 Rotation **never destroys history**. Old generations are retained and marked retired so
 that existing ciphertext stays readable and audit history stays intact. See
 [artifact-model.md](artifact-model.md) on generations.
@@ -182,13 +191,35 @@ core's rather than the pgp plugin's, so this holds for every credential type and
 for PGP, and it doubles as the operator's selector: naming one expands to the credentials
 that declare it ([ADR-0039](adr/0039-identity-is-a-core-entity-and-a-selector.md)).
 
+## On generating versus copying
+
+A key can reach a token two ways, and the choice is the operator's rather than the protocol's:
+generated on the card, where the material provably never existed anywhere else, or copied
+there from material the vault holds. Copying does not disturb the original, and it is what
+puts one credential on a second or third token.
+
+**Copying makes a materially weaker credential**, by this document's own core principle: a
+credential in two places has confidentiality `min(place₁, place₂)`. So a copied subkey is
+`offline`, not `hardware`, and declares itself so. What it buys is the other half of that
+same trade — recoverability, and the ability to hold the same identity on a backup token —
+which is exactly the reasoning the [backup policy table](#core-principle-back-up-capability-not-credentials)
+applies everywhere else. An encryption subkey is the case where paying it is usually right,
+and a signing subkey the case where it usually is not.
+
+The mechanism is a published recipe the operator names, `generate-on-card` or `copy-to-card`,
+so the choice is visible in the declaration rather than inferred; see
+[ADR-0065](adr/0065-origin-is-a-recipe-and-discoverability-is-a-parameter.md).
+
 ## Hardware token identity
 
-A hardware-tier credential's schema entry should be able to name the physical token it's
-bound to (e.g. by serial), as durable inventory information — not just "this credential is
-`hardware` tier" but "this credential lives on *this* YubiKey." Mechanism — a YubiKey-config
-plugin exposing name/serial/purpose, or plain schema comments — is undecided; see
-[plugins.md](plugins.md).
+A hardware credential names the physical token it lives on, and does so as a **landing** —
+`landings.<credential>.<device>` — rather than as a field on the credential, because one
+credential may live on more than one token and each residence carries facts of its own: the
+slot, the touch policy, the fingerprint the token reports, and how far behind it has fallen.
+The token's durable inventory (name, serial, purpose) is one record owned by the device
+plugin, which the landing references by name. See
+[ADR-0064](adr/0064-a-landing-is-a-first-class-artifact.md) and
+[plugins.md](plugins.md#landing-a-credential-on-a-token).
 
 ## Resolved questions
 

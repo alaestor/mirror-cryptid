@@ -159,7 +159,7 @@ If a workflow can do something that no sequence of plumbing commands can do, tha
 Two decisions elsewhere are affected, and are noted at their source:
 
 1. **[schema.md](schema.md)** — implicit creation of a break-glass credential from
-   `recovery = "breakglass"` is now the *wrong* call. Declare both, link them explicitly.
+   `meta.recovery = "breakglass"` is now the *wrong* call. Declare both, link them explicitly.
    Convenient magic is exactly what this doc forbids.
 2. **[state.md](state.md)** — the case for the directory-as-record over a journal is
    strengthened from "defer it" to "a journal must never become authoritative", because a

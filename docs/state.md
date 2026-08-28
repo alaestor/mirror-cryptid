@@ -68,6 +68,19 @@ without touching the applet. See [plugins.md](plugins.md#device-secrets),
 [ADR-0054](adr/0054-applet-provisioning-is-declared-by-presence.md), and
 [ADR-0057](adr/0057-device-secrets-are-per-applet-with-a-derived-per-device-materialization.md).
 
+A **landing** — one credential's residence on one token — nests one level deeper than the
+credential it lands, for the same reason and by the same rule:
+`<class>/<type>/<credential>/<device>/<generation>/`. Its public half (a certificate, a
+`.pub`) sits under `public/`; its stub, where the tool keeps one, sits under `private/`,
+because a file a tool is pointed at in place of a private key travels wherever secrets travel
+([ADR-0067](adr/0067-a-hardware-credentials-stub-is-secret-class.md)). A hardware credential
+is therefore the case where `class` is not one value for the whole credential: each artifact
+carries the class its producing plugin declares. Landings version independently of the
+credential and of each other, so a token that was in a drawer during a rotation is simply a
+landing at an older generation until it is next in hand. See
+[ADR-0064](adr/0064-a-landing-is-a-first-class-artifact.md) and
+[schema.md](schema.md#landing).
+
 The operator-facing merge of those per-applet secrets — the `KEY=value` file replacing
 legacy `yubicodes.env` — is a **materialization**, keyed by the device's own name rather
 than any one applet's: `private/yubikey/<device-name>/<generation>/secrets.env`. It sits
