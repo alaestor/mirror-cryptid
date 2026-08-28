@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/core
   - scope/schema
-status: todo
+status: doing
 blocked-by:
   - "[[plan/09-hardware-credentials/01-grilling-landing-credentials-on-a-token]]"
 ---
@@ -27,23 +27,32 @@ decides. `docs/schema.md#landing` is the reference for the option shapes.
 > [[plan/09-hardware-credentials/04-age-on-the-piv-applet]]. Check it off there.
 
 # Tasks
-- [ ] `landings.<credential>.<device>` in the schema module: `recipe` and a plugin-owned
+- [x] `landings.<credential>.<device>` in the schema module: `recipe` and a plugin-owned
       `config`, keyed by the pair so uniqueness is structural
-- [ ] Remove `credentials.<name>.device`; move `recovery` to `meta.recovery` with nothing
+- [x] Remove `credentials.<name>.device`; move `recovery` to `meta.recovery` with nothing
       reading it but `explain` and `recover`
-- [ ] Remove the `hardware` => `public` default on `class`; let each artifact carry the
+- [x] Remove the `hardware` => `public` default on `class`; let each artifact carry the
       class its producing plugin declares
-- [ ] Remove `provision.<applet>.touchPolicy` from the device module
-- [ ] Evaluation-time refusals: at most one `generate-on-card` landing per credential, with
+- [x] Remove `provision.<applet>.touchPolicy` from the device module
+- [x] Evaluation-time refusals: at most one `generate-on-card` landing per credential, with
       the remedy named in the message; a `recipe` the credential's plugin does not publish
-- [ ] Path derivation: `<class>/<type>/<credential>/<device>/<timestamp>@<N>/`, public half
+- [x] Path derivation: `<class>/<type>/<credential>/<device>/<timestamp>@<N>/`, public half
       and stub on their respective sides
-- [ ] Verb dispatch on a landing as a target, through the credential's `type`
-- [ ] Stale-landing detection in `verify`: a landing behind the credential's current
+- [x] Verb dispatch on a landing as a target, through the credential's `type`
+- [x] Stale-landing detection in `verify`: a landing behind the credential's current
       generation is a PROBLEM, never drift that self-heals
-- [ ] `card-present: <device>` as a serial assertion in core's precheck
+- [ ] `card-present: <device>` as a serial assertion in core's precheck -- no requirement
+      kind or serial-enumeration call exists yet; genuinely new plugin-facing surface, not
+      attempted this pass
 - [ ] Invocation ordering by (device, applet), with the cached-PIN fallback where ordering
-      cannot preserve the applet session
+      cannot preserve the applet session -- nothing in `cascade.py`/`session.py` orders a
+      multi-target invocation at all yet; see the confirming checklist item in
+      [[plan/09-hardware-credentials/04-age-on-the-piv-applet]], which assumes this exists
+      by the time it runs
 - [ ] Reset annotation enumerates landings on the applet, slot-scoped where the applet has
-      slots
-- [ ] A read-only verb never prompts: `probe` answers `exists: null` where it would have to
+      slots -- `endangered.by` now walks `landings` (was `credentials.<name>.device`) and
+      names the right credentials; it does not yet carry `landing.config.slot` into the
+      annotation, since no real plugin publishes `slot` yet to make that meaningful
+- [x] A read-only verb never prompts: `probe` answers `exists: null` where it would have to
+      ask for a PIN, rather than asking (ADR-0068); `declared_exists` no longer blames the
+      vault for a landing's `exists: null`

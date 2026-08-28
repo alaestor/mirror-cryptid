@@ -33,6 +33,14 @@ than an opaque tool error.
 > Unblocks a deferred item in [[plan/07-hardware-simulation/06-the-virtual-reader]]: the PIV
 > applet driven by `age-plugin-yubikey`. Check it off there once this lands.
 
+> [!NOTE]
+> Deferred a checklist item from [[plan/09-hardware-credentials/02-landings-in-schema-and-core]]:
+> "Invocation ordering by (device, applet), with the cached-PIN fallback where ordering
+> cannot preserve the applet session." That task's Nix/core work landed without it --
+> nothing in `cascade.py`/`session.py` orders a multi-target invocation yet. The
+> `--pin-policy once` item below assumes the ordering exists by the time this task runs;
+> if it still doesn't, build it here rather than deferring again.
+
 # Tasks
 - [ ] Publish `generate-on-card` in the age schema module; PIV cannot import, so there is no
       second recipe
