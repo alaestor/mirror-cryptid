@@ -109,11 +109,11 @@ than an opaque tool error.
 - [x] Landing `config`: `slot` (mandatory, one of 82-95), `pinPolicy`, `touchPolicy`
 - [x] `plugin_age.tool`: `ykman` with PIN and management key as stdin lines, invocations
       built rather than run so `plan` can print them (`plugin_yubikey.tool`'s shape)
-- [ ] `apply`: `ykman piv keys generate -a eccp256` with the landing's slot and policies,
+- [x] `apply`: `ykman piv keys generate -a eccp256` with the landing's slot and policies,
       then `ykman piv certificates generate` with a cryptid-owned subject; the identity stub
       derived from the returned public key, cross-checked against `age-plugin-yubikey
       --identity --serial S --slot N`, and committed as a `secret`-class artifact
-- [ ] `probe`: the landed identity against the credential's current generation, and observed
+- [x] `probe`: the landed identity against the credential's current generation, and observed
       policy drift as a `Finding` -- read through `--identity --slot`/`--list-all`, with
       unavailable attestation reported as its own finding rather than as no drift
 - [ ] The break-glass credential and the `mutually-encryptable` group over the pair, with
