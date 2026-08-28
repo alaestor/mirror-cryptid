@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/age
-status: todo
+status: doing
 blocked-by:
   - "[[plan/09-hardware-credentials/02-landings-in-schema-and-core]]"
 ---
@@ -116,7 +116,7 @@ than an opaque tool error.
 - [x] `probe`: the landed identity against the credential's current generation, and observed
       policy drift as a `Finding` -- read through `--identity --slot`/`--list-all`, with
       unavailable attestation reported as its own finding rather than as no drift
-- [ ] The break-glass credential and the `mutually-encryptable` group over the pair, with
+- [x] The break-glass credential and the `mutually-encryptable` group over the pair, with
       the proof's failure message naming both members and the clashing stanza labels
 - [ ] `--pin-policy once` interacts with core's (device, applet) ordering -- confirm the
       cache survives a same-applet batch and that the fallback engages when it cannot

@@ -791,6 +791,62 @@ class GatedGroup(Plugin):
         self.assertEqual((after.path / "recipients.txt").read_text(), before_text)
 
 
+@unittest.skipUnless(have_age(), "age is not on PATH")
+class IncompatibleRecipientsDiagnosis(unittest.TestCase):
+    """The oldest live bug in this segment (task 04): `age -R` refuses a post-quantum and
+    classic recipient mixed together, but its own message names neither -- this is what
+    turns that refusal into something a person reading `proof`'s failure can act on."""
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+
+    def merged(self, pairs: list[tuple[str, str]]) -> Path:
+        output = self.tmp / "recipients.txt"
+        lines = []
+        for member, recipient in pairs:
+            lines.append(f"# {member}")
+            lines.append(recipient)
+        output.write_text("\n".join(lines) + "\n")
+        return output
+
+    def test_a_real_mismatched_pair_names_both_members_and_their_labels(self):
+        classic_id, pq_id = self.tmp / "classic.txt", self.tmp / "pq.txt"
+        tool.run(["age-keygen", "-o", str(classic_id)])
+        tool.run(["age-keygen", "-pq", "-o", str(pq_id)])
+        classic_rec = tool.run(["age-keygen", "-y", str(classic_id)]).decode().strip()
+        pq_rec = tool.run(["age-keygen", "-y", str(pq_id)]).decode().strip()
+
+        output = self.merged(
+            [("alice/classic", classic_rec), ("alice/break-glass", pq_rec)]
+        )
+
+        proved, reason = plugin_age.roundtrip.round_trip_group(
+            output, Home(self.tmp), ["alice/classic", "alice/break-glass"]
+        )
+
+        self.assertFalse(proved)
+        self.assertIn("alice/classic (classic)", reason)
+        self.assertIn("alice/break-glass (post-quantum)", reason)
+
+    def test_stanza_label_tells_classic_from_post_quantum(self):
+        self.assertEqual(plugin_age.roundtrip._stanza_label("age1abc"), "classic")
+        self.assertEqual(
+            plugin_age.roundtrip._stanza_label("age1pq1abc"), "post-quantum"
+        )
+
+    def test_diagnosis_names_every_labelled_member_in_the_file(self):
+        output = self.merged(
+            [("a", "age1aaaa"), ("b", "age1pq1bbbb"), ("c", "age1cccc")]
+        )
+
+        reason = plugin_age.roundtrip._incompatible_recipients_diagnosis(output)
+
+        self.assertIn("a (classic)", reason)
+        self.assertIn("b (post-quantum)", reason)
+        self.assertIn("c (classic)", reason)
+
+
 class Tool(unittest.TestCase):
     """The PIV-landing half of this module's tool surface (task 04): `ykman`,
     `age-plugin-yubikey`, and the stdin mechanism `ykman` takes a PIN or management key

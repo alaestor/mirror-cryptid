@@ -36,6 +36,37 @@ def round_trip(identity: Path, recipient: str) -> tuple[bool, str]:
     return True, "encrypted and decrypted a fresh random payload with its own identity"
 
 
+def _stanza_label(recipient: str) -> str:
+    """`age`'s own two encryption stanza families, told apart the same way
+    `selftest.check_age_keygen_postquantum` does: the `age1pq1` prefix versus everything
+    else. This is a label for a diagnostic, not a third algorithm this plugin invents."""
+    return "post-quantum" if recipient.startswith("age1pq1") else "classic"
+
+
+def _incompatible_recipients_diagnosis(output: Path) -> str:
+    """Name what `age`'s own "incompatible recipients" error leaves opaque: which members
+    clash and which stanza label each carries.
+
+    `age -R` refuses outright rather than encrypting a stanza half of a pairing could never
+    read (ADR-0046's rule, enforced by the tool, not derived here) -- but its message names
+    no recipient, so a mismatched pair surfacing after schema-time drift would otherwise be
+    undiagnosable from `proof` alone. The merged file already carries a `# member` comment
+    above each recipient (`merged_text`), so this rereads `output` rather than the
+    credentials' boxes a second time.
+    """
+    labelled: list[str] = []
+    lines = output.read_text().splitlines()
+    name = None
+
+    for line in lines:
+        if line.startswith("# "):
+            name = line[2:]
+        elif line:
+            labelled.append(f"{name or '?'} ({_stanza_label(line)})")
+
+    return "clashing recipients: " + ", ".join(labelled)
+
+
 def round_trip_group(output: Path, home: Home, members: list[str]) -> tuple[bool, str]:
     """Encrypt once to the merged file, decrypt with every member's own identity.
 
@@ -50,6 +81,8 @@ def round_trip_group(output: Path, home: Home, members: list[str]) -> tuple[bool
     try:
         ciphertext = tool.run(["age", "-R", str(output), "-o", "-"], stdin=payload)
     except Refused as error:
+        if "incompatible recipients" in str(error):
+            return False, _incompatible_recipients_diagnosis(output)
         return False, str(error)
 
     for member in members:
