@@ -31,6 +31,8 @@ from unittest.mock import patch
 import cryptid
 from cryptid import generations, manifest, plugin_age, plugins
 from cryptid.home import Home
+from cryptid.plugin_age import tool
+from cryptid.plugin_age.errors import Refused
 
 TARGET = "alice/laptop-age"
 
@@ -786,6 +788,51 @@ class GatedGroup(Plugin):
         after = self.merged()
         self.assertEqual(after.name, before_name)
         self.assertEqual((after.path / "recipients.txt").read_text(), before_text)
+
+
+class Tool(unittest.TestCase):
+    """The PIV-landing half of this module's tool surface (task 04): `ykman`,
+    `age-plugin-yubikey`, and the stdin mechanism `ykman` takes a PIN or management key
+    through -- mirrors `test_plugin_yubikey.py`'s own `Tool` class, for the tool it wraps
+    the same way."""
+
+    def test_ykman_builds_an_argv_and_runs_it(self):
+        with patch.object(tool, "run", return_value=b"ok") as run:
+            self.assertEqual(tool.ykman("piv", "info"), b"ok")
+
+        run.assert_called_once_with(["ykman", "piv", "info"])
+
+    def test_age_plugin_yubikey_builds_an_argv_and_runs_it(self):
+        with patch.object(tool, "run", return_value=b"ok") as run:
+            self.assertEqual(
+                tool.age_plugin_yubikey("--identity", "--serial", "1"), b"ok"
+            )
+
+        run.assert_called_once_with(["age-plugin-yubikey", "--identity", "--serial", "1"])
+
+    def test_run_stdin_feeds_lines_in_order_and_never_on_argv(self):
+        with patch("subprocess.run") as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = b"ok"
+
+            tool.run_stdin(["ykman", "piv", "keys", "generate"], ["123456", "management"])
+
+        argv, kwargs = run.call_args
+        self.assertEqual(argv[0], ["ykman", "piv", "keys", "generate"])
+        self.assertEqual(kwargs["input"], b"123456\nmanagement\n")
+        self.assertNotIn("123456", argv[0])
+        self.assertNotIn("management", argv[0])
+
+    def test_a_nonzero_exit_is_refused_with_stderr(self):
+        with patch("subprocess.run") as run:
+            run.return_value.returncode = 1
+            run.return_value.stdout = b""
+            run.return_value.stderr = b"no device found\n"
+
+            with self.assertRaises(Refused) as refusal:
+                tool.ykman("piv", "info")
+
+        self.assertIn("no device found", str(refusal.exception))
 
 
 class NoExpect(unittest.TestCase):

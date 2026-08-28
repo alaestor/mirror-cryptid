@@ -107,7 +107,7 @@ than an opaque tool error.
 - [x] Publish `generate-on-card` in the age schema module; PIV cannot import, so there is no
       second recipe
 - [x] Landing `config`: `slot` (mandatory, one of 82-95), `pinPolicy`, `touchPolicy`
-- [ ] `plugin_age.tool`: `ykman` with PIN and management key as stdin lines, invocations
+- [x] `plugin_age.tool`: `ykman` with PIN and management key as stdin lines, invocations
       built rather than run so `plan` can print them (`plugin_yubikey.tool`'s shape)
 - [ ] `apply`: `ykman piv keys generate -a eccp256` with the landing's slot and policies,
       then `ykman piv certificates generate` with a cryptid-owned subject; the identity stub
