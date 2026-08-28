@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/pgp
-status: todo
+status: doing
 blocked-by:
   - "[[plan/09-hardware-credentials/02-landings-in-schema-and-core]]"
 ---
