@@ -222,6 +222,11 @@ let
                 type = credentials.${credentialName}.type;
                 credential = credentialName;
                 device = deviceName;
+                # Carried for the same reason `deviceSecrets.serial` is (ADR-0059): the
+                # plugin scopes every invocation to one physical token and never learns
+                # the shape of `devices.<name>` to look this back up itself. `null` when
+                # undeclared, the same as there.
+                serial = top.devices.${deviceName}.serial;
               };
             }) perDevice
           ) landingsByCredential
