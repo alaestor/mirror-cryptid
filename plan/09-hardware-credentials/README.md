@@ -38,7 +38,10 @@ Two cross-cutting pieces arrive with them:
 Every plugin in this segment goes through the conformance harness from
 [[plan/06-ssh-and-the-plugin-contract]], and every one of them is tested against whatever
 [[plan/07-hardware-simulation]] concluded a double may prove -- with touch enforcement
-sitting on the uncoverable list unless that grilling found a way.
+sitting on the uncoverable list unless that grilling found a way. Its credential half is
+each plugin's own checklist item; its landing half is pulled out on its own, the same
+reason `recover` (`06`) is, as
+[[plan/09-hardware-credentials/08-landing-verbs-through-the-conformance-harness]].
 
 A third deliverable arrives with them, carried as a follow-up since
 [[plan/00-archive/01-grilling/README]] and now promoted to a task of its own:

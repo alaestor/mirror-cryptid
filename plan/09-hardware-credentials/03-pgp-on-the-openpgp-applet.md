@@ -52,4 +52,3 @@ responder from [[plan/07-hardware-simulation/05-the-applet-responder]] is what t
       (free), and one touch spent on the per-purpose function check -- the cheapest proof
       that discriminates, since ADR-0044's gate makes it run on every `apply`
 - [x] Report the landing step destructive at slot granularity, per ADR-0062
-- [ ] Through the conformance harness from [[plan/06-ssh-and-the-plugin-contract]]

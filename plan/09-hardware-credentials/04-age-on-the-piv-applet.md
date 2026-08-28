@@ -120,4 +120,3 @@ than an opaque tool error.
       the proof's failure message naming both members and the clashing stanza labels
 - [ ] `--pin-policy once` interacts with core's (device, applet) ordering -- confirm the
       cache survives a same-applet batch and that the fallback engages when it cannot
-- [ ] Through the conformance harness

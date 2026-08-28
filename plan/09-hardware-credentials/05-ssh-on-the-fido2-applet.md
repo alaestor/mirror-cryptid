@@ -41,4 +41,3 @@ policy in the announcement, or the drumbeat lies about what the operator is abou
       by `meta.recovery` and **not** grouped under `mutually-encryptable` -- `ssh` publishes
       `grant-usable`, and the encryption question is unanswerable rather than false
 - [x] Tier-one recording stand-ins only
-- [ ] Through the conformance harness
