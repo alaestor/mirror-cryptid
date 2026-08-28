@@ -7,6 +7,8 @@ result-*
 node_modules
 dist
 coverage
+*.egg-info/
+/uv.lock
 npm-debug.log*
 *.tsbuildinfo
 !.gitignore
