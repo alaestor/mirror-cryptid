@@ -202,7 +202,10 @@ def generate_command(
     `apply` runs (ADR-0031). PIN placeholders match `tool.run_fd_paths`'s tokens -- `oct`
     takes the Admin PIN on `admin` itself and the User PIN on `generate`, two flags in two
     different places, confirmed against a live invocation rather than `--help`'s
-    genuinely-ambiguous placement of them."""
+    genuinely-ambiguous placement of them. `algorithm` is `generate`'s own trailing
+    positional, not a `--algo` flag -- there is no such flag; confirmed against `oct admin
+    generate --help` and by running the built argv against the hardware double, where
+    `--algo` is rejected outright as an unknown argument."""
     argv = [
         "oct",
         "admin",
@@ -213,8 +216,6 @@ def generate_command(
         "generate",
         "--output",
         str(output),
-        "--algo",
-        OCT_ALGORITHMS[algorithm],
         "--user-pin",
         "{user}",
     ]
@@ -227,6 +228,8 @@ def generate_command(
 
     for userid in userids:
         argv += ["--userid", userid]
+
+    argv.append(OCT_ALGORITHMS[algorithm])
 
     return argv
 
