@@ -85,7 +85,7 @@ top@{ inputs, ... }:
           --argstr file ${../../tests/schema/valid/full.nix} \
           ${config.cryptid.schemaEvaluator} > "$CRYPTID_TEST_MANIFEST"
         cd ${inputs.self}
-        PYTHONPATH=src ${lib.getExe pkgs.python3} -m unittest discover \
+        PYTHONPATH=src ${lib.getExe config.packages.hardware-double-python} -m unittest discover \
           --start-directory tests --top-level-directory tests 2>&1 | tee $out
       '';
 

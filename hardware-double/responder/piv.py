@@ -2,6 +2,19 @@
 `change-management-key`, `ykman piv reset`, and key generation actually drive, and nothing
 else.
 
+Since [ADR-0074](../../docs/adr/0074-the-double-may-depend-on-a-real-crypto-library.md),
+GENERATE ASYMMETRIC KEY PAIR mints a real P-256 key via `cryptography`
+(`ec.generate_private_key`), and GENERAL AUTHENTICATE can sign with it -- both under
+[ADR-0072](../../docs/adr/0072-the-double-implements-p-256-and-never-handles-real-material.md)'s
+still-standing guardrails: the private key never leaves `PIVApplet.keys`, this module is
+never importable from `src/cryptid/`, and every key it produces belongs to a simulated card
+that exists for the length of one test -- never real material, and never asked to be.
+
+> [!CAUTION]
+> The keys this module generates and signs with are for a simulated card that exists for
+> the length of one test. This code lives only under `hardware-double/`, never
+> `src/cryptid/`, and must never be given real key material.
+
 APDU shapes verified against NIST SP 800-73-4 Part 2 ("Interfaces for Personal Identity
 Verification -- Part 2: PIV Card Application Card Command Interface",
 nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-73-4.pdf), not against `ykman`'s
@@ -21,7 +34,19 @@ source:
   the client requests a witness (dynamic auth template '7C' containing an empty
   witness tag '80'), decrypts and returns it alongside its own challenge, and the card
   replies with the challenge encrypted under the same key -- verified against the spec's
-  own worked example byte-for-byte, algorithm identifier '00' (3-key Triple DES-ECB).
+  own worked example byte-for-byte, algorithm identifier '00' (3-key Triple DES-ECB). A
+  second shape, P1 '11' (ECCP256) and P2 a key-reference slot, is a raw ECDSA sign over
+  the request's own '81'-tagged message -- confirmed against
+  `yubikit.piv.PivSession._use_private_key`'s request shape, not the spec's more general
+  template, since RSA/decrypt/key-agreement are not modelled.
+- GENERATE ASYMMETRIC KEY PAIR (INS '47'), section 3.2.5 -- P2 is the key-reference slot,
+  data is `AC <len> 80 01 <algorithm>`; only algorithm '11' (ECCP256) is implemented
+  (ADR-0072). Requires management-key authentication, like a real card.
+- GET/PUT DATA (INS 'CB'/'DB'), section 3.1.2, P1/P2 always '3F FF' -- generic object
+  storage keyed by the request's own '5C'-tagged object ID, so `ykman piv certificates
+  generate`'s self-signed certificate (opaque to this responder) round-trips. PUT DATA
+  requires management-key authentication; GET DATA does not, matching a real card's own
+  distinction between administering the card and reading a certificate off it.
 - Reset (INS 'FB', P1/P2 '00'/'00') is proprietary to YubiKey's PIV applet, not SP
   800-73-4 -- verified against Yubico's own PIV APDU reference
   (docs.yubico.com/yesdk/users-manual/application-piv/apdu/reset-piv.html) since no NIST
@@ -42,6 +67,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from cryptography.hazmat.primitives.asymmetric import ec, utils
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
 from .apdu import (
     SW_AUTH_METHOD_BLOCKED,
     SW_CONDITIONS_NOT_SATISFIED,
@@ -54,6 +83,7 @@ from .apdu import (
     CommandAPDU,
     response,
     sw_retries_remaining,
+    tlv,
 )
 from .des import triple_des_ecb_decrypt, triple_des_ecb_encrypt
 
@@ -68,6 +98,13 @@ _KEY_REF_PIN = 0x80
 _KEY_REF_PUK = 0x81
 _KEY_REF_MGMT = 0x9B
 _CRT_TO_SLOT = {0x9A: "auth", 0x9C: "sign", 0x9D: "keyMgmt", 0x9E: "cardAuth"}
+
+# docs/adr/0072 (guardrails) + docs/adr/0074 (real dependency permitted): the only
+# algorithm this double ever generates. SP 800-73-4's own algorithm identifier for it,
+# reused as `yubikit.piv.KEY_TYPE.ECCP256`'s wire value too (confirmed against
+# `yubikit/piv.py`'s own `generate_key`/`_parse_device_public_key`, not `--help`, since
+# `ykman` has none for this).
+_ALGORITHM_ECCP256 = 0x11
 
 # GET VERSION (INS 'FD') is proprietary to YubiKey's PIV applet, like reset -- every real
 # client built against yubikit (`ykman` included) sends it immediately after SELECT,
@@ -84,6 +121,31 @@ def _pad(data: bytes) -> bytes:
     """Both the PIN and PUK are compared as fixed 8-byte fields, short values padded
     with 'FF' per SP 800-73-4 section 2.4.3."""
     return (data + b"\xff" * 8)[:8]
+
+
+def _unpack_object_id(
+    data: bytes, return_rest: bool = False
+) -> bytes | None | tuple[bytes | None, bytes]:
+    """`5C <len> <object id>`, GET/PUT DATA's own way of naming the object -- the ID
+    itself is opaque to this responder (see `PIVApplet.objects`'s own docstring)."""
+    if len(data) < 2 or data[0] != 0x5C:
+        return (None, b"") if return_rest else None
+    object_id = data[2 : 2 + data[1]]
+    if len(object_id) != data[1]:
+        return (None, b"") if return_rest else None
+    if return_rest:
+        return object_id, data[2 + data[1] :]
+    return object_id
+
+
+def _unpack_generate_algorithm(data: bytes) -> int | None:
+    """`AC <len> 80 01 <algorithm>`, GENERATE ASYMMETRIC KEY PAIR's own request body."""
+    if len(data) < 2 or data[0] != 0xAC:
+        return None
+    inner = data[2 : 2 + data[1]]
+    if len(inner) < 3 or inner[0] != 0x80 or inner[1] != 0x01:
+        return None
+    return inner[2]
 
 
 @dataclass
@@ -111,7 +173,16 @@ class PIVApplet:
     management_key: bytes = _DEFAULT_MANAGEMENT_KEY
     pin_verified: bool = False
     management_key_authenticated: bool = False
-    keys: dict[str, bool] = field(default_factory=dict)
+    # Real EC private keys (ADR-0074), keyed by slot -- never exported off this object;
+    # only the public point (GENERATE's own response) and signatures ever leave it, the
+    # same shape a real card's own key isolation takes.
+    keys: dict[str, ec.EllipticCurvePrivateKey] = field(default_factory=dict)
+    # PUT DATA/GET DATA objects (SP 800-73-4 section 3.1.2), keyed by the raw object ID
+    # bytes carried in tag '5C' -- generic blob storage, not certificate-shaped, since
+    # nothing here needs to parse what a client stores (`ykman piv certificates
+    # generate`'s self-signed X.509 cert is opaque to this responder, same as the
+    # OpenPGP applet's own read-without-understanding stance elsewhere in this module).
+    objects: dict[bytes, bytes] = field(default_factory=dict)
     _pending_witness: bytes | None = None
 
     def reset(self) -> None:
@@ -121,6 +192,7 @@ class PIVApplet:
         self.pin_verified = False
         self.management_key_authenticated = False
         self.keys = {}
+        self.objects = {}
         self._pending_witness = None
 
     def deselect(self) -> None:
@@ -150,6 +222,8 @@ class PIVApplet:
             return self._generate_asymmetric_key_pair(apdu)
         if apdu.ins == 0xCB:
             return self._get_data(apdu)
+        if apdu.ins == 0xDB:
+            return self._put_data(apdu)
         return response(b"", SW_INS_NOT_SUPPORTED)
 
     def _verify(self, apdu: CommandAPDU) -> bytes:
@@ -209,8 +283,14 @@ class PIVApplet:
         return response(b"", SW_OK)
 
     def _general_authenticate(self, apdu: CommandAPDU) -> bytes:
-        # Only the '9B' management-key mutual-authentication handshake (algorithm '00',
-        # 3-key Triple DES-ECB) is modelled -- see the module docstring.
+        # Two shapes: the '9B' management-key mutual-authentication handshake (algorithm
+        # '00', 3-key Triple DES-ECB), and -- since ADR-0074 -- a raw ECDSA sign over one
+        # of the generated slots, P1 the algorithm reference and P2 the key reference,
+        # confirmed against `yubikit.piv.PivSession._use_private_key`'s own request shape
+        # rather than the NIST spec's more general template, since the double never
+        # implements the RSA/decrypt/key-agreement variants of this instruction.
+        if apdu.p1 == _ALGORITHM_ECCP256:
+            return self._sign(apdu)
         if apdu.p1 != 0x00 or apdu.p2 != _KEY_REF_MGMT:
             return response(b"", SW_WRONG_P1P2)
         if apdu.data == b"\x7c\x02\x80\x00":
@@ -241,6 +321,34 @@ class PIVApplet:
         body = b"\x7c\x0a\x82\x08" + encrypted_challenge
         return response(body, SW_OK)
 
+    def _sign(self, apdu: CommandAPDU) -> bytes:
+        """GENERAL AUTHENTICATE's sign shape: `7C <len> 82 00 81 <len> <message>`, an
+        empty '82' (the response placeholder) followed by the already-hashed message to
+        sign -- `yubikit.piv.PivSession.sign`'s own `_pad_message` does the hashing and
+        padding client-side, so what arrives here is exactly a P-256-sized (32-byte)
+        digest, never the original message. Response mirrors the request's own template:
+        `7C <len> 82 <len> <DER-encoded ECDSA signature>`."""
+        slot = _CRT_TO_SLOT.get(apdu.p2)
+        key = self.keys.get(slot) if slot is not None else None
+        if key is None:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+
+        body = apdu.data
+        if len(body) < 2 or body[0] != 0x7C:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        inner = body[2 : 2 + body[1]]
+        if len(inner) < 2 or inner[0] != 0x82:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        rest = inner[2 + inner[1] :]
+        if len(rest) < 2 or rest[0] != 0x81:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        message = rest[2 : 2 + rest[1]]
+        if len(message) != rest[1]:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+
+        signature = key.sign(message, ec.ECDSA(utils.Prehashed(SHA256())))
+        return response(tlv(0x7C, tlv(0x82, signature)), SW_OK)
+
     def _reset_applet(self, apdu: CommandAPDU) -> bytes:
         if apdu.p1 != 0x00 or apdu.p2 != 0x00:
             return response(b"", SW_WRONG_P1P2)
@@ -255,21 +363,61 @@ class PIVApplet:
         return response(_REPORTED_VERSION, SW_OK)
 
     def _get_data(self, apdu: CommandAPDU) -> bytes:
-        # GET DATA (INS 'CB'), P1/P2 '3F FF', section 3.1.2: every object `ykman`'s PIV
-        # CLI probes for at session-start (pivman's own bookkeeping object, chuid,
-        # discovery) is one this responder does not model, so this always reports the
-        # object absent -- '6A 82', not '6D 00' -- which is exactly the status
-        # `get_pivman_data`'s own `except ApduError` branch treats as "no data yet,
-        # start blank" rather than an error worth surfacing.
+        # GET DATA (INS 'CB'), P1/P2 '3F FF', section 3.1.2: request is `5C <len>
+        # <object id>`. Most objects `ykman`'s PIV CLI probes for at session-start
+        # (pivman's own bookkeeping object, chuid, discovery) are ones this responder
+        # never had anything written to -- reported absent, '6A 82' not '6D 00', which is
+        # exactly the status `get_pivman_data`'s own `except ApduError` branch treats as
+        # "no data yet, start blank" rather than a failure worth surfacing. Since
+        # ADR-0074, an object PUT DATA actually wrote (a certificate, most likely) comes
+        # back for real, wrapped the same way `put_object`/`get_object` in `yubikit.piv`
+        # expect: `53 <len> <data>`.
         if apdu.p1 != 0x3F or apdu.p2 != 0xFF:
             return response(b"", SW_WRONG_P1P2)
-        return response(b"", SW_FILE_NOT_FOUND)
+        object_id = _unpack_object_id(apdu.data)
+        if object_id is None:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        stored = self.objects.get(object_id)
+        if stored is None:
+            return response(b"", SW_FILE_NOT_FOUND)
+        return response(tlv(0x53, stored), SW_OK)
+
+    def _put_data(self, apdu: CommandAPDU) -> bytes:
+        # PUT DATA (INS 'DB'), P1/P2 '3F FF': `5C <len> <object id> 53 <len> <data>`,
+        # confirmed against `yubikit.piv.PivSession.put_object`'s own request shape.
+        # Requires management-key authentication, like GENERATE -- writing an object is
+        # no less a card-administration action than minting a key.
+        if apdu.p1 != 0x3F or apdu.p2 != 0xFF:
+            return response(b"", SW_WRONG_P1P2)
+        if not self.management_key_authenticated:
+            return response(b"", SW_SECURITY_NOT_SATISFIED)
+        object_id, rest = _unpack_object_id(apdu.data, return_rest=True)
+        if object_id is None or len(rest) < 2 or rest[0] != 0x53:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        data = rest[2 : 2 + rest[1]]
+        if len(data) != rest[1]:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        self.objects[object_id] = data
+        return response(b"", SW_OK)
 
     def _generate_asymmetric_key_pair(self, apdu: CommandAPDU) -> bytes:
+        # GENERATE ASYMMETRIC KEY PAIR (INS '47'): `AC <len> 80 01 <algorithm>` (plus,
+        # optionally, pin/touch-policy tags this responder does not need to read since it
+        # enforces neither) -- confirmed against `yubikit.piv.PivSession.generate_key`'s
+        # own request shape, which carries no outer '7C' wrapper unlike GENERAL
+        # AUTHENTICATE. Only `_ALGORITHM_ECCP256` is ever implemented, per ADR-0072.
         slot = _CRT_TO_SLOT.get(apdu.p2)
         if apdu.p1 != 0x00 or slot is None:
             return response(b"", SW_INCORRECT_PARAMETERS)
         if not self.management_key_authenticated:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
-        self.keys[slot] = True
-        return response(bytes([0x7F, 0x49, 0x00]), SW_OK)
+        algorithm = _unpack_generate_algorithm(apdu.data)
+        if algorithm != _ALGORITHM_ECCP256:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+
+        private_key = ec.generate_private_key(ec.SECP256R1())
+        self.keys[slot] = private_key
+        point = private_key.public_key().public_bytes(
+            Encoding.X962, PublicFormat.UncompressedPoint
+        )
+        return response(tlv(0x7F49, tlv(0x86, point)), SW_OK)

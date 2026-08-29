@@ -17,6 +17,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from cryptography.hazmat.primitives.asymmetric import ec
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware-double"))
 
 from responder import CommandAPDU, OpenPGPApplet, PIVApplet  # noqa: E402
@@ -299,9 +301,10 @@ class PIVKeyGeneration(unittest.TestCase):
         applet.handle(_c(0x00, 0x87, 0x00, 0x9B, body))
         self.assertTrue(applet.management_key_authenticated)
 
-        response = applet.handle(_c(0x00, 0x47, 0x00, 0x9A))
+        response = applet.handle(_c(0x00, 0x47, 0x00, 0x9A, b"\xac\x03\x80\x01\x11"))
         self.assertEqual(response[-2:], SW_OK)
-        self.assertEqual(applet.keys, {"auth": True})
+        self.assertEqual(applet.keys.keys(), {"auth"})
+        self.assertIsInstance(applet.keys["auth"], ec.EllipticCurvePrivateKey)
 
 
 class PIVReset(unittest.TestCase):
@@ -320,8 +323,8 @@ class PIVReset(unittest.TestCase):
         challenge = bytes(range(1, 9))
         body = b"\x7c\x16\x80\x08" + witness + b"\x81\x08" + challenge + b"\x82\x00"
         applet.handle(_c(0x00, 0x87, 0x00, 0x9B, body))
-        applet.handle(_c(0x00, 0x47, 0x00, 0x9A))
-        self.assertEqual(applet.keys, {"auth": True})
+        applet.handle(_c(0x00, 0x47, 0x00, 0x9A, b"\xac\x03\x80\x01\x11"))
+        self.assertEqual(applet.keys.keys(), {"auth"})
 
         for _ in range(3):
             applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"000000\xff\xff"))
