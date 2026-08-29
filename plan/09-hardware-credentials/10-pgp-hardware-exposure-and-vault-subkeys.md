@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/pgp
   - scope/schema
-status: todo
+status: done
 ---
 
 Widen `pgp`'s scope to what [ADR-0070](../../docs/adr/0070-pgp-accepts-hardware-exposure-for-a-primary-and-the-sig-collision-is-unrepresentable.md)
@@ -37,10 +37,11 @@ The design is settled; this implements it.
       device, with the remedy named in the message -- `modules/plugins/_schema/pgp.nix`'s
       `schema` module, reading `landingsByCredential` to find the collision and naming both
       credentials plus the remedy (land elsewhere, or don't land the primary there).
-- [ ] `verify` finding for a sole certifier -- a `hardware` credential whose only copy is on
+- [x] `verify` finding for a sole certifier -- a `hardware` credential whose only copy is on
       one token -- named `sole-certifier`, levelled by the operator
       ([[plan/09-hardware-credentials/12-the-settings-block-and-named-diagnostics]]).
-      **Deferred**: blocked on `12`'s settings block landing first, per the sprint queue.
+      `plugin_pgp/verbs.py`'s `sole_certifier`, a WARNING when a `hardware`-exposure
+      primary lands on zero or one device.
 - [x] Fixtures: a `hardware` primary accepted; the SIG collision refused; an `offline`
       subkey under a primary accepted -- `tests/schema/valid/pgp-hardware-primary.nix`,
       `tests/schema/refused/pgp-sig-slot-collision.nix`,

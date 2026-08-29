@@ -442,6 +442,8 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
             }
         )
 
+    findings += sole_certifier(target, request["schema"])
+
     return {
         "requires": [],
         "actions": [],
@@ -449,6 +451,43 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         "facts": {"exists": known["exists"]},
         "findings": findings,
     }
+
+
+def sole_certifier(
+    target: dict[str, Any], schema: dict[str, Any]
+) -> list[dict[str, str]]:
+    """A `hardware`-exposure certification primary (ADR-0070) landed on one token only.
+
+    Not a refusal (`pgp.nix`'s SIG-collision assertion already refuses the one shape that
+    is genuinely unrepresentable): a single landing is a legitimate, if fragile, choice --
+    the only copy of the primary lives on whichever token holds it, and losing that token
+    loses certification. `verify` says so; the operator decides whether that is the
+    deployment they meant (ADR-0073's whole point), rather than cryptid refusing a
+    declaration that is not wrong, only exposed.
+    """
+    if target["attributes"].get("exposure") != "hardware":
+        return []
+
+    landed_on = [
+        landing
+        for landing in schema.get("landings", {}).values()
+        if landing.get("credential") == target["name"]
+    ]
+
+    if len(landed_on) > 1:
+        return []
+
+    return [
+        {
+            "level": "warning",
+            "message": (
+                "this hardware-exposure certification primary is landed on "
+                f"{'no device' if not landed_on else 'only one device'}; losing "
+                "that token loses the only copy of the certifier"
+            ),
+            "name": "sole-certifier",
+        }
+    ]
 
 
 def facts(observed: dict[str, Any]) -> dict[str, Any]:

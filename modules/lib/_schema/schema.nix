@@ -53,6 +53,7 @@ let
     "pgp-secret-material-missing"
     "pgp-algorithm-agrees"
     "pgp-expiry-imminent"
+    "sole-certifier"
     "ssh-group-materialization"
     "ssh-landing-nothing-recorded"
     "ssh-landing-unconfirmable"

@@ -539,6 +539,27 @@ class HardwarePrimary(Plugin):
             generations.current(self.home.artifact("secret", "pgp", TARGET))
         )
 
+    def test_probe_warns_of_a_sole_certifier_with_no_landing(self):
+        probed = self.run_verb("probe")
+
+        [finding] = [
+            entry for entry in probed["findings"] if entry["name"] == "sole-certifier"
+        ]
+        self.assertEqual(finding["level"], "warning")
+
+    def test_probe_says_nothing_with_two_landings(self):
+        self.schema["landings"] = {
+            f"{TARGET}/one": {"credential": TARGET},
+            f"{TARGET}/two": {"credential": TARGET},
+        }
+        self.manifest = manifest.Manifest(self.schema)
+
+        probed = self.run_verb("probe")
+
+        self.assertFalse(
+            [entry for entry in probed["findings"] if entry["name"] == "sole-certifier"]
+        )
+
 
 @unittest.skipUnless(have_sq(), "sq is not on PATH")
 class Probe(Plugin):

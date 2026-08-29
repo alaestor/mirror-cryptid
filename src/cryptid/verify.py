@@ -112,6 +112,7 @@ NAMES = frozenset(
         "pgp-secret-material-missing",
         "pgp-algorithm-agrees",
         "pgp-expiry-imminent",
+        "sole-certifier",
         # plugin_ssh
         "ssh-group-materialization",
         "ssh-landing-nothing-recorded",
