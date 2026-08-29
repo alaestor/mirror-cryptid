@@ -1,14 +1,17 @@
-# `certifiedBy` is a claim about vault residency, not a relationship that can be asserted later
+# `certifiedBy` is a claim about co-residency, not a relationship that can be asserted later
 
 [ADR-0070](0070-pgp-accepts-hardware-exposure-for-a-primary-and-the-sig-collision-is-unrepresentable.md)
 gave a subkey a `certifiedBy` edge naming the primary that certifies it, and
 [ADR-0065](0065-origin-is-a-recipe-and-discoverability-is-a-parameter.md) gave a landing two
 origin recipes. Nothing said what happens when one credential carries both, and the pair is
 representable today: `modules/plugins/_schema/pgp.nix` lists `generate-on-card` with no
-`certifiedBy` interaction at all. **A credential may not name a `certifiedBy` primary and
-carry a `generate-on-card` landing.** `certifiedBy` says a specific primary's secret key
-signed this key's binding signature, and that sentence can only be made true where both
-secrets are in one process at one moment — which is the vault, and only the vault.
+`certifiedBy` interaction at all. **A credential may not name a `certifiedBy` primary it is
+not co-resident with**: vault-resident when the subkey is minted in the vault, landed on the
+same device when the subkey is minted on card. `certifiedBy` says a specific primary's secret
+key signed this key's binding signature, and that sentence can only be made true where both
+secrets are in one place at one moment. There are exactly two such places — one vault, or one
+card — and no offline primary can reach across into a token to make it true of material
+generated there.
 
 The immediate evidence is a signing subkey. An RFC 4880 binding for a sign-capable subkey
 carries an embedded primary key binding signature (type `0x19`), made *by the subkey* over a
@@ -19,9 +22,13 @@ bind` is implemented rather than a missing flag. But the tool limitation is corr
 not the decision. `sq` is a tool and tools change;
 [ADR-0017](0017-recovery-invariant-binds-instructions-not-toolchain-availability.md) already
 refuses to let toolchain availability carry a design invariant. The decision is that
-"certified by that primary" is a fact established *when material is minted*, and a recipe
-whose whole value proposition is that material never existed off the token is a recipe where
-that fact was never establishable.
+"certified by that primary" is a fact established *when material is minted*, by whatever held
+both secrets at that moment. For `copy-to-card` that is the vault. For `generate-on-card` it
+is the card itself, which mints a whole keyset in one invocation and signs its own subkey
+bindings ([ADR-0076](0076-an-on-card-keyset-is-one-certificate.md)) — so the field is
+perfectly meaningful there, and names a primary landed on that same device. What is never
+establishable is the third case the schema currently permits: an offline primary named by
+material that was generated on a token it has never been inside.
 
 An operator loses nothing they did not already choose. `copy-to-card` mints the subkey in the
 vault under its primary and stages it onto the token, and ADR-0065 records that it "never
@@ -52,6 +59,12 @@ encrypt and authenticate and a materially different thing for sign, which is the
 "one field, two meanings" failure ADR-0064 was written to eliminate. **Considered:** having
 cryptid speak PSO:COMPUTE DIGITAL SIGNATURE itself to make the card author its own backsig.
 Rejected as the expensive branch to a destination this ADR does not want to reach; the
-model, not the plumbing, is what was wrong. **Considered:** supporting the pair for encrypt
-and authenticate only, since those bind cleanly with no backsig. Rejected for the same
-reason as the first: `certifiedBy`'s meaning would depend on `purpose`.
+model, not the plumbing, is what was wrong. **Considered:** admitting an offline primary for
+encrypt and authenticate only, since those bind cleanly with no backsig. Rejected for the
+same reason as the first: `certifiedBy`'s meaning would depend on `purpose`. Note that
+co-residency is not a carve-out of that kind — it is the rule itself, applies to every
+purpose alike, and turns on where the material was minted rather than on what it is for.
+**Considered:** refusing `certifiedBy` on any `generate-on-card` landing outright, flatly.
+Rejected — it would leave an on-card keyset's subkeys with no declared edge to their primary
+at all, and composition would go back to being inferred from co-location, which
+[ADR-0009](0009-composition-is-declared-not-inferred.md) forbids.

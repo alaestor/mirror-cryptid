@@ -16,7 +16,7 @@ confirmed by `gpg --check-sigs` reporting three good signatures against the hard
 So the keyset's primary is an ordinary declared credential of `hardware` exposure with its
 own landing, and the subkeys name it through `certifiedBy`, whose residency requirement for
 this recipe is co-residence on that same device
-([ADR-0075](0075-certifiedby-is-a-vault-residency-claim.md)). Correlation by matching
+([ADR-0075](0075-certifiedby-is-a-co-residency-claim.md)). Correlation by matching
 `userids` retires with it: inferring composition from string equality is what
 [ADR-0009](0009-composition-is-declared-not-inferred.md) forbids, and two unrelated
 credentials sharing a user ID would have merged silently.
