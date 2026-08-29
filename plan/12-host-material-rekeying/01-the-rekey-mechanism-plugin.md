@@ -4,6 +4,8 @@ tags:
   - scope/core
 status: todo
 blocked-by:
+  - "[[plan/13-deployment-projection/01-grilling-the-projection]]"
+blocked-by:
   - "[[plan/09-hardware-credentials/11-outputs-become-dispatchable]]"
 ---
 
