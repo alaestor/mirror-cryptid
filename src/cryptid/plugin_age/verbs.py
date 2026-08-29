@@ -284,6 +284,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
                     f"the recipient exists but {IDENTITY} does not; the secret key is "
                     "missing or was never produced here"
                 ),
+                "name": "age-secret-material-missing",
             }
         )
 
@@ -312,6 +313,7 @@ def algorithm_agrees(
                 "message": (
                     f"declares algorithm '{declared}', which observation could not confirm"
                 ),
+                "name": "age-algorithm-agrees",
             }
         ]
 
@@ -324,10 +326,17 @@ def algorithm_agrees(
                     f"reads '{observed}'; this needs a plan and an apply, and verify "
                     "will not heal it"
                 ),
+                "name": "age-algorithm-agrees",
             }
         ]
 
-    return [{"level": "ok", "message": f"algorithm is '{declared}', as declared"}]
+    return [
+        {
+            "level": "ok",
+            "message": f"algorithm is '{declared}', as declared",
+            "name": "age-algorithm-agrees",
+        }
+    ]
 
 
 def export(request: dict[str, Any]) -> dict[str, Any]:

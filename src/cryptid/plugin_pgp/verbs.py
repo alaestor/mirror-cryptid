@@ -438,6 +438,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
                     f"the certificate exists but {KEY} does not; the secret key is "
                     "missing or was never produced here"
                 ),
+                "name": "pgp-secret-material-missing",
             }
         )
 
@@ -494,6 +495,7 @@ def algorithm_agrees(
                 "message": (
                     f"declares algorithm '{declared}', which observation could not confirm"
                 ),
+                "name": "pgp-algorithm-agrees",
             }
         ]
 
@@ -506,10 +508,17 @@ def algorithm_agrees(
                     f"'{observed}'; this needs a plan and an apply, and verify will not "
                     "heal it"
                 ),
+                "name": "pgp-algorithm-agrees",
             }
         ]
 
-    return [{"level": "ok", "message": f"algorithm is '{declared}', as declared"}]
+    return [
+        {
+            "level": "ok",
+            "message": f"algorithm is '{declared}', as declared",
+            "name": "pgp-algorithm-agrees",
+        }
+    ]
 
 
 def expiry_is_not_imminent(expires: str | None) -> list[dict[str, str]]:
@@ -520,17 +529,30 @@ def expiry_is_not_imminent(expires: str | None) -> list[dict[str, str]]:
     remaining = datetime.fromisoformat(expires) - now()
 
     if remaining <= timedelta(0):
-        return [{"level": "problem", "message": f"expired on {expires}"}]
+        return [
+            {
+                "level": "problem",
+                "message": f"expired on {expires}",
+                "name": "pgp-expiry-imminent",
+            }
+        ]
 
     if remaining <= WARNING_WINDOW:
         return [
             {
                 "level": "warning",
                 "message": f"expires on {expires}, in {remaining.days} day(s)",
+                "name": "pgp-expiry-imminent",
             }
         ]
 
-    return [{"level": "ok", "message": f"expires on {expires}"}]
+    return [
+        {
+            "level": "ok",
+            "message": f"expires on {expires}",
+            "name": "pgp-expiry-imminent",
+        }
+    ]
 
 
 def expires(reported: str | None) -> str | None:

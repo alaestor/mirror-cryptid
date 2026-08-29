@@ -203,7 +203,13 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
         try:
             expected = group_recipients(home, member_names(attributes["members"]))
         except Refused as error:
-            findings.append({"level": "problem", "message": str(error)})
+            findings.append(
+                {
+                    "level": "problem",
+                    "message": str(error),
+                    "name": "age-group-materialization",
+                }
+            )
         else:
             if expected != observed["recipients"]:
                 findings.append(
@@ -214,6 +220,7 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
                             "members; this needs a plan and an apply, and verify will "
                             "not heal it"
                         ),
+                        "name": "age-group-materialization",
                     }
                 )
             else:
@@ -221,6 +228,7 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
                     {
                         "level": "ok",
                         "message": f"{attributes['output']} matches its members",
+                        "name": "age-group-materialization",
                     }
                 )
 

@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/schema
   - scope/core
-status: todo
+status: done
 ---
 
 Build the `settings` block ADR-0036 introduced on paper and nothing has implemented:
@@ -18,13 +18,21 @@ hardcodes a judgment that has to be unpicked later; the first of them
 `sole-certifier`) is already queued behind it.
 
 # Tasks
-- [ ] `settings.warnings-as-errors` in the schema module, and `--werror`/`--no-werror`
+- [x] `settings.warnings-as-errors` in the schema module, and `--werror`/`--no-werror`
       overriding it per invocation in either direction
-- [ ] `settings.diagnostics.<name>` : enum `off | debug | info | warn | error`
-- [ ] The name set is core's own and closed; an unknown name is refused at **evaluation**,
+- [x] `settings.diagnostics.<name>` : enum `off | debug | info | warn | error`
+- [x] The name set is core's own and closed; an unknown name is refused at **evaluation**,
       with the known names listed in the message
-- [ ] Every finding `verify.py` emits carries its name, and its level is looked up rather
+- [x] Every finding `verify.py` emits carries its name, and its level is looked up rather
       than assumed
-- [ ] A promoted finding changes an exit status and nothing else (ADR-0036) -- no prompt, no
+- [x] A promoted finding changes an exit status and nothing else (ADR-0036) -- no prompt, no
       workflow, no mutation
-- [ ] Fixtures: an unknown diagnostic name refused; a levelled finding accepted
+- [x] Fixtures: an unknown diagnostic name refused; a levelled finding accepted
+
+Landed: `Finding.name`, the closed `NAMES` registry in `src/cryptid/verify.py` (mirrored
+by hand as `diagnosticNames` in `modules/lib/_schema/schema.nix`), `settings.diagnostics.
+<name>` and `settings.warnings-as-errors` in the schema, `verify.leveled`/`verify.failed`
+implementing the override and promotion, and `--werror`/`--no-werror` in `cli.py`. Every
+existing `Finding`/finding-dict site across core and every plugin now carries a name.
+`plugin_pgp/verbs.py`'s deferred `sole-certifier` finding
+([[plan/09-hardware-credentials/10-pgp-hardware-exposure-and-vault-subkeys]]) is next.

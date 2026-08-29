@@ -193,7 +193,13 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
         try:
             certificates = group_certificates(home, member_names(attributes["members"]))
         except Refused as error:
-            findings.append({"level": "problem", "message": str(error)})
+            findings.append(
+                {
+                    "level": "problem",
+                    "message": str(error),
+                    "name": "pgp-group-materialization",
+                }
+            )
         else:
             with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
                 work = Path(scratch) / "sq-home"
@@ -212,6 +218,7 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
                             "members; this needs a plan and an apply, and verify will "
                             "not heal it"
                         ),
+                        "name": "pgp-group-materialization",
                     }
                 )
             else:
@@ -219,6 +226,7 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
                     {
                         "level": "ok",
                         "message": f"{attributes['output']} matches its members",
+                        "name": "pgp-group-materialization",
                     }
                 )
 

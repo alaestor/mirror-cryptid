@@ -307,6 +307,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
                     f"the public line exists but {PRIVATE} does not; the private key is "
                     "missing or was never produced here"
                 ),
+                "name": "ssh-secret-material-missing",
             }
         )
 
@@ -335,6 +336,7 @@ def algorithm_agrees(
                 "message": (
                     f"declares algorithm '{declared}', which observation could not confirm"
                 ),
+                "name": "ssh-algorithm-agrees",
             }
         ]
 
@@ -347,10 +349,17 @@ def algorithm_agrees(
                     f"'{observed}'; this needs a plan and an apply, and verify will not "
                     "heal it"
                 ),
+                "name": "ssh-algorithm-agrees",
             }
         ]
 
-    return [{"level": "ok", "message": f"algorithm is '{declared}', as declared"}]
+    return [
+        {
+            "level": "ok",
+            "message": f"algorithm is '{declared}', as declared",
+            "name": "ssh-algorithm-agrees",
+        }
+    ]
 
 
 def export(request: dict[str, Any]) -> dict[str, Any]:

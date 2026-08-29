@@ -393,6 +393,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
                     "the vault is closed, and a device secret has no public half to "
                     "read; this run could not observe anything"
                 ),
+                "name": "yubikey-vault-closed-unreadable",
             }
         )
     elif exists:
@@ -407,6 +408,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
                         f"{declared}; this needs a plan and an apply, and verify will "
                         "not heal it"
                     ),
+                    "name": "yubikey-provision-matches",
                 }
             )
         else:
@@ -414,6 +416,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
                 {
                     "level": "ok",
                     "message": f"{device}.{applet} holds every declared PIN-like value",
+                    "name": "yubikey-provision-matches",
                 }
             )
 
@@ -463,6 +466,7 @@ def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
                     "the vault is closed, and this file is entirely secret material; "
                     "this run could not observe anything"
                 ),
+                "name": "yubikey-vault-closed-unreadable",
             }
         )
     else:
@@ -490,6 +494,7 @@ def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
                     f"{device}.{applet} has no device secret yet; "
                     f"{attributes['output']} cannot reflect it"
                 ),
+                "name": "yubikey-materialization-unprovisioned",
             }
             for applet in unprovisioned
         ]
@@ -506,6 +511,7 @@ def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
                             "current device secrets; this needs a plan and an apply, "
                             "and verify will not heal it"
                         ),
+                        "name": "yubikey-materialization",
                     }
                 )
             else:
@@ -516,6 +522,7 @@ def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
                             f"{attributes['output']} matches its members' current "
                             "device secrets"
                         ),
+                        "name": "yubikey-materialization",
                     }
                 )
 

@@ -19,6 +19,58 @@
   ...
 }:
 let
+  # Every name `settings.diagnostics.<name>` may level, core's own and closed (ADR-0073):
+  # not derived from the composed plugin set (unlike `vaultProviders` above), since a
+  # per-name level is a judgment about *cryptid's own* findings, and letting the enum grow
+  # with whatever plugins happen to be composed would make it a moving target no operator
+  # schema could reason about across a rebuild. Mirrored by hand in `src/cryptid/verify.py`'s
+  # `NAMES` -- see the comment there for why this is duplicated rather than threaded through
+  # `specialArgs` the way `vaultProviders` is.
+  diagnosticNames = [
+    "metadata-healed"
+    "landing-not-observable"
+    "vault-closed-unreadable"
+    "declared-exists"
+    "vault-closed-secret-unread"
+    "secret-outside-vault"
+    "stale-landing"
+    "probe-requires-interaction"
+    "age-group-materialization"
+    "age-landing-unrecorded"
+    "age-landing-vanished"
+    "age-landing-mismatch"
+    "age-landing-matches"
+    "age-attestation-unavailable"
+    "age-pin-policy-drift"
+    "age-touch-policy-drift"
+    "age-secret-material-missing"
+    "age-algorithm-agrees"
+    "pgp-group-materialization"
+    "pgp-landing-unrecorded"
+    "pgp-landing-mismatch"
+    "pgp-landing-matches"
+    "pgp-touch-policy-drift"
+    "pgp-secret-material-missing"
+    "pgp-algorithm-agrees"
+    "pgp-expiry-imminent"
+    "ssh-group-materialization"
+    "ssh-landing-nothing-recorded"
+    "ssh-landing-unconfirmable"
+    "ssh-landing-application-mismatch"
+    "ssh-landing-algorithm-mismatch"
+    "ssh-secret-material-missing"
+    "ssh-algorithm-agrees"
+    "yubikey-vault-closed-unreadable"
+    "yubikey-provision-matches"
+    "yubikey-materialization-unprovisioned"
+    "yubikey-materialization"
+  ];
+
+  diagnosticAssertions = lib.mapAttrsToList (name: _: {
+    assertion = lib.elem name diagnosticNames;
+    message = "settings.diagnostics.'${name}' names a diagnostic cryptid does not have; known names are: ${toString diagnosticNames}";
+  }) config.settings.diagnostics;
+
   # Ordered by how much of the world can reach the secret material.
   exposureRank = {
     offline = 0;
@@ -479,6 +531,45 @@ in
       );
     };
 
+    settings = lib.mkOption {
+      default = { };
+      description = ''
+        Operator-owned severity, governing cryptid's own `verify` findings only
+        (ADR-0036/ADR-0073) -- never a wrapped tool's own stderr.
+      '';
+      type = lib.types.submodule {
+        options = {
+          warnings-as-errors = lib.mkOption {
+            type = lib.types.bool;
+            default = false;
+            description = ''
+              Promotes every `warning`-level finding (after any per-name override below)
+              to a failing exit status, the way a `problem` finding already does.
+              `--werror`/`--no-werror` override this per invocation in either direction.
+            '';
+          };
+
+          diagnostics = lib.mkOption {
+            default = { };
+            description = ''
+              Per-name level, overriding the level a finding of that name would otherwise
+              carry. `off` suppresses it entirely. The name set is core's own and closed
+              (ADR-0073); an unknown name is refused below rather than silently ignored.
+            '';
+            type = lib.types.attrsOf (
+              lib.types.enum [
+                "off"
+                "debug"
+                "info"
+                "warn"
+                "error"
+              ]
+            );
+          };
+        };
+      };
+    };
+
     assertions = lib.mkOption {
       type = lib.types.listOf lib.types.attrs;
       internal = true;
@@ -493,5 +584,6 @@ in
     ++ referenceAssertions
     ++ deviceAssertions
     ++ transportAssertions
-    ++ pinProducerAssertions;
+    ++ pinProducerAssertions
+    ++ diagnosticAssertions;
 }

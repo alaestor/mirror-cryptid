@@ -516,6 +516,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                     f"slot {scoped['slot']} of {scoped['serial']} carries an identity "
                     "this plugin has no record of; apply will adopt it"
                 ),
+                "name": "age-landing-unrecorded",
             }
         )
     elif recorded is not None and observed_identity is None:
@@ -527,6 +528,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                     f"{scoped['serial']} now reports nothing; this needs investigation, "
                     "not an apply"
                 ),
+                "name": "age-landing-vanished",
             }
         )
     elif recorded is not None and recorded.get("identity") != observed["identity"]:
@@ -538,6 +540,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                     f"{scoped['serial']} reports {observed['identity']}; this needs "
                     "investigation, not an apply"
                 ),
+                "name": "age-landing-mismatch",
             }
         )
     elif recorded is not None:
@@ -545,6 +548,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
             {
                 "level": "ok",
                 "message": f"matches the identity recorded in {current.name}",
+                "name": "age-landing-matches",
             }
         )
 
@@ -556,6 +560,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                         "attestation-backed policies are unavailable, so policy drift "
                         "here is unobservable, not absent (task 04's own note)"
                     ),
+                    "name": "age-attestation-unavailable",
                 }
             )
         else:
@@ -567,6 +572,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                             f"declares PIN policy '{scoped['pin_policy']}' but "
                             f"attestation reports '{observed['pin_policy']}'"
                         ),
+                        "name": "age-pin-policy-drift",
                     }
                 )
 
@@ -578,6 +584,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                             f"declares touch policy '{scoped['touch_policy']}' but "
                             f"attestation reports '{observed['touch_policy']}'"
                         ),
+                        "name": "age-touch-policy-drift",
                     }
                 )
 

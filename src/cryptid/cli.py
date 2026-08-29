@@ -104,6 +104,29 @@ def parser() -> argparse.ArgumentParser:
                 help="print the literal commands the plan would run",
             )
 
+        if name == "verify":
+            # `store_const` rather than two `store_true` flags on the same dest: the
+            # third state, "neither given", has to survive to `run_verify` as `None` so
+            # it can fall back to `settings.warnings-as-errors` rather than silently
+            # picking one direction (ADR-0036/ADR-0073).
+            werror = command.add_mutually_exclusive_group()
+            werror.add_argument(
+                "--werror",
+                dest="werror",
+                action="store_const",
+                const=True,
+                default=None,
+                help="promote warning-level findings to a failing exit status, for "
+                "this invocation only",
+            )
+            werror.add_argument(
+                "--no-werror",
+                dest="werror",
+                action="store_const",
+                const=False,
+                help="never promote warning-level findings, for this invocation only",
+            )
+
     # One target and one operation, because the answer is prose about a rule rather than a
     # list of work: explaining several at once would bury the thing that was asked about.
     told = commands.add_parser(
@@ -369,14 +392,19 @@ def run_explain(home: Home, target: str, operation: str) -> int:
     return 0
 
 
-def run_verify(home: Home, targets: list[str]) -> int:
+def run_verify(home: Home, targets: list[str], werror: bool | None) -> int:
     """Cheap, touchless, and safe to run constantly. No session, because nothing prompts."""
-    findings = verify.run(targets, Manifest.read(home), home)
+    manifest = Manifest.read(home)
+    findings = verify.run(targets, manifest, home)
 
     for finding in findings:
         print(finding.describe())
 
-    return 1 if verify.failed(findings) else 0
+    warnings_as_errors = (
+        manifest.settings["warnings-as-errors"] if werror is None else werror
+    )
+
+    return 1 if verify.failed(findings, warnings_as_errors) else 0
 
 
 def run_proof(home: Home, targets: list[str]) -> int:
@@ -429,7 +457,7 @@ def main(argv: list[str] | None = None) -> int:
             case "apply":
                 return run_apply(home, arguments.targets, arguments.yes)
             case "verify":
-                return run_verify(home, arguments.targets)
+                return run_verify(home, arguments.targets, arguments.werror)
             case "proof":
                 return run_proof(home, arguments.targets)
             case "explain":

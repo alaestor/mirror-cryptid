@@ -574,6 +574,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                     f"{identifier} carries a {scoped['purpose']} key this plugin has no "
                     "record of; apply will adopt it"
                 ),
+                "name": "pgp-landing-unrecorded",
             }
         )
     elif recorded is not None and recorded.get("fingerprint") != slot.get(
@@ -586,11 +587,16 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                     f"recorded {recorded.get('fingerprint')} but {identifier} reports "
                     f"{slot.get('fingerprint')}; this needs investigation, not an apply"
                 ),
+                "name": "pgp-landing-mismatch",
             }
         )
     elif recorded is not None:
         findings.append(
-            {"level": "ok", "message": f"matches the key recorded in {current.name}"}
+            {
+                "level": "ok",
+                "message": f"matches the key recorded in {current.name}",
+                "name": "pgp-landing-matches",
+            }
         )
 
         if scoped["touch_policy"] != slot.get("touch_policy"):
@@ -601,6 +607,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                         f"declares touch policy '{scoped['touch_policy']}' but "
                         f"{identifier} reports '{slot.get('touch_policy')}'"
                     ),
+                    "name": "pgp-touch-policy-drift",
                 }
             )
 

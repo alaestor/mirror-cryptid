@@ -287,7 +287,13 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
     findings: list[dict[str, str]] = []
 
     if recorded is None:
-        findings.append({"level": "ok", "message": "nothing has been landed here yet"})
+        findings.append(
+            {
+                "level": "ok",
+                "message": "nothing has been landed here yet",
+                "name": "ssh-landing-nothing-recorded",
+            }
+        )
     else:
         findings.append(
             {
@@ -297,6 +303,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                     "confirm the authenticator still holds it; verify by hand with "
                     "ssh-keygen -K, or by attempting a real login"
                 ),
+                "name": "ssh-landing-unconfirmable",
             }
         )
 
@@ -308,6 +315,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                         f"declares application '{scoped['application']}' but "
                         f"{current.name} recorded '{recorded.get('application')}'"
                     ),
+                    "name": "ssh-landing-application-mismatch",
                 }
             )
 
@@ -319,6 +327,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                         f"declares algorithm '{scoped['algorithm']}' but {current.name} "
                         f"recorded '{recorded.get('algorithm')}'"
                     ),
+                    "name": "ssh-landing-algorithm-mismatch",
                 }
             )
 

@@ -215,7 +215,13 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
                 member_lines(home, member_names(attributes["members"])).values()
             )
         except Refused as error:
-            findings.append({"level": "problem", "message": str(error)})
+            findings.append(
+                {
+                    "level": "problem",
+                    "message": str(error),
+                    "name": "ssh-group-materialization",
+                }
+            )
         else:
             if expected != observed["keys"]:
                 findings.append(
@@ -226,6 +232,7 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
                             "members; this needs a plan and an apply, and verify will "
                             "not heal it"
                         ),
+                        "name": "ssh-group-materialization",
                     }
                 )
             else:
@@ -233,6 +240,7 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
                     {
                         "level": "ok",
                         "message": f"{attributes['output']} matches its members",
+                        "name": "ssh-group-materialization",
                     }
                 )
 

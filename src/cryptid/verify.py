@@ -30,6 +30,7 @@ no exposure-tier policy with a second member to violate, so that check is not wr
 rather than stubbed into a shape a later segment would have to unpick.
 """
 
+import dataclasses
 from dataclasses import dataclass
 from enum import StrEnum
 
@@ -41,8 +42,22 @@ from .manifest import Manifest, Target
 class Level(StrEnum):
     OK = "ok"
     HEALED = "healed"
+    DEBUG = "debug"
+    INFO = "info"
     WARNING = "warning"
     PROBLEM = "problem"
+
+
+# `settings.diagnostics.<name>`'s enum (ADR-0073) is its own vocabulary, narrower than
+# `Level`'s -- an operator overrides toward one of these, never toward `ok`/`healed`,
+# which stay a fact `verify`'s own checks report rather than a severity an operator can
+# dial in. `off` is handled by the caller, as "drop the finding," not as a `Level`.
+DIAGNOSTIC_LEVELS = {
+    "debug": Level.DEBUG,
+    "info": Level.INFO,
+    "warn": Level.WARNING,
+    "error": Level.PROBLEM,
+}
 
 
 @dataclass(frozen=True)
@@ -52,9 +67,66 @@ class Finding:
     level: Level
     target: str
     message: str
+    name: str
 
     def describe(self) -> str:
         return f"{self.level:<8} {self.target}: {self.message}"
+
+
+# Every name a `Finding` may carry, core's own and closed (ADR-0073). A plugin's
+# finding-dict names from this same set rather than inventing its own -- the mirror of
+# this list lives in `modules/lib/_schema/schema.nix`'s `settings.diagnostics` options,
+# and an unknown `settings.diagnostics.<name>` is refused there at evaluation. The two
+# lists are duplicated deliberately (the idiom `plugin_pgp/constants.py`'s
+# `PURPOSE_TOUCH_SLOT` comment already uses) and must be kept in sync by hand: this one is
+# what a `Finding` is allowed to be named, the Nix one is what an operator is allowed to
+# level.
+NAMES = frozenset(
+    {
+        # core (verify.py)
+        "metadata-healed",
+        "landing-not-observable",
+        "vault-closed-unreadable",
+        "declared-exists",
+        "vault-closed-secret-unread",
+        "secret-outside-vault",
+        "stale-landing",
+        "probe-requires-interaction",
+        # plugin_age
+        "age-group-materialization",
+        "age-landing-unrecorded",
+        "age-landing-vanished",
+        "age-landing-mismatch",
+        "age-landing-matches",
+        "age-attestation-unavailable",
+        "age-pin-policy-drift",
+        "age-touch-policy-drift",
+        "age-secret-material-missing",
+        "age-algorithm-agrees",
+        # plugin_pgp
+        "pgp-group-materialization",
+        "pgp-landing-unrecorded",
+        "pgp-landing-mismatch",
+        "pgp-landing-matches",
+        "pgp-touch-policy-drift",
+        "pgp-secret-material-missing",
+        "pgp-algorithm-agrees",
+        "pgp-expiry-imminent",
+        # plugin_ssh
+        "ssh-group-materialization",
+        "ssh-landing-nothing-recorded",
+        "ssh-landing-unconfirmable",
+        "ssh-landing-application-mismatch",
+        "ssh-landing-algorithm-mismatch",
+        "ssh-secret-material-missing",
+        "ssh-algorithm-agrees",
+        # plugin_yubikey
+        "yubikey-vault-closed-unreadable",
+        "yubikey-provision-matches",
+        "yubikey-materialization-unprovisioned",
+        "yubikey-materialization",
+    }
+)
 
 
 def heal(target: Target, home: Home) -> list[Finding]:
@@ -91,6 +163,7 @@ def heal(target: Target, home: Home) -> list[Finding]:
                     target.name,
                     f"rebuilt the metadata of {artifact_class}/{generation.name} from its "
                     "directory name",
+                    "metadata-healed",
                 )
             )
 
@@ -123,6 +196,7 @@ def declared_exists(target: Target, facts: dict, home: Home) -> list[Finding]:
                     "unable to look: the token is not present, or its applet needs a "
                     "PIN cryptid does not hold; this run could not observe whether it "
                     "exists",
+                    "landing-not-observable",
                 )
             ]
 
@@ -132,6 +206,7 @@ def declared_exists(target: Target, facts: dict, home: Home) -> list[Finding]:
                 target.name,
                 "the vault is closed, and this target has no public half to read; this "
                 "run could not observe whether it exists",
+                "vault-closed-unreadable",
             )
         ]
 
@@ -142,10 +217,13 @@ def declared_exists(target: Target, facts: dict, home: Home) -> list[Finding]:
                 target.name,
                 "declared, but nothing was observed; it has never been applied, or "
                 "something removed it",
+                "declared-exists",
             )
         ]
 
-    findings = [Finding(Level.OK, target.name, "exists, as declared")]
+    findings = [
+        Finding(Level.OK, target.name, "exists, as declared", "declared-exists")
+    ]
 
     if target.attributes.get("class") == "secret" and not home.vault_is_open:
         findings.append(
@@ -154,6 +232,7 @@ def declared_exists(target: Target, facts: dict, home: Home) -> list[Finding]:
                 target.name,
                 "the vault is closed, so the secret half was not read; this run checked "
                 "only what is public",
+                "vault-closed-secret-unread",
             )
         )
 
@@ -169,7 +248,7 @@ def plugin_findings(target: Target, answered: dict) -> list[Finding]:
     (ADR-0036).
     """
     return [
-        Finding(Level(entry["level"]), target.name, entry["message"])
+        Finding(Level(entry["level"]), target.name, entry["message"], entry["name"])
         for entry in answered.get("findings", [])
     ]
 
@@ -205,10 +284,18 @@ def no_secret_outside_the_vault(
                 target.name,
                 "secret material is outside the vault: "
                 + ", ".join(str(path) for path in leaked),
+                "secret-outside-vault",
             )
         ]
 
-    return [Finding(Level.OK, target.name, "nothing secret is outside the vault")]
+    return [
+        Finding(
+            Level.OK,
+            target.name,
+            "nothing secret is outside the vault",
+            "secret-outside-vault",
+        )
+    ]
 
 
 def stale_landing(target: Target, facts: dict, home: Home) -> list[Finding]:
@@ -254,6 +341,7 @@ def stale_landing(target: Target, facts: dict, home: Home) -> list[Finding]:
             target.name,
             f"the token carries generation {observed}, but the current generation is "
             f"{current.name}; re-apply this landing to bring it up to date",
+            "stale-landing",
         )
     ]
 
@@ -281,6 +369,7 @@ def check(target: Target, manifest: Manifest, home: Home) -> list[Finding]:
                 Level.PROBLEM,
                 target.name,
                 f"probe asked for {named}; verify is touchless and will not satisfy it",
+                "probe-requires-interaction",
             )
         ]
 
@@ -297,15 +386,43 @@ def check(target: Target, manifest: Manifest, home: Home) -> list[Finding]:
     return findings
 
 
+def leveled(findings: list[Finding], diagnostics: dict[str, str]) -> list[Finding]:
+    """`settings.diagnostics.<name>` overrides a finding's level; `off` drops it.
+
+    The lookup is by name, never by the level a check happened to construct: that is what
+    "levelled individually by the operator" (ADR-0073) means, and it is why `Finding`
+    carries a name at all rather than only a level.
+    """
+    leveled_findings = []
+
+    for finding in findings:
+        override = diagnostics.get(finding.name)
+
+        if override is None:
+            leveled_findings.append(finding)
+        elif override != "off":
+            leveled_findings.append(
+                dataclasses.replace(finding, level=DIAGNOSTIC_LEVELS[override])
+            )
+
+    return leveled_findings
+
+
 def run(names: list[str], manifest: Manifest, home: Home) -> list[Finding]:
     findings = []
 
     for target in manifest.resolve_all(names):
         findings += check(target, manifest, home)
 
-    return findings
+    return leveled(findings, manifest.settings["diagnostics"])
 
 
-def failed(findings: list[Finding]) -> bool:
-    """A warning is something to know; a problem is something to do."""
-    return any(finding.level is Level.PROBLEM for finding in findings)
+def failed(findings: list[Finding], warnings_as_errors: bool = False) -> bool:
+    """A warning is something to know; a problem is something to do.
+
+    `warnings_as_errors` (ADR-0036, `settings.warnings-as-errors`/`--werror`) promotes a
+    `WARNING` the same way, and only that -- it changes this return value and nothing
+    else (ADR-0036: no prompt, no workflow, no mutation).
+    """
+    levels = (Level.PROBLEM, Level.WARNING) if warnings_as_errors else (Level.PROBLEM,)
+    return any(finding.level in levels for finding in findings)

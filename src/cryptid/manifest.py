@@ -137,6 +137,18 @@ class Manifest:
     def provider(self) -> str:
         return self.data["vault"]["provider"]
 
+    @property
+    def settings(self) -> dict[str, Any]:
+        """ADR-0036/ADR-0073: `warnings-as-errors` and per-name diagnostic levels.
+
+        `modules/lib/_schema/schema.nix` gives `settings` a default, so a real evaluator
+        always emits it; the `.get` here is only for fixtures built as bare dicts (this
+        module's own tests, and every plugin's) that predate the block and never write it.
+        """
+        return self.data.get(
+            "settings", {"warnings-as-errors": False, "diagnostics": {}}
+        )
+
     def resolve(self, name: str) -> Target:
         """A declared name, and nothing else.
 
