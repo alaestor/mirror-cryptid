@@ -228,6 +228,9 @@
     # ADR-0071: the host subkey, re-encrypted for delivery to the builder. The one step that
     # moves private material out of the vault, and therefore one cryptid plans and proves.
     "builder-sign-for-builder" = {
+      # `mechanism` name and `class` are both placeholders -- see
+      # plan/12-host-material-rekeying's two open questions (the name collides with the
+      # vault's own `rekey` verb, and an encrypted-at-rest blob's class is undecided).
       mechanism = "rekey";
       inputs = [
         "alice/builder-sign"
