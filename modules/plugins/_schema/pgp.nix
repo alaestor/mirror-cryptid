@@ -137,27 +137,37 @@
         ) (landedOn primary)
       ) primaries;
 
-      # ADR-0075: `certifiedBy` names a primary whose secret must meet the subkey's own
-      # secret to author the binding -- true only in the vault. A `generate-on-card`
-      # landing's whole point is that the subkey's secret never leaves the token, so the
-      # pair is a contradiction knowable from the declaration alone, with no token in
-      # hand.
+      # ADR-0075: `certifiedBy` is a co-residency claim -- a specific primary's secret met
+      # this key's own secret in one place at one moment, and there are exactly two such
+      # places, the vault or a card. A `generate-on-card` landing names the card as that
+      # place, so `certifiedBy` is meaningful there only when it names a primary landed on
+      # that *same* device by the same recipe (`oct admin generate` mints the whole keyset
+      # in one invocation, ADR-0076); naming a primary anywhere else -- offline, or landed
+      # on a different device -- is an offline primary reaching across into a token it was
+      # never inside, unrepresentable and knowable from the declaration alone.
       generateOnCardCollisions = lib.concatMap (
         name:
         let
           credential = credentials.${name};
+          certifiedBy = credential.config.certifiedBy or null;
           landings = landingsByCredential.${name} or { };
+          onCardDevices = lib.filter (
+            deviceName: (landings.${deviceName}.recipe or null) == "generate-on-card"
+          ) (lib.attrNames landings);
+          primaryOnCardDevices =
+            if certifiedBy == null || !(credentials ? ${certifiedBy}) then
+              [ ]
+            else
+              lib.filter (
+                deviceName: (landingsByCredential.${certifiedBy}.${deviceName}.recipe or null) == "generate-on-card"
+              ) (lib.attrNames (landingsByCredential.${certifiedBy} or { }));
         in
-        if credential.config.certifiedBy or null == null then
+        if certifiedBy == null then
           [ ]
         else
-          lib.concatMap (
-            deviceName:
-            if (landings.${deviceName}.recipe or null) == "generate-on-card" then
-              [ { inherit name deviceName; } ]
-            else
-              [ ]
-          ) (lib.attrNames landings)
+          map (deviceName: { inherit name deviceName certifiedBy; }) (
+            lib.filter (deviceName: !(lib.elem deviceName primaryOnCardDevices)) onCardDevices
+          )
       ) pgpCredentialNames;
     in
     {
@@ -191,7 +201,7 @@
         }) sigCollisions
         ++ map (collision: {
           assertion = false;
-          message = "credential '${collision.name}' names a `certifiedBy` primary and carries a `generate-on-card` landing on device '${collision.deviceName}' -- `certifiedBy` asserts that primary's secret signed this key's binding, which is only ever true where both secrets meet in one process (ADR-0075). A card-generated subkey is its own keyset's member instead (ADR-0076): drop `certifiedBy`, or land this credential with `copy-to-card` under a vault-resident primary.";
+          message = "credential '${collision.name}' names `certifiedBy` primary '${collision.certifiedBy}', but is not co-resident with it: it carries a `generate-on-card` landing on device '${collision.deviceName}', and '${collision.certifiedBy}' names no `generate-on-card` landing on that same device (ADR-0075). Land '${collision.certifiedBy}' on '${collision.deviceName}' with `generate-on-card` too, or land '${collision.name}' with `copy-to-card` under a vault-resident '${collision.certifiedBy}' instead.";
         }) generateOnCardCollisions;
     };
 }

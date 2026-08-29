@@ -1,0 +1,39 @@
+# ADR-0076: `oct admin generate` mints a whole keyset in one invocation -- the SIG slot as
+# a hardware-exposure certification primary, DEC/AUT as its subkeys -- so the primary's own
+# landing is the only one that calls `generate`, and the subkeys name it through
+# `certifiedBy`. ADR-0075 makes that meaningful here specifically because both land via
+# `generate-on-card` on the *same* device -- co-resident, not an offline primary reaching
+# across.
+{
+  schemaVersion = 1;
+  vault.provider = "luks";
+  devices.yubikey-primary.meta.description = "Daily-driver token.";
+  credentials."alice/primary" = {
+    type = "pgp";
+    purpose = "certification";
+    exposure = "hardware";
+    rotationCadence = "13mo";
+    config = {
+      algorithm = "ed25519";
+      userids = [ "Alice Adams <alice@example.org>" ];
+    };
+  };
+  credentials."alice/card-encrypt" = {
+    type = "pgp";
+    purpose = "encryption";
+    exposure = "hardware";
+    rotationCadence = "13mo";
+    config = {
+      algorithm = "ed25519";
+      certifiedBy = "alice/primary";
+    };
+  };
+  landings."alice/primary"."yubikey-primary" = {
+    recipe = "generate-on-card";
+    config.touchPolicy = "Cached";
+  };
+  landings."alice/card-encrypt"."yubikey-primary" = {
+    recipe = "generate-on-card";
+    config.touchPolicy = "Cached";
+  };
+}

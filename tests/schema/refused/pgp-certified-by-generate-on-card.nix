@@ -1,8 +1,8 @@
-# ADR-0075: `certifiedBy` asserts that a specific primary's secret signed this key's
-# binding -- true only where both secrets meet in one process, the vault. A
-# `generate-on-card` landing's whole point is that this subkey's secret never leaves the
-# token, so naming a `certifiedBy` primary alongside one is a contradiction knowable from
-# the declaration alone. Refused at evaluation, beside ADR-0070's SIG-collision refusal.
+# ADR-0075: `certifiedBy` is a co-residency claim -- a primary's secret and a subkey's own
+# secret must have met in one place (the vault, or a card) for the binding to be true. This
+# subkey lands via `generate-on-card` (co-resident on the card), but names an *offline*
+# `certifiedBy` primary that has never been inside that token -- an offline primary reaching
+# across, refused at evaluation, beside ADR-0070's SIG-collision refusal.
 {
   schemaVersion = 1;
   vault.provider = "luks";
