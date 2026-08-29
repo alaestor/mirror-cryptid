@@ -30,9 +30,18 @@
       # A reader configuration directory holding only vpcd's entry, so the pcscd
       # started inside the namespace has no driver capable of speaking to a
       # physical reader even if one were visible.
+      #
+      # FRIENDLYNAME is overridden rather than kept as vpcd's own "Virtual PCD":
+      # plan/07-hardware-simulation/07-the-reader-wears-a-yubikey-atr.md found (by
+      # reading ykman/pcsc/__init__.py, not guessing) that ykman's own device
+      # discovery keys off the PC/SC reader *name* containing "yubico yubikey"
+      # case-insensitively, not the ATR at all. `pcsc-lite` appends " 00 NN" per slot
+      # to whatever FRIENDLYNAME names, so this still needs updating anywhere a
+      # reader is addressed by its full name (reader/self-test.sh's own READER_NAME).
       readerConfDir = pkgs.runCommandLocal "hardware-double-reader-conf" { } ''
         mkdir -p "$out"
-        cp ${vpcd}/etc/reader.conf.d/vpcd "$out/vpcd"
+        sed 's/^FRIENDLYNAME.*/FRIENDLYNAME "Yubico YubiKey OTP+FIDO+CCID"/' \
+          ${vpcd}/etc/reader.conf.d/vpcd > "$out/vpcd"
       '';
 
       # An empty hotplug drop directory, so no CCID driver is loadable.

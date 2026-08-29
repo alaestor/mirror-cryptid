@@ -13,11 +13,14 @@ set -euo pipefail
 : "${HARNESS_RUN:?HARNESS_RUN must be set by the Nix wrapper}"
 : "${READER_RUN:?READER_RUN must be set by the Nix wrapper}"
 
-# "Virtual PCD 00 00", specifically: 04's `pcscd` always exposes two vpcd slots (00 and
-# 01), only the first of which this double's reader client actually serves (see
-# client.py's own module docstring on why only port 35963/slot 0 is used) -- a bare
-# "Virtual PCD" substring matches both and `ykman -r`/`--card` reject an ambiguous match.
-READER_NAME="Virtual PCD 00 00"
+# "Yubico YubiKey OTP+FIDO+CCID 00 00", specifically: 04's `pcscd` always exposes two
+# vpcd slots (00 and 01), only the first of which this double's reader client actually
+# serves (see client.py's own module docstring on why only port 35963/slot 0 is used) --
+# a bare "Yubico YubiKey OTP+FIDO+CCID" substring matches both and `ykman -r`/`--card`
+# reject an ambiguous match. The name itself (not "Virtual PCD") is
+# `flake-module.nix`'s `readerConfDir`, per
+# plan/07-hardware-simulation/07-the-reader-wears-a-yubikey-atr.md.
+READER_NAME="Yubico YubiKey OTP+FIDO+CCID 00 00"
 
 report_skip() {
   printf 'SKIP: %s\n' "$1"
@@ -36,9 +39,12 @@ fail() {
 # changed and then verified, a retry counter walked down to blocked, a reset that only
 # succeeds once both counters are blocked) is driven as one shell script inside a single
 # `run` call, not as several `run` calls in sequence. Both tools are pointed at the reader
-# by name (`-r`/`--card`) rather than relying on either's own device-discovery heuristics
-# (Yubico's PID/ATR allowlisting, in ykman's case), which this double has no reason to
-# reproduce -- see client.py's own docstring on what it does and does not model.
+# by name (`-r`/`--card`) rather than relying on either's own device-discovery heuristics,
+# even though `ykman`'s own heuristic (matching the reader's name against "yubico
+# yubikey", not the ATR -- see client.py's own docstring) now would find this double too,
+# since plan/07-hardware-simulation/07-the-reader-wears-a-yubikey-atr.md: naming a
+# specific reader stays deterministic where discovery would depend on nothing else being
+# plugged in.
 run() {
   "$HARNESS_RUN" -- "$READER_RUN" -- "$@"
 }
@@ -50,6 +56,22 @@ if [ "$probe_status" -eq 77 ]; then
 elif [ "$probe_status" -ne 0 ]; then
   fail "the harness itself failed to come up: $probe_output"
 fi
+
+# Claim, discovery: `ykman list --serials` -- addressing no reader by name at all, unlike
+# every other claim in this file -- reports the declared serial, proving `ykman`'s own
+# reader-name-based discovery
+# (plan/07-hardware-simulation/07-the-reader-wears-a-yubikey-atr.md) actually finds this
+# double, not merely that a reader named for it can be driven directly.
+serials_log=/tmp/ykman-serials.log
+if ! run ykman list --serials >"$serials_log" 2>&1; then
+  cat "$serials_log" >&2
+  fail "ykman list --serials failed against the double"
+fi
+if ! grep -q '^12345678$' "$serials_log"; then
+  cat "$serials_log" >&2
+  fail "ykman list --serials did not report the double's declared serial"
+fi
+printf 'PASS: ykman'\''s own reader-name discovery finds the double and reports its serial\n'
 
 # Claim, OpenPGP: a VERIFY/CHANGE REFERENCE DATA sequence through the real `oct` leaves
 # the applet's admin PIN changed, and a subsequent factory-reset puts it back -- the

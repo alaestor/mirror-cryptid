@@ -22,12 +22,24 @@ a listening socket on port 35963 (slot 0) at reader-init time and waits for the 
 to connect. This client is therefore the TCP client, connecting out, not a server; the
 double serves one card in one slot, so only 35963 (not the second slot's 35964) is used.
 
-SELECT (INS 'A4', P1 '04') is not part of 05's responder: `OpenPGPApplet` and `PIVApplet`
-each model one applet's state, and neither models file/application selection -- that is
-this module's job, not the responder's. AID matching below is a startswith/prefix match on
-each spec's own registered AID, not a byte-for-byte match against one card's serial number
-or version, since PC/SC clients truncate or pad AIDs in tool-specific ways this double does
-not need to reproduce to route correctly.
+SELECT (INS 'A4', P1 '04') is not part of 05's responder: `OpenPGPApplet`, `PIVApplet`, and
+`OtpApplet` each model one applet's state, and none models file/application selection --
+that is this module's job, not the responder's. AID matching below is a startswith/prefix
+match on each spec's own registered AID, not a byte-for-byte match against one card's serial
+number or version, since PC/SC clients truncate or pad AIDs in tool-specific ways this
+double does not need to reproduce to route correctly.
+
+`ykman`'s own device discovery (`ykman/pcsc/__init__.py`) does not key off the ATR at all --
+it matches on the PC/SC reader's own name containing "yubico yubikey", case-insensitively --
+so the PID/ATR allowlisting this module's own history once called out as deliberately
+unreproduced is, as of
+[07/07](../../plan/07-hardware-simulation/07-the-reader-wears-a-yubikey-atr.md), reproduced
+after all: the reader's `FRIENDLYNAME` (`flake-module.nix`'s `readerConfDir`) now names a
+YubiKey, and `Card` grew `OtpApplet` below so `ykman`'s own device-info read (which does
+fall back to a real applet, `yubikit.support._read_info_ccid`) finds a serial rather than
+failing outright. That reason -- testing the PIV and OpenPGP landing paths through the
+real `ykman`/`age-plugin-yubikey`, not just `oct` -- did not exist when this module served
+`oct` alone, which addresses cards by ident and never asked for either.
 """
 
 from __future__ import annotations
@@ -40,7 +52,7 @@ import sys
 import threading
 import time
 
-from responder import CommandAPDU, OpenPGPApplet, PIVApplet
+from responder import CommandAPDU, OpenPGPApplet, OtpApplet, PIVApplet
 from responder.apdu import SW_INS_NOT_SUPPORTED, response
 
 VPCD_HOST = "127.0.0.1"
@@ -78,6 +90,10 @@ ATR = bytes([0x3B, 0x08, 0x00, 0x73, 0x00, 0x00, 0x80, 0x05, 0x90, 0x00])
 # as a prefix of the registered one.
 _OPENPGP_AID = bytes.fromhex("D27600012401")
 _PIV_AID = bytes.fromhex("A000000308000010000100")
+# Yubico's own registered RID+application for the YubiOTP applet, taken from
+# `yubikit.core.smartcard.AID.OTP` -- there is no NIST/ISO spec for it, only the
+# vendor's own client.
+_OTP_AID = bytes.fromhex("A0000005272001")
 
 
 def _aid_matches(selected: bytes, registered: bytes) -> bool:
@@ -142,7 +158,8 @@ class Card:
     def __init__(self) -> None:
         self.openpgp = OpenPGPApplet()
         self.piv = PIVApplet()
-        self.selected: OpenPGPApplet | PIVApplet | None = None
+        self.otp = OtpApplet()
+        self.selected: OpenPGPApplet | PIVApplet | OtpApplet | None = None
         self._chain_header: tuple[int, int, int, int] | None = None
         self._chain_data = b""
         self._pending_response = b""
@@ -151,6 +168,7 @@ class Card:
     def reset(self) -> None:
         self.openpgp.deselect()
         self.piv.deselect()
+        self.otp.deselect()
         self.selected = None
         self._chain_header = None
         self._chain_data = b""
@@ -202,6 +220,11 @@ class Card:
             if _aid_matches(apdu.data, _PIV_AID):
                 self.selected = self.piv
                 return response(b"", SW_OK)
+            if _aid_matches(apdu.data, _OTP_AID):
+                self.selected = self.otp
+                # Unlike OpenPGP/PIV, SELECT's own reply carries session state --
+                # see `OtpApplet.select_response`'s docstring.
+                return response(self.otp.select_response(), SW_OK)
             self.selected = None
             return response(b"", SW_FILE_NOT_FOUND)
         if self.selected is None:
