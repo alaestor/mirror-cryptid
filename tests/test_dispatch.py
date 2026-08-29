@@ -208,11 +208,71 @@ class Prechecks(unittest.TestCase):
         with self.open() as interaction:
             with self.assertRaises(session.Refused) as refusal:
                 interaction.prepare(
+                    session.Budget.of(
+                        [answer("a", [{"a-kind-core-never-learned": True}])]
+                    )
+                )
+
+        self.assertIn("a-kind-core-never-learned", str(refusal.exception))
+        self.assertEqual(self.prompts, [])
+
+    def test_a_card_present_requirement_naming_an_undeclared_device_is_refused(self):
+        with self.open() as interaction:
+            with self.assertRaises(session.Refused) as refusal:
+                interaction.prepare(
                     session.Budget.of([answer("a", [{"card-present": "yubikey"}])])
                 )
 
         self.assertIn("card-present", str(refusal.exception))
         self.assertEqual(self.prompts, [])
+
+    def test_a_card_present_requirement_is_confirmed_before_the_vault_is_opened(self):
+        manifest = Manifest({**MANIFEST, "devices": {"yubikey": {"serial": "1"}}})
+        interaction = session.Session(
+            self.home,
+            self.vault,
+            manifest,
+            prompt=lambda text: (self.prompts.append(text), "hunter2")[1],
+        )
+
+        with (
+            patch.object(plugins, "present", return_value=plugins.PRESENT) as present,
+            interaction,
+        ):
+            interaction.prepare(
+                session.Budget.of(
+                    [answer("a", ["vault-unlocked", {"card-present": "yubikey"}])]
+                )
+            )
+
+        present.assert_called_once_with(session.DEVICE_PLUGIN_TYPE, "1", self.home)
+        self.assertEqual(self.vault.passphrases, ["hunter2"])
+
+    def test_a_card_present_requirement_answering_absent_refuses_before_the_vault_opens(
+        self,
+    ):
+        manifest = Manifest({**MANIFEST, "devices": {"yubikey": {"serial": "1"}}})
+        interaction = session.Session(
+            self.home,
+            self.vault,
+            manifest,
+            prompt=lambda text: (self.prompts.append(text), "hunter2")[1],
+        )
+
+        with (
+            patch.object(plugins, "present", return_value=plugins.ABSENT),
+            interaction,
+        ):
+            with self.assertRaises(session.Refused) as refusal:
+                interaction.prepare(
+                    session.Budget.of(
+                        [answer("a", ["vault-unlocked", {"card-present": "yubikey"}])]
+                    )
+                )
+
+        self.assertIn("yubikey", str(refusal.exception))
+        self.assertEqual(self.prompts, [])
+        self.assertEqual(self.vault.passphrases, [])
 
     def test_a_pin_naming_no_device_secret_is_refused_rather_than_prompted(self):
         with self.open(is_open=True) as interaction:
@@ -538,6 +598,9 @@ class Surface(Plugged):
     def test_an_unsatisfiable_requirement_fails_before_anything_is_applied(self):
         # A kind core has no way to check at all. `pin` used to stand here and no longer
         # can: core satisfies it now, so it would test the opposite of what it says.
+        # `card-present` no longer can either — it is satisfiable in general, but MANIFEST
+        # declares no `devices` block, so this device name resolves to nothing and still
+        # refuses, on that ground rather than an unknown-kind ground.
         self.answers(requires=[{"card-present": "yubikey"}], actions=DERIVED)
 
         code, _ = self.invoke("apply", "alice/primary")

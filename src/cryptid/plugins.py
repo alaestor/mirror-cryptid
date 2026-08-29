@@ -43,6 +43,21 @@ EXECUTABLE = "cryptid-plugin-{type}"
 # declines by answering, never by omission.
 VERBS = ("describe", "plan", "apply", "probe", "export", "recover", "proof")
 
+# `card-present` (ADR-0069) is dispatched through `call` like any other verb, but it is
+# not one of `VERBS`: it is targetless and tri-state rather than per-target and
+# `Answer`-shaped, so the conformance harness — which walks `VERBS` to check every verb's
+# answer against one resolved target — has nothing to check it against and must not try.
+CARD_PRESENT = "card-present"
+
+# `card-present`'s tri-state (ADR-0069): whether the token holding a given serial is the
+# one in the reader. `unable-to-look` is a fact distinct from `absent` — the check itself
+# failed, rather than confirming the token is not there — the same distinction ADR-0068
+# draws for `probe`'s `exists: null`.
+PRESENT = "present"
+ABSENT = "absent"
+UNABLE_TO_LOOK = "unable-to-look"
+PRESENCE_STATES = (PRESENT, ABSENT, UNABLE_TO_LOOK)
+
 # The contract's own version (ADR-0047): one monotonic integer, in `describe`'s answer.
 # `KNOWN` is every version this core can still speak; an answer outside it is refused
 # loudly, naming both numbers, rather than negotiated.
@@ -260,7 +275,7 @@ def call(
     secrets: dict[str, bytes] | None = None,
 ) -> dict[str, Any]:
     """Invoke one plugin verb for one target, and hand back what it said."""
-    if verb not in VERBS:
+    if verb not in VERBS and verb != CARD_PRESENT:
         raise PluginError(f"'{verb}' is not a plugin verb")
 
     executable = EXECUTABLE.format(type=target.type)
@@ -319,6 +334,27 @@ def described(target_type: str, home: Home) -> dict[str, Any]:
         )
 
     return answer
+
+
+def present(target_type: str, serial: str, home: Home) -> str:
+    """Ask one device plugin whether the token holding `serial` is the one in the reader
+    (ADR-0069): a **targetless** verb, asked the way `describe` is, with no schema and a
+    bare synthetic target carrying only the serial to check. Answers tri-state; core's own
+    precheck (`session.py`) is what turns a non-`present` answer into a refusal.
+    """
+    target = Target(
+        name="", kind="devices", type=target_type, attributes={"serial": serial}
+    )
+    answered = call(CARD_PRESENT, target, Manifest({}), home)
+    state = answered.get("state")
+
+    if state not in PRESENCE_STATES:
+        known = ", ".join(PRESENCE_STATES)
+        raise PluginError(
+            f"{target_type} card-present answered {state!r}; expected {known}"
+        )
+
+    return state
 
 
 def ceiling(target_type: str, home: Home) -> dict[str, tuple[Requirement, ...]]:

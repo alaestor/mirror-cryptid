@@ -36,8 +36,8 @@ from typing import Any
 from .. import generations, plugins, roles
 from ..home import Home
 from ..manual import Command, Step
-from . import provision, scope
-from .constants import APPLETS, MATERIALIZATION_HEADER, PIN_CONSTRAINTS
+from . import provision, scope, tool
+from .constants import APPLETS, MATERIALIZATION_HEADER, OPENPGP, PIV, PIN_CONSTRAINTS
 from .errors import Refused
 
 
@@ -101,6 +101,74 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
         "that does not also change or spend something on the token (verified against "
         "both CLIs' full command trees, see this function's docstring)",
     }
+
+
+def _applets_for_serial(schema: dict[str, Any], serial: str) -> tuple[str, ...]:
+    """Which of this device's declared applets to check, from the schema this plugin was
+    handed alongside the serial. Unknown serial (declared nowhere, or `devices` absent
+    from the request's schema) falls back to every applet family this plugin knows,
+    rather than refusing a check core's own precheck is entitled to make."""
+    for device in schema.get("devices", {}).values():
+        if str(device.get("serial")) == str(serial):
+            provisioned = tuple(device.get("provision", {}))
+            return provisioned or APPLETS
+
+    return APPLETS
+
+
+def _openpgp_state(serial: str) -> str:
+    try:
+        provision.resolve_identifier(OPENPGP, serial)
+    except Refused as error:
+        # `resolve_identifier` raises this exact message for "looked, nothing with that
+        # serial" -- everything else here is `oct` itself failing to answer at all.
+        if f"no oct card found with serial '{serial}'" in str(error):
+            return "absent"
+
+        return "unable-to-look"
+
+    return "present"
+
+
+def _piv_state(serial: str) -> str:
+    try:
+        listing = tool.ykman("list", "--serials")
+    except Refused:
+        return "unable-to-look"
+
+    serials = {line.strip() for line in listing.splitlines() if line.strip()}
+    return "present" if serial in serials else "absent"
+
+
+def card_present(request: dict[str, Any]) -> dict[str, Any]:
+    """The tri-state ADR-0069 settled: `present` / `absent` / `unable-to-look` for the
+    serial core hands over, targetless and asked the way `describe` is. Checked per
+    applet family through that family's own reader-scoped primitive (`oct info` for
+    OpenPGP; `ykman list --serials` for PIV, the wrong primitive per ADR-0069's own
+    Outcome but the only one available before
+    [[plan/07-hardware-simulation/07-the-reader-wears-a-yubikey-atr]] lands) -- `present`
+    wins if any applet family says so, `absent` only if every one checked does, and
+    anything else is `unable-to-look`.
+    """
+    serial = request["target"]["attributes"].get("serial")
+
+    if not serial:
+        raise Refused("card-present needs a serial to check")
+
+    checks = {OPENPGP: _openpgp_state, PIV: _piv_state}
+    states = [
+        checks[applet](serial)
+        for applet in _applets_for_serial(request.get("schema", {}), serial)
+        if applet in checks
+    ]
+
+    if "present" in states:
+        return {"state": "present"}
+
+    if states and all(state == "absent" for state in states):
+        return {"state": "absent"}
+
+    return {"state": "unable-to-look"}
 
 
 def _device_and_applet(target: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
@@ -674,4 +742,5 @@ VERBS = {
     "export": export,
     "recover": recover,
     "proof": proof,
+    "card-present": card_present,
 }

@@ -28,7 +28,7 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import roles
+from . import plugins, roles
 from .home import Home, Refused as HomeRefused
 from .manifest import Manifest
 from .plugins import Answer, Requirement
@@ -39,6 +39,17 @@ from .vault import Vault, VaultError, with_vault_passphrase
 # core cannot check, not only on the one it can.
 UNLOCKED = "vault-unlocked"
 TOUCH = "touch"
+
+# The serial assertion (ADR-0068/ADR-0069): `card-present: <device>` names a `devices.
+# <name>` record, and is checked here, in the precheck, before anything moves. Its value
+# is a device name, not a secret to hold, so it is resolved beside the pins but never
+# lands in `self.secrets`.
+CARD_PRESENT = "card-present"
+
+# "There is exactly one device plugin" (the schema evaluator's own words,
+# `deviceSecrets`' `type`) — `card-present` is always asked of it, the same way core never
+# invents a per-applet plugin type for a `devices.<name>` record that has none of its own.
+DEVICE_PLUGIN_TYPE = "yubikey"
 
 # Two PIN-like kinds, because a value has two things a plugin can want of it and no way to
 # tell them apart from the outside. `pin` is the value in force — what `pgp` needs to move
@@ -51,7 +62,7 @@ PIN = "pin"
 NEW_PIN = "new-pin"
 PINS = (PIN, NEW_PIN)
 
-KNOWN = (UNLOCKED, TOUCH, *PINS)
+KNOWN = (UNLOCKED, TOUCH, CARD_PRESENT, *PINS)
 
 # The kind that holds a device secret's producers, keyed `<device>.<applet>` and derived by
 # the evaluator (ADR-0057). A `pin:` value names one of those, plus the role inside it.
@@ -146,10 +157,43 @@ class Session:
             named = ", ".join(requirement.describe() for requirement in unsupported)
             raise Refused(f"cryptid cannot yet satisfy: {named}")
 
+        # Cheapest and touchless first (ADR-0068): a wrong token refuses before anything
+        # else is even asked for, let alone opened or typed.
+        self.confirm_present(
+            requirement
+            for requirement in budget.requirements
+            if requirement.kind == CARD_PRESENT
+        )
+
         if budget.needs_vault:
             self.unlock()
 
         self.resolve(budget.pins)
+
+    def confirm_present(self, requirements: Iterable[Requirement]) -> None:
+        """Refuse the invocation if a `card-present:` requirement's device is not the one
+        in the reader (ADR-0069). Never asks the operator anything: it either passes
+        silently or refuses by name.
+        """
+        for requirement in requirements:
+            device = str(requirement.value)
+            serial = self.manifest.data.get("devices", {}).get(device, {}).get("serial")
+
+            if not serial:
+                raise Refused(
+                    f"{requirement.describe()}: '{device}' declares no serial to check "
+                    "presence against"
+                )
+
+            state = plugins.present(DEVICE_PLUGIN_TYPE, str(serial), self.home)
+
+            if state != plugins.PRESENT:
+                reason = (
+                    "is not the token in the reader"
+                    if state == plugins.ABSENT
+                    else "could not be checked"
+                )
+                raise Refused(f"{requirement.describe()}: {device} {reason}")
 
     def resolve(self, requirements: Iterable[Requirement]) -> None:
         """Every PIN the budget named, held under the name its requirement spells.

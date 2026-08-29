@@ -41,18 +41,23 @@ decides. `docs/schema.md#landing` is the reference for the option shapes.
 - [x] Verb dispatch on a landing as a target, through the credential's `type`
 - [x] Stale-landing detection in `verify`: a landing behind the credential's current
       generation is a PROBLEM, never drift that self-heals
-- [ ] `card-present: <device>` as a serial assertion in core's precheck -- **unblocked**:
-      [ADR-0069](../../docs/adr/0069-presence-is-a-targetless-device-verb-answering-a-tri-state.md)
-      settled the mechanism. A **targetless** device-plugin verb, asked the way `describe`
-      is, handed a serial and answering the tri-state `present` / `absent` /
-      `unable-to-look`; resolved in `session.py`'s budget beside `pin:`, one question per
-      distinct device (`ordering.key` already knows every target's `(device, applet)`), so a
-      wrong token refuses the invocation before anything moves. Read-only verbs carve out:
-      `probe`/`verify` answer `exists: null` with a finding rather than failing. The OpenPGP
-      path is `resolve_identifier`'s existing `oct info` lookup; the PIV path needs
-      [[plan/07-hardware-simulation/07-the-reader-wears-a-yubikey-atr]] before it can be
-      tested against the double at all (`ykman list --serials` prints nothing there, and is
-      the wrong primitive regardless -- see `09`'s Outcome)
+- [x] `card-present: <device>` as a serial assertion in core's precheck --
+      [ADR-0069](../../docs/adr/0069-presence-is-a-targetless-device-verb-answering-a-tri-state.md)'s
+      mechanism, implemented: `plugins.present` calls the device plugin's own new
+      **targetless** `card-present` verb (asked the way `describe` is, outside
+      `plugins.VERBS` so the conformance harness -- which walks per-target verbs -- leaves
+      it alone), handed a serial and answering the tri-state `present` / `absent` /
+      `unable-to-look`. `session.Session.confirm_present` resolves every `card-present:`
+      requirement in the budget before the vault is even opened -- cheapest and touchless
+      first -- and refuses by name on anything but `present`. Read-only verbs carve out
+      structurally: `probe`/`verify` never build a `Session`/`Budget` at all, so this
+      precheck is never in their path. `plugin_yubikey.verbs.card_present` checks each of
+      the device's declared applets through that family's own reader-scoped primitive --
+      OpenPGP via `resolve_identifier`'s existing `oct info` lookup, PIV via `ykman list
+      --serials` (the wrong primitive per ADR-0069's own Outcome, but the only one
+      available before [[plan/07-hardware-simulation/07-the-reader-wears-a-yubikey-atr]]
+      lands -- unit-tested with a mocked `ykman`, but its double-backed behaviour is not
+      yet exercisable until that item lands, per that item's own note)
 - [x] Invocation ordering by (device, applet): `ordering.by_applet` (new module) is a
       stable partition of a resolved target list, wired into `run_plan`/`run_apply`/
       `run_proof` right after the cascade/proof-walk that produces the list it orders.

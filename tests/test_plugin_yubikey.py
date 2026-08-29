@@ -116,6 +116,79 @@ class Verbs(unittest.TestCase):
         self.assertEqual(answer["result"], "failed")
 
 
+class CardPresent(unittest.TestCase):
+    def request(self, serial="123456", schema=None):
+        return {"target": {"attributes": {"serial": serial}}, "schema": schema or {}}
+
+    def test_no_serial_is_refused(self):
+        with self.assertRaises(Refused):
+            verbs.card_present({"target": {"attributes": {}}, "schema": {}})
+
+    def test_present_when_the_openpgp_path_finds_the_serial(self):
+        schema = {"devices": {"d": {"serial": "1", "provision": {"openpgp": {}}}}}
+
+        with patch.object(provision, "resolve_identifier", return_value="ident"):
+            answer = verbs.card_present(self.request(serial="1", schema=schema))
+
+        self.assertEqual(answer["state"], "present")
+
+    def test_absent_when_the_openpgp_path_finds_nothing_with_that_serial(self):
+        schema = {"devices": {"d": {"serial": "1", "provision": {"openpgp": {}}}}}
+
+        with patch.object(
+            provision,
+            "resolve_identifier",
+            side_effect=Refused("no oct card found with serial '1'"),
+        ):
+            answer = verbs.card_present(self.request(serial="1", schema=schema))
+
+        self.assertEqual(answer["state"], "absent")
+
+    def test_unable_to_look_when_oct_itself_fails(self):
+        schema = {"devices": {"d": {"serial": "1", "provision": {"openpgp": {}}}}}
+
+        with patch.object(
+            provision, "resolve_identifier", side_effect=Refused("oct: not found")
+        ):
+            answer = verbs.card_present(self.request(serial="1", schema=schema))
+
+        self.assertEqual(answer["state"], "unable-to-look")
+
+    def test_present_when_ykman_serials_names_it(self):
+        schema = {"devices": {"d": {"serial": "1", "provision": {"piv": {}}}}}
+
+        with patch.object(tool, "ykman", return_value="1\n"):
+            answer = verbs.card_present(self.request(serial="1", schema=schema))
+
+        self.assertEqual(answer["state"], "present")
+
+    def test_absent_when_ykman_serials_names_something_else(self):
+        schema = {"devices": {"d": {"serial": "1", "provision": {"piv": {}}}}}
+
+        with patch.object(tool, "ykman", return_value="9\n"):
+            answer = verbs.card_present(self.request(serial="1", schema=schema))
+
+        self.assertEqual(answer["state"], "absent")
+
+    def test_unable_to_look_when_ykman_itself_fails(self):
+        schema = {"devices": {"d": {"serial": "1", "provision": {"piv": {}}}}}
+
+        with patch.object(tool, "ykman", side_effect=Refused("ykman: not found")):
+            answer = verbs.card_present(self.request(serial="1", schema=schema))
+
+        self.assertEqual(answer["state"], "unable-to-look")
+
+    def test_an_undeclared_serial_checks_every_known_applet(self):
+        with (
+            patch.object(provision, "resolve_identifier", return_value="ident"),
+            patch.object(tool, "ykman", return_value="9\n"),
+        ):
+            answer = verbs.card_present(self.request(serial="1"))
+
+        # OpenPGP says present, so the tri-state is present regardless of PIV's answer.
+        self.assertEqual(answer["state"], "present")
+
+
 class Cli(unittest.TestCase):
     def test_an_unimplemented_verb_is_refused_rather_than_pretended(self):
         # `plan` is a real plugin verb (plugins.VERBS) that this stub does not yet answer.
@@ -642,8 +715,20 @@ class DescribeAndProof(unittest.TestCase):
     def test_describe_names_probe_export_recover_in_the_dispatch_table(self):
         self.assertEqual(
             set(verbs.VERBS),
-            {"describe", "plan", "apply", "probe", "export", "recover", "proof"},
+            {
+                "describe",
+                "plan",
+                "apply",
+                "probe",
+                "export",
+                "recover",
+                "proof",
+                "card-present",
+            },
         )
+        # `card-present` is this plugin's own dispatch table -- not `plugins.VERBS`,
+        # which the conformance harness walks per-target and which `card-present`
+        # deliberately sits outside of (see `plugins.py`'s own docstring for `CARD_PRESENT`).
 
 
 if __name__ == "__main__":
