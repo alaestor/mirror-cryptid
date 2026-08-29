@@ -9,6 +9,19 @@
   perSystem =
     { pkgs, lib, ... }:
     let
+      # docs/adr/0074-the-double-may-depend-on-a-real-crypto-library.md: the double may
+      # depend on a real crypto library where hand-rolling the arithmetic would otherwise
+      # be the alternative (P-256/ECDSA for PIV, Curve25519/Ed25519 for OpenPGP). This is
+      # the one Python interpreter both the responder and the reader run under, so it is
+      # where that dependency is added -- `src/cryptid`'s own `dependencies = []` is
+      # untouched by this, and this package is never on its import path.
+      responderPython = pkgs.python3.withPackages (ps: [ ps.cryptography ]);
+      # Exposed so `checks.unit` (modules/core/checks.nix) can run
+      # `tests/test_hardware_double_responder.py` -- which imports `hardware-double/
+      # responder` directly, not through this flake-module's own packaging -- under an
+      # interpreter that actually has `cryptography` on it, rather than `pkgs.python3`
+      # bare.
+
       # Only libifdvpcd.so and its reader.conf.d entry are consumed from this
       # derivation; vicc, the Python virtual-ICC framework it also ships, is not a
       # dependency of anything here.
@@ -75,12 +88,13 @@
               --set HARNESS_RUN ${wrappedHarness}/bin/hardware-double-harness
           '';
 
-      # 05's APDU responder (plan/07-hardware-simulation/05-the-applet-responder.md):
-      # pure stdlib-only Python, no build system, so a plain copy into an importable
-      # source tree is all this package needs to be. 06's virtual reader is the first
-      # consumer, by putting this on its PYTHONPATH; today, nothing does, and this
-      # output exists so that's a package reference rather than a relative-path reach
-      # into a sibling directory when it lands.
+      # 05's APDU responder (plan/07-hardware-simulation/05-the-applet-responder.md): no
+      # build system of its own, so a plain copy into an importable source tree is all
+      # this package needs to be -- `cryptography` (ADR-0074) is on `responderPython`'s
+      # own path above, not vendored here. 06's virtual reader is the first consumer, by
+      # putting this on its PYTHONPATH; today, nothing does, and this output exists so
+      # that's a package reference rather than a relative-path reach into a sibling
+      # directory when it lands.
       responder = pkgs.runCommandLocal "hardware-double-responder" { } ''
         mkdir -p "$out/lib/python"
         cp -r ${./responder} "$out/lib/python/responder"
@@ -102,7 +116,7 @@
             nativeBuildInputs = [ pkgs.makeWrapper ];
           }
           ''
-            makeWrapper ${lib.getExe pkgs.python3} "$out/bin/hardware-double-reader" \
+            makeWrapper ${lib.getExe responderPython} "$out/bin/hardware-double-reader" \
               --set PYTHONPATH "${responder}/lib/python:${readerSrc}/lib/python" \
               --add-flags "-m reader.client"
           '';
@@ -130,6 +144,7 @@
           '';
     in
     {
+      packages.hardware-double-python = responderPython;
       packages.hardware-double-harness = wrappedHarness;
       packages.hardware-double-self-test = wrappedSelfTest;
       packages.hardware-double-responder = responder;
