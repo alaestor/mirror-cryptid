@@ -1,36 +1,44 @@
-"""Landing a card subkey (SIG/DEC/AUT) on the OpenPGP applet: `plan`/`apply`/`probe` for a
-`landings`-kind target, and the `generate-on-card` recipe those answer for (ADR-0064,
-ADR-0065). `copy-to-card` is declared in the schema module but not implemented here yet.
+"""Landing an on-card keyset (SIG/DEC/AUT) on the OpenPGP applet: `plan`/`apply`/`probe`
+for a `landings`-kind target, and the `generate-on-card` recipe those answer for
+(ADR-0064, ADR-0065). `copy-to-card` is declared in the schema module but not implemented
+here yet.
 
-**Provisional, not yet an ADR.** `plan/09-hardware-credentials/03-pgp-on-the-openpgp-
-applet.md` carries a `[!CAUTION]` naming the finding this module works around, and that
-admonition is the fuller version of what follows; this is the summary a reader of code
-needs.
+**The model, per ADR-0075/ADR-0076.** `oct admin generate` mints one certificate per
+invocation, unconditionally -- confirmed against `openpgp-card`'s own source
+(`generate_key` sends `GENERATE ASYMMETRIC KEY PAIR`, `P1=0x80`, with no "already exists"
+check anywhere in the card's own command surface or the tool wrapping it) and against
+`gpg --check-sigs` on a real invocation's output (three good signatures: a primary
+self-sig, and both subkey bindings). The SIG slot holds that certificate's *primary* --
+minted as a certification key bearing `--userid` -- and DEC/AUT are its subkeys, bound by
+the card's own PSO: COMPUTE DIGITAL SIGNATURE step. So this plugin's `certification`-
+purpose, `hardware`-exposure credential is that primary, with an ordinary landing of its
+own, and it is the *only* landing that may call `generate` -- `--userid` is the primary's
+field alone, and `--no-dec`/`--no-aut` follow from which `encryption`/`authentication`
+subkey credentials name this one through `certifiedBy` and land on the same device
+(ADR-0075's co-residency rule is what makes that edge meaningful here: both secrets met
+inside the card, at the moment `generate` ran). A subkey's own landing calls `generate`
+never; it only ever observes the slot the primary's `generate` populated and commits its
+own generation record. This is also why a `signing`-purpose credential's own
+`generate-on-card` landing is refused outright (ADR-0070's SIG-collision refusal, and
+ADR-0076's reason underneath it): the SIG slot is the keyset's primary, not a subkey, and
+never-off-token signing under a declared identity wants `copy-to-card` under an offline
+primary of its own token instead.
 
-`oct admin generate` mints the SIG subkey on *every* invocation, unconditionally --
-confirmed against `openpgp-card`'s own source (`generate_key` sends `GENERATE ASYMMETRIC
-KEY PAIR`, `P1=0x80`, with no "already exists" check anywhere in the card's own command
-surface or the tool wrapping it), not inferred from `--help`. `--no-dec`/`--no-aut` protect
-DEC/AUT; nothing protects SIG. But this plugin's own schema models SIG, DEC, and AUT as
-three independent credentials, each with its own `landings.<credential>.<device>` target
--- so naively calling `generate` once per landing would let a second purpose's `apply`
-silently destroy a first purpose's already-landed SIG key as a side effect nobody asked
-for.
+That is what removes the hazard the previous design confirmed rather than avoided: under
+the earlier userids-correlated joint-generate scheme, any subkey's `apply` could remint
+SIG as a side effect, reported `destructive` (ADR-0062) and gated on confirmation. Here no
+subkey landing ever calls `generate`, so there is no step at which that could happen.
 
-The working resolution, until grilling turns this into an ADR: a landing whose own slot is
-already populated and already has a matching record here is a no-op, the same idiom every
-other `apply` in this plugin uses. A slot populated on the card with no record here is
-*adopted* -- committed as this landing's own generation without touching the card, because
-`oct` was not necessarily the one that put it there and re-minting to "confirm" it would be
-the very destruction this module exists to avoid. Only a landing whose slot is genuinely
-empty calls `generate`, and it does so *jointly*: SIG always (mandatory, per above), plus
-every sibling purpose on the same device, for the same identity (correlated by `userids` --
-the only correlation available; a stronger one is exactly the gap the grilling task owes),
-that is not yet populated either. If SIG is already populated and this landing is not the
-SIG one, that joint call would remint it as a side effect regardless -- reported
-`destructive` (ADR-0062), naming the credential it endangers in the summary, so core's
-existing confirmation gate is what stands between an operator and losing it, not a refusal
-invented here.
+**The token is shared, and cryptid is a guest on it (ADR-0076).** A slot populated with no
+record here is not a defect -- a token may carry keys from before cryptid, from another
+tool, or for a purpose cryptid was never told about. A declared landing's populated slot
+is *adopted*: committed as that landing's own generation without touching the card, the
+same idiom every other `apply` in this plugin uses for its own credential. Material in a
+slot nobody declared is reported, not touched: `verify` emits `undeclared-on-card-key`
+(default `info`, ADR-0073). If the primary's own `generate` would write a slot that is
+already populated and unrecorded, `apply` refuses rather than overwriting it -- the
+remedy is reprovisioning the applet, a declared wipe (ADR-0056), because cryptid does not
+overwrite what it did not make.
 """
 
 import json
@@ -123,10 +131,19 @@ def check_landing_scope(
 
     purpose = credential["purpose"]
 
+    if purpose == "signing":
+        raise Refused(
+            f"'{target['name']}' lands a signing credential; the OpenPGP applet's SIG "
+            "slot holds the keyset's certification primary, not a signing-purpose "
+            "subkey, so `oct admin generate` cannot author one under this recipe "
+            "(ADR-0070, ADR-0076) -- land a certification-purpose credential instead, "
+            "or use `copy-to-card` under an offline primary"
+        )
+
     if purpose not in PURPOSE_SLOT:
         raise Refused(
             f"'{target['name']}' lands a '{purpose}' credential; this plugin lands only "
-            f"{', '.join(PURPOSE_SLOT)} subkeys, never the certification primary itself"
+            f"{', '.join(PURPOSE_SLOT)}"
         )
 
     if credential["exposure"] != "hardware":
@@ -155,17 +172,17 @@ def check_landing_scope(
         "purpose": purpose,
         "algorithm": credential["config"]["algorithm"],
         "userids": credential["config"]["userids"],
+        "certified_by": credential["config"].get("certifiedBy"),
         "touch_policy": attributes["config"]["touchPolicy"],
     }
 
 
-def siblings(
-    schema: dict[str, Any], device: str, userids: list[str], exclude: str
-) -> dict[str, str]:
-    """Every other `pgp` landing this session's provisional design treats as part of the
-    same on-card keyset: `generate-on-card`, the same device, and the same `userids` --
-    the only correlation available without a stronger, declared one (the grilling gap this
-    module's own docstring names). Keyed by purpose, valued by credential name."""
+def keyset_members(schema: dict[str, Any], primary: str, device: str) -> dict[str, str]:
+    """The `encryption`/`authentication` subkey credentials this keyset's `primary` mints
+    jointly with itself: landed on the same `device` by `generate-on-card`, and naming
+    `primary` through `certifiedBy` -- the declared edge ADR-0076 replaces the old
+    userids-matching heuristic with (ADR-0009 forbids inferring composition). Keyed by
+    purpose, valued by credential name."""
     found = {}
 
     for landing in schema.get("landings", {}).values():
@@ -173,19 +190,44 @@ def siblings(
             landing["type"] != "pgp"
             or landing["device"] != device
             or landing["recipe"] != GENERATE_ON_CARD
-            or landing["credential"] == exclude
         ):
             continue
 
         credential = schema.get("credentials", {}).get(landing["credential"])
 
-        if credential is None or credential["purpose"] not in PURPOSE_SLOT:
+        if credential is None or credential["purpose"] not in (
+            "encryption",
+            "authentication",
+        ):
             continue
 
-        if sorted(credential["config"]["userids"]) != sorted(userids):
+        if credential["config"].get("certifiedBy") != primary:
             continue
 
         found[credential["purpose"]] = landing["credential"]
+
+    return found
+
+
+def declared_purposes(schema: dict[str, Any], device: str) -> set[str]:
+    """Every `pgp` purpose this schema declares a `generate-on-card` landing for on
+    `device`, regardless of which credential -- what `undeclared-on-card-key` (ADR-0076)
+    checks an occupied slot against, so a purpose with its own declared landing is left to
+    that landing's own `pgp-landing-*` findings rather than reported twice."""
+    found = set()
+
+    for landing in schema.get("landings", {}).values():
+        if (
+            landing["type"] != "pgp"
+            or landing["device"] != device
+            or landing["recipe"] != GENERATE_ON_CARD
+        ):
+            continue
+
+        credential = schema.get("credentials", {}).get(landing["credential"])
+
+        if credential is not None and credential["purpose"] in PURPOSE_SLOT:
+            found.add(credential["purpose"])
 
     return found
 
@@ -320,23 +362,47 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
             "recorded": recorded,
         }
 
-    # The slot is empty: this landing needs fresh key material, jointly with whichever
-    # sibling purposes are also still empty.
-    joint = siblings(
-        schema, scoped["device"], scoped["userids"], exclude=scoped["credential"]
-    )
-    include = {scoped["purpose"], "signing"}
+    # The slot is empty. Only the keyset's primary (`certification` purpose) may mint --
+    # a subkey's own landing never calls `generate` (this module's docstring, ADR-0076), so
+    # for anything else there is nothing this landing can do but wait on its primary.
+    if scoped["purpose"] != "certification":
+        raise Refused(
+            f"'{target['name']}' is not on {identifier} yet, and this landing never "
+            "mints on-card material itself -- "
+            + (
+                f"land its certifiedBy primary '{scoped['certified_by']}' on "
+                f"'{scoped['device']}' first"
+                if scoped["certified_by"]
+                else "land this device's certification primary first, or declare a "
+                "certifiedBy naming it"
+            )
+        )
 
-    for purpose, name in joint.items():
-        sibling_slot_key, _ = PURPOSE_SLOT[purpose]
-        if (observed.get(sibling_slot_key) or {}).get("fingerprint") is None:
-            include.add(purpose)
+    members = keyset_members(schema, scoped["credential"], scoped["device"])
+    include_dec = "encryption" in members
+    include_aut = "authentication" in members
 
-    sig_slot = observed.get(PURPOSE_SLOT["signing"][0]) or {}
-    endangers = None
+    occupied = []
 
-    if sig_slot.get("fingerprint") is not None and scoped["purpose"] != "signing":
-        endangers = joint.get("signing", "the SIG slot's current key")
+    for purpose, present in (
+        ("encryption", include_dec),
+        ("authentication", include_aut),
+    ):
+        if not present:
+            continue
+
+        member_slot_key, _ = PURPOSE_SLOT[purpose]
+
+        if (observed.get(member_slot_key) or {}).get("fingerprint") is not None:
+            occupied.append(members[purpose])
+
+    if occupied:
+        return {
+            "shape": "occupied",
+            "scoped": scoped,
+            "identifier": identifier,
+            "occupied": occupied,
+        }
 
     return {
         "shape": "generate",
@@ -344,9 +410,8 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
         "identifier": identifier,
         "observed": observed,
         "box": scope.public_artifact(home, target["name"]),
-        "include_dec": "encryption" in include,
-        "include_aut": "authentication" in include,
-        "endangers": endangers,
+        "include_dec": include_dec,
+        "include_aut": include_aut,
     }
 
 
@@ -381,29 +446,29 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
             "investigation, not a plan"
         )
 
-    device = scoped["device"]
-    summary = f"generate a {scoped['algorithm']} {scoped['purpose']} subkey on {device}"
+    if decision["shape"] == "occupied":
+        raise Refused(
+            f"{decision['identifier']} already carries unrecorded material in the slot(s) "
+            f"generating this keyset would write ({', '.join(decision['occupied'])}); "
+            "cryptid will not overwrite what it did not make -- reprovision the applet "
+            "(a declared wipe, ADR-0056) first"
+        )
 
-    if decision["include_dec"] or decision["include_aut"]:
-        extra = [
-            purpose
-            for purpose, want in (
-                ("encryption", decision["include_dec"]),
-                ("authentication", decision["include_aut"]),
-            )
-            if want and purpose != scoped["purpose"]
-        ]
-        if extra:
-            summary += f", jointly with {', '.join(extra)}"
+    device = scoped["device"]
+    summary = f"generate a {scoped['algorithm']} certification primary on {device}"
+
+    extra = [
+        purpose
+        for purpose, want in (
+            ("encryption", decision["include_dec"]),
+            ("authentication", decision["include_aut"]),
+        )
+        if want
+    ]
+    if extra:
+        summary += f", jointly with {', '.join(extra)}"
 
     action: dict[str, Any] = {"kind": "generative", "summary": summary}
-
-    if decision["endangers"] is not None:
-        action["destructive"] = True
-        action["summary"] += (
-            f" -- oct admin generate cannot regenerate a slot without also reminting "
-            f"SIG, which also destroys {decision['endangers']}"
-        )
 
     return {
         "requires": [
@@ -445,6 +510,14 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             f"'{target['name']}' recorded {decision['recorded']['fingerprint']} but "
             f"{decision['identifier']} now reports a different key; this needs "
             "investigation, not an apply"
+        )
+
+    if decision["shape"] == "occupied":
+        raise Refused(
+            f"{decision['identifier']} already carries unrecorded material in the slot(s) "
+            f"generating this keyset would write ({', '.join(decision['occupied'])}); "
+            "cryptid will not overwrite what it did not make -- reprovision the applet "
+            "(a declared wipe, ADR-0056) first"
         )
 
     if decision["shape"] == "adopt":
@@ -527,12 +600,6 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
     summary = f"generated {slot.get('fingerprint')} on {decision['identifier']} as {committed.name}"
     action: dict[str, Any] = {"kind": "generative", "summary": summary}
 
-    if decision["endangers"] is not None:
-        action["destructive"] = True
-        action["summary"] += (
-            f" -- this also reminted SIG, destroying {decision['endangers']}"
-        )
-
     return {
         "requires": [],
         "actions": [action],
@@ -611,6 +678,11 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                 }
             )
 
+    if scoped["purpose"] == "certification":
+        findings += undeclared_on_card_keys(
+            schema, scoped["device"], identifier, observed_status
+        )
+
     return {
         "requires": [],
         "actions": [],
@@ -618,3 +690,42 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
         "facts": {"exists": slot.get("fingerprint") is not None},
         "findings": findings,
     }
+
+
+def undeclared_on_card_keys(
+    schema: dict[str, Any],
+    device: str,
+    identifier: str,
+    observed_status: dict[str, Any],
+) -> list[dict[str, str]]:
+    """DEC/AUT slots this device's `oct status` reports material in, that no landing on
+    `device` declares (ADR-0076) -- checked once, from the keyset primary's own `probe`,
+    so a purpose that *does* have a declared landing is left entirely to that landing's own
+    `pgp-landing-*` findings instead of being reported twice."""
+    declared = declared_purposes(schema, device)
+    findings = []
+
+    for purpose in ("encryption", "authentication"):
+        if purpose in declared:
+            continue
+
+        slot_key, _ = PURPOSE_SLOT[purpose]
+        slot = observed_status.get(slot_key) or {}
+        fingerprint = slot.get("fingerprint")
+
+        if fingerprint is None:
+            continue
+
+        findings.append(
+            {
+                "level": "info",
+                "message": (
+                    f"{identifier} carries a {purpose} key ({fingerprint}) no landing on "
+                    f"'{device}' declares; cryptid did not put it there and will not "
+                    "touch it"
+                ),
+                "name": "undeclared-on-card-key",
+            }
+        )
+
+    return findings

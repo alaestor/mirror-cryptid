@@ -934,14 +934,16 @@ LANDING_USERIDS = ["Alice Adams <alice@example.org>"]
 
 
 def landing_schema() -> dict:
-    """Two sibling landings (SIG, DEC), same device and `userids`, the shape `siblings()`
-    correlates on -- built by hand rather than through `landing-pgp.nix`, which declares
-    only one credential and a `null` serial (schema.md's `serial` follows the device, and
-    that fixture's `devices.yubikey-primary` declares none)."""
+    """A certification primary (`alice/primary`, the SIG slot) and its encryption subkey
+    (`alice/card-decrypt`, DEC), co-resident on the same device -- the shape ADR-0075/
+    ADR-0076 correlate through `certifiedBy`, not through matching `userids`. Built by
+    hand rather than through `landing-pgp.nix`, which declares only one credential and a
+    `null` serial (schema.md's `serial` follows the device, and that fixture's
+    `devices.yubikey-primary` declares none)."""
     credentials = {
-        "alice/card-sign": {
+        "alice/primary": {
             "type": "pgp",
-            "purpose": "signing",
+            "purpose": "certification",
             "exposure": "hardware",
             "config": {"algorithm": "ed25519", "userids": LANDING_USERIDS},
         },
@@ -949,7 +951,11 @@ def landing_schema() -> dict:
             "type": "pgp",
             "purpose": "encryption",
             "exposure": "hardware",
-            "config": {"algorithm": "ed25519", "userids": LANDING_USERIDS},
+            "config": {
+                "algorithm": "ed25519",
+                "userids": [],
+                "certifiedBy": "alice/primary",
+            },
         },
     }
     landings = {
@@ -989,8 +995,8 @@ class Landing(Plugin):
     """`landings`-kind `plan`/`apply`/`probe` (ADR-0064/0065), driven against a mocked
     `oct` -- there is no hardware double reachable from a unit run, so `tool.oct`/
     `tool.run`/`tool.run_fd_paths` stand in, the same idiom `Tool`'s own mocks use in
-    `test_plugin_yubikey.py` for `ykman`. **Provisional**, like `landing.py` itself: this
-    covers the joint-generate design pending grilling, not an ADR'd contract.
+    `test_plugin_yubikey.py` for `ykman`. Covers the certification-primary-mints-the-
+    keyset design ADR-0075/ADR-0076 settled on.
     """
 
     def setUp(self):
@@ -1066,7 +1072,7 @@ class Landing(Plugin):
 
     def test_an_empty_slot_plans_a_joint_generate_with_its_sibling(self):
         with self.mock_oct({0: {}}):
-            planned = self.run_verb("plan", "alice/card-sign/yubikey-primary")
+            planned = self.run_verb("plan", "alice/primary/yubikey-primary")
 
         self.assertEqual(planned["actions"][0]["kind"], "generative")
         self.assertIn("jointly with encryption", planned["actions"][0]["summary"])
@@ -1091,7 +1097,7 @@ class Landing(Plugin):
                 plugin_pgp.tool, "run_fd_paths", return_value=""
             ) as run_fd_paths,
         ):
-            applied = self.run_verb("apply", "alice/card-sign/yubikey-primary", secrets)
+            applied = self.run_verb("apply", "alice/primary/yubikey-primary", secrets)
 
         argv = run_fd_paths.call_args.args[0]
         self.assertIn("--userid", argv)
@@ -1108,7 +1114,7 @@ class Landing(Plugin):
             (
                 generations.current(
                     plugin_pgp.scope.public_artifact(
-                        self.home, "alice/card-sign/yubikey-primary"
+                        self.home, "alice/primary/yubikey-primary"
                     )
                 ).path
                 / plugin_pgp.landing.LANDING_RECORD
@@ -1118,10 +1124,10 @@ class Landing(Plugin):
 
     def test_a_slot_already_recorded_and_matching_is_a_noop(self):
         fingerprint = "SIG0000000000000000000000000000000000AA"
-        self.seed_record("alice/card-sign/yubikey-primary", fingerprint)
+        self.seed_record("alice/primary/yubikey-primary", fingerprint)
 
         with self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}):
-            applied = self.run_verb("apply", "alice/card-sign/yubikey-primary")
+            applied = self.run_verb("apply", "alice/primary/yubikey-primary")
 
         self.assertEqual(applied["actions"], [])
 
@@ -1132,7 +1138,7 @@ class Landing(Plugin):
             self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}),
             patch.object(plugin_pgp.tool, "run_fd_paths") as run_fd_paths,
         ):
-            applied = self.run_verb("apply", "alice/card-sign/yubikey-primary")
+            applied = self.run_verb("apply", "alice/primary/yubikey-primary")
 
         run_fd_paths.assert_not_called()
         self.assertIn("adopted", applied["actions"][0]["summary"])
@@ -1141,7 +1147,7 @@ class Landing(Plugin):
             (
                 generations.current(
                     plugin_pgp.scope.public_artifact(
-                        self.home, "alice/card-sign/yubikey-primary"
+                        self.home, "alice/primary/yubikey-primary"
                     )
                 ).path
                 / plugin_pgp.landing.LANDING_RECORD
@@ -1153,7 +1159,7 @@ class Landing(Plugin):
         self,
     ):
         self.seed_record(
-            "alice/card-sign/yubikey-primary", "OLD0000000000000000000000000000000000AA"
+            "alice/primary/yubikey-primary", "OLD0000000000000000000000000000000000AA"
         )
 
         with self.mock_oct(
@@ -1166,34 +1172,93 @@ class Landing(Plugin):
             }
         ):
             with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
-                self.run_verb("apply", "alice/card-sign/yubikey-primary")
+                self.run_verb("apply", "alice/primary/yubikey-primary")
 
         self.assertIn("investigation", str(refusal.exception))
 
-    def test_generating_a_sibling_after_sig_reports_destructive(self):
-        # SIG is already on the card (and recorded); DEC's own slot is still empty, so a
-        # joint `generate` would remint SIG as a side effect -- `plan` has to say so, not
-        # silently offer to endanger it (ADR-0062).
-        sig_fingerprint = "SIG0000000000000000000000000000000000AA"
-        self.seed_record("alice/card-sign/yubikey-primary", sig_fingerprint)
+    def test_generating_the_primary_refuses_when_a_sibling_slot_is_occupied(self):
+        # SIG is empty; DEC's own slot is already populated, and unrecorded. The primary's
+        # `generate` would write DEC too (`--no-dec` follows from `keyset_members`, which
+        # sees `alice/card-decrypt` declared here), so `apply`/`plan` refuse outright
+        # rather than overwrite material cryptid did not put there (ADR-0076).
+        dec_fingerprint = "DEC0000000000000000000000000000000000BB"
 
-        with self.mock_oct({0: {"signature_key": landing_slot(sig_fingerprint)}}):
-            planned = self.run_verb("plan", "alice/card-decrypt/yubikey-primary")
+        with self.mock_oct({0: {"decryption_key": landing_slot(dec_fingerprint)}}):
+            with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
+                self.run_verb("plan", "alice/primary/yubikey-primary")
 
-        action = planned["actions"][0]
-        self.assertTrue(action.get("destructive"))
-        self.assertIn("alice/card-sign", action["summary"])
+        self.assertIn("reprovision", str(refusal.exception))
+        self.assertIn("alice/card-decrypt", str(refusal.exception))
+
+    def test_a_subkey_landing_never_mints_on_an_empty_slot(self):
+        # `alice/card-decrypt` can adopt or drift, but it never calls `generate` itself
+        # (ADR-0076) -- an empty slot with nothing else to do is a refusal, not a plan.
+        with self.mock_oct({0: {}}):
+            with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
+                self.run_verb("plan", "alice/card-decrypt/yubikey-primary")
+
+        self.assertIn("never mints", str(refusal.exception))
+
+    def test_check_landing_scope_refuses_a_signing_purpose_landing(self):
+        self.schema["credentials"]["alice/card-sign"] = {
+            "type": "pgp",
+            "purpose": "signing",
+            "exposure": "hardware",
+            "config": {"algorithm": "ed25519", "userids": LANDING_USERIDS},
+        }
+        self.schema["landings"]["alice/card-sign/yubikey-primary"] = {
+            "type": "pgp",
+            "credential": "alice/card-sign",
+            "device": LANDING_DEVICE,
+            "recipe": "generate-on-card",
+            "serial": LANDING_SERIAL,
+            "config": {"touchPolicy": "Cached"},
+        }
+        self.manifest = manifest.Manifest(self.schema)
+        target = self.request("plan", "alice/card-sign/yubikey-primary")["target"]
+
+        with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
+            plugin_pgp.landing.check_landing_scope(target, self.schema)
+
+        self.assertIn("certification primary", str(refusal.exception))
 
     def test_probe_reports_a_key_the_plugin_has_no_record_of(self):
         fingerprint = "SIG0000000000000000000000000000000000AA"
 
         with self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}):
-            probed = self.run_verb("probe", "alice/card-sign/yubikey-primary")
+            probed = self.run_verb("probe", "alice/primary/yubikey-primary")
 
         self.assertTrue(probed["facts"]["exists"])
         self.assertTrue(
             any(finding["level"] == "warning" for finding in probed["findings"])
         )
+
+    def test_probe_reports_an_undeclared_key_on_a_sibling_slot(self):
+        # AUT is populated but no landing on this device declares an authentication
+        # credential -- `alice/primary`'s own probe should surface it (ADR-0076), since it
+        # is the only `certification`-purpose landing on the device.
+        sig_fingerprint = "SIG0000000000000000000000000000000000AA"
+        self.seed_record("alice/primary/yubikey-primary", sig_fingerprint)
+        aut_fingerprint = "AUT0000000000000000000000000000000000CC"
+
+        with self.mock_oct(
+            {
+                0: {
+                    "signature_key": landing_slot(sig_fingerprint),
+                    "authentication_key": landing_slot(aut_fingerprint),
+                }
+            }
+        ):
+            probed = self.run_verb("probe", "alice/primary/yubikey-primary")
+
+        undeclared = [
+            finding
+            for finding in probed["findings"]
+            if finding["name"] == "undeclared-on-card-key"
+        ]
+        self.assertEqual(len(undeclared), 1)
+        self.assertEqual(undeclared[0]["level"], "info")
+        self.assertIn(aut_fingerprint, undeclared[0]["message"])
 
 
 if __name__ == "__main__":

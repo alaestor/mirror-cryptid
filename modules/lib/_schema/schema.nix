@@ -54,6 +54,7 @@ let
     "pgp-algorithm-agrees"
     "pgp-expiry-imminent"
     "sole-certifier"
+    "undeclared-on-card-key"
     "ssh-group-materialization"
     "ssh-landing-nothing-recorded"
     "ssh-landing-unconfirmable"

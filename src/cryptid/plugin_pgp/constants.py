@@ -86,9 +86,9 @@ OPERATIONS = ("apply",)
 # judgment to learn one tool's prose.
 EXPIRES = re.compile(r"\A(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC")
 
-# --- Landing a card subkey (SIG/DEC/AUT), on the OpenPGP applet -----------------------
+# --- Landing an on-card keyset (SIG/DEC/AUT), on the OpenPGP applet -------------------
 #
-# Provisional (see `landing.py`'s module docstring): not yet the subject of an ADR.
+# ADR-0075, ADR-0076: see `landing.py`'s module docstring.
 
 GENERATE_ON_CARD = "generate-on-card"
 COPY_TO_CARD = "copy-to-card"
@@ -101,19 +101,22 @@ APPLET = "openpgp"
 # that slot and the flag that skips generating it (`None` for SIG, which `admin generate`
 # has no flag to skip -- see `landing.py`). One-to-one from `purpose`
 # (ADR-0064/schema.md#landing): there is no `slot` field to declare, so this is the only
-# place that mapping lives.
+# place that mapping lives. `certification`, not `signing`: ADR-0076 makes the SIG slot the
+# keyset's *primary* -- a certification-purpose credential's own landing -- never a
+# sign-purpose subkey's, which ADR-0070/ADR-0076 both refuse `generate-on-card` for
+# outright (the applet has no way to author one, see `landing.py`'s module docstring).
 PURPOSE_SLOT = {
-    "signing": ("signature_key", None),
+    "certification": ("signature_key", None),
     "encryption": ("decryption_key", "--no-dec"),
     "authentication": ("authentication_key", "--no-aut"),
 }
 
-# `oct admin touch`'s own `--key` vocabulary for the same three purposes
+# `oct admin touch`'s own `--key` vocabulary for the same three slots
 # (`BasePlusAttKeySlot`, `#[value(rename_all = "UPPER")]` in `openpgp-card-tools`' own
 # source) -- a separate spelling from `PURPOSE_SLOT`'s `oct status` field names, so kept
 # as its own mapping rather than derived from one.
 PURPOSE_TOUCH_SLOT = {
-    "signing": "SIG",
+    "certification": "SIG",
     "encryption": "DEC",
     "authentication": "AUT",
 }

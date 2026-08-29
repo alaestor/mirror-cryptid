@@ -27,28 +27,35 @@ responder from [[plan/07-hardware-simulation/05-the-applet-responder]] is what t
 > vault material. This is also the mechanism for putting one subkey on a second token.
 
 > [!CAUTION]
-> **Provisional, not yet an ADR.** `oct admin generate` mints the SIG subkey on *every*
-> invocation, unconditionally -- there is no flag that skips it, confirmed against
-> `openpgp-card`'s own source, not `--help`. So a landing's `generate-on-card` `apply` mints
-> *jointly* (SIG always, plus every sibling purpose still empty on the same device, for the
-> same `userids`) rather than once per landing, and reports `destructive` (ADR-0062) when
-> that joint call would remint an already-landed SIG as a side effect. `src/cryptid/
-> plugin_pgp/landing.py`'s module docstring carries the full reasoning and the grilling gap
-> it leaves open (`siblings()`'s correlation by `userids` alone); this note only marks that
-> the design below assumes it. Grilling this into an ADR is still outstanding.
+> `oct admin generate` mints the SIG slot on *every* invocation, unconditionally -- there is
+> no flag that skips it, confirmed against `openpgp-card`'s own source, not `--help`. Per
+> [ADR-0075](../../docs/adr/0075-certifiedby-is-a-co-residency-claim.md)/[ADR-0076](../../docs/adr/0076-an-on-card-keyset-is-one-certificate.md),
+> that SIG slot is the keyset's *certification primary*, not a signing-purpose subkey --
+> a `certification`-purpose, `hardware`-exposure credential's own landing is the only one
+> that may reach `generate-on-card`'s generative shape, minting DEC/AUT jointly for every
+> sibling subkey that names it through `certifiedBy` and is co-resident on the same device.
+> A subkey's own landing never mints; it only adopts or drifts against the slot the
+> primary's `generate` populated. If that joint call would have to write a slot already
+> occupied by unrecorded material, `apply` refuses instead of overwriting it -- the remedy
+> is reprovisioning the applet (a declared wipe, ADR-0056), not a confirmation prompt.
+> `src/cryptid/plugin_pgp/landing.py`'s module docstring carries the full reasoning.
 
 # Tasks
 - [x] Publish `generate-on-card` and `copy-to-card` as recipes in the pgp schema module
-- [x] `apply` for a landing's `generate-on-card` recipe: mint the on-card subkey (jointly,
+- [x] `apply` for a landing's `generate-on-card` recipe: mint the on-card keyset (jointly,
       per the `[!CAUTION]` above), recording only this landing's own slot
 - [ ] `apply` for a landing's `copy-to-card` recipe: the staged import, not implemented yet
-- [ ] Certification of a landed subkey by the offline primary -- `apply` above stages and
-      discards `oct generate`'s own `--output` certificate rather than touching the vault-
-      resident primary; this is real, separate, remaining work
+- [ ] Certification of a landed subkey by its `certifiedBy` primary, when that primary is
+      *offline* rather than co-resident on the card -- `apply` above stages and discards
+      `oct generate`'s own `--output` certificate rather than touching the vault-resident
+      primary; ADR-0075/ADR-0076 cover only the co-resident case, so this is real, separate,
+      remaining work
 - [x] Per-slot touch policy from the landing's `config`, in `oct`'s own vocabulary
 - [x] `probe` from `oct status`: `exists`, the landed fingerprint against the credential's
       current generation, and observed touch policy as a `Finding` when it has drifted
 - [ ] `proof` for a landing: certification binding checked from the public certificate
       (free), and one touch spent on the per-purpose function check -- the cheapest proof
       that discriminates, since ADR-0044's gate makes it run on every `apply`
-- [x] Report the landing step destructive at slot granularity, per ADR-0062
+- [x] Refuse a generative keyset `apply` when it would write an already-occupied,
+      unrecorded slot, per ADR-0076 (retired the old destructive-confirmation path,
+      ADR-0062, which no longer applies here -- no subkey landing ever mints)
