@@ -63,8 +63,9 @@ _VPCD_CONTROL_VALUES = frozenset(
 # then the mandatory status indicator '05' (operational, life-cycle management available)
 # and closing '90 00'. Real `openpgp-card`/PC/SC clients (`oct`'s "historical bytes" read
 # in particular) reject a shorter or non-conforming historical-bytes block outright, even
-# though 05's responder itself never models chaining or GET RESPONSE (see apdu.py's own
-# docstring) and needs nothing more from the ATR than this.
+# though nothing else about the ATR itself changed when `Card` below started actually
+# implementing the chaining this DO claims -- extended Lc/Le still is not, and must not
+# become, true here.
 ATR = bytes([0x3B, 0x08, 0x00, 0x73, 0x00, 0x00, 0x80, 0x05, 0x90, 0x00])
 
 # AID prefixes/values, from the specs 05's applets are themselves verified against: the
@@ -106,6 +107,15 @@ def send_frame(sock: socket.socket, payload: bytes) -> None:
     sock.sendall(struct.pack(">H", len(payload)) + payload)
 
 
+# The chunk size this double serves per short (non-extended) APDU, both for its own
+# 'GET RESPONSE' replies and for how much of a chained incoming command it accepts per
+# block -- 256 is the largest a short APDU's own 'Le'/'Lc' can name ('00' meaning 256),
+# matching the ATR's own claim of chaining without extended length (`ATR` above).
+_SHORT_APDU_CHUNK = 256
+
+SW_MORE_DATA_AVAILABLE = 0x61
+
+
 class Card:
     """One card's worth of state: both applets, and which one (if any) is currently
     selected. SELECT is the only instruction this class handles itself; every other APDU
@@ -116,23 +126,75 @@ class Card:
     here; see either applet's own `deselect()` docstring for how getting this wrong was
     found (two real `oct pin set-admin` calls in one harness session, the second of which
     saw the first's own PIN change already undone by `pcscd` resetting the card between
-    disconnects)."""
+    disconnects).
+
+    Command chaining (an incoming command too long for one short APDU, CLA bit '10') and
+    `GET RESPONSE` (a reply too long for one, ISO/IEC 7816-4 section 5.3.3's 'SW1=61')
+    are handled here rather than in `responder/apdu.py`: this is the one place a raw APDU
+    sequence -- as opposed to one already-dechained command -- is ever seen. Neither
+    applet's own `handle()` needs to know either happened; a chained command is
+    reassembled into one ordinary `CommandAPDU` before reaching it, and a long reply is
+    chunked after it returns. Found necessary, not designed in advance: a real PIV
+    certificate (`ykman piv certificates generate`, ~289 bytes) is the first object
+    either applet has ever needed to write or read that doesn't fit one short APDU --
+    everything before ADR-0074's real keys was a placeholder well under 256 bytes."""
 
     def __init__(self) -> None:
         self.openpgp = OpenPGPApplet()
         self.piv = PIVApplet()
         self.selected: OpenPGPApplet | PIVApplet | None = None
+        self._chain_header: tuple[int, int, int, int] | None = None
+        self._chain_data = b""
+        self._pending_response = b""
+        self._pending_sw = b""
 
     def reset(self) -> None:
         self.openpgp.deselect()
         self.piv.deselect()
         self.selected = None
+        self._chain_header = None
+        self._chain_data = b""
+        self._pending_response = b""
+        self._pending_sw = b""
 
     def handle(self, raw: bytes) -> bytes:
         try:
             apdu = CommandAPDU.parse(raw)
         except ValueError:
             return response(b"", SW_INS_NOT_SUPPORTED)
+
+        chain_header = (apdu.cla & ~0x10, apdu.ins, apdu.p1, apdu.p2)
+        if apdu.cla & 0x10:
+            # More blocks of a chained command follow -- buffer this block's data and
+            # acknowledge; nothing dispatches until the last block (CLA bit clear).
+            if self._chain_header != chain_header:
+                self._chain_header, self._chain_data = chain_header, b""
+            self._chain_data += apdu.data
+            return response(b"", SW_OK)
+        if self._chain_header is not None and self._chain_header == chain_header:
+            apdu = CommandAPDU(
+                apdu.cla,
+                apdu.ins,
+                apdu.p1,
+                apdu.p2,
+                self._chain_data + apdu.data,
+                apdu.le,
+            )
+        # Any command whose own (CLA-sans-chaining-bit, INS, P1, P2) doesn't match a
+        # buffered chain's abandons that chain rather than splicing unrelated data into
+        # it -- SELECT included, since nothing this double dispatches ever legitimately
+        # continues a chain under a different instruction.
+        self._chain_header, self._chain_data = None, b""
+
+        if apdu.ins == 0xC0:
+            return self._get_response(apdu)
+        # Any other instruction abandons whatever a previous reply left unread -- a real
+        # card does the same (section 5.3.3's own note that a new command other than
+        # 'GET RESPONSE' cancels the pending reply), and it keeps this double from ever
+        # handing out a stale chunk from an unrelated command.
+        self._pending_response = b""
+        self._pending_sw = b""
+
         if apdu.ins == 0xA4 and apdu.p1 == 0x04:
             if _aid_matches(apdu.data, _OPENPGP_AID):
                 self.selected = self.openpgp
@@ -144,7 +206,36 @@ class Card:
             return response(b"", SW_FILE_NOT_FOUND)
         if self.selected is None:
             return response(b"", SW_FILE_NOT_FOUND)
-        return self.selected.handle(apdu)
+        return self._deliver(self.selected.handle(apdu))
+
+    def _deliver(self, full: bytes) -> bytes:
+        """`full` is a complete `response()` (data plus its trailing 2-byte SW). Anything
+        over one short APDU's worth of data is held back for `GET RESPONSE` to drain,
+        replacing the real SW with '61 XX' until the last chunk goes out."""
+        data, sw = full[:-2], full[-2:]
+        if len(data) <= _SHORT_APDU_CHUNK:
+            return data + sw
+        chunk, self._pending_response = (
+            data[:_SHORT_APDU_CHUNK],
+            data[_SHORT_APDU_CHUNK:],
+        )
+        self._pending_sw = sw
+        remaining = len(self._pending_response)
+        return response(chunk, (SW_MORE_DATA_AVAILABLE, remaining % 256))
+
+    def _get_response(self, apdu: CommandAPDU) -> bytes:
+        if not self._pending_response:
+            return response(b"", SW_FILE_NOT_FOUND)
+        chunk_len = min(apdu.le or _SHORT_APDU_CHUNK, len(self._pending_response))
+        chunk, self._pending_response = (
+            self._pending_response[:chunk_len],
+            self._pending_response[chunk_len:],
+        )
+        if self._pending_response:
+            remaining = len(self._pending_response)
+            return response(chunk, (SW_MORE_DATA_AVAILABLE, remaining % 256))
+        sw, self._pending_sw = self._pending_sw, b""
+        return chunk + sw
 
 
 def serve(

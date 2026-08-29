@@ -81,6 +81,7 @@ from .apdu import (
     SW_SECURITY_NOT_SATISFIED,
     SW_WRONG_P1P2,
     CommandAPDU,
+    decode_ber_length,
     response,
     sw_retries_remaining,
     tlv,
@@ -408,10 +409,18 @@ class PIVApplet:
         if not self.management_key_authenticated:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
         object_id, rest = _unpack_object_id(apdu.data, return_rest=True)
-        if object_id is None or len(rest) < 2 or rest[0] != 0x53:
+        if object_id is None or len(rest) < 1 or rest[0] != 0x53:
             return response(b"", SW_INCORRECT_PARAMETERS)
-        data = rest[2 : 2 + rest[1]]
-        if len(data) != rest[1]:
+        # The '53' tag's own length is BER, not necessarily short-form -- a certificate
+        # object is routinely well over 128 bytes (ADR-0074's real keys make real,
+        # full-size certificates possible for the first time; short-form-only was fine
+        # while every stored object was a placeholder).
+        parsed = decode_ber_length(rest[1:])
+        if parsed is None:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        length, data = parsed
+        data = data[:length]
+        if len(data) != length:
             return response(b"", SW_INCORRECT_PARAMETERS)
         self.objects[object_id] = data
         return response(b"", SW_OK)

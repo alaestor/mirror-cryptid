@@ -1,8 +1,10 @@
-"""Bytes in, bytes out. A command APDU is `(cla, ins, p1, p2, data)`; a response is
-`(data, sw1, sw2)`. No parsing of transport framing (T=0/T=1, chaining, `GET RESPONSE`)
-lives here -- callers hand the responder one already-assembled command and get one
-already-assembled response, which is all either applet's own tests need. Speaks only ISO
-7816-4 vocabulary, not PIV's or OpenPGP's.
+"""Bytes in, bytes out. A command APDU is `(cla, ins, p1, p2, data, le)`; a response is
+`(data, sw1, sw2)`. Command chaining and `GET RESPONSE` reassembly are not this module's
+job either -- that is `reader/client.py`'s `Card`, which is the one place a raw APDU
+sequence (as opposed to one already-dechained command) is ever seen -- but parsing `Le`
+and encoding/decoding long-form BER-TLV lengths are, since those are properties of a
+single APDU rather than a sequence of them. Speaks only ISO 7816-4 vocabulary, not PIV's
+or OpenPGP's.
 """
 
 from __future__ import annotations
@@ -35,35 +37,79 @@ class CommandAPDU:
     p1: int
     p2: int
     data: bytes = b""
+    le: int | None = None
 
     @classmethod
     def parse(cls, raw: bytes) -> "CommandAPDU":
+        # Short (non-extended) APDUs only, per ISO/IEC 7816-4 section 5.1's four cases --
+        # extended Lc/Le is not modelled, matching the ATR's own Card Capabilities claim
+        # (`reader/client.py`'s `ATR`, compact-TLV byte 3: chaining yes, extended-length
+        # no). Case 1 (no data, no Le) and case 3 (Lc + data, no Le) were already handled;
+        # case 2 (Le only, no data -- `GET RESPONSE`'s own shape) and case 4 (Lc + data +
+        # trailing Le) are new, needed once a response can outgrow one APDU.
         if len(raw) < 4:
             raise ValueError("an APDU header is at least 4 bytes")
         cla, ins, p1, p2 = raw[0], raw[1], raw[2], raw[3]
         if len(raw) == 4:
             return cls(cla, ins, p1, p2, b"")
+        if len(raw) == 5:
+            # Case 2S: 'Le' only, '00' meaning 256 per the spec's own convention.
+            return cls(cla, ins, p1, p2, b"", raw[4] or 256)
         lc = raw[4]
         data = raw[5 : 5 + lc]
         if len(data) != lc:
             raise ValueError("Lc does not match the data actually present")
-        return cls(cla, ins, p1, p2, data)
+        rest = raw[5 + lc :]
+        if len(rest) == 0:
+            return cls(cla, ins, p1, p2, data)
+        if len(rest) == 1:
+            # Case 4S: Lc + data + trailing 'Le'.
+            return cls(cla, ins, p1, p2, data, rest[0] or 256)
+        raise ValueError("unexpected trailing bytes after Lc-sized data")
 
 
 def response(data: bytes, sw: tuple[int, int]) -> bytes:
     return data + bytes(sw)
 
 
+def encode_ber_length(length: int) -> bytes:
+    """ISO/IEC 7816-4 / X.690's BER-TLV length: short-form (one byte, '00'-'7F') under
+    128, long-form above it -- a length-of-the-length byte with its top bit set ('81' for
+    one length byte, '82' for two, matching what a ~289-byte PIV certificate needs) then
+    the length itself, big-endian. This double never needs three or more length bytes
+    (nothing it models approaches 64KiB), so only those two long-form widths are
+    produced."""
+    if length < 0x80:
+        return bytes([length])
+    if length < 0x100:
+        return bytes([0x81, length])
+    if length < 0x10000:
+        return bytes([0x82]) + length.to_bytes(2, "big")
+    raise ValueError("length too large for the long-form widths this double models")
+
+
+def decode_ber_length(data: bytes) -> tuple[int, bytes] | None:
+    """The inverse of `encode_ber_length`: reads one BER-TLV length (short- or long-form)
+    off the front of `data`, returning `(length, rest)`, or `None` if `data` is too short
+    or names a long-form width this double doesn't produce."""
+    if len(data) < 1:
+        return None
+    first = data[0]
+    if first < 0x80:
+        return first, data[1:]
+    width = first & 0x7F
+    if width not in (1, 2) or len(data) < 1 + width:
+        return None
+    return int.from_bytes(data[1 : 1 + width], "big"), data[1 + width :]
+
+
 def tlv(tag: int, value: bytes) -> bytes:
     """BER-TLV encoding of one data object: a 1- or 2-byte tag (2-byte tags are those
     whose low byte of the first byte would be '1F', per ISO/IEC 7816-4 -- OpenPGP's own
-    two-byte tags like '5F 52' follow this), a short-form length (every DO either applet
-    returns is well under 128 bytes -- see the module docstring on chaining/GET RESPONSE
-    not being modelled), then the value itself."""
+    two-byte tags like '5F 52' follow this), a BER length (short- or long-form, see
+    `encode_ber_length`), then the value itself."""
     if tag > 0xFF:
         tag_bytes = tag.to_bytes(2, "big")
     else:
         tag_bytes = bytes([tag])
-    if len(value) >= 0x80:
-        raise ValueError("only short-form BER-TLV lengths are modelled")
-    return tag_bytes + bytes([len(value)]) + value
+    return tag_bytes + encode_ber_length(len(value)) + value
