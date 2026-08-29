@@ -135,6 +135,83 @@ class OpenPGPKeyGeneration(unittest.TestCase):
             b"\x69\x82",
         )
 
+    def test_generate_returns_a_real_public_key_per_slot(self):
+        """Task 09: GENERATE mints a real curve25519 keypair -- Ed25519 for
+        sig/aut, X25519 for dec -- not the old `7F 49 00` placeholder."""
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+
+        sig = applet.handle(_c(0x00, 0x47, 0x80, 0x00, bytes([0xB6, 0x00])))
+        self.assertEqual(sig[-2:], SW_OK)
+        self.assertEqual(sig[:2], bytes([0x7F, 0x49]))
+        self.assertEqual(len(applet.private_keys["sig"].private_bytes_raw()), 32)
+
+        dec = applet.handle(_c(0x00, 0x47, 0x80, 0x00, bytes([0xB8, 0x00])))
+        self.assertEqual(dec[-2:], SW_OK)
+        self.assertNotEqual(
+            applet.private_keys["sig"].private_bytes_raw(),
+            applet.private_keys["dec"].private_bytes_raw(),
+        )
+
+    def test_put_data_selects_the_algorithm_generate_then_honours(self):
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        eddsa = bytes([0x16]) + bytes.fromhex("2B06010401DA470F01")
+
+        self.assertEqual(applet.handle(_c(0x00, 0xDA, 0x00, 0xC1, eddsa)), SW_OK)
+        self.assertEqual(applet.handle(_c(0x00, 0xCA, 0x00, 0xC1)), eddsa + SW_OK)
+
+        self.assertEqual(
+            applet.handle(_c(0x00, 0xDA, 0x00, 0xC1, b"\xde\xad\xbe\xef")),
+            b"\x6a\x80",
+            "only the two curve25519 shapes GENERATE can act on are accepted",
+        )
+
+    def test_put_data_requires_admin_pin(self):
+        applet = OpenPGPApplet()
+        eddsa = bytes([0x16]) + bytes.fromhex("2B06010401DA470F01")
+        self.assertEqual(applet.handle(_c(0x00, 0xDA, 0x00, 0xC1, eddsa)), b"\x69\x82")
+
+    def test_put_data_accepts_and_discards_fingerprint_and_generation_time(self):
+        """`generate_key`'s own metadata PUT DATAs (fingerprint, generation time) must
+        succeed, unconditionally, or `oct admin generate` never gets past the first
+        subkey -- see task 09's live-fire trace."""
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        for tag in (0xC7, 0xC8, 0xC9, 0xCE, 0xCF, 0xD0):
+            self.assertEqual(applet.handle(_c(0x00, 0xDA, 0x00, tag, b"\xaa")), SW_OK)
+
+
+class OpenPGPComputeDigitalSignature(unittest.TestCase):
+    def test_signs_with_the_real_sig_key_and_verifies(self):
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        applet.handle(_c(0x00, 0x47, 0x80, 0x00, bytes([0xB6, 0x00])))
+        applet.handle(_c(0x00, 0x20, 0x00, 0x81, b"123456"))
+
+        message = b"the certificate's to-be-signed data"
+        result = applet.handle(_c(0x00, 0x2A, 0x9E, 0x9A, message))
+        self.assertEqual(result[-2:], SW_OK)
+        signature = result[:-2]
+
+        public_key = applet.private_keys["sig"].public_key()
+        public_key.verify(signature, message)  # raises if invalid
+
+    def test_requires_user_pin(self):
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        applet.handle(_c(0x00, 0x47, 0x80, 0x00, bytes([0xB6, 0x00])))
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x2A, 0x9E, 0x9A, b"anything"))[-2:], b"\x69\x82"
+        )
+
+    def test_requires_a_generated_sig_key(self):
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x81, b"123456"))
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x2A, 0x9E, 0x9A, b"anything"))[-2:], b"\x69\x85"
+        )
+
 
 class OpenPGPGetData(unittest.TestCase):
     """06's vpcd client -- and every real client it fronts for `oct`/`ykman` -- reads

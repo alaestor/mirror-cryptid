@@ -1,6 +1,22 @@
 """An OpenPGP card 3.4 applet double: the subset `oct pin set-user`/`set-admin`,
 `oct system factory-reset`, and key generation actually drive, and nothing else.
 
+Since [ADR-0074](../../docs/adr/0074-the-double-may-depend-on-a-real-crypto-library.md),
+GENERATE ASYMMETRIC KEY PAIR mints a real curve25519 keypair via `cryptography`
+(`ed25519.Ed25519PrivateKey`/`x25519.X25519PrivateKey`, matching `oct`'s own
+`--algo curve25519`, the only algorithm this responder implements -- `rsa4096` is not
+modelled) -- under
+[ADR-0072](../../docs/adr/0072-the-double-implements-p-256-and-never-handles-real-material.md)'s
+still-standing guardrails: the private key never leaves `OpenPGPApplet.private_keys`, this
+module is never importable from `src/cryptid/`, and every key it produces belongs to a
+simulated card that exists for the length of one test -- never real material, and never
+asked to be.
+
+> [!CAUTION]
+> The keys this module generates are for a simulated card that exists for the length of
+> one test. This code lives only under `hardware-double/`, never `src/cryptid/`, and must
+> never be given real key material.
+
 APDU shapes verified against the OpenPGP Smart Card Application V3.4.1 specification
 (gnupg.org/ftp/specs/OpenPGP-smart-card-application-3.4.1.pdf), section 7.2, not against
 `oct`'s source:
@@ -16,16 +32,39 @@ APDU shapes verified against the OpenPGP Smart Card Application V3.4.1 specifica
   unless the applet is in the terminated state TERMINATE DF put it in.
 - GENERATE ASYMMETRIC KEY PAIR (INS '47'), P1 '80', CRT tags 'B6'/'B8'/'A4' for the
   signature/decryption/authentication slots -- section 7.2.10 (verified against the spec's
-  worked example, not `oct`'s invocation of it).
+  worked example, not `oct`'s invocation of it). Returns a real DO '7F49'/'86' public key:
+  Ed25519 for 'sig'/'aut', X25519 for 'dec' -- `oct admin generate --algo curve25519`'s own
+  key-per-slot split, not one keypair reused across slots.
+- PUT DATA (INS 'DA'), section 7.2.7 -- tags 'C1'/'C2'/'C3' (Algorithm Attributes
+  Signature/Decryption/Authentication, section 7.2.11/4.4.3.7) only: a 1-byte algorithm ID
+  followed by a raw (untagged) curve OID. `oct admin generate --algo <a>` PUT DATAs these
+  before GENERATE to select the algorithm; this responder accepts exactly the two
+  curve25519 shapes GENERATE can act on (EdDSA '16' + OID '2B 06 01 04 01 DA 47 0F 01' for
+  'sig'/'aut', ECDH '12' + OID '2B 06 01 04 01 97 55 01 05 01' for 'dec') and refuses
+  anything else. Tags 'C7'-'C9'/'CE'-'D0' (per-slot fingerprint/generation-time, section
+  4.4.3.10/4.4.3.11) are accepted and discarded without validation -- `generate_key`'s own
+  doc comment in the `openpgp-card` crate says it "implicitly sets ... fingerprint and
+  timestamp" right after GENERATE, unconditionally, and nothing in this double's scope
+  reads them back.
+- PSO: COMPUTE DIGITAL SIGNATURE (INS '2A', P1 '9E' P2 '9A'), section 7.2.10 -- signs
+  `apdu.data` directly with the 'sig' slot's Ed25519 key (EdDSA hashes internally; there
+  is no separate digest-in step the way RSA/ECDSA needs). Requires PW1 verified. This is
+  `oct admin generate --output`'s self-certification signature, the last APDU in the
+  sequence a certificate actually comes out of -- confirmed end to end against real `gpg
+  --check-sigs` (3 good signatures: primary self-sig, both subkey binding sigs), not
+  merely that the responder returns '90 00'.
 - GET DATA (INS 'CA'), section 7.2.6 -- tag '00 6E' (Application Related Data), a
   constructed DO whose only child modelled is '4F' (Application Identifier, section
   4.2.1): a full 16-byte AID, 'D2 76 00 01 24' (the registered OpenPGP RID) + application
   '01' + a 2-byte version + 2-byte manufacturer + 4-byte serial + 2 RFU bytes -- every
   real client that identifies a card at all (`oct list`'s own ident, in particular) reads
-  this DO before it will act on anything else, so it is in scope even though nothing else
-  in Application Related Data (historical bytes, PW status, algorithm attributes) is.
+  this DO before it will act on anything else. 'C1'/'C2'/'C3' (Algorithm Attributes) are
+  also directly readable, defaulting to the curve25519 shapes above until PUT DATA
+  overrides them -- `oct admin generate` with no `--algo` reads these back to learn
+  "the algorithm currently set on card" (its own `--help` wording) before GENERATE.
 - Status words: '90 00' success, '63 CX' wrong password with X retries left, '69 83'
-  password blocked, '69 82' security status not satisfied, all from section 7.3.
+  password blocked, '69 82' security status not satisfied, '6A 82' data object not found,
+  all from section 7.3.
 
 Retry counters default to 3 per section on PW error-counter handling, and reach 0 (blocked)
 rather than going negative, matching "After correctly verifying the PW... error counter
@@ -35,9 +74,14 @@ with an initial value of 3."
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Union
+
+from cryptography.hazmat.primitives.asymmetric import ed25519, x25519
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from .apdu import (
     SW_AUTH_METHOD_BLOCKED,
+    SW_CONDITIONS_NOT_SATISFIED,
     SW_INCORRECT_PARAMETERS,
     SW_INS_NOT_SUPPORTED,
     SW_OK,
@@ -62,6 +106,36 @@ _TAG_DISCRETIONARY_DATA_OBJECTS = 0x73
 _TAG_EXTENDED_CAPABILITIES = 0xC0
 _TAG_PW_STATUS_BYTES = 0xC4
 _TAG_HISTORICAL_BYTES = 0x5F52
+_TAG_ALGORITHM_ATTRIBUTES = {0xC1: "sig", 0xC2: "dec", 0xC3: "aut"}
+
+# Section 4.4.3.10/4.4.3.11 -- fingerprint ('C7'/'C8'/'C9') and key-generation-timestamp
+# ('CE'/'CF'/'D0') DOs, one per slot. `openpgp-card`'s `keys::gen_key_set_metadata` PUT
+# DATAs both, unconditionally, right after GENERATE succeeds (`generate_key`'s own
+# doc-comment: "This implicitly sets the algorithm attributes, fingerprint and
+# timestamp") -- confirmed against `openpgp-card-0.7.0/src/ocard/keys.rs`, found only by
+# running `oct admin generate` for real and reading the APDU trace it left, not from the
+# spec section numbers alone. Accepted and stored without validation: nothing in this
+# double's scope (05's applet-state assertions, task 09's checklist) reads them back, and
+# refusing them would break every GENERATE.
+_TAG_METADATA = {0xC7, 0xC8, 0xC9, 0xCE, 0xCF, 0xD0}
+
+# Section 4.4.3.7: Algorithm Attributes -- a 1-byte algorithm ID followed by a raw
+# (untagged) curve OID for ECC algorithms. `oct admin generate --algo curve25519` splits
+# by slot: EdDSA (id '16') for 'sig'/'aut', ECDH (id '12') for 'dec' -- confirmed against
+# `admin.rs`'s `AlgoSimple::Curve25519` mapping, not guessed from the OID names alone.
+_ALGO_ID_EDDSA = 0x16
+_ALGO_ID_ECDH = 0x12
+_OID_ED25519 = bytes.fromhex("2B06010401DA470F01")
+_OID_X25519 = bytes.fromhex("2B060104019755010501")
+_ALGORITHM_ATTRIBUTES_EDDSA = bytes([_ALGO_ID_EDDSA]) + _OID_ED25519
+_ALGORITHM_ATTRIBUTES_ECDH = bytes([_ALGO_ID_ECDH]) + _OID_X25519
+_DEFAULT_ALGORITHM_ATTRIBUTES = {
+    "sig": _ALGORITHM_ATTRIBUTES_EDDSA,
+    "dec": _ALGORITHM_ATTRIBUTES_ECDH,
+    "aut": _ALGORITHM_ATTRIBUTES_EDDSA,
+}
+
+_PrivateKey = Union[ed25519.Ed25519PrivateKey, x25519.X25519PrivateKey]
 
 # The `openpgp-card` crate reads Historical Bytes back out of Application Related Data
 # itself (DO '5F52', a direct child of '6E'), not out of the ATR -- see
@@ -77,8 +151,13 @@ _HISTORICAL_BYTES = bytes.fromhex("0073000080059000")
 # Discretionary Data Objects ('73') before it will act on anything else -- all-zero here
 # (no extended feature this double doesn't implement is ever claimed as present), except
 # byte 1's key-import bit stays unset too since GENERATE ASYMMETRIC KEY PAIR is the only
-# key-provisioning path 05 models.
-_EXTENDED_CAPABILITIES = bytes(10)
+# key-provisioning path 05 models, and byte 0's bit '04' (algorithm attributes changeable,
+# `ExtendedCapabilities::algo_attrs_changeable` in the `openpgp-card` crate) is set -- read
+# straight from crates.io's `openpgp-card-0.7.0/src/ocard/data/extended_cap.rs`, since
+# `admin.set_algorithm_attributes` silently no-ops PUT DATA (sends nothing at all) rather
+# than erroring when this bit is unset, which is what made task 09's original repro of
+# `oct admin generate`'s "Data not found" error trace back here rather than to PUT DATA.
+_EXTENDED_CAPABILITIES = bytes([0x04]) + bytes(9)
 
 # Section 4.4.3.6: PW Status Bytes ('C4'), a live 7-byte block -- unlike Extended
 # Capabilities this is not a constant, since bytes 5-7 are each PIN's current retry
@@ -131,12 +210,23 @@ class OpenPGPApplet:
     pw1: _Password = field(default_factory=lambda: _Password(_DEFAULT_PW1))
     pw3: _Password = field(default_factory=lambda: _Password(_DEFAULT_PW3))
     subkeys: dict[str, bool] = field(default_factory=dict)
+    # The private keys GENERATE actually minted, keyed the same as `subkeys` -- kept
+    # separate from `subkeys` (which stays a bool presence flag) because pre-existing
+    # tests assert `subkeys == {"sig": True}` and this responder doesn't own the right to
+    # widen that shape unasked. Never read from outside this module: it is what the
+    # docstring's guardrail means by "never leaves `OpenPGPApplet.private_keys`."
+    private_keys: dict[str, _PrivateKey] = field(default_factory=dict)
+    algorithm_attributes: dict[str, bytes] = field(
+        default_factory=lambda: dict(_DEFAULT_ALGORITHM_ATTRIBUTES)
+    )
     _terminated: bool = False
 
     def reset(self) -> None:
         self.pw1 = _Password(_DEFAULT_PW1)
         self.pw3 = _Password(_DEFAULT_PW3)
         self.subkeys = {}
+        self.private_keys = {}
+        self.algorithm_attributes = dict(_DEFAULT_ALGORITHM_ATTRIBUTES)
         self._terminated = False
 
     def deselect(self) -> None:
@@ -164,6 +254,10 @@ class OpenPGPApplet:
             return self._generate_asymmetric_key_pair(apdu)
         if apdu.ins == 0xCA:
             return self._get_data(apdu)
+        if apdu.ins == 0xDA:
+            return self._put_data(apdu)
+        if apdu.ins == 0x2A:
+            return self._perform_security_operation(apdu)
         return response(b"", SW_INS_NOT_SUPPORTED)
 
     def _pw_status_bytes(self) -> bytes:
@@ -176,9 +270,23 @@ class OpenPGPApplet:
     def _get_data(self, apdu: CommandAPDU) -> bytes:
         tag = (apdu.p1 << 8) | apdu.p2
         if tag == _TAG_APPLICATION_RELATED_DATA:
-            discretionary_data_objects = tlv(
-                _TAG_EXTENDED_CAPABILITIES, _EXTENDED_CAPABILITIES
-            ) + tlv(_TAG_PW_STATUS_BYTES, self._pw_status_bytes())
+            # Algorithm Attributes ('C1'/'C2'/'C3') must be nested here, not only
+            # directly readable -- the `openpgp-card` crate's `generate_key` (what
+            # `oct admin generate` calls) reads them out of Application Related Data's
+            # own parsed tree (`ApplicationRelatedData::algorithm_attributes`,
+            # `self.0.find(key_type.algorithm_tag())`), never issuing a standalone GET
+            # DATA 'C1'/'C2'/'C3' of its own -- confirmed against
+            # crates.io's `openpgp-card-0.7.0/src/ocard/data.rs`, not guessed from the
+            # spec's own "also directly readable" wording alone.
+            algorithm_attribute_dos = b"".join(
+                tlv(tag, self.algorithm_attributes[slot])
+                for tag, slot in _TAG_ALGORITHM_ATTRIBUTES.items()
+            )
+            discretionary_data_objects = (
+                tlv(_TAG_EXTENDED_CAPABILITIES, _EXTENDED_CAPABILITIES)
+                + algorithm_attribute_dos
+                + tlv(_TAG_PW_STATUS_BYTES, self._pw_status_bytes())
+            )
             application_related_data = (
                 tlv(_TAG_APPLICATION_IDENTIFIER, _AID)
                 + tlv(_TAG_HISTORICAL_BYTES, _HISTORICAL_BYTES)
@@ -194,7 +302,29 @@ class OpenPGPApplet:
             # -- section 7.2.6 lists 'C4' among the DOs GET DATA may fetch on its own,
             # and real clients (`oct`'s PIN-retry reporting) read it this way.
             return response(self._pw_status_bytes(), SW_OK)
+        slot = _TAG_ALGORITHM_ATTRIBUTES.get(tag)
+        if slot is not None:
+            return response(self.algorithm_attributes[slot], SW_OK)
         return response(b"", SW_INS_NOT_SUPPORTED)
+
+    def _put_data(self, apdu: CommandAPDU) -> bytes:
+        tag = (apdu.p1 << 8) | apdu.p2
+        if tag in _TAG_METADATA:
+            if not self.pw3.verified:
+                return response(b"", SW_SECURITY_NOT_SATISFIED)
+            return response(b"", SW_OK)
+        slot = _TAG_ALGORITHM_ATTRIBUTES.get(tag)
+        if slot is None:
+            return response(b"", SW_INS_NOT_SUPPORTED)
+        if not self.pw3.verified:
+            return response(b"", SW_SECURITY_NOT_SATISFIED)
+        if apdu.data not in (_ALGORITHM_ATTRIBUTES_EDDSA, _ALGORITHM_ATTRIBUTES_ECDH):
+            # Only the two curve25519 shapes GENERATE can act on are accepted -- a real
+            # card's algorithm list is broader (RSA, other curves); this responder's is
+            # not, per the module docstring.
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        self.algorithm_attributes[slot] = apdu.data
+        return response(b"", SW_OK)
 
     def _pw_for(self, p2: int) -> _Password | None:
         name = _P2_TO_PW.get(p2)
@@ -271,8 +401,40 @@ class OpenPGPApplet:
             return response(b"", SW_INCORRECT_PARAMETERS)
         if not self.pw3.verified:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
+        algorithm_id = self.algorithm_attributes[slot][0]
+        if algorithm_id == _ALGO_ID_EDDSA:
+            private_key: _PrivateKey = ed25519.Ed25519PrivateKey.generate()
+        elif algorithm_id == _ALGO_ID_ECDH:
+            private_key = x25519.X25519PrivateKey.generate()
+        else:
+            # Unreachable while `_put_data` only ever accepts the two curve25519
+            # shapes -- guarded anyway so a future algorithm addition to
+            # `algorithm_attributes` fails loudly here instead of minting nothing.
+            return response(b"", SW_INCORRECT_PARAMETERS)
         self.subkeys[slot] = True
-        # A real card returns DO 7F49 with the generated public key; the responder's
-        # tests only assert on applet state (`subkeys`), so a minimal well-formed
-        # placeholder is enough to keep the response shape plausible.
-        return response(bytes([0x7F, 0x49, 0x00]), SW_OK)
+        self.private_keys[slot] = private_key
+        public_key = private_key.public_key().public_bytes(
+            Encoding.Raw, PublicFormat.Raw
+        )
+        return response(tlv(0x7F49, tlv(0x86, public_key)), SW_OK)
+
+    def _perform_security_operation(self, apdu: CommandAPDU) -> bytes:
+        # PSO: COMPUTE DIGITAL SIGNATURE (INS '2A', P1 'B6'... no -- P1 '9E' P2 '9A'),
+        # section 7.2.10 -- the last leg of `oct admin generate --output`'s self-
+        # certification: `openpgp-card-rpgp` signs the certificate's to-be-signed data
+        # with the card's own 'sig' key, over the real PSO:CDS APDU shape, not a stub.
+        # For EdDSA (the only algorithm this responder mints), `apdu.data` is the message
+        # itself -- Ed25519 is "PureEdDSA", hashing internally, unlike RSA/ECDSA's
+        # pre-hashed digest-in -- confirmed against `openpgp-card-rpgp`'s own EdDSA
+        # signing path, not assumed from the RSA/ECDSA-shaped spec text alone.
+        if apdu.p1 != 0x9E or apdu.p2 != 0x9A:
+            return response(b"", SW_INS_NOT_SUPPORTED)
+        if not self.pw1.verified:
+            return response(b"", SW_SECURITY_NOT_SATISFIED)
+        private_key = self.private_keys.get("sig")
+        if not isinstance(private_key, ed25519.Ed25519PrivateKey):
+            return response(b"", SW_CONDITIONS_NOT_SATISFIED)
+        # Section 7.2.2's PW1 mode 81 (single-use unless PW Status Byte 1 claims
+        # multi-CDS validity, which `_PW_STATUS_VALIDITY` above does) -- this
+        # responder's default claims multi-use, so verification does not drop here.
+        return response(private_key.sign(apdu.data), SW_OK)

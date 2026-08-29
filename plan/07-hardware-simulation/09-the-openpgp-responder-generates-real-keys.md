@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/pgp
-status: todo
+status: done
 ---
 
 Close the OpenPGP responder's GENERATE gap:
@@ -33,22 +33,31 @@ point of the double: a convincing fake, not an audited-minimal one.
 > exists for the length of one test, and must never be given real key material.
 
 # Tasks
-- [ ] Algorithm attribute DOs (`C1` sig, `C2` dec, `C3` auth) -- GET DATA answers what was
-      last PUT DATA'd (or a sane curve25519/rsa4096 default), matching
-      `OCT_ALGORITHMS`'s two values in `plugin_pgp/constants.py`
-      (`ed25519`/`curve25519`, `rsa4096`) since that is the vocabulary `oct admin generate`
-      actually sends
-- [ ] Real key generation via `cryptography` for at least curve25519 (Ed25519 signing +
-      X25519/Cv25519 decryption -- `oct admin generate --algo curve25519` mints both from one
-      invocation per slot semantics) -- rsa4096 only if reachable without disproportionate
-      effort; flag rather than silently drop if deferred
-- [ ] GENERATE ASYMMETRIC KEY PAIR returns a real `7F 49` public-key DO for the generated
+- [x] Algorithm attribute DOs (`C1` sig, `C2` dec, `C3` auth) -- GET DATA answers what was
+      last PUT DATA'd (or a sane curve25519 default), matching `OCT_ALGORITHMS`'s
+      `ed25519`/`curve25519` value in `plugin_pgp/constants.py`, since that is the
+      vocabulary `oct admin generate` actually sends. **`rsa4096` deferred, not modelled**
+      -- the empirical trace needed to close curve25519 alone (algorithm-attributes
+      nesting inside Application Related Data rather than a standalone GET DATA, the
+      Extended Capabilities `algo_attrs_changeable` gate, six PUT-DATA metadata tags, and
+      PSO:CDS) was already substantial; RSA's own DO shape (modulus/exponent-length byte
+      layout, no OID) is different enough to be its own follow-up if `oct admin generate
+      --algo rsa4096` is ever needed against the double. Flagged, not silently dropped.
+- [x] Real key generation via `cryptography` for curve25519 (Ed25519 signing + X25519/
+      Cv25519 decryption -- `oct admin generate --algo curve25519` mints both, and the
+      'aut' slot too, from one invocation, per slot semantics)
+- [x] GENERATE ASYMMETRIC KEY PAIR returns a real `7F 49` public-key DO for the generated
       algorithm, not the `7F 49 00` placeholder
-- [ ] Generated keys retrievable in a shape `oct admin generate --output` can turn into an
-      actual certificate (public key material `sq`/`oct` can serialize), so a certification
-      verb has something real to certify
-- [ ] The guardrail docstring, in the words ADR-0072 uses
-- [ ] Unblocks queue item 2 (subkey certification by the offline primary) in
-      `.claude/handoff-sprint.md` -- not a plan task of its own yet; that item's remaining
-      scope (`sq key subkey bind`, vault-resident primary's secret reaching `sq`) still needs
-      writing up once this lands
+- [x] Generated keys retrievable in a shape `oct admin generate --output` can turn into an
+      actual certificate -- verified past "retrievable" into "actually is one": a real
+      `oct admin generate --output` against the double, followed by real `gpg --import`
+      and `gpg --check-sigs`, reports **3 good signatures** (primary self-sig, both
+      subkey bindings). This needed PSO:COMPUTE DIGITAL SIGNATURE (INS `2A`), not named in
+      this task's original scope but load-bearing for the "so a certification verb has
+      something real to certify" half of this bullet -- `oct`'s own self-certification
+      step, not `sq`'s later one.
+- [x] The guardrail docstring, in the words ADR-0072 uses
+- [x] Unblocks queue item 2 (subkey certification by the offline primary) in
+      `.claude/handoff-sprint.md` -- that item's remaining scope (`sq key subkey bind`,
+      vault-resident primary's secret reaching `sq`) is not written up as its own plan
+      task yet, and this task does not attempt it; only the double-side blocker is closed.
