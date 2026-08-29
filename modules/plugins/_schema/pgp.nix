@@ -136,6 +136,29 @@
           )
         ) (landedOn primary)
       ) primaries;
+
+      # ADR-0075: `certifiedBy` names a primary whose secret must meet the subkey's own
+      # secret to author the binding -- true only in the vault. A `generate-on-card`
+      # landing's whole point is that the subkey's secret never leaves the token, so the
+      # pair is a contradiction knowable from the declaration alone, with no token in
+      # hand.
+      generateOnCardCollisions = lib.concatMap (
+        name:
+        let
+          credential = credentials.${name};
+          landings = landingsByCredential.${name} or { };
+        in
+        if credential.config.certifiedBy or null == null then
+          [ ]
+        else
+          lib.concatMap (
+            deviceName:
+            if (landings.${deviceName}.recipe or null) == "generate-on-card" then
+              [ { inherit name deviceName; } ]
+            else
+              [ ]
+          ) (lib.attrNames landings)
+      ) pgpCredentialNames;
     in
     {
       config.assertions =
@@ -165,6 +188,10 @@
         ++ map (collision: {
           assertion = false;
           message = "credential '${collision.primary}' is a hardware-exposure certification primary landed on device '${collision.device}', and '${collision.signer}' is a signing subkey landed on the same device -- the OpenPGP applet's SIG slot cannot hold both, since `oct admin generate` mints SIG on every invocation. Land '${collision.signer}' on a different device, or do not land '${collision.primary}' on '${collision.device}'.";
-        }) sigCollisions;
+        }) sigCollisions
+        ++ map (collision: {
+          assertion = false;
+          message = "credential '${collision.name}' names a `certifiedBy` primary and carries a `generate-on-card` landing on device '${collision.deviceName}' -- `certifiedBy` asserts that primary's secret signed this key's binding, which is only ever true where both secrets meet in one process (ADR-0075). A card-generated subkey is its own keyset's member instead (ADR-0076): drop `certifiedBy`, or land this credential with `copy-to-card` under a vault-resident primary.";
+        }) generateOnCardCollisions;
     };
 }
