@@ -6,10 +6,28 @@ from datetime import timedelta
 from pathlib import Path
 
 # The credential shapes this segment implements. Anything else is refused rather than
-# approximated: a `hardware` PGP credential needs a card, and pretending otherwise would
-# mint offline key material for a credential declared never to have any.
+# approximated. ADR-0070: a certification primary may be `offline` (minted here, by `sq`)
+# or `hardware` (minted only through a landing, `oct admin generate` -- this plugin's own
+# `plan`/`apply` on the credential itself has nothing to mint). A sign/encrypt/authenticate
+# subkey is `offline` only here -- it is minted into the vault so `copy-to-card` has
+# material to stage; a `hardware`-exposure subkey is landed straight onto a token and never
+# passes through this module (`landing.py`'s own scope).
 PURPOSE = "certification"
 EXPOSURE = "offline"
+
+# The purposes a subkey (never the primary) may declare -- `PURPOSE_SLOT`'s own keys,
+# below, duplicated as a plain tuple here because that mapping is landing-specific and this
+# one is read before any landing exists.
+SUBKEY_PURPOSES = ("signing", "encryption", "authentication")
+
+# `sq key subkey add`'s own capability flags, one per subkey purpose. `--can-encrypt`
+# takes a value; `universal` is both storage and transport, and this plugin draws no
+# distinction between them -- the schema's `purpose` doesn't either (schema.md).
+SUBKEY_CAPABILITY = {
+    "signing": ["--can-sign"],
+    "encryption": ["--can-encrypt=universal"],
+    "authentication": ["--can-authenticate"],
+}
 
 # How close an expiry may come before this plugin says so. `verify`'s own operational
 # constant moved here with the check it belongs to (ADR-0038): `algorithm` and `expiry`

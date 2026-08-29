@@ -94,6 +94,32 @@ def credential(userid: str) -> dict:
     }
 
 
+SUBKEY_TARGET = "alice/primary-encrypt"
+
+
+def subkey(certified_by: str, purpose: str = "encryption") -> dict:
+    """A sign/encrypt/authenticate subkey credential (ADR-0070), shaped like `credential`
+    above rather than `FALLBACK`'s primary — `certifiedBy` is its one distinguishing
+    attribute, and it carries no `userids` of its own."""
+    return {
+        "type": "pgp",
+        "class": "secret",
+        "purpose": purpose,
+        "exposure": "offline",
+        "identity": None,
+        "rotationCadence": "13mo",
+        "device": None,
+        "host": None,
+        "recovery": None,
+        "config": {
+            "algorithm": "ed25519",
+            "expiry": None,
+            "userids": [],
+            "certifiedBy": certified_by,
+        },
+    }
+
+
 def group_schema() -> dict:
     return {
         "schemaVersion": 1,
@@ -199,8 +225,11 @@ class Describe(Plugin):
     def test_reports_only_what_this_segment_implements(self):
         described = plugin_pgp.verbs.describe({})
 
-        self.assertEqual(described["purposes"], ["certification"])
-        self.assertEqual(described["exposures"], ["offline"])
+        self.assertEqual(
+            described["purposes"],
+            ["certification", "signing", "encryption", "authentication"],
+        )
+        self.assertEqual(described["exposures"], ["offline", "hardware"])
         self.assertIn("ed25519", described["algorithms"])
 
     def test_offers_proof_like_every_plugin(self):
@@ -279,13 +308,16 @@ class Scope(Plugin):
 
         return str(refusal.exception)
 
-    def test_a_signing_credential(self):
-        self.assertIn("only the certification primary", self.refuses(purpose="signing"))
+    def test_a_subkey_naming_no_primary(self):
+        # ADR-0070: a sign/encrypt/authenticate subkey is minted under a named
+        # `certifiedBy` primary; naming none leaves nothing to bind it to.
+        self.assertIn("certifiedBy", self.refuses(purpose="signing"))
 
-    def test_a_hardware_credential(self):
-        # Card subkeys are a later segment's work: minting offline material for a
-        # credential declared never to have any would be worse than refusing.
-        self.assertIn("hardware", self.refuses(exposure="hardware"))
+    def test_a_hardware_subkey(self):
+        # A `hardware`-exposure subkey is landed straight onto a token (`landing.py`'s
+        # own scope); minting one offline here would be material for a credential
+        # declared never to have any.
+        self.assertIn("hardware", self.refuses(purpose="signing", exposure="hardware"))
 
     def test_an_algorithm_it_cannot_mint(self):
         self.assertIn("ed25519", self.refuses(algorithm="brainpoolp512"))
@@ -406,6 +438,106 @@ class Apply(Plugin):
 
         self.assertEqual(list(self.home.public.rglob("*.staging")), [])
         self.assertIsNone(self.secret())
+
+
+@unittest.skipUnless(have_sq(), "sq is not on PATH")
+class Subkey(Plugin):
+    """ADR-0070's second half: an `offline` subkey minted under a vault-resident primary."""
+
+    def setUp(self):
+        super().setUp()
+        self.schema["credentials"][SUBKEY_TARGET] = subkey(TARGET)
+        self.manifest = manifest.Manifest(self.schema)
+        self.open_vault()
+
+    def secret(self, name: str = SUBKEY_TARGET):
+        return generations.current(self.home.artifact("secret", "pgp", name))
+
+    def public(self, name: str = SUBKEY_TARGET):
+        return generations.current(self.home.artifact("public", "pgp", name))
+
+    def test_refuses_before_the_primary_exists(self):
+        with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
+            self.run_verb("apply", SUBKEY_TARGET)
+
+        self.assertIn("certifiedBy", str(refusal.exception))
+        self.assertIn(TARGET, str(refusal.exception))
+
+    def test_mints_under_the_named_primary(self):
+        self.run_verb("apply", TARGET)
+        applied = self.run_verb("apply", SUBKEY_TARGET)
+
+        self.assertEqual(
+            [action["kind"] for action in applied["actions"]], ["generative"]
+        )
+        self.assertTrue((self.secret().path / "key.pgp").is_file())
+        self.assertTrue((self.public().path / "cert.pgp").is_file())
+        # No revocation certificate of its own: a subkey is retired by revoking or
+        # expiring itself, never through the primary's.
+        self.assertFalse((self.public().path / "revocation.pgp").is_file())
+
+    def test_the_subkey_carries_the_primarys_fingerprint(self):
+        # `sq key subkey add` writes a subkey onto the primary's own certificate, so the
+        # certificate `inspect` reads back names the primary, not a fresh identity.
+        self.run_verb("apply", TARGET)
+        self.run_verb("apply", SUBKEY_TARGET)
+
+        primary_fingerprint = self.run_verb("probe", TARGET)["observed"]["certificate"][
+            "fingerprint"
+        ]
+        subkey_fingerprint = self.run_verb("probe", SUBKEY_TARGET)["observed"][
+            "certificate"
+        ]["fingerprint"]
+
+        self.assertEqual(primary_fingerprint, subkey_fingerprint)
+
+    def test_applying_twice_mints_nothing_new(self):
+        self.run_verb("apply", TARGET)
+        self.run_verb("apply", SUBKEY_TARGET)
+        first = self.secret().name
+
+        again = self.run_verb("apply", SUBKEY_TARGET)
+
+        self.assertEqual(again["actions"], [])
+        self.assertEqual(self.secret().name, first)
+
+    def test_a_closed_vault_plan_names_no_commands_it_cannot_honestly_print(self):
+        shutil.rmtree(self.home.private)
+        planned = self.run_verb("plan", SUBKEY_TARGET)
+
+        self.assertEqual(planned["requires"], ["vault-unlocked"])
+        self.assertNotIn("commands", planned["actions"][0])
+
+
+class HardwarePrimary(Plugin):
+    """ADR-0070: a `hardware`-exposure certification primary. Its material comes only from
+    a landing's `oct admin generate`, so this module's `plan`/`apply` have nothing to mint
+    and say so without reaching for `sq` at all — no `have_sq()` gate needed."""
+
+    def setUp(self):
+        super().setUp()
+        self.schema["credentials"][TARGET]["exposure"] = "hardware"
+        self.manifest = manifest.Manifest(self.schema)
+
+    def test_plan_is_a_no_op_with_the_vault_shut(self):
+        planned = self.run_verb("plan")
+
+        self.assertEqual(planned, {"requires": [], "actions": []})
+
+    def test_plan_is_a_no_op_with_the_vault_open(self):
+        self.open_vault()
+        planned = self.run_verb("plan")
+
+        self.assertEqual(planned, {"requires": [], "actions": []})
+
+    def test_apply_mints_nothing(self):
+        self.open_vault()
+        applied = self.run_verb("apply")
+
+        self.assertEqual(applied["actions"], [])
+        self.assertIsNone(
+            generations.current(self.home.artifact("secret", "pgp", TARGET))
+        )
 
 
 @unittest.skipUnless(have_sq(), "sq is not on PATH")

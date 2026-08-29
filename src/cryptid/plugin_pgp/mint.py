@@ -7,7 +7,15 @@ from typing import Any
 from .. import generations
 from ..home import Home
 from . import tool
-from .constants import CERT, CIPHER_SUITES, KEY, PRINTED_HOME, REVOCATION
+from .constants import (
+    CERT,
+    CIPHER_SUITES,
+    KEY,
+    PRINTED_HOME,
+    REVOCATION,
+    SUBKEY_CAPABILITY,
+)
+from .errors import Refused
 
 
 def mint(
@@ -65,6 +73,68 @@ def mint(
     ]
 
 
+def mint_subkey(
+    tool_home: Path,
+    primary_key: Path,
+    key: Path,
+    certificate: Path,
+    attributes: dict[str, Any],
+) -> list[list[str]]:
+    """The `sq` invocations that mint an `offline` sign/encrypt/authenticate subkey under
+    an already-vault-resident certification primary (`config.certifiedBy`, ADR-0070).
+
+    Same written-once idiom as `mint`: `apply` runs these and `plan` prints them, from this
+    one function, so there is no branch that could say two different things. Unlike `mint`,
+    there is no fresh `--rev-cert` — a subkey is revoked by revoking or expiring itself
+    (`sq key subkey delete`/`--expiration`), never by the primary's own revocation
+    certificate, so minting one creates nothing new to keep secret about the primary.
+    """
+    add = [
+        "key",
+        "subkey",
+        "add",
+        f"--cert-file={primary_key}",
+        "--without-password",
+        *SUBKEY_CAPABILITY[attributes["purpose"]],
+        "--cipher-suite",
+        CIPHER_SUITES[attributes["algorithm"]],
+        "--output",
+        str(key),
+    ]
+
+    if attributes.get("expiry") is not None:
+        add += ["--expiration", attributes["expiry"]]
+
+    return [
+        tool.invocation(tool_home, *add),
+        # Same idiom `mint` closes with: `key delete` strips the secret halves, of the
+        # primary and the new subkey alike, leaving a certificate this credential's public
+        # box can hold in plaintext.
+        tool.invocation(
+            tool_home,
+            "key",
+            "delete",
+            f"--cert-file={key}",
+            f"--output={certificate}",
+        ),
+    ]
+
+
+def primary_key(home: Home, name: str, certified_by: str) -> Path:
+    """Where `certifiedBy`'s current secret key lives, vault-resident and already minted
+    — the one thing a subkey mint needs that a primary mint does not. `Refused` rather than
+    a missing-file error from `sq`, because "the primary has never been minted" is this
+    plugin's own fact to report, not a shell error a person has to translate."""
+    current = generations.current(home.artifact("secret", "pgp", certified_by))
+
+    if current is None:
+        raise Refused(
+            f"'{name}' names certifiedBy '{certified_by}', which has not been minted yet"
+        )
+
+    return current.path / KEY
+
+
 def prospective(home: Home, name: str) -> tuple[Path, Path]:
     """Where the next generation of each half would land, named as it would be named.
 
@@ -112,6 +182,41 @@ def mint_commands(
         {
             "argv": generate,
             "summary": "mint the primary and its revocation certificate",
+        },
+        {"argv": strip, "summary": "strip the secret halves, leaving the certificate"},
+        {
+            "argv": ["rm", "-rf", str(PRINTED_HOME.parent)],
+            "summary": "sq's scratch home holds a copy of the key; it does not survive",
+        },
+    ]
+
+
+def mint_subkey_commands(
+    home: Home, name: str, attributes: dict[str, Any], certified_by: str
+) -> list[dict[str, Any]]:
+    """The subkey mint sequence as `plan` prints it, mirroring `mint_commands` — the two
+    `sq` invocations come from `mint_subkey`, unchanged, so `apply` runs the exact words
+    `plan` showed.
+
+    Reads `certifiedBy`'s current secret key rather than taking it as an argument, the same
+    way `apply` will: `plan` says once, in its own voice, what it assumed with the vault
+    open (docs/plugins.md#what-plan-may-say) — and unlike a primary's mint, a subkey's needs
+    material that has to already exist, so this is where that assumption is made and named.
+    """
+    key = primary_key(home, name, certified_by)
+    secret, public = prospective(home, name)
+    generate, strip = mint_subkey(
+        PRINTED_HOME, key, secret / KEY, public / CERT, attributes
+    )
+
+    return [
+        {
+            "argv": ["mkdir", "-p", str(PRINTED_HOME), str(secret), str(public)],
+            "summary": "a scratch home for sq, and the directories the material lands in",
+        },
+        {
+            "argv": generate,
+            "summary": f"mint a {attributes['purpose']} subkey under {certified_by}",
         },
         {"argv": strip, "summary": "strip the secret halves, leaving the certificate"},
         {

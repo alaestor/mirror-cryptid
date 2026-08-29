@@ -7,7 +7,7 @@ from typing import Any
 from .. import selftest
 from ..home import Home
 from . import tool
-from .constants import CIPHER_SUITES, EXPOSURE, FIELDS, PURPOSE, USERID
+from .constants import CIPHER_SUITES, EXPOSURE, FIELDS, PURPOSE, SUBKEY_PURPOSES, USERID
 from .errors import Refused
 
 
@@ -18,19 +18,42 @@ def check_scope(target: dict[str, Any]) -> dict[str, Any]:
     `config` block (ADR-0037) rather than at its root, so they are folded back onto the
     attributes this function returns — the rest of this plugin reads them by name and has
     no reason to know they arrived nested.
+
+    ADR-0070 widens this from a single shape to two: a certification primary (`offline`,
+    minted here, or `hardware`, minted only through a landing — this module's `plan`/
+    `apply` have nothing to do for one of those, and say so rather than reaching for `sq`),
+    and a sign/encrypt/authenticate subkey (`offline` only — a `hardware` one is
+    `landing.py`'s to land, never this module's to mint).
     """
     attributes = {**target["attributes"], **target["attributes"].get("config", {})}
+    purpose = attributes["purpose"]
 
-    if attributes["purpose"] != PURPOSE:
-        raise Refused(
-            f"'{target['name']}' is a {attributes['purpose']} credential; this plugin "
-            f"implements only the {PURPOSE} primary so far"
-        )
+    if purpose == PURPOSE:
+        if attributes["exposure"] not in (EXPOSURE, "hardware"):
+            raise Refused(
+                f"'{target['name']}' is {attributes['exposure']}-exposure; a "
+                f"{PURPOSE} primary is either {EXPOSURE} or hardware"
+            )
 
-    if attributes["exposure"] != EXPOSURE:
+        if not attributes["userids"]:
+            raise Refused(f"'{target['name']}' declares no user IDs to mint under")
+    elif purpose in SUBKEY_PURPOSES:
+        if attributes["exposure"] != EXPOSURE:
+            raise Refused(
+                f"'{target['name']}' is {attributes['exposure']}-exposure; this plugin "
+                f"mints a {purpose} subkey only when it is {EXPOSURE} — a hardware one is "
+                "landed straight onto a token, never minted here"
+            )
+
+        if not attributes.get("certifiedBy"):
+            raise Refused(
+                f"'{target['name']}' names no certifiedBy primary to mint this "
+                f"{purpose} subkey under"
+            )
+    else:
         raise Refused(
-            f"'{target['name']}' is {attributes['exposure']}-exposure; card subkeys and "
-            "host material need hardware and are not built yet"
+            f"'{target['name']}' is a {purpose} credential; this plugin implements "
+            f"only {PURPOSE} and {', '.join(SUBKEY_PURPOSES)}"
         )
 
     if attributes["algorithm"] not in CIPHER_SUITES:
@@ -39,9 +62,6 @@ def check_scope(target: dict[str, Any]) -> dict[str, Any]:
             f"'{target['name']}' records algorithm '{attributes['algorithm']}', which this "
             f"plugin cannot mint; it knows {known}"
         )
-
-    if not attributes["userids"]:
-        raise Refused(f"'{target['name']}' declares no user IDs to mint under")
 
     return attributes
 

@@ -22,6 +22,7 @@ from .constants import (
     OPERATIONS,
     PURPOSE,
     REVOCATION,
+    SUBKEY_PURPOSES,
     WARNING_WINDOW,
 )
 from .errors import Refused
@@ -43,11 +44,18 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
     exact silent gap ADR-0055 exists to close.
     """
     return {
-        "purposes": [PURPOSE],
-        "exposures": [EXPOSURE],
+        "purposes": [PURPOSE, *SUBKEY_PURPOSES],
+        "exposures": [EXPOSURE, "hardware"],
         "contract": plugins.CONTRACT_VERSION,
         "algorithms": sorted(CIPHER_SUITES),
-        "attributes": ["algorithm", "expiry", "purpose", "exposure"],
+        "attributes": [
+            "algorithm",
+            "expiry",
+            "purpose",
+            "exposure",
+            "userids",
+            "certifiedBy",
+        ],
         "verbs": sorted(VERBS),
         "operations": list(OPERATIONS),
         "artifacts": {
@@ -90,6 +98,10 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     re-checks with the vault open and does nothing if the key is already there, which is why
     guessing high here costs a prompt rather than a key. Core says once, in its own voice,
     that the plan was computed with the vault shut.
+
+    A `hardware`-exposure primary (ADR-0070) has nothing for this to mint at all: its
+    material comes only from a landing's `oct admin generate`, so this reports no action
+    rather than reaching for `sq` at a card it has no way to touch.
     """
     target = request["target"]
 
@@ -101,6 +113,19 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
 
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
+
+    if attributes["purpose"] == PURPOSE:
+        return _plan_primary(home, target, attributes)
+
+    return _plan_subkey(home, target, attributes)
+
+
+def _plan_primary(
+    home: Home, target: dict[str, Any], attributes: dict[str, Any]
+) -> dict[str, Any]:
+    if attributes["exposure"] == "hardware":
+        return {"requires": [], "actions": []}
+
     identities = attributes["userids"]
 
     if not home.vault_is_open:
@@ -140,8 +165,52 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _plan_subkey(
+    home: Home, target: dict[str, Any], attributes: dict[str, Any]
+) -> dict[str, Any]:
+    """The `offline` half of ADR-0070: minting a sign/encrypt/authenticate subkey under a
+    named, already-vault-resident `certifiedBy` primary. Unlike a primary, the commands
+    themselves depend on that primary's current key, which the vault holds — so with the
+    vault shut this can still overstate honestly (`plan` may), but it cannot print the
+    words `apply` will run, only say what it will do once it can read them."""
+    certified_by = attributes["certifiedBy"]
+
+    if not home.vault_is_open:
+        return {
+            "requires": ["vault-unlocked"],
+            "actions": [
+                {
+                    "kind": "generative",
+                    "summary": (
+                        f"mint a {attributes['purpose']} subkey under '{certified_by}', "
+                        "once the vault is open to read it"
+                    ),
+                }
+            ],
+        }
+
+    if generations.current(scope.secret_artifact(home, target["name"])) is not None:
+        return {"requires": [], "actions": []}
+
+    return {
+        "requires": ["vault-unlocked"],
+        "actions": [
+            {
+                "kind": "generative",
+                "summary": (
+                    f"mint a {attributes['algorithm']} {attributes['purpose']} subkey "
+                    f"under '{certified_by}'"
+                ),
+                "commands": mint.mint_subkey_commands(
+                    home, target["name"], attributes, certified_by
+                ),
+            }
+        ],
+    }
+
+
 def apply(request: dict[str, Any]) -> dict[str, Any]:
-    """Mint the primary, or report that there is nothing to mint.
+    """Mint the primary or subkey, or report that there is nothing to mint.
 
     The secret generation commits first and the public one second. Both are staged before
     either commits, so a failure leaves neither; and in the window between the two renames
@@ -158,6 +227,26 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
+
+    if attributes["purpose"] == PURPOSE:
+        return _apply_primary(home, target, attributes)
+
+    return _apply_subkey(home, target, attributes)
+
+
+def _apply_primary(
+    home: Home, target: dict[str, Any], attributes: dict[str, Any]
+) -> dict[str, Any]:
+    if attributes["exposure"] == "hardware":
+        return {
+            "requires": [],
+            "actions": [],
+            "summary": (
+                f"{target['name']} is hardware-exposure; its landing mints the key, "
+                "not this apply"
+            ),
+        }
+
     identities = attributes["userids"]
 
     if not home.vault_is_open:
@@ -213,6 +302,72 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
                 "summary": (
                     f"minted {observed['fingerprint']} as {minted.name}, with its "
                     f"certificate and revocation certificate as {published.name}"
+                ),
+            }
+        ],
+        "observed": observed,
+    }
+
+
+def _apply_subkey(
+    home: Home, target: dict[str, Any], attributes: dict[str, Any]
+) -> dict[str, Any]:
+    """Mint an `offline` sign/encrypt/authenticate subkey under `certifiedBy`'s current
+    secret key. No revocation certificate — unlike a primary, a subkey is retired by
+    revoking or expiring itself, never by the primary's own."""
+    if not home.vault_is_open:
+        raise Refused("the vault is closed; secret material has nowhere to go")
+
+    certified_by = attributes["certifiedBy"]
+    secret = scope.secret_artifact(home, target["name"])
+    public = scope.public_artifact(home, target["name"])
+
+    if (existing := generations.current(secret)) is not None:
+        return {
+            "requires": [],
+            "actions": [],
+            "summary": f"{target['name']} already exists as {existing.name}",
+        }
+
+    primary_key = mint.primary_key(home, target["name"], certified_by)
+
+    with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
+        work = Path(scratch)
+        scope.gate(work)
+
+        tool_home = work / "sq-home"
+        tool_home.mkdir()
+
+        written = generations.now()
+
+        with (
+            generations.stage(secret, written=written) as staged_secret,
+            generations.stage(public, written=written) as staged_public,
+        ):
+            key = staged_secret.path / KEY
+            certificate = staged_public.path / CERT
+
+            for argv in mint.mint_subkey(
+                tool_home, primary_key, key, certificate, attributes
+            ):
+                tool.run(argv)
+
+            if certificate.read_bytes() == key.read_bytes():
+                raise Refused("the extracted certificate still carries the secret key")
+
+            observed = scope.inspect(tool_home, certificate)
+
+            minted = staged_secret.commit()
+            published = staged_public.commit()
+
+    return {
+        "requires": [],
+        "actions": [
+            {
+                "kind": "generative",
+                "summary": (
+                    f"minted a {attributes['purpose']} subkey under '{certified_by}' as "
+                    f"{minted.name}, with its certificate as {published.name}"
                 ),
             }
         ],
