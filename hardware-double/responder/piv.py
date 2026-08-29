@@ -99,6 +99,14 @@ _KEY_REF_PUK = 0x81
 _KEY_REF_MGMT = 0x9B
 _CRT_TO_SLOT = {0x9A: "auth", 0x9C: "sign", 0x9D: "keyMgmt", 0x9E: "cardAuth"}
 
+# SP 800-73-4's algorithm identifier for three-key Triple DES, the only management-key
+# algorithm this double models. `yubikit.piv.PivSession.authenticate` sends this as P1
+# rather than '00' -- confirmed empirically against real `ykman piv access
+# change-management-key`/key generation through the double, not `--help` or the spec
+# read in isolation; the double's own unit tests still exercise '00' too, so both are
+# accepted rather than narrowing to only what `ykman` happens to send today.
+_ALGORITHM_TDES = 0x03
+
 # docs/adr/0072 (guardrails) + docs/adr/0074 (real dependency permitted): the only
 # algorithm this double ever generates. SP 800-73-4's own algorithm identifier for it,
 # reused as `yubikit.piv.KEY_TYPE.ECCP256`'s wire value too (confirmed against
@@ -291,7 +299,7 @@ class PIVApplet:
         # implements the RSA/decrypt/key-agreement variants of this instruction.
         if apdu.p1 == _ALGORITHM_ECCP256:
             return self._sign(apdu)
-        if apdu.p1 != 0x00 or apdu.p2 != _KEY_REF_MGMT:
+        if apdu.p1 not in (0x00, _ALGORITHM_TDES) or apdu.p2 != _KEY_REF_MGMT:
             return response(b"", SW_WRONG_P1P2)
         if apdu.data == b"\x7c\x02\x80\x00":
             # '7C 02 80 00': an empty witness request -- start the handshake.
@@ -303,9 +311,17 @@ class PIVApplet:
             body = b"\x7c\x0a\x80\x08" + encrypted
             return response(body, SW_OK)
 
-        # '7C 16 80 08 <decrypted witness> 81 08 <client challenge> 82 00': the client's
-        # reply plus its own challenge, per Table 19.
-        if self._pending_witness is None or apdu.data[:4] != b"\x7c\x16\x80\x08":
+        # '7C <len> 80 08 <decrypted witness> 81 08 <client challenge>', optionally
+        # trailed by an empty '82 00' response placeholder per Table 19 -- `yubikit.piv`
+        # omits that trailer entirely (confirmed empirically against real `ykman`, not
+        # assumed from the spec), so the outer length is not fixed at '16' the way the
+        # spec's own worked example has it.
+        if (
+            self._pending_witness is None
+            or len(apdu.data) < 4
+            or apdu.data[0] != 0x7C
+            or apdu.data[2:4] != b"\x80\x08"
+        ):
             return response(b"", SW_CONDITIONS_NOT_SATISFIED)
         decrypted_witness = apdu.data[4:12]
         if apdu.data[12:14] != b"\x81\x08":
