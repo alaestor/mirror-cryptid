@@ -21,6 +21,7 @@ from cryptography.hazmat.primitives.asymmetric import ec, utils
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware-double"))
 
@@ -682,6 +683,80 @@ class PIVSignPinPolicy(unittest.TestCase):
         applet = PIVApplet()
         self._generate(applet, 0x82, pin_policy=0x01)  # NEVER
         self.assertEqual(self._sign(applet, 0x82)[-2:], SW_OK)
+
+
+class PIVKeyAgreement(unittest.TestCase):
+    """`age`'s decrypt path against a PIV-landed `age-plugin-yubikey` identity: ECDH
+    key agreement over GENERAL AUTHENTICATE's ECCP256 P1, distinguished from `_sign`'s
+    shape only by the request's own inner tag ('85' not '81') -- confirmed empirically
+    against real `age -d` while closing
+    plan/07-hardware-simulation/13-the-piv-responder-implements-ecdh-key-agreement."""
+
+    def _authenticate_management_key(self, applet):
+        encrypted_witness = applet.handle(
+            _c(0x00, 0x87, 0x00, 0x9B, b"\x7c\x02\x80\x00")
+        )[4:12]
+        witness = triple_des_ecb_decrypt(encrypted_witness, applet.management_key)
+        challenge = bytes(range(1, 9))
+        body = b"\x7c\x16\x80\x08" + witness + b"\x81\x08" + challenge + b"\x82\x00"
+        applet.handle(_c(0x00, 0x87, 0x00, 0x9B, body))
+
+    def _generate(self, applet, slot, pin_policy=None):
+        self._authenticate_management_key(applet)
+        data = b"\xac\x03\x80\x01\x11"
+        if pin_policy is not None:
+            data = b"\xac\x06\x80\x01\x11\xaa\x01" + bytes([pin_policy])
+        response = applet.handle(_c(0x00, 0x47, 0x00, slot, data))
+        self.assertEqual(response[-2:], SW_OK)
+
+    def _agree(self, applet, slot, peer_public_key):
+        point = peer_public_key.public_bytes(
+            Encoding.X962, PublicFormat.UncompressedPoint
+        )
+        body = (
+            b"\x7c"
+            + bytes([len(point) + 4])
+            + b"\x82\x00\x85"
+            + bytes([len(point)])
+            + point
+        )
+        return applet.handle(_c(0x00, 0x87, 0x11, slot, body))
+
+    def test_agrees_on_the_same_secret_ecdh_would_produce_either_way(self):
+        applet = PIVApplet()
+        self._generate(applet, 0x82)
+        applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"123456\xff\xff"))
+
+        peer_key = ec.generate_private_key(ec.SECP256R1())
+        response = self._agree(applet, 0x82, peer_key.public_key())
+        self.assertEqual(response[-2:], SW_OK)
+
+        [(_, outer_value)] = decode_tlv(response[:-2])
+        [(_, shared_secret)] = decode_tlv(outer_value)
+
+        card_key = applet.keys[0x82]
+        expected = peer_key.exchange(ec.ECDH(), card_key.public_key())
+        # ECDH is symmetric: the card's own exchange (using its private key against the
+        # peer's public key) must match the peer's (using its private key against the
+        # card's public key) -- the actual key-agreement claim, not just a shape check.
+        self.assertEqual(
+            card_key.exchange(ec.ECDH(), peer_key.public_key()), shared_secret
+        )
+        self.assertEqual(expected, shared_secret)
+
+    def test_refuses_without_pin_verification_under_the_default_policy(self):
+        applet = PIVApplet()
+        self._generate(applet, 0x82)
+        peer_key = ec.generate_private_key(ec.SECP256R1())
+        self.assertEqual(
+            self._agree(applet, 0x82, peer_key.public_key())[-2:], b"\x69\x82"
+        )
+
+    def test_never_policy_agrees_with_no_verify_at_all(self):
+        applet = PIVApplet()
+        self._generate(applet, 0x82, pin_policy=0x01)  # NEVER
+        peer_key = ec.generate_private_key(ec.SECP256R1())
+        self.assertEqual(self._agree(applet, 0x82, peer_key.public_key())[-2:], SW_OK)
 
 
 class PIVReset(unittest.TestCase):

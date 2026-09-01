@@ -38,13 +38,18 @@ source:
   second shape, P1 '11' (ECCP256) and P2 a key-reference slot, is a raw ECDSA sign over
   the request's own '81'-tagged message -- confirmed against
   `yubikit.piv.PivSession._use_private_key`'s request shape, not the spec's more general
-  template, since RSA/decrypt/key-agreement are not modelled. The sign shape is gated on
+  template, since RSA/decrypt are not modelled. The sign shape is gated on
   `pin_verified`, scoped by the slot's own PIN policy (`_TAG_PIN_POLICY`, read back from
   GENERATE's request and stored per key reference): `NEVER` signs unconditionally,
   `ONCE`/`DEFAULT` need one prior VERIFY that then survives the sign (session-scoped, same
   as `pin_verified` everywhere else), and `ALWAYS` clears the cache immediately after a
   successful sign so the next one needs its own VERIFY -- mirroring a real PIV chip's own
-  per-policy cache scope, not modelled at all before this.
+  per-policy cache scope, not modelled at all before this. A third shape, distinguished
+  from the sign shape only by its request's own inner tag (`85` not `81`), is ECDH key
+  agreement -- `age`'s decrypt path against a PIV-landed `age-plugin-yubikey` identity,
+  confirmed against `yubikit.piv.PivSession.calculate_secret`'s own request shape, real
+  ECDH via `cryptography`'s `ec.ECDH()` per ADR-0074, gated on `pin_verified`/the slot's
+  policy the same way the sign shape is.
 - GENERATE ASYMMETRIC KEY PAIR (INS '47'), section 3.2.5 -- P2 is the key-reference slot,
   data is `AC <len> 80 01 <algorithm>`, optionally followed by `AA 01 <pin policy>`
   (`_TAG_PIN_POLICY`, Yubico's own extension, not SP 800-73-4's); only algorithm '11'
@@ -194,6 +199,22 @@ def _unpack_generate_algorithm(data: bytes) -> int | None:
     if len(inner) < 3 or inner[0] != 0x80 or inner[1] != 0x01:
         return None
     return inner[2]
+
+
+def _is_key_agreement_request(data: bytes) -> bool:
+    """Distinguishes GENERAL AUTHENTICATE's two ECCP256 request shapes -- both
+    `7C <len> 82 00 <tag> <len> <value>`, differing only in whether `<tag>` is `81`
+    (a sign's already-hashed message, `_sign`) or `85` (`_key_agree`'s peer public-key
+    point, `yubikit.piv.PivSession.calculate_secret`'s own `TAG_AUTH_EXPONENTIATION`).
+    Malformed requests fall through to `_sign`, which repeats and reports the same
+    parse failure `_key_agree` would."""
+    if len(data) < 2 or data[0] != 0x7C:
+        return False
+    inner = data[2 : 2 + data[1]]
+    if len(inner) < 2 or inner[0] != 0x82:
+        return False
+    rest = inner[2 + inner[1] :]
+    return len(rest) >= 1 and rest[0] == 0x85
 
 
 def _unpack_generate_pin_policy(data: bytes) -> int:
@@ -364,6 +385,8 @@ class PIVApplet:
         # rather than the NIST spec's more general template, since the double never
         # implements the RSA/decrypt/key-agreement variants of this instruction.
         if apdu.p1 == _ALGORITHM_ECCP256:
+            if _is_key_agreement_request(apdu.data):
+                return self._key_agree(apdu)
             return self._sign(apdu)
         if apdu.p1 not in (0x00, _ALGORITHM_TDES) or apdu.p2 != _KEY_REF_MGMT:
             return response(b"", SW_WRONG_P1P2)
@@ -441,6 +464,53 @@ class PIVApplet:
         if policy == _PIN_POLICY_ALWAYS:
             self.pin_verified = False
         return response(tlv(0x7C, tlv(0x82, signature)), SW_OK)
+
+    def _key_agree(self, apdu: CommandAPDU) -> bytes:
+        """GENERAL AUTHENTICATE's ECDH shape, `age`'s decrypt path against a
+        PIV-landed `age-plugin-yubikey` identity: `7C <len> 82 00 85 <len> <peer
+        public-key point>` -- confirmed against
+        `yubikit.piv.PivSession.calculate_secret`/`_use_private_key`'s own request
+        shape (`TAG_AUTH_EXPONENTIATION` '85', not `_sign`'s '81'), not the NIST spec's
+        more general template. Real ECDH via `cryptography`'s `ec.ECDH()`
+        (`private_key.exchange`), per ADR-0074. Response mirrors the request's own
+        template like `_sign`'s does: `7C <len> 82 <len> <shared secret>` -- the shared
+        secret's raw x-coordinate, not a KDF-derived key; `age-plugin-yubikey` itself
+        does the HKDF step client-side, the same division of labour a real card has."""
+        key = self.keys.get(apdu.p2) if apdu.p2 in _KEY_REFERENCES else None
+        if key is None:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+
+        # Same PIN gate as `_sign`'s own, and the same reasoning for it: a real card
+        # gates key agreement on PIN verification exactly like signing, scoped by the
+        # same per-slot policy `_generate_asymmetric_key_pair` recorded.
+        policy = self.pin_policies.get(apdu.p2, _PIN_POLICY_DEFAULT)
+        if policy != _PIN_POLICY_NEVER and not self.pin_verified:
+            return response(b"", SW_SECURITY_NOT_SATISFIED)
+
+        body = apdu.data
+        if len(body) < 2 or body[0] != 0x7C:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        inner = body[2 : 2 + body[1]]
+        if len(inner) < 2 or inner[0] != 0x82:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        rest = inner[2 + inner[1] :]
+        if len(rest) < 2 or rest[0] != 0x85:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        point = rest[2 : 2 + rest[1]]
+        if len(point) != rest[1]:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+
+        try:
+            peer_public_key = ec.EllipticCurvePublicKey.from_encoded_point(
+                ec.SECP256R1(), point
+            )
+        except ValueError:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+
+        shared_secret = key.exchange(ec.ECDH(), peer_public_key)
+        if policy == _PIN_POLICY_ALWAYS:
+            self.pin_verified = False
+        return response(tlv(0x7C, tlv(0x82, shared_secret)), SW_OK)
 
     def _reset_applet(self, apdu: CommandAPDU) -> bytes:
         if apdu.p1 != 0x00 or apdu.p2 != 0x00:
