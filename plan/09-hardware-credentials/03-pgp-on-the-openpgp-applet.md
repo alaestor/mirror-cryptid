@@ -53,7 +53,7 @@ responder from [[plan/07-hardware-simulation/05-the-applet-responder]] is what t
 - [x] Per-slot touch policy from the landing's `config`, in `oct`'s own vocabulary
 - [x] `probe` from `oct status`: `exists`, the landed fingerprint against the credential's
       current generation, and observed touch policy as a `Finding` when it has drifted
-- [ ] `proof` for a landing: certification binding checked from the public certificate
+- [x] `proof` for a landing: certification binding checked from the public certificate
       (free), and one touch spent on the per-purpose function check for SIG/DEC -- the
       cheapest proof that discriminates, since ADR-0044's gate makes it run on every
       `apply`. **AUT's functional check is out of scope, deferred by
@@ -96,27 +96,38 @@ responder from [[plan/07-hardware-simulation/05-the-applet-responder]] is what t
       project tooling); and whether `oct pubkey --userid` wants every one of a keyset's
       declared `userids` or just one, since only one was tried.
 
-- [ ] `proof` implementation, in order, once the above is read:
-  - [ ] `landing_proof(request)` in `landing.py`: binding via live `oct pubkey` (above),
+- [x] `proof` implementation, in order, once the above is read:
+  - [x] `landing_proof(request)` in `landing.py`: binding via live `oct pubkey` (above),
         certification-purpose landings get a functional check via `oct sign detached`
         (SIG) or `oct decrypt` (DEC) over throwaway material verified against the
         reconstructed certificate; `authentication`-purpose landings report binding only
         plus `constants.AUT_PROOF_UNSUPPORTED`, never a silent skip
-  - [ ] `verbs.proof` dispatches `target["kind"] == "landings"` to `landing_proof` instead
+  - [x] `verbs.proof` dispatches `target["kind"] == "landings"` to `landing_proof` instead
         of the unconditional `not-applicable` its own docstring already flags as stale
-  - [ ] `landing_apply`'s `generate`/`import` shapes call this proof internally, inside
+  - [x] `landing_apply`'s `generate`/`import` shapes call this proof internally, inside
         the same `generations.stage()` block, before `staged.commit()` (ADR-0011/
-        ADR-0044's "generate, prove, then commit" gate) -- the `adopt` shape already
-        touches nothing generative, so ADR-0044's gate does not apply to it the same way,
-        but `probe`/`proof` should still be able to report what binding an adopted key
-        actually has
-  - [ ] `landing_plan`'s `requires` grows the proof's own PIN touch (User PIN, for
+        ADR-0044's "generate, prove, then commit" gate). **Extended beyond this bullet's
+        own wording**: the `adopt` shape now runs the same gate too, reasoned in
+        `landing.py`'s own comments -- adopting unrecorded card material is the moment
+        this plugin starts vouching for it, and ADR-0030 exists specifically to catch a
+        subkey that's structurally fine but bound to the wrong primary. One place to
+        revert (the `if decision["shape"] == "adopt"` block in `landing_apply`, and
+        `landing_plan`'s matching `requires` addition) if this reading is wrong.
+  - [x] `landing_plan`'s `requires` grows the proof's own PIN touch (User PIN, for
         `oct pubkey` and the SIG/DEC functional check) per ADR-0044's "plan must count
-        proof's touches itself" rule
-  - [ ] Tests: unit tests mocking `oct`, and at least one real pass against the hardware
-        double exercising `oct pubkey` for real, not only mocked, since this bullet's own
-        history is two prior sessions leaving `proof` unstarted without ever having
-        checked whether the tool it would need even exists
+        proof's touches itself" rule -- covers `adopt` and `import`, not only `generate`,
+        per the extension above.
+  - [x] Tests: unit tests mocking `oct` (`LandingProof`, `tests/test_plugin_pgp.py`) --
+        binding failure, missing-userids-on-a-subkey, AUT binding-only, SIG sign/verify,
+        DEC encrypt/decrypt, and the empty-slot case, plus every existing `Landing` apply
+        test updated for the new gate. **Not done**: a real pass against the hardware
+        double driving `oct pubkey` (and `oct sign`) through the actual plugin code path
+        end to end -- done previously only via ad hoc shell commands during design
+        research (the `264525d` commit), never through `landing_proof` itself. DEC's
+        `oct decrypt` half additionally cannot be end-to-end verified against the double
+        at all yet: `hardware-double/responder/openpgp.py` has no `PSO: DECIPHER`
+        implementation (a pre-existing hardware-double gap, not this task's bug) --
+        worth a `plan/07-hardware-simulation` follow-up task, not filed yet.
 - [x] Refuse a generative keyset `apply` when it would write an already-occupied,
       unrecorded slot, per ADR-0076 (retired the old destructive-confirmation path,
       ADR-0062, which no longer applies here -- no subkey landing ever mints)

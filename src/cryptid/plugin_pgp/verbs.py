@@ -32,10 +32,12 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
     """What this plugin can do — the answer core can trust without running anything.
 
     `requires` is a per-verb ceiling (ADR-0049): the most that verb could ever need, over
-    any target. `plan` and `apply` can mint, so both may need the vault. `proof` needs
-    nothing — it answers `not-applicable` for every target this plugin is ever handed
-    (ADR-0043), which is a fact about this plugin's scope, not a requirement unmet.
-    `describe`, `probe`, `export`, and `recover` are all touchless.
+    any target. `plan` and `apply` can mint, so both may need the vault. `proof` answers
+    `not-applicable` for a lone credential or a group (ADR-0043, ADR-0030) but for a
+    landing spends the User PIN to read the card's own live certificate back and, for
+    SIG/DEC, run a real function check (`landing.landing_proof`) — so it needs the vault
+    too, the same ceiling `plan`/`apply` already declare. `describe`, `probe`, `export`,
+    and `recover` are all touchless.
 
     `applet` names where a landing of this plugin's material lands (ADR-0055): a card
     subkey lives on the OpenPGP applet, so `plugins.applet` — and the reset annotation
@@ -65,25 +67,32 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
         "requires": {
             "plan": ["vault-unlocked"],
             "apply": ["vault-unlocked"],
+            "proof": ["vault-unlocked"],
         },
         "applet": APPLET,
     }
 
 
-def proof(_request: dict[str, Any]) -> dict[str, Any]:
-    """This plugin's answer is always `not-applicable`: see the module docstring.
+def proof(request: dict[str, Any]) -> dict[str, Any]:
+    """A landing dispatches to `landing.landing_proof` (ADR-0030); everything else this
+    plugin can be handed answers `not-applicable`.
 
     A lone certify-only primary has no subkey pairing to check, and a group here is a merge
-    of certificates rather than a joint operation to re-verify. Card subkeys are where this
-    capability lands (ADR-0030); until then every target gets the same answer, which is what
-    makes it an honest answer rather than a stub.
+    of certificates rather than a joint operation to re-verify -- card subkeys are the one
+    shape with a real joint operation to prove, so they are the one shape this dispatches
+    rather than answering the same way as everything else.
     """
+    target = request["target"]
+
+    if target["kind"] == "landings":
+        return landing.landing_proof(request)
+
     return {
         "result": "not-applicable",
         "reason": (
             "this plugin mints a certify-only primary with no subkey pairing to check, "
             "and a group is a merge of certificates rather than a joint operation; proof "
-            "lands with card subkeys (ADR-0030)"
+            "runs only for card subkeys landed on an applet (ADR-0030)"
         ),
     }
 

@@ -730,10 +730,12 @@ class Export(Plugin):
 
 
 class Proof(Plugin):
-    """PGP answers `not-applicable` for every target it is handed (ADR-0043)."""
+    """PGP answers `not-applicable` for a lone credential or a group (ADR-0043) -- a
+    landing is the one shape with a real joint operation, and gets a real answer instead
+    (`LandingProof`, below)."""
 
     def test_a_credential_is_not_applicable(self):
-        answered = plugin_pgp.verbs.proof({})
+        answered = self.run_verb("proof")
 
         self.assertEqual(answered["result"], "not-applicable")
         self.assertIn("card subkeys", answered["reason"])
@@ -991,13 +993,10 @@ def landing_slot(
     }
 
 
-class Landing(Plugin):
-    """`landings`-kind `plan`/`apply`/`probe` (ADR-0064/0065), driven against a mocked
-    `oct` -- there is no hardware double reachable from a unit run, so `tool.oct`/
-    `tool.run`/`tool.run_fd_paths` stand in, the same idiom `Tool`'s own mocks use in
-    `test_plugin_yubikey.py` for `ykman`. Covers the certification-primary-mints-the-
-    keyset design ADR-0075/ADR-0076 settled on.
-    """
+class LandingFixtures:
+    """Shared helpers for `Landing` and `LandingProof` below -- a plain mixin, not a
+    `unittest.TestCase` itself, so its methods don't also register as inherited test
+    cases under both class names."""
 
     def setUp(self):
         super().setUp()
@@ -1043,6 +1042,30 @@ class Landing(Plugin):
 
         return patch.object(plugin_pgp.tool, "oct", side_effect=answer)
 
+    def declare_copy_to_card(self) -> None:
+        """`alice/card-auth`: an `authentication` subkey, `offline` exposure -- vault-
+        resident, certified by `alice/primary` -- landed on `LANDING_DEVICE` through
+        `copy-to-card` rather than `generate-on-card` (ADR-0064/0065/0075)."""
+        self.schema["credentials"]["alice/card-auth"] = {
+            "type": "pgp",
+            "purpose": "authentication",
+            "exposure": "offline",
+            "config": {
+                "algorithm": "ed25519",
+                "userids": [],
+                "certifiedBy": "alice/primary",
+            },
+        }
+        self.schema["landings"]["alice/card-auth/yubikey-primary"] = {
+            "type": "pgp",
+            "credential": "alice/card-auth",
+            "device": LANDING_DEVICE,
+            "recipe": "copy-to-card",
+            "serial": LANDING_SERIAL,
+            "config": {"touchPolicy": "Off"},
+        }
+        self.manifest = manifest.Manifest(self.schema)
+
     def mock_sq(self, fingerprint: str):
         """`plugin_pgp.tool.sq` stand-in: enough of `sq inspect`'s prose for
         `scope.inspect` to read a fingerprint back out, for `copy-to-card`'s own read of
@@ -1083,6 +1106,15 @@ class Landing(Plugin):
             )
             staged.commit()
 
+
+class Landing(LandingFixtures, Plugin):
+    """`landings`-kind `plan`/`apply`/`probe` (ADR-0064/0065), driven against a mocked
+    `oct` -- there is no hardware double reachable from a unit run, so `tool.oct`/
+    `tool.run`/`tool.run_fd_paths` stand in, the same idiom `Tool`'s own mocks use in
+    `test_plugin_yubikey.py` for `ykman`. Covers the certification-primary-mints-the-
+    keyset design ADR-0075/ADR-0076 settled on.
+    """
+
     def test_resolve_identifier_matches_by_serial(self):
         with self.mock_oct({0: {}}):
             self.assertEqual(
@@ -1115,7 +1147,8 @@ class Landing(Plugin):
         }
 
         with (
-            self.mock_oct({0: {}, 1: after}),
+            self.mock_oct({0: {}, 1: after, 2: after}),
+            self.mock_sq(after["signature_key"]["fingerprint"]),
             patch.object(plugin_pgp.tool, "run") as run,
             patch.object(
                 plugin_pgp.tool, "run_fd_paths", return_value=""
@@ -1123,7 +1156,10 @@ class Landing(Plugin):
         ):
             applied = self.run_verb("apply", "alice/primary/yubikey-primary", secrets)
 
-        argv = run_fd_paths.call_args.args[0]
+        # `run_fd_paths` is also hit by `landing_proof`'s own `oct pubkey`/`oct sign`
+        # calls (this landing's purpose is `certification`, i.e. the SIG functional
+        # check) after `apply`'s own generate -- read the first call, not the last.
+        argv = run_fd_paths.call_args_list[0].args[0]
         self.assertIn("--userid", argv)
         self.assertNotIn("--no-dec", argv)
         self.assertIn("--no-aut", argv)
@@ -1157,14 +1193,26 @@ class Landing(Plugin):
 
     def test_a_populated_slot_with_no_record_is_adopted_without_regenerating(self):
         fingerprint = "SIG0000000000000000000000000000000000AA"
+        # ADR-0044's gate now covers `adopt` too, so this landing's own proof runs --
+        # it needs the User PIN (for `oct pubkey`/`oct sign`) even though adoption
+        # itself writes nothing to the card.
+        secrets, _ = plugins.deliver({f"pin:{LANDING_DEVICE}.openpgp.user": b"123456"})
+        after = {"signature_key": landing_slot(fingerprint)}
 
         with (
-            self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}),
-            patch.object(plugin_pgp.tool, "run_fd_paths") as run_fd_paths,
+            self.mock_oct({0: after, 1: after}),
+            self.mock_sq(fingerprint),
+            patch.object(
+                plugin_pgp.tool, "run_fd_paths", return_value=""
+            ) as run_fd_paths,
         ):
-            applied = self.run_verb("apply", "alice/primary/yubikey-primary")
+            applied = self.run_verb("apply", "alice/primary/yubikey-primary", secrets)
 
-        run_fd_paths.assert_not_called()
+        # No `generate`/`import` argv reaches `run_fd_paths` -- adoption never writes
+        # to the card; only `landing_proof`'s own `oct pubkey`/`oct sign` calls do.
+        for call in run_fd_paths.call_args_list:
+            self.assertNotIn("generate", call.args[0])
+            self.assertNotIn("import", call.args[0])
         self.assertIn("adopted", applied["actions"][0]["summary"])
 
         record = json.loads(
@@ -1284,30 +1332,6 @@ class Landing(Plugin):
         self.assertEqual(undeclared[0]["level"], "info")
         self.assertIn(aut_fingerprint, undeclared[0]["message"])
 
-    def declare_copy_to_card(self) -> None:
-        """`alice/card-auth`: an `authentication` subkey, `offline` exposure -- vault-
-        resident, certified by `alice/primary` -- landed on `LANDING_DEVICE` through
-        `copy-to-card` rather than `generate-on-card` (ADR-0064/0065/0075)."""
-        self.schema["credentials"]["alice/card-auth"] = {
-            "type": "pgp",
-            "purpose": "authentication",
-            "exposure": "offline",
-            "config": {
-                "algorithm": "ed25519",
-                "userids": [],
-                "certifiedBy": "alice/primary",
-            },
-        }
-        self.schema["landings"]["alice/card-auth/yubikey-primary"] = {
-            "type": "pgp",
-            "credential": "alice/card-auth",
-            "device": LANDING_DEVICE,
-            "recipe": "copy-to-card",
-            "serial": LANDING_SERIAL,
-            "config": {"touchPolicy": "Off"},
-        }
-        self.manifest = manifest.Manifest(self.schema)
-
     def test_copy_to_card_refuses_a_hardware_exposure_credential(self):
         self.declare_copy_to_card()
         self.schema["credentials"]["alice/card-auth"]["exposure"] = "hardware"
@@ -1349,7 +1373,9 @@ class Landing(Plugin):
 
         self.assertEqual(planned["actions"][0]["kind"], "derived")
         self.assertIn("copy", planned["actions"][0]["summary"])
-        self.assertNotIn({"pin": f"{LANDING_DEVICE}.openpgp.user"}, planned["requires"])
+        # The import itself needs no User PIN, but ADR-0044's proof gate now runs
+        # after `import` completes and does -- `requires` carries it regardless.
+        self.assertIn({"pin": f"{LANDING_DEVICE}.openpgp.user"}, planned["requires"])
 
     def test_apply_imports_the_named_fingerprint_into_its_own_slot_only(self):
         self.declare_copy_to_card()
@@ -1357,12 +1383,15 @@ class Landing(Plugin):
         self.seed_credential("alice/card-auth", fingerprint)
 
         secrets, _ = plugins.deliver(
-            {f"pin:{LANDING_DEVICE}.openpgp.admin": b"12345678"}
+            {
+                f"pin:{LANDING_DEVICE}.openpgp.admin": b"12345678",
+                f"pin:{LANDING_DEVICE}.openpgp.user": b"123456",
+            }
         )
         after = {"authentication_key": landing_slot(fingerprint)}
 
         with (
-            self.mock_oct({0: {}, 1: after}),
+            self.mock_oct({0: {}, 1: after, 2: after}),
             self.mock_sq(fingerprint),
             patch.object(plugin_pgp.tool, "run") as run,
             patch.object(
@@ -1371,7 +1400,10 @@ class Landing(Plugin):
         ):
             applied = self.run_verb("apply", "alice/card-auth/yubikey-primary", secrets)
 
-        argv = run_fd_paths.call_args.args[0]
+        # This is the `copy-to-card` (AUT) shape: `landing_proof` takes the
+        # binding-only path (ADR-0077), so it hits `run_fd_paths` once more for its own
+        # `oct pubkey` read, after `apply`'s own import -- read the first call.
+        argv = run_fd_paths.call_args_list[0].args[0]
         self.assertIn("import", argv)
         self.assertIn("--aut-fp", argv)
         self.assertIn(fingerprint, argv)
@@ -1404,6 +1436,145 @@ class Landing(Plugin):
             applied = self.run_verb("apply", "alice/card-auth/yubikey-primary")
 
         self.assertEqual(applied["actions"], [])
+
+
+class LandingProof(LandingFixtures, Plugin):
+    """`landing_proof` itself (ADR-0030), called directly via `verbs.proof` rather than
+    through `apply`'s own gate -- `Landing`'s own `apply`/`plan` tests above only ever
+    exercise `landing_proof` as a side effect of the gate; these drive it head-on."""
+
+    def user_secrets(self) -> dict:
+        secrets, _ = plugins.deliver({f"pin:{LANDING_DEVICE}.openpgp.user": b"123456"})
+        return secrets
+
+    def test_nothing_on_the_card_yet_fails(self):
+        with self.mock_oct({0: {}}):
+            proved = self.run_verb(
+                "proof", "alice/primary/yubikey-primary", self.user_secrets()
+            )
+
+        self.assertEqual(proved["result"], "failed")
+        self.assertIn("nothing to prove", proved["reason"])
+
+    def test_a_subkey_whose_primary_declares_no_userids_fails(self):
+        # Regression guard: `alice/card-decrypt`'s own credential legitimately declares
+        # `"userids": []` (only a `certification`-purpose credential must declare any) --
+        # `landing_proof` has to borrow `alice/primary`'s userids instead of its own. If
+        # the certifying primary itself has none to lend, that's a real failure, not a
+        # crash.
+        self.schema["credentials"]["alice/primary"]["config"]["userids"] = []
+        self.manifest = manifest.Manifest(self.schema)
+        fingerprint = "DEC0000000000000000000000000000000000BB"
+
+        with self.mock_oct({0: {"decryption_key": landing_slot(fingerprint)}}):
+            proved = self.run_verb(
+                "proof", "alice/card-decrypt/yubikey-primary", self.user_secrets()
+            )
+
+        self.assertEqual(proved["result"], "failed")
+        self.assertIn("userids", proved["reason"])
+
+    def test_a_bad_binding_signature_fails(self):
+        fingerprint = "SIG0000000000000000000000000000000000AA"
+        prose = f"Fingerprint: {fingerprint}\nInvalid: no binding\nBad Signatures: 1\n"
+
+        with (
+            self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}),
+            patch.object(plugin_pgp.tool, "sq", return_value=prose),
+            patch.object(plugin_pgp.tool, "run_fd_paths", return_value=""),
+        ):
+            proved = self.run_verb(
+                "proof", "alice/primary/yubikey-primary", self.user_secrets()
+            )
+
+        self.assertEqual(proved["result"], "failed")
+        self.assertIn("invalid binding signature", proved["reason"])
+
+    def test_authentication_gets_binding_only(self):
+        self.declare_copy_to_card()
+        fingerprint = "AUT0000000000000000000000000000000000DD"
+
+        with (
+            self.mock_oct({0: {"authentication_key": landing_slot(fingerprint)}}),
+            self.mock_sq(fingerprint),
+            patch.object(
+                plugin_pgp.tool, "run_fd_paths", return_value=""
+            ) as run_fd_paths,
+        ):
+            proved = self.run_verb(
+                "proof", "alice/card-auth/yubikey-primary", self.user_secrets()
+            )
+
+        self.assertEqual(proved["result"], "proved")
+        self.assertIn(plugin_pgp.constants.AUT_PROOF_UNSUPPORTED, proved["reason"])
+        run_fd_paths.assert_called_once()  # `oct pubkey` only, no `oct sign`/`oct decrypt`
+
+    def test_certification_signs_and_verifies(self):
+        fingerprint = "SIG0000000000000000000000000000000000AA"
+
+        with (
+            self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}),
+            self.mock_sq(fingerprint) as sq,
+            patch.object(
+                plugin_pgp.tool, "run_fd_paths", return_value=""
+            ) as run_fd_paths,
+        ):
+            proved = self.run_verb(
+                "proof", "alice/primary/yubikey-primary", self.user_secrets()
+            )
+
+        self.assertEqual(proved["result"], "proved")
+        self.assertIn("a real signature verified", proved["reason"])
+        self.assertEqual(run_fd_paths.call_count, 2)  # `oct pubkey`, `oct sign`
+        self.assertIn("verify", sq.call_args.args)
+
+    def test_encryption_encrypts_and_decrypts(self):
+        fingerprint = "DEC0000000000000000000000000000000000BB"
+
+        with (
+            self.mock_oct({0: {"decryption_key": landing_slot(fingerprint)}}),
+            patch.object(
+                plugin_pgp.tool,
+                "sq",
+                side_effect=[
+                    f"Fingerprint: {fingerprint}\n",  # inspect
+                    "encrypted material",  # encrypt
+                ],
+            ),
+            patch.object(
+                plugin_pgp.tool,
+                "run_fd_paths",
+                side_effect=["", plugin_pgp.constants.PROOF_SAMPLE.decode()],
+            ) as run_fd_paths,
+        ):
+            proved = self.run_verb(
+                "proof", "alice/card-decrypt/yubikey-primary", self.user_secrets()
+            )
+
+        self.assertEqual(proved["result"], "proved")
+        self.assertIn("a real round trip decrypted", proved["reason"])
+        self.assertEqual(run_fd_paths.call_count, 2)  # `oct pubkey`, `oct decrypt`
+
+    def test_a_decrypted_mismatch_fails(self):
+        fingerprint = "DEC0000000000000000000000000000000000BB"
+
+        with (
+            self.mock_oct({0: {"decryption_key": landing_slot(fingerprint)}}),
+            patch.object(
+                plugin_pgp.tool,
+                "sq",
+                side_effect=[f"Fingerprint: {fingerprint}\n", "encrypted material"],
+            ),
+            patch.object(
+                plugin_pgp.tool, "run_fd_paths", side_effect=["", "not the sample"]
+            ),
+        ):
+            proved = self.run_verb(
+                "proof", "alice/card-decrypt/yubikey-primary", self.user_secrets()
+            )
+
+        self.assertEqual(proved["result"], "failed")
+        self.assertIn("decrypted something other than", proved["reason"])
 
 
 if __name__ == "__main__":

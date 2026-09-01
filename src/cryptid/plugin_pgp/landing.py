@@ -52,12 +52,15 @@ from ..home import Home
 from . import scope, tool
 from .constants import (
     APPLET,
+    AUT_PROOF_UNSUPPORTED,
+    BAD_SIGNATURES,
     CERT,
     COPY_TO_CARD,
     GENERATE_ON_CARD,
     KEY,
     LANDING_RECORD,
     OCT_ALGORITHMS,
+    PROOF_SAMPLE,
     PURPOSE_IMPORT_FLAG,
     PURPOSE_SLOT,
     PURPOSE_TOUCH_SLOT,
@@ -307,6 +310,51 @@ def import_command(
     ]
 
 
+def pubkey_command(identifier: str, userid: str) -> list[str]:
+    """`oct pubkey`'s argv -- the live source `proof`'s binding check reads, in place of a
+    persisted certificate this plugin has nowhere honest to keep one (a `hardware`-
+    exposure credential wears no vault artifact of its own, this module's own docstring).
+    Confirmed against the hardware double (task 03's own note): reconstructs the keyset's
+    certificate live, from whatever key material the card currently holds, with a fresh,
+    individually valid self-signature over the primary UID and every subkey binding each
+    time it's called -- the User PIN alone authorizes it, no Admin session, and nothing on
+    the card is touched (`oct pubkey` is a sibling of `admin`, not a subcommand of it).
+    `--userid` is written into the reconstructed primary UID packet; only the credential's
+    first declared userid has been exercised, not every one of them."""
+    return [
+        "oct",
+        "pubkey",
+        "--card",
+        identifier,
+        "--user-pin",
+        "{user}",
+        "--userid",
+        userid,
+    ]
+
+
+def sign_command(identifier: str, data: Path) -> list[str]:
+    """`oct sign detached`'s argv -- `proof`'s SIG functional check, over throwaway
+    material (`constants.PROOF_SAMPLE`), verified against the live-reconstructed
+    certificate via `sq verify`."""
+    return [
+        "oct",
+        "sign",
+        "--card",
+        identifier,
+        "--user-pin",
+        "{user}",
+        "detached",
+        str(data),
+    ]
+
+
+def decrypt_command(identifier: str, data: Path) -> list[str]:
+    """`oct decrypt`'s argv -- `proof`'s DEC functional check, round-tripping throwaway
+    material `sq encrypt` sealed to the live-reconstructed certificate."""
+    return ["oct", "decrypt", "--card", identifier, "--user-pin", "{user}", str(data)]
+
+
 def touch_command(identifier: str, slot: str, policy: str) -> list[str]:
     """`oct admin touch`, scoped to the one slot this landing owns -- a sibling purpose's
     slot is not this landing's business to set (ADR-0066: touch policy belongs to the
@@ -492,12 +540,21 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     decision = _decide(request)
     scoped = decision["scoped"]
 
+    device = scoped["device"]
+    proof_requires = ["vault-unlocked", {"pin": f"{device}.{APPLET}.user"}]
+
     if decision["shape"] == "noop":
         return {"requires": [], "actions": []}
 
     if decision["shape"] == "adopt":
         return {
-            "requires": [],
+            # A standalone `cryptid proof` on an adopted landing still runs
+            # `landing_proof` (ADR-0030) -- and, per ADR-0044, `run_proof`'s own PIN
+            # delivery is driven by `plan`'s `requires`, not a step core schedules on
+            # `proof`'s behalf, so this has to declare proof's touch even though nothing
+            # here is generative. `landing_apply` gates on the same call before it commits
+            # the adoption (below).
+            "requires": proof_requires,
             "actions": [
                 {
                     "kind": "derived",
@@ -525,11 +582,13 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         )
 
     if decision["shape"] == "import":
-        device = scoped["device"]
         return {
+            # The User PIN here is `landing_apply`'s own proof gate's, not `import`'s own
+            # (`import_command` needs only the Admin PIN) -- ADR-0044's rule again.
             "requires": [
                 "vault-unlocked",
                 {"pin": f"{device}.{APPLET}.admin"},
+                {"pin": f"{device}.{APPLET}.user"},
             ],
             "actions": [
                 {
@@ -542,7 +601,6 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
             ],
         }
 
-    device = scoped["device"]
     summary = f"generate a {scoped['algorithm']} certification primary on {device}"
 
     extra = [
@@ -612,6 +670,20 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         slot = decision["slot"]
         written = generations.now()
         with generations.stage(decision["box"], written=written) as staged:
+            # ADR-0044's gate, extended to adoption: material this landing did not mint
+            # itself is still material this landing is about to start vouching for, and
+            # ADR-0030 exists precisely to catch a subkey that looks fine but is bound to
+            # the wrong primary -- adopting it unproved would record trust cryptid never
+            # checked. `landing_proof` re-derives everything it needs itself; nothing from
+            # `decision` is passed in.
+            proved = landing_proof(request)
+
+            if proved["result"] != "proved":
+                raise Refused(
+                    f"'{target['name']}' is on {decision['identifier']} but failed proof, "
+                    f"so it was not adopted: {proved['reason']}"
+                )
+
             (staged.path / LANDING_RECORD).write_text(
                 json.dumps(
                     {
@@ -657,6 +729,19 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 raise Refused(
                     f"oct admin import ran, but {decision['identifier']} still reports "
                     f"no {scoped['purpose']} key; nothing was recorded"
+                )
+
+            # ADR-0011/ADR-0044's "generate, prove, then commit" gate: proved before
+            # `staged.commit()`, inside the same stage the import itself ran in, so a
+            # failure discards this landing's own record (the import to the card cannot
+            # be undone, and ADR-0044 does not ask it to be -- only the record of trust
+            # this plugin is about to make is still reversible at this point).
+            proved = landing_proof(request)
+
+            if proved["result"] != "proved":
+                raise Refused(
+                    f"'{target['name']}' was imported onto {decision['identifier']} but "
+                    f"failed proof, so nothing was recorded: {proved['reason']}"
                 )
 
             (staged.path / LANDING_RECORD).write_text(
@@ -721,6 +806,22 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 f"{scoped['purpose']} key; nothing was recorded"
             )
 
+        output.unlink(missing_ok=True)
+
+        # Same gate as the `import` shape above -- proved before this landing's own
+        # record commits, reusing `landing_proof`'s live `oct pubkey` readback rather than
+        # `output` (already discarded: it was never this landing's only source for this,
+        # see `pubkey_command`'s own docstring). `user_pin` was already read above for
+        # `oct admin generate` itself -- its fd is one-shot, so it's handed through
+        # rather than asked for again.
+        proved = landing_proof(request, user_pin=user_pin)
+
+        if proved["result"] != "proved":
+            raise Refused(
+                f"'{target['name']}' was generated on {decision['identifier']} but failed "
+                f"proof, so nothing was recorded: {proved['reason']}"
+            )
+
         (staged.path / LANDING_RECORD).write_text(
             json.dumps(
                 {
@@ -730,7 +831,6 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 }
             )
         )
-        output.unlink(missing_ok=True)
 
         tool.run(
             touch_command(
@@ -750,6 +850,173 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         "actions": [action],
         "observed": {"fingerprint": slot.get("fingerprint")},
     }
+
+
+def landing_proof(
+    request: dict[str, Any], *, user_pin: str | None = None
+) -> dict[str, Any]:
+    """Prove a landing per ADR-0030: certification binding, read live via `oct pubkey`
+    (this module's own note on why nothing is persisted for this), plus a per-purpose
+    function check that spends one touch (`oct sign`/`oct decrypt`). AUT gets binding only,
+    per ADR-0077 -- `constants.AUT_PROOF_UNSUPPORTED` names the skipped functional half
+    explicitly rather than a silent pass or a crash.
+
+    Called both from `verbs.proof` directly, and from `landing_apply`'s own generative/
+    import shapes before they commit (ADR-0011/ADR-0044's "generate, prove, then commit"
+    gate) -- so this never itself commits or stages anything, only reads and spends PIN
+    touches, the same shape core expects any `proof` verb to have.
+
+    `user_pin` lets a caller that already read the User PIN's own delivered fd (the
+    `generate` shape reads it once for `oct admin generate` itself) hand the value
+    through instead of asking `_pin` to read the same one-shot fd a second time -- each
+    `pin:` secret is a pipe, readable exactly once (`plugins.deliver`'s own docstring).
+    """
+    target = request["target"]
+    schema = request["schema"]
+    scoped = check_landing_scope(target, schema)
+    identifier = resolve_identifier(scoped["serial"])
+
+    # `oct pubkey --userid` writes into the *primary's* UID packet, regardless of which
+    # slot is being proved -- a subkey's own credential legitimately declares no userids
+    # of its own (only a `certification`-purpose credential is required to, per
+    # `scope.check_scope`), so a subkey landing's proof has to borrow its certifying
+    # primary's userids instead of its own.
+    if scoped["purpose"] == "certification":
+        userids = scoped["userids"]
+    else:
+        primary = schema.get("credentials", {}).get(scoped["certified_by"] or "")
+        userids = (primary or {}).get("config", {}).get("userids")
+
+    if not userids:
+        return {
+            "result": "failed",
+            "reason": (
+                f"'{target['name']}' has no certification primary's userids to "
+                "reconstruct a certificate under"
+            ),
+        }
+
+    slot_key, _ = PURPOSE_SLOT[scoped["purpose"]]
+    slot = (status(identifier).get(slot_key)) or {}
+    fingerprint = slot.get("fingerprint")
+
+    if fingerprint is None:
+        return {
+            "result": "failed",
+            "reason": f"'{target['name']}' is not on {identifier} yet; there is nothing to prove",
+        }
+
+    if user_pin is None:
+        user_pin = _pin(request, scoped["device"], "user")
+
+    with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
+        scratch_path = Path(scratch)
+        pubkey_path = scratch_path / "pubkey.pgp"
+        work = scratch_path / "sq-home"
+        work.mkdir()
+
+        try:
+            pubkey_path.write_text(
+                tool.run_fd_paths(
+                    pubkey_command(identifier, userids[0]), {"{user}": user_pin}
+                )
+            )
+        except Refused as failure:
+            return {
+                "result": "failed",
+                "reason": f"could not read {identifier}'s certificate back: {failure}",
+            }
+
+        prose = tool.sq(work, "inspect", str(pubkey_path))
+
+        if fingerprint.lower() not in prose.lower():
+            return {
+                "result": "failed",
+                "reason": (
+                    f"{identifier}'s reconstructed certificate carries no key matching "
+                    f"{fingerprint}; the readback and the slot disagree"
+                ),
+            }
+
+        bad = BAD_SIGNATURES.search(prose)
+        if bad and int(bad.group(1)) > 0:
+            return {
+                "result": "failed",
+                "reason": (
+                    f"{identifier}'s reconstructed certificate carries {bad.group(1)} "
+                    "invalid binding signature(s); certification does not actually bind"
+                ),
+            }
+
+        binding = f"{fingerprint} is bound by a valid certification on {identifier}"
+
+        if scoped["purpose"] == "authentication":
+            return {"result": "proved", "reason": f"{binding}; {AUT_PROOF_UNSUPPORTED}"}
+
+        sample = scratch_path / "sample"
+        sample.write_bytes(PROOF_SAMPLE)
+
+        if scoped["purpose"] == "certification":
+            signature = scratch_path / "sample.sig"
+
+            try:
+                signature.write_text(
+                    tool.run_fd_paths(
+                        sign_command(identifier, sample), {"{user}": user_pin}
+                    )
+                )
+                tool.sq(
+                    work,
+                    "verify",
+                    "--signer-file",
+                    str(pubkey_path),
+                    "--signature-file",
+                    str(signature),
+                    str(sample),
+                )
+            except Refused as failure:
+                return {
+                    "result": "failed",
+                    "reason": f"{identifier}'s SIG key failed to sign or verify: {failure}",
+                }
+
+            return {
+                "result": "proved",
+                "reason": f"{binding}; a real signature verified",
+            }
+
+        # scoped["purpose"] == "encryption"
+        encrypted = scratch_path / "sample.enc"
+
+        try:
+            encrypted.write_text(
+                tool.sq(
+                    work,
+                    "encrypt",
+                    "--for-file",
+                    str(pubkey_path),
+                    "--without-signature",
+                    str(sample),
+                )
+            )
+            decrypted = tool.run_fd_paths(
+                decrypt_command(identifier, encrypted), {"{user}": user_pin}
+            )
+        except Refused as failure:
+            return {
+                "result": "failed",
+                "reason": f"{identifier}'s DEC key failed to decrypt: {failure}",
+            }
+
+        if decrypted.encode() != PROOF_SAMPLE:
+            return {
+                "result": "failed",
+                "reason": (
+                    f"{identifier} decrypted something other than what was encrypted to it"
+                ),
+            }
+
+        return {"result": "proved", "reason": f"{binding}; a real round trip decrypted"}
 
 
 def landing_probe(request: dict[str, Any]) -> dict[str, Any]:

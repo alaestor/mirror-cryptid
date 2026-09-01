@@ -163,3 +163,18 @@ AUT_PROOF_UNSUPPORTED = (
     "ADR-0077 until there is real demand for it; only the certification binding was "
     "checked for this subkey"
 )
+
+# `sq inspect`'s own verdict on whether a certificate's binding signatures actually verify
+# -- what `proof`'s binding check reads, rather than trusting the structural presence
+# `FIELDS` parses. Confirmed empirically against the hardware double: a hand-corrupted
+# subkey binding signature makes `sq inspect` print "Invalid: ..." under that subkey and a
+# trailing "Bad Signatures: N" line; a genuine one prints neither. This is what makes
+# `oct pubkey`'s live reconstruction (see `landing.py`'s `pubkey_command`) a real
+# cryptographic check and not merely "did the card answer".
+BAD_SIGNATURES = re.compile(r"Bad Signatures:\s*(\d+)")
+
+# Throwaway content for `proof`'s functional check -- SIG signs it and `sq verify`s the
+# result against the live-reconstructed certificate; DEC has `sq` encrypt to that same
+# certificate and `oct decrypt` round-trips it back. Never real material, the same idiom
+# `scope.gate`'s selftest checks use.
+PROOF_SAMPLE = b"cryptid pgp landing proof\n"
