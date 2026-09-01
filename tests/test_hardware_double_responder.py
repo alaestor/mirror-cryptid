@@ -611,6 +611,7 @@ class PIVKeyGeneration(unittest.TestCase):
         self.assertEqual(response[-2:], SW_OK)
         self.assertEqual(applet.keys.keys(), {0x82})
 
+        applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"123456\xff\xff"))
         digest = bytes(range(32))
         sign_body = b"\x7c\x26\x82\x00\x81\x20" + digest
         signed = applet.handle(_c(0x00, 0x87, 0x11, 0x82, sign_body))
@@ -620,6 +621,67 @@ class PIVKeyGeneration(unittest.TestCase):
         [(_, outer_value)] = decode_tlv(signed[:-2])
         [(_, signature)] = decode_tlv(outer_value)
         public_key.verify(signature, digest, ec.ECDSA(utils.Prehashed(SHA256())))
+
+
+class PIVSignPinPolicy(unittest.TestCase):
+    """The blocker the previous refresh filed: `_sign` did not check `pin_verified` at
+    all, so a PIN-caching test against the double would pass trivially -- a false green,
+    not a confirmation. These exercise the PIN policy GENERATE stores per key reference
+    (`_TAG_PIN_POLICY`) and the sign-time gate/cache-scope it now drives."""
+
+    def _authenticate_management_key(self, applet):
+        encrypted_witness = applet.handle(
+            _c(0x00, 0x87, 0x00, 0x9B, b"\x7c\x02\x80\x00")
+        )[4:12]
+        witness = triple_des_ecb_decrypt(encrypted_witness, applet.management_key)
+        challenge = bytes(range(1, 9))
+        body = b"\x7c\x16\x80\x08" + witness + b"\x81\x08" + challenge + b"\x82\x00"
+        applet.handle(_c(0x00, 0x87, 0x00, 0x9B, body))
+
+    def _generate(self, applet, slot, pin_policy=None):
+        self._authenticate_management_key(applet)
+        data = b"\xac\x03\x80\x01\x11"
+        if pin_policy is not None:
+            data = b"\xac\x06\x80\x01\x11\xaa\x01" + bytes([pin_policy])
+        response = applet.handle(_c(0x00, 0x47, 0x00, slot, data))
+        self.assertEqual(response[-2:], SW_OK)
+
+    def _sign(self, applet, slot):
+        digest = bytes(range(32))
+        sign_body = b"\x7c\x26\x82\x00\x81\x20" + digest
+        return applet.handle(_c(0x00, 0x87, 0x11, slot, sign_body))
+
+    def test_default_policy_refuses_sign_without_a_prior_verify(self):
+        applet = PIVApplet()
+        self._generate(applet, 0x82)
+        self.assertEqual(self._sign(applet, 0x82)[-2:], b"\x69\x82")
+
+    def test_default_policy_signs_once_pin_is_verified(self):
+        applet = PIVApplet()
+        self._generate(applet, 0x82)
+        applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"123456\xff\xff"))
+        self.assertEqual(self._sign(applet, 0x82)[-2:], SW_OK)
+
+    def test_once_policy_cache_survives_a_second_sign(self):
+        applet = PIVApplet()
+        self._generate(applet, 0x82, pin_policy=0x02)  # ONCE
+        applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"123456\xff\xff"))
+        self.assertEqual(self._sign(applet, 0x82)[-2:], SW_OK)
+        self.assertEqual(self._sign(applet, 0x82)[-2:], SW_OK)
+
+    def test_always_policy_needs_a_fresh_verify_per_sign(self):
+        applet = PIVApplet()
+        self._generate(applet, 0x82, pin_policy=0x03)  # ALWAYS
+        applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"123456\xff\xff"))
+        self.assertEqual(self._sign(applet, 0x82)[-2:], SW_OK)
+        self.assertEqual(self._sign(applet, 0x82)[-2:], b"\x69\x82")
+        applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"123456\xff\xff"))
+        self.assertEqual(self._sign(applet, 0x82)[-2:], SW_OK)
+
+    def test_never_policy_signs_with_no_verify_at_all(self):
+        applet = PIVApplet()
+        self._generate(applet, 0x82, pin_policy=0x01)  # NEVER
+        self.assertEqual(self._sign(applet, 0x82)[-2:], SW_OK)
 
 
 class PIVReset(unittest.TestCase):

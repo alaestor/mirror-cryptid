@@ -38,10 +38,18 @@ source:
   second shape, P1 '11' (ECCP256) and P2 a key-reference slot, is a raw ECDSA sign over
   the request's own '81'-tagged message -- confirmed against
   `yubikit.piv.PivSession._use_private_key`'s request shape, not the spec's more general
-  template, since RSA/decrypt/key-agreement are not modelled.
+  template, since RSA/decrypt/key-agreement are not modelled. The sign shape is gated on
+  `pin_verified`, scoped by the slot's own PIN policy (`_TAG_PIN_POLICY`, read back from
+  GENERATE's request and stored per key reference): `NEVER` signs unconditionally,
+  `ONCE`/`DEFAULT` need one prior VERIFY that then survives the sign (session-scoped, same
+  as `pin_verified` everywhere else), and `ALWAYS` clears the cache immediately after a
+  successful sign so the next one needs its own VERIFY -- mirroring a real PIV chip's own
+  per-policy cache scope, not modelled at all before this.
 - GENERATE ASYMMETRIC KEY PAIR (INS '47'), section 3.2.5 -- P2 is the key-reference slot,
-  data is `AC <len> 80 01 <algorithm>`; only algorithm '11' (ECCP256) is implemented
-  (ADR-0072). Requires management-key authentication, like a real card. Any of the four
+  data is `AC <len> 80 01 <algorithm>`, optionally followed by `AA 01 <pin policy>`
+  (`_TAG_PIN_POLICY`, Yubico's own extension, not SP 800-73-4's); only algorithm '11'
+  (ECCP256) is implemented (ADR-0072). Requires management-key authentication, like a real
+  card. Any of the four
   standard key references ('9A'/'9C'/'9D'/'9E') or the twenty "retired" ones ('82'-'95')
   is accepted (`_KEY_REFERENCES`) -- `age-plugin-yubikey` discovers identities by
   scanning exactly the retired range (`yubikit.piv.SLOT`'s own `RETIRED1`..`RETIRED20`),
@@ -133,6 +141,19 @@ _ALGORITHM_TDES = 0x03
 # `ykman` has none for this).
 _ALGORITHM_ECCP256 = 0x11
 
+# TAG_PIN_POLICY ('AA') and its values -- both confirmed against `yubikit.piv`'s own
+# `PIN_POLICY` IntEnum, not `--help`, since `ykman piv keys generate --help` names the
+# policies but not their wire values. Only `NEVER`/`ONCE`/`ALWAYS` are meaningful here:
+# `MATCH_ONCE`/`MATCH_ALWAYS` are the biometric variants, unreachable since this responder
+# never claims bio support (`_REPORTED_VERSION`), and `DEFAULT` (the wire value when the
+# caller omits the tag entirely) is treated the same as `ONCE`, matching a real card's own
+# firmware default.
+_TAG_PIN_POLICY = 0xAA
+_PIN_POLICY_DEFAULT = 0x00
+_PIN_POLICY_NEVER = 0x01
+_PIN_POLICY_ONCE = 0x02
+_PIN_POLICY_ALWAYS = 0x03
+
 # GET VERSION (INS 'FD') is proprietary to YubiKey's PIV applet, like reset -- every real
 # client built against yubikit (`ykman` included) sends it immediately after SELECT,
 # before anything else, to decide which further proprietary commands it is safe to try
@@ -175,6 +196,24 @@ def _unpack_generate_algorithm(data: bytes) -> int | None:
     return inner[2]
 
 
+def _unpack_generate_pin_policy(data: bytes) -> int:
+    """The same `AC`-wrapped body, scanned for an optional trailing `AA 01 <policy>`
+    tag -- short-form single-byte TLVs only, which is all `ykman piv keys generate
+    --pin-policy` ever sends (`_TAG_PIN_POLICY`'s own docstring). Absent, defaults to
+    `_PIN_POLICY_DEFAULT`, a real card's own behaviour when the caller omits the tag."""
+    if len(data) < 2 or data[0] != 0xAC:
+        return _PIN_POLICY_DEFAULT
+    inner = data[2 : 2 + data[1]]
+    offset = 3  # past '80 01 <algorithm>'
+    while offset + 1 < len(inner):
+        tag, length = inner[offset], inner[offset + 1]
+        value = inner[offset + 2 : offset + 2 + length]
+        if tag == _TAG_PIN_POLICY and length == 1:
+            return value[0]
+        offset += 2 + length
+    return _PIN_POLICY_DEFAULT
+
+
 @dataclass
 class _Counter:
     value: bytes
@@ -206,6 +245,11 @@ class PIVApplet:
     # only the public point (GENERATE's own response) and signatures ever leave it, the
     # same shape a real card's own key isolation takes.
     keys: dict[int, ec.EllipticCurvePrivateKey] = field(default_factory=dict)
+    # The PIN policy each key was generated under (`_TAG_PIN_POLICY`), keyed the same way
+    # as `keys` -- non-volatile like the key itself, per SP 800-73-4's own "once set,
+    # cannot be changed" rule; a slot absent here (never generated, or generated before
+    # this responder modelled the tag at all) is treated as `_PIN_POLICY_DEFAULT`.
+    pin_policies: dict[int, int] = field(default_factory=dict)
     # PUT DATA/GET DATA objects (SP 800-73-4 section 3.1.2), keyed by the raw object ID
     # bytes carried in tag '5C' -- generic blob storage, not certificate-shaped, since
     # nothing here needs to parse what a client stores (`ykman piv certificates
@@ -221,6 +265,7 @@ class PIVApplet:
         self.pin_verified = False
         self.management_key_authenticated = False
         self.keys = {}
+        self.pin_policies = {}
         self.objects = {}
         self._pending_witness = None
 
@@ -369,6 +414,16 @@ class PIVApplet:
         if key is None:
             return response(b"", SW_INCORRECT_PARAMETERS)
 
+        # A real card gates the sign itself on PIN verification, scoped by the policy the
+        # key was generated under (`_generate_asymmetric_key_pair`'s own `AA` tag) --
+        # `NEVER` needs nothing, `ONCE`/`DEFAULT` need one prior VERIFY per session
+        # (`self.pin_verified` already is session-scoped: cleared on `deselect`, not on
+        # `reset` of the counter alone), and `ALWAYS` needs a fresh VERIFY per sign, so the
+        # cache is spent immediately below rather than left for the next command.
+        policy = self.pin_policies.get(apdu.p2, _PIN_POLICY_DEFAULT)
+        if policy != _PIN_POLICY_NEVER and not self.pin_verified:
+            return response(b"", SW_SECURITY_NOT_SATISFIED)
+
         body = apdu.data
         if len(body) < 2 or body[0] != 0x7C:
             return response(b"", SW_INCORRECT_PARAMETERS)
@@ -383,6 +438,8 @@ class PIVApplet:
             return response(b"", SW_INCORRECT_PARAMETERS)
 
         signature = key.sign(message, ec.ECDSA(utils.Prehashed(SHA256())))
+        if policy == _PIN_POLICY_ALWAYS:
+            self.pin_verified = False
         return response(tlv(0x7C, tlv(0x82, signature)), SW_OK)
 
     def _reset_applet(self, apdu: CommandAPDU) -> bytes:
@@ -460,6 +517,7 @@ class PIVApplet:
 
         private_key = ec.generate_private_key(ec.SECP256R1())
         self.keys[apdu.p2] = private_key
+        self.pin_policies[apdu.p2] = _unpack_generate_pin_policy(apdu.data)
         point = private_key.public_key().public_bytes(
             Encoding.X962, PublicFormat.UncompressedPoint
         )

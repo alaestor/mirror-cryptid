@@ -118,7 +118,7 @@ than an opaque tool error.
       unavailable attestation reported as its own finding rather than as no drift
 - [x] The break-glass credential and the `mutually-encryptable` group over the pair, with
       the proof's failure message naming both members and the clashing stanza labels
-- [ ] `--pin-policy once` interacts with core's (device, applet) ordering -- confirm the
+- [x] `--pin-policy once` interacts with core's (device, applet) ordering -- confirm the
       cache survives a same-applet batch and that the fallback engages when it cannot.
       Was blocked empirically -- `age-plugin-yubikey` could not reach a key minted on the
       double at all -- but that block is now closed:
@@ -131,17 +131,27 @@ than an opaque tool error.
       `age-plugin-yubikey --identity --serial ... --slot ...`, all three in one harness
       session, now succeed end to end.
 
-      **Newly found blocker, still open:** `hardware-double/responder/piv.py`'s `_sign`
-      (the `GENERAL AUTHENTICATE` sign path `age-plugin-yubikey` calls) never checks
-      `self.pin_verified` at all -- a signature comes back with no `VERIFY` step ever
-      having run, regardless of the slot's declared `pinPolicy`. The policy metadata
-      itself is real (read back from the certificate extension `ykman` writes; `probe`'s
-      drift detection above already exercises that half), but the applet-side
-      *enforcement* a PIN-caching test would need to mean anything is entirely
-      unmodeled. An empirical test against the double as it stands today would pass
-      trivially -- it never demands a second PIN under any policy -- which is a false
-      green, not a confirmation. Fixing this needs `_sign` gated on `pin_verified`, and
-      (for `Always` specifically) cleared again right after a sign, mirroring how a real
-      PIV chip's cache scope differs by policy -- responder work, filed against
-      [[plan/07-hardware-simulation]], not this task's own checklist to carry, but this
-      item stays blocked on it.
+      **The `hardware-double/responder/piv.py` blocker this uncovered is fixed.** `_sign`
+      (the `GENERAL AUTHENTICATE` sign path `age-plugin-yubikey` calls) never checked
+      `self.pin_verified` at all -- a signature came back with no `VERIFY` step ever
+      having run, regardless of the slot's declared `pinPolicy`. `GENERATE ASYMMETRIC KEY
+      PAIR` now reads and stores the optional `AA` (`_TAG_PIN_POLICY`) tag per key
+      reference (`PIVApplet.pin_policies`, non-volatile like the key itself, reset only on
+      applet `reset`); `_sign` now refuses with `SW_SECURITY_NOT_SATISFIED` unless
+      `pin_verified` is set (skipped only for `NEVER`), and clears `pin_verified`
+      immediately after a successful sign under `ALWAYS`, mirroring how a real PIV chip's
+      cache scope differs by policy. Confirmed at the responder level, not just reasoned
+      out: `tests/test_hardware_double_responder.py`'s new `PIVSignPinPolicy` class drives
+      `DEFAULT`/`NEVER`/`ONCE`/`ALWAYS` each through GENERATE-then-sign(-then-sign again)
+      directly against `PIVApplet.handle`, including the two claims that matter --
+      `ONCE`'s cache surviving a second sign in the same session, and `ALWAYS` demanding a
+      fresh `VERIFY` before its second. Also re-verified for real against the fixed
+      double: `ykman piv keys generate --pin-policy once`/`--pin-policy always` followed
+      by `ykman piv certificates generate` and `age-plugin-yubikey --identity --serial
+      ... --slot ...` for both policies succeed end to end in one harness session, same as
+      before this fix; a stronger empirical check (driving the sign path itself through
+      `age -d`, not just `--identity`'s read) was attempted but blocked on `age`'s own PIN
+      prompt requiring a real `/dev/tty` with no stdin protocol -- the same class of
+      "interactive with no escape hatch" limitation already documented above for
+      `--generate`, not something this item can route around, so the responder-level unit
+      tests are the confirmation this item asked for.
