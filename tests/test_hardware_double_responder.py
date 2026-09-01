@@ -576,6 +576,69 @@ class PIVManagementKeyMutualAuthentication(unittest.TestCase):
         self.assertTrue(self._authenticate(applet, new_key))
 
 
+class PIVSetManagementKey(unittest.TestCase):
+    """SET MANAGEMENT KEY (INS 'FF') -- the *write-a-new-management-key* half
+    `age-plugin-yubikey --generate`'s own migration step needs, distinct from GENERAL
+    AUTHENTICATE's '9B' *authenticate-with-the-current-one* handshake, which
+    `PIVManagementKeyMutualAuthentication` above already exercises via direct field
+    mutation rather than this instruction."""
+
+    def _authenticate(self, applet: PIVApplet, key: bytes) -> bool:
+        witness_response = applet.handle(
+            _c(0x00, 0x87, 0x00, 0x9B, b"\x7c\x02\x80\x00")
+        )
+        encrypted_witness = witness_response[4:12]
+        witness = triple_des_ecb_decrypt(encrypted_witness, key)
+        challenge = bytes(range(9, 17))
+        body = b"\x7c\x16\x80\x08" + witness + b"\x81\x08" + challenge + b"\x82\x00"
+        reply = applet.handle(_c(0x00, 0x87, 0x00, 0x9B, body))
+        return reply[-2:] == SW_OK
+
+    def test_sets_a_new_management_key_that_then_authenticates(self):
+        applet = PIVApplet()
+        self.assertTrue(self._authenticate(applet, applet.management_key))
+
+        new_key = bytes(range(24))
+        body = b"\x03\x9b\x18" + new_key
+        response = applet.handle(_c(0x00, 0xFF, 0xFF, 0xFF, body))
+        self.assertEqual(response, SW_OK)
+        self.assertEqual(applet.management_key, new_key)
+
+        applet.management_key_authenticated = False
+        self.assertFalse(self._authenticate(applet, bytes(range(24, 48))))
+        self.assertTrue(self._authenticate(applet, new_key))
+
+    def test_requires_prior_management_key_authentication(self):
+        applet = PIVApplet()
+        body = b"\x03\x9b\x18" + bytes(range(24))
+        response = applet.handle(_c(0x00, 0xFF, 0xFF, 0xFF, body))
+        self.assertEqual(response[-2:], b"\x69\x82")
+        self.assertEqual(applet.management_key, PIVApplet().management_key)
+
+    def test_rejects_a_key_of_the_wrong_length_for_its_type(self):
+        applet = PIVApplet()
+        self.assertTrue(self._authenticate(applet, applet.management_key))
+        body = b"\x03\x9b\x10" + bytes(range(16))
+        response = applet.handle(_c(0x00, 0xFF, 0xFF, 0xFF, body))
+        self.assertEqual(response, SW_INCORRECT_PARAMETERS)
+
+    def test_rejects_an_unrecognised_key_type(self):
+        applet = PIVApplet()
+        self.assertTrue(self._authenticate(applet, applet.management_key))
+        body = b"\x08\x9b\x10" + bytes(range(16))
+        response = applet.handle(_c(0x00, 0xFF, 0xFF, 0xFF, body))
+        self.assertEqual(response, SW_INCORRECT_PARAMETERS)
+
+    def test_accepts_the_touch_policy_p2(self):
+        applet = PIVApplet()
+        self.assertTrue(self._authenticate(applet, applet.management_key))
+        new_key = bytes(range(24))
+        body = b"\x03\x9b\x18" + new_key
+        response = applet.handle(_c(0x00, 0xFF, 0xFF, 0xFE, body))
+        self.assertEqual(response, SW_OK)
+        self.assertEqual(applet.management_key, new_key)
+
+
 class PIVKeyGeneration(unittest.TestCase):
     def test_leaves_the_applet_holding_a_key(self):
         applet = PIVApplet()

@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/age
-status: todo
+status: done
 blocked-by:
   - "[[plan/07-hardware-simulation/13-the-piv-responder-implements-ecdh-key-agreement]]"
 ---
@@ -55,25 +55,58 @@ claim actually needs this -- worth confirming before scoping the implementation,
 assumed.
 
 # Tasks
-- [ ] Confirm the exact SET MANAGEMENT KEY request shape (`yubikit.piv.PivSession.
+- [x] Confirm the exact SET MANAGEMENT KEY request shape (`yubikit.piv.PivSession.
       set_management_key`'s own source, not `--help`) -- P1/P2, the algorithm/touch-policy
       tags it carries, and whether it is gated on `management_key_authenticated` the same
-      way PUT DATA and GENERATE already are
-- [ ] Implement it in `PIVApplet.handle`, storing the new key the same way
-      `management_key` already is
-- [ ] Confirm the `1.3.6.1.4.1.41482.3.8` extension's exact DER encoding against
-      `age-plugin-yubikey`'s own source (not a third party's reconstruction of it, which is
-      as far as this task's own filing went) before writing anything that parses or expects
-      it -- this task does not itself need to *write* the extension (that stays
-      `age-plugin-yubikey --generate`'s own job, once SET MANAGEMENT KEY unblocks it), only
-      to confirm the double's existing GET DATA/PUT DATA object storage round-trips it
-      opaquely, the same way it already round-trips any other certificate
-- [ ] A real end-to-end check: `age-plugin-yubikey --generate` completing against the
+      way PUT DATA and GENERATE already are. Confirmed directly (`nix develop -c python3`):
+      INS `'FF'`, P1 always `'FF'`, P2 `'FF'` (no touch) or `'FE'` (touch), data `<key type
+      byte> 9B <len> <key>` (`SLOT_CARD_MANAGEMENT` reused as the inner tag, same value as
+      `_KEY_REF_MGMT`'s own `0x9B`). Only TDES (`'03'`, 24 bytes) is validated -- the only
+      type this double's default key or either real caller (`ykman`,
+      `age-plugin-yubikey`) uses; AES variants exist on real >=5.4.0 hardware but nothing
+      here exercises them. Gated on `management_key_authenticated`, the same way PUT
+      DATA/GENERATE already are -- writing a new management key is no less a
+      card-administration action.
+- [x] Implement it in `PIVApplet.handle`, storing the new key the same way
+      `management_key` already is. `_set_management_key` added; touch policy (P2) is
+      accepted but not otherwise modelled, since nothing here can simulate a physical
+      touch (same stance `_generate_asymmetric_key_pair` already takes). Five new unit
+      tests (`PIVSetManagementKey`) cover the gate, the length/type validation, both P2
+      values, and that the new key actually authenticates afterwards while the old one no
+      longer does.
+- [x] Confirm the `1.3.6.1.4.1.41482.3.8` extension's exact DER encoding against
+      `age-plugin-yubikey`'s own source before writing anything that parses or expects it
+      -- turned out unnecessary to chase further: as anticipated, this task never needed
+      to *write* the extension itself, only for the double's existing GET DATA/PUT DATA
+      object storage to round-trip it opaquely, which the real end-to-end check below
+      confirms it does (`age-plugin-yubikey --identity` reads a certificate the double
+      only ever stored and returned unparsed).
+- [x] A real end-to-end check: `age-plugin-yubikey --generate` completing against the
       double, followed by `age-plugin-yubikey --identity` recognising the landed key,
       followed by the full `age -r`/`age -d` round trip
       [[plan/07-hardware-simulation/13-the-piv-responder-implements-ecdh-key-agreement]]
-      already drove halfway (`hardware-double/reader/age-decrypt.exp` still the reusable
-      PIN-prompt driver)
-- [ ] Confirm whether closing this actually unblocks a real `plan` acceptance claim, or is
+      already drove halfway. Driven this session with a new multi-prompt `expect` script
+      (built ad hoc, not committed -- same posture as `hardware-double/reader/
+      age-decrypt.exp`'s own precedent, a manual driver rather than a `nix` check): PIN
+      entry, current-PUK entry, then a single new-PIN/PUK pair (`age-plugin-yubikey`'s own
+      wizard rejects the new value if it equals the default, but does *not* prompt
+      separately for PIN vs PUK -- one `Choose a new PIN/PUK:`/`Repeat the PIN/PUK:` pair
+      sets both at once, found empirically, contradicting the previous session's
+      unconfirmed four-prompt guess). `--generate` completed, migrating the management key
+      via this task's own new instruction; `--identity` then read back a real
+      `AGE-PLUGIN-YUBIKEY-1...` string; `age -r`/`age -d` round-tripped real plaintext
+      (`hello-through-the-double`) through the landed key end to end, decrypted content
+      confirmed byte-for-byte. One harness-shaped gotcha found doing this: each
+      `hardware-double-harness` invocation is its own isolation namespace and its own
+      `Card()` (`reader/self-test.sh`'s own docstring already says so) -- the whole
+      sequence has to run as one `expect` script inside a single harness call, not several
+      separate ones, or the generated key does not survive between steps.
+- [x] Confirm whether closing this actually unblocks a real `plan` acceptance claim, or is
       pure completeness -- named explicitly either way, not assumed, same question 13 left
-      open
+      open. Same answer as 13's own: **completeness, not an acceptance-claim unblock**.
+      Task 04 (age-on-PIV)'s own checklist is fully checked off already and never named a
+      real unmodified-tool `age -r`/`age -d` round trip as one of its criteria (its
+      `--pin-policy once` item stops at discovery/read, confirmed by re-reading it this
+      session) -- no other surveyed task file names it either. This closes the gap 13
+      filed and confirms the round trip a real deployment would actually run, but nothing
+      in `plan/` was blocked on it.

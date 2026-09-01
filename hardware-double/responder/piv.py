@@ -65,6 +65,15 @@ source:
   generate`'s self-signed certificate (opaque to this responder) round-trips. PUT DATA
   requires management-key authentication; GET DATA does not, matching a real card's own
   distinction between administering the card and reading a certificate off it.
+- SET MANAGEMENT KEY (INS 'FF') is proprietary to YubiKey's PIV applet, not SP 800-73-4 --
+  the *write-a-new-management-key* half, distinct from GENERAL AUTHENTICATE's '9B' handshake
+  above (the *authenticate-with-the-current-one* half). Verified against
+  `yubikit.piv.PivSession.set_management_key`'s own source, not `--help`: `<key type> 9B
+  <len> <key>`, P1 'FF', P2 'FF'/'FE' (touch policy, not modelled). Only TDES (type '03',
+  24 bytes) is accepted, the only type this double's own default key or callers use. Gated
+  on `management_key_authenticated`, like PUT DATA/GENERATE. `age-plugin-yubikey
+  --generate`'s own management-key migration is what needs this -- found empirically
+  chasing a `SW=6A80` before this instruction existed here at all.
 - Reset (INS 'FB', P1/P2 '00'/'00') is proprietary to YubiKey's PIV applet, not SP
   800-73-4 -- verified against Yubico's own PIV APDU reference
   (docs.yubico.com/yesdk/users-manual/application-piv/apdu/reset-piv.html) since no NIST
@@ -145,6 +154,24 @@ _ALGORITHM_TDES = 0x03
 # `yubikit/piv.py`'s own `generate_key`/`_parse_device_public_key`, not `--help`, since
 # `ykman` has none for this).
 _ALGORITHM_ECCP256 = 0x11
+
+# SET MANAGEMENT KEY (INS 'FF', proprietary to YubiKey's PIV applet -- not SP 800-73-4,
+# which only ever authenticates against '9B' via GENERAL AUTHENTICATE, never writes a new
+# one): confirmed against `yubikit.piv.PivSession.set_management_key`'s own source, not
+# `--help`. Request is `<key type> 9B <len> <key>`, P1 always 'FF', P2 'FF' (no touch) or
+# 'FE' (touch required) -- this responder does not model touch policy for the management
+# key itself (nothing here can simulate a physical touch), so P2 is accepted but not
+# otherwise distinguished, the same stance `_generate_asymmetric_key_pair` already takes
+# towards touch policy. `MANAGEMENT_KEY_TYPE`'s own wire values and key lengths, read back
+# from `yubikit.piv.MANAGEMENT_KEY_TYPE` directly (`nix develop -c python3`): TDES ('03',
+# 24 bytes) is the only one this responder's own default key uses or needs to accept --
+# AES128/192/256 ('08'/'0A'/'0C') exist on real >=5.4.0 hardware but nothing this double's
+# own callers (`ykman`, `age-plugin-yubikey`) exercises asks for them, so only TDES is
+# validated; an unrecognised type or a key of the wrong length for it is `SW_INCORRECT_
+# PARAMETERS`, matching `set_management_key`'s own `ValueError` for a length mismatch.
+_TAG_MANAGEMENT_KEY = 0x9B
+_MANAGEMENT_KEY_TYPE_TDES = 0x03
+_MANAGEMENT_KEY_LENGTHS = {_MANAGEMENT_KEY_TYPE_TDES: 24}
 
 # TAG_PIN_POLICY ('AA') and its values -- both confirmed against `yubikit.piv`'s own
 # `PIN_POLICY` IntEnum, not `--help`, since `ykman piv keys generate --help` names the
@@ -319,6 +346,8 @@ class PIVApplet:
             return self._get_data(apdu)
         if apdu.ins == 0xDB:
             return self._put_data(apdu)
+        if apdu.ins == 0xFF:
+            return self._set_management_key(apdu)
         return response(b"", SW_INS_NOT_SUPPORTED)
 
     def _verify(self, apdu: CommandAPDU) -> bytes:
@@ -569,6 +598,29 @@ class PIVApplet:
         if len(data) != length:
             return response(b"", SW_INCORRECT_PARAMETERS)
         self.objects[object_id] = data
+        return response(b"", SW_OK)
+
+    def _set_management_key(self, apdu: CommandAPDU) -> bytes:
+        # SET MANAGEMENT KEY (INS 'FF'): `<key type> 9B <len> <key>`, P1 always 'FF', P2
+        # 'FF'/'FE' (touch policy, not modelled -- see this module's own constant
+        # docstring). Requires management-key authentication first, like PUT DATA/
+        # GENERATE -- writing a new management key is exactly the kind of card-
+        # administration action those already gate on it.
+        if apdu.p1 != 0xFF or apdu.p2 not in (0xFF, 0xFE):
+            return response(b"", SW_WRONG_P1P2)
+        if not self.management_key_authenticated:
+            return response(b"", SW_SECURITY_NOT_SATISFIED)
+        if len(apdu.data) < 3 or apdu.data[1] != _TAG_MANAGEMENT_KEY:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        key_type = apdu.data[0]
+        expected_length = _MANAGEMENT_KEY_LENGTHS.get(key_type)
+        if expected_length is None:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        length = apdu.data[2]
+        key = apdu.data[3 : 3 + length]
+        if length != expected_length or len(key) != expected_length:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        self.management_key = key
         return response(b"", SW_OK)
 
     def _generate_asymmetric_key_pair(self, apdu: CommandAPDU) -> bytes:
