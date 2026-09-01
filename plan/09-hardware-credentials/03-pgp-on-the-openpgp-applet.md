@@ -64,6 +64,59 @@ responder from [[plan/07-hardware-simulation/05-the-applet-responder]] is what t
       demand for AUT-purpose landings -- ADR-0077 names driving `gpg-agent
       --enable-ssh-support` for a real SSH handshake as the eventual real fix, not a
       lower-level card command.
+
+      **Binding check has a live source, confirmed empirically -- not a persisted
+      artifact.** The question this bullet raised while scoping it (what does "checked
+      from the public certificate" read, when `generate`'s own `--output` is staged and
+      immediately `unlink`ed, and a `hardware`-exposure credential wears no vault artifact
+      of its own to persist one in instead?) is answered by `oct pubkey --card <ident>
+      --user-pin <file> --userid <uid>`: a real subcommand (`oct --help` lists it
+      alongside `admin`/`status`/`sign`/`decrypt`, distinct from the `admin generate`/
+      `admin import` surface this module already drives), confirmed against the hardware
+      double to reconstruct the certificate live from whatever key material is already on
+      the card -- same fingerprints as the original `generate --output`, and a freshly
+      produced, individually valid self-signature over the primary UID and each subkey
+      binding every time it's called (`gpg --check-sigs`: 3 good signatures, twice,
+      against two independently reconstructed certificates). It needs the User PIN, not
+      the Admin PIN, and touches nothing (`oct admin`'s own subcommand list has no export;
+      `pubkey` is a sibling of `admin`, not under it). This means binding is exactly one
+      more live read alongside `oct status`, for every shape (`generate`/`copy-to-card`/
+      adopted-unrecorded alike) — no certificate needs persisting anywhere, matching this
+      module's own "never persist what `oct` can re-derive live" idiom (`oct status`
+      already does this for fingerprint/algorithm/touch_policy). `sq` itself has no card
+      access at all (`sq key`/`sq cert` are keystore/certstore-only, confirmed against
+      `sq key --help`) and `gpg-agent`/`scdaemon` are not a pinned dependency of this
+      project, so `oct pubkey` is the only, and sufficient, path — reaching for either of
+      those would have reopened the toolchain question ADR-0077 already deferred once, for
+      no reason, since `oct` already covers it. Two things this confirmation didn't reach
+      that still need checking while implementing: whether the plugin's own binding check
+      goes through `sq` (its pinned verification tool elsewhere) or needs its own
+      judgment, since `sq`'s signature-validity reporting for this shape hasn't been
+      checked yet (only `gpg --check-sigs` was, as an external sanity check, not as
+      project tooling); and whether `oct pubkey --userid` wants every one of a keyset's
+      declared `userids` or just one, since only one was tried.
+
+- [ ] `proof` implementation, in order, once the above is read:
+  - [ ] `landing_proof(request)` in `landing.py`: binding via live `oct pubkey` (above),
+        certification-purpose landings get a functional check via `oct sign detached`
+        (SIG) or `oct decrypt` (DEC) over throwaway material verified against the
+        reconstructed certificate; `authentication`-purpose landings report binding only
+        plus `constants.AUT_PROOF_UNSUPPORTED`, never a silent skip
+  - [ ] `verbs.proof` dispatches `target["kind"] == "landings"` to `landing_proof` instead
+        of the unconditional `not-applicable` its own docstring already flags as stale
+  - [ ] `landing_apply`'s `generate`/`import` shapes call this proof internally, inside
+        the same `generations.stage()` block, before `staged.commit()` (ADR-0011/
+        ADR-0044's "generate, prove, then commit" gate) -- the `adopt` shape already
+        touches nothing generative, so ADR-0044's gate does not apply to it the same way,
+        but `probe`/`proof` should still be able to report what binding an adopted key
+        actually has
+  - [ ] `landing_plan`'s `requires` grows the proof's own PIN touch (User PIN, for
+        `oct pubkey` and the SIG/DEC functional check) per ADR-0044's "plan must count
+        proof's touches itself" rule
+  - [ ] Tests: unit tests mocking `oct`, and at least one real pass against the hardware
+        double exercising `oct pubkey` for real, not only mocked, since this bullet's own
+        history is two prior sessions leaving `proof` unstarted without ever having
+        checked whether the tool it would need even exists
 - [x] Refuse a generative keyset `apply` when it would write an already-occupied,
       unrecorded slot, per ADR-0076 (retired the old destructive-confirmation path,
       ADR-0062, which no longer applies here -- no subkey landing ever mints)
