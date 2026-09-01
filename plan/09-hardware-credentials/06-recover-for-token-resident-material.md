@@ -5,7 +5,7 @@ tags:
   - scope/pgp
   - scope/age
   - scope/ssh
-status: todo
+status: doing
 blocked-by:
   - "[[plan/09-hardware-credentials/03-pgp-on-the-openpgp-applet]]"
   - "[[plan/09-hardware-credentials/04-age-on-the-piv-applet]]"
@@ -40,13 +40,23 @@ Three cases, and a hardware credential's `recover` has to answer all of them:
 > framing survives contact with hardware.
 
 # Tasks
-- [ ] A step per artifact a landing owns, from each of the three plugins
-- [ ] Case 3 as an explicit "not recoverable -- by design" step naming the replacement path
-- [ ] `ssh`: a non-discoverable landing's instructions must say the stub is the only copy of
+- [x] A step per artifact a landing owns, from each of the three plugins -- `landing_recover`
+      landed in all three (`plugin_pgp.landing`/`plugin_age.landing`/`plugin_ssh.landing`),
+      dispatched from each plugin's `recover` verb on `target["kind"] == "landings"`, which
+      answered generically (and wrongly) before this
+- [x] Case 3 as an explicit "not recoverable -- by design" step naming the replacement path
+      -- `plugin_pgp.landing.landing_recover`'s certification primary, when it names no
+      `meta.recovery` pair
+- [x] `ssh`: a non-discoverable landing's instructions must say the stub is the only copy of
       the credential handle, and that losing it is terminal
-- [ ] `age`: note that the identity is rediscoverable by scanning the retired slots, so the
+- [x] `age`: note that the identity is rediscoverable by scanning the retired slots, so the
       stub is a convenience rather than the only path
-- [ ] `pgp`: no stub exists; the instruction is `oct` against the card, and the fingerprint
+- [x] `pgp`: no stub exists; the instruction is `oct` against the card, and the fingerprint
       in the public certificate is what identifies the right slot
+- [x] `meta.recovery`, read off the credential (`credential["meta"]["recovery"]`, per
+      `docs/schema.md`), named as the break-glass pair's own recovery instructions instead
+      of a reconstruction attempt -- wired in all three plugins, previously unread by any
+      code path
 - [ ] Walk the generated `RECOVERY.md` by hand against a real token, the way the 2026-08-25
-      walkthrough was done
+      walkthrough was done -- not done this session; no real token was available, only unit
+      coverage against mocked `oct`/`age-plugin-yubikey`/`ssh-keygen`

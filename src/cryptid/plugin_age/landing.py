@@ -32,6 +32,7 @@ from typing import Any
 
 from .. import generations
 from ..home import Home
+from ..manual import Command, Step
 from . import p256, tool
 from .constants import (
     APPLET,
@@ -480,6 +481,88 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         ],
         "observed": {"identity": stub, "recipient": recipient},
     }
+
+
+def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
+    """How to reach a landed identity with cryptid gone (ADR-0032/task 06).
+
+    Unlike `plugin_pgp.landing`'s primary, this credential's own recorded stub *is*
+    derivable in place of a persisted secret -- `age-plugin-yubikey --identity` scans the
+    retired slots and reconstructs the same `AGE-PLUGIN-YUBIKEY-1...` line straight off
+    the PIV certificate, without a PIN. So the recorded generation's copy of the stub is
+    a convenience, not the only path: this reads it back live instead, exactly the way
+    task 06's own checklist calls for.
+    """
+    target = request["target"]
+    schema = request["schema"]
+    scoped = check_landing_scope(target, schema)
+    name = target["name"]
+    credential = schema.get("credentials", {}).get(scoped["credential"], {})
+
+    observed_identity = observe(scoped["serial"], scoped["slot"])
+
+    if observed_identity is None:
+        return {
+            "steps": [
+                Step(
+                    title=f"{name}: nothing has been landed yet",
+                    body=(
+                        "This landing is declared but its slot carries no identity "
+                        "`age-plugin-yubikey` recognises, so there is nothing here to "
+                        "recover."
+                    ),
+                ).emit()
+            ]
+        }
+
+    where = Step(
+        title=f"{name}: where the material is",
+        body=(
+            f"This identity has no vault artifact that is the only copy of it -- serial "
+            f"{scoped['serial']}'s PIV slot {scoped['slot']} is the actual secret. "
+            "`age-plugin-yubikey --identity` re-derives the stub by scanning that slot, "
+            "with no PIN, so a lost record of it is only an inconvenience."
+        ),
+        commands=(
+            Command(
+                identity_command(scoped["serial"], scoped["slot"]),
+                "reprints the stub and its policies",
+            ),
+        ),
+    )
+
+    use = Step(
+        title=f"{name}: use it",
+        body=(
+            "`age -d -i` takes the printed `AGE-PLUGIN-YUBIKEY-1...` stub directly, the "
+            "same as any other identity file; the plugin itself talks to the token for "
+            "the private operation and asks for the PIV PIN and touch as this slot's own "
+            "policy requires."
+        ),
+        commands=(
+            Command(
+                ("age", "-d", "-i", "STUB", "-o", "PLAINTEXT", "CIPHERTEXT"),
+                "decrypt CIPHERTEXT with this identity",
+            ),
+        ),
+    )
+
+    steps = [where, use]
+
+    recovery_name = credential.get("meta", {}).get("recovery")
+
+    if recovery_name:
+        steps.append(
+            Step(
+                title=f"{name}: if the token is gone",
+                body=(
+                    f"'{recovery_name}' is declared as this credential's break-glass "
+                    "pair; use its own recovery instructions instead."
+                ),
+            )
+        )
+
+    return {"steps": [step.emit() for step in steps]}
 
 
 def landing_probe(request: dict[str, Any]) -> dict[str, Any]:

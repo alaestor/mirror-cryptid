@@ -407,6 +407,9 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     if target["kind"] == "groups":
         return group.group_recover(request)
 
+    if target["kind"] == "landings":
+        return landing.landing_recover(request)
+
     name = target["name"]
     home = Home(Path(request["home"]["root"]))
 

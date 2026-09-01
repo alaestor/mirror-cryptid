@@ -1155,6 +1155,63 @@ class LandingProof(Landing):
 
 
 @unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+class LandingRecover(Landing):
+    def test_nothing_landed_says_so_plainly(self):
+        steps = plugin_ssh.landing.landing_recover(self.request("recover"))["steps"]
+
+        self.assertIn("never been minted", steps[0]["body"])
+
+    def test_it_names_no_cryptid_verb(self):
+        with self.fake_sk_keygen():
+            plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        rendered = json.dumps(
+            plugin_ssh.landing.landing_recover(self.request("recover"))
+        )
+
+        self.assertNotIn("cryptid", rendered)
+
+    def test_a_discoverable_landing_names_ssh_keygen_dash_capital_k(self):
+        with self.fake_sk_keygen():
+            plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        rendered = json.dumps(
+            plugin_ssh.landing.landing_recover(self.request("recover"))
+        )
+
+        self.assertIn("-K", rendered)
+
+    def test_a_non_discoverable_landing_says_losing_it_is_terminal(self):
+        self.schema["landings"][LANDING_NAME]["config"]["discoverable"] = False
+        self.manifest = manifest.Manifest(self.schema)
+
+        with self.fake_sk_keygen():
+            plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        rendered = json.dumps(
+            plugin_ssh.landing.landing_recover(self.request("recover"))
+        )
+
+        self.assertIn("terminal", rendered)
+        self.assertNotIn("-K", rendered)
+
+    def test_a_declared_recovery_pair_is_named(self):
+        self.schema["credentials"][LANDING_CREDENTIAL]["meta"] = {
+            "recovery": "alice/laptop-ssh-bg"
+        }
+        self.manifest = manifest.Manifest(self.schema)
+
+        with self.fake_sk_keygen():
+            plugin_ssh.landing.landing_apply(self.request("apply"))
+
+        rendered = json.dumps(
+            plugin_ssh.landing.landing_recover(self.request("recover"))
+        )
+
+        self.assertIn("alice/laptop-ssh-bg", rendered)
+
+
+@unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
 class Fido2StandIn(unittest.TestCase):
     """Task 05's tier-one recording stand-in (ADR-0052): a real `ssh-keygen` executable on
     `$PATH` fakes only `-t ed25519-sk`/`-t ecdsa-sk`, the one call this environment cannot

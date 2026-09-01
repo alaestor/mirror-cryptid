@@ -35,6 +35,7 @@ from typing import Any
 
 from .. import generations
 from ..home import Home
+from ..manual import Command, Step
 from . import scope, sign, tool
 from .constants import (
     APPLET,
@@ -262,6 +263,140 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         ],
         "observed": {"line": line, "algorithm": scoped["algorithm"]},
     }
+
+
+def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
+    """How to reach a landed resident credential with cryptid gone (ADR-0032/task 06).
+
+    Unlike `plugin_pgp.landing`/`plugin_age.landing`, this module's own `[!CAUTION]`
+    about the FIDO2 PIN applies here too: there is no PIN-less way to ask the
+    authenticator whether a credential still exists, so this reads only what was
+    recorded here, the same box `landing_apply` wrote.
+
+    **`discoverable`** is the fork task 06's own checklist asks this to say plainly:
+    a discoverable credential's private half lives resident on the authenticator itself,
+    so `ssh-keygen -K` can download it fresh from any host that authenticator is plugged
+    into, even with this box gone. A non-discoverable one has no such fallback --
+    `{PRIVATE}` is not a key at all but a wrapped *handle* the authenticator needs back
+    to reconstruct the actual private operation (`ssh-keygen -sk`'s own `-O resident`
+    documentation), so this box is the only copy of it that will ever exist, and losing
+    it is terminal for this credential even though the authenticator itself survives.
+    """
+    target = request["target"]
+    schema = request["schema"]
+    scoped = check_landing_scope(target, schema)
+    name = target["name"]
+    home = Home(Path(request["home"]["root"]))
+    credential = schema.get("credentials", {}).get(scoped["credential"], {})
+
+    secret_box = home.prospective("secret", "ssh", name)
+    public_box = home.prospective("public", "ssh", name)
+    public = generations.current(public_box)
+    secret = generations.current(secret_box) if home.vault_is_open else None
+
+    if public is None:
+        return {
+            "steps": [
+                Step(
+                    title=f"{name}: nothing has been landed yet",
+                    body=(
+                        "This landing is declared but has never been minted, so there "
+                        "is nothing here to recover."
+                    ),
+                ).emit()
+            ]
+        }
+
+    where = Step(
+        title=f"{name}: where the material is",
+        body=(
+            f"Every version of this landing is a directory named `<when>@<n>`, newest "
+            f"last. The handle `{PRIVATE}` is under {secret_box}, which only exists "
+            f"while the container is open. The public line `{PUBLIC}` is under "
+            f"{public_box} and is never encrypted."
+        ),
+        commands=(
+            Command(("ls", "-1", str(secret_box)), "the versions of the handle"),
+            Command(("ls", "-1", str(public_box)), "and of the public line"),
+        ),
+    )
+
+    read = Step(
+        title=f"{name}: read what it is",
+        body=(
+            f"`{PUBLIC}` is one line of `<type> <key> <comment>`, the same shape a "
+            "software SSH key publishes."
+        ),
+        commands=(Command(("cat", str(public.path / PUBLIC))),),
+    )
+
+    if scoped["discoverable"]:
+        use = Step(
+            title=f"{name}: use it",
+            body=(
+                f"`ssh -i` takes `{PRIVATE}` directly and asks the authenticator for a "
+                "touch (and its PIN, if `verifyRequired` is set) at connection time. "
+                f"Because this credential is discoverable, `{PRIVATE}` is only a "
+                "convenience: the authenticator itself still carries the credential, "
+                "so `ssh-keygen -K` re-downloads it fresh from any host, even with this "
+                "box gone entirely."
+            ),
+            commands=(
+                (
+                    Command(
+                        ("ssh", "-i", str(secret.path / PRIVATE), "USER@HOST"),
+                        "connect with this key",
+                    ),
+                    Command(
+                        ("ssh-keygen", "-K"),
+                        "re-download every resident credential on the authenticator",
+                    ),
+                )
+                if secret is not None
+                else (Command(("ssh-keygen", "-K"), "re-download it from the token"),)
+            ),
+        )
+    else:
+        use = Step(
+            title=f"{name}: use it -- and why losing this is terminal",
+            body=(
+                f"`ssh -i` takes `{PRIVATE}` directly and asks the authenticator for a "
+                "touch (and its PIN, if `verifyRequired` is set) at connection time. "
+                f"This credential is **not** discoverable: `{PRIVATE}` is a wrapped "
+                "handle the authenticator needs back to perform the private operation "
+                "at all, not a convenience copy of something it can also hand back on "
+                "its own. This box is the only copy of it that will ever exist -- "
+                "losing it is terminal for this credential even though the "
+                "authenticator itself is fine."
+            ),
+            commands=(
+                (
+                    Command(
+                        ("ssh", "-i", str(secret.path / PRIVATE), "USER@HOST"),
+                        "connect with this key",
+                    ),
+                )
+                if secret is not None
+                else ()
+            ),
+        )
+
+    steps = [where, read, use]
+
+    recovery_name = credential.get("meta", {}).get("recovery")
+
+    if recovery_name:
+        steps.append(
+            Step(
+                title=f"{name}: if this box is gone",
+                body=(
+                    f"'{recovery_name}' is declared as this credential's break-glass "
+                    "pair; use its own recovery instructions instead."
+                ),
+            )
+        )
+
+    return {"steps": [step.emit() for step in steps]}
 
 
 def landing_probe(request: dict[str, Any]) -> dict[str, Any]:

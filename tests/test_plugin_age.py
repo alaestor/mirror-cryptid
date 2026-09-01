@@ -1281,5 +1281,75 @@ class Landing(unittest.TestCase):
         self.assertTrue(probed["facts"]["exists"])
 
 
+class LandingRecover(unittest.TestCase):
+    """`landing_recover` (ADR-0032/task 06): PIN-less, `age-plugin-yubikey --identity`-
+    only -- the recorded stub is a convenience this reads back live rather than the only
+    copy (unlike `plugin_pgp.landing`'s primary, unlike `plugin_ssh.landing`'s handle)."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+
+        self.root = Path(directory.name)
+        self.home = Home(self.root)
+        self.home.create()
+        self.schema = landing_schema()
+        self.manifest = manifest.Manifest(self.schema)
+
+    def request(self, verb: str) -> dict:
+        target = self.manifest.resolve(LANDING_NAME)
+        encoded = plugins.request(verb, target, self.manifest, self.home, {})
+        return json.loads(encoded)
+
+    def run_verb(self, verb: str) -> dict:
+        return plugin_age.verbs.VERBS[verb](self.request(verb))
+
+    def mock_identity(self, present: bool, stub: str = "", recipient: str = ""):
+        def answer(*args):
+            if present:
+                return identity_metadata(stub, recipient)
+            raise Refused("SlotHasNoIdentity")
+
+        return patch.object(plugin_age.tool, "age_plugin_yubikey", side_effect=answer)
+
+    def test_nothing_landed_says_so_plainly(self):
+        with self.mock_identity(present=False):
+            steps = self.run_verb("recover")["steps"]
+
+        self.assertIn("nothing here to recover", steps[0]["body"])
+
+    def test_it_names_no_cryptid_verb(self):
+        stub, recipient = landing_expected()
+
+        with self.mock_identity(present=True, stub=stub, recipient=recipient):
+            rendered = json.dumps(self.run_verb("recover"))
+
+        self.assertNotIn("cryptid", rendered)
+
+    def test_the_identity_is_re_derived_rather_than_read_from_a_record(self):
+        stub, recipient = landing_expected()
+
+        with self.mock_identity(
+            present=True, stub=stub, recipient=recipient
+        ) as identity:
+            rendered = json.dumps(self.run_verb("recover"))
+
+        identity.assert_called()
+        self.assertIn("age-plugin-yubikey", rendered)
+        self.assertIn("--identity", rendered)
+
+    def test_a_declared_recovery_pair_is_named(self):
+        self.schema["credentials"][LANDING_CREDENTIAL]["meta"] = {
+            "recovery": "alice/laptop-age-bg"
+        }
+        self.manifest = manifest.Manifest(self.schema)
+        stub, recipient = landing_expected()
+
+        with self.mock_identity(present=True, stub=stub, recipient=recipient):
+            rendered = json.dumps(self.run_verb("recover"))
+
+        self.assertIn("alice/laptop-age-bg", rendered)
+
+
 if __name__ == "__main__":
     unittest.main()

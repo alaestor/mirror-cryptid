@@ -1645,5 +1645,74 @@ class LandingProof(LandingFixtures, Plugin):
         self.assertIn("decrypted something other than", proved["reason"])
 
 
+class LandingRecover(LandingFixtures, Plugin):
+    """`landing_recover` (ADR-0032/task 06): PIN-less, `oct status`-only, no vault
+    artifact of its own to name unlike a lone credential's `recover`."""
+
+    def test_nothing_landed_says_so_plainly(self):
+        with self.mock_oct({0: {}}):
+            steps = self.run_verb("recover", "alice/primary/yubikey-primary")["steps"]
+
+        self.assertIn("nothing here to recover", steps[0]["body"])
+
+    def test_it_names_no_cryptid_verb(self):
+        fingerprint = "SIG0000000000000000000000000000000000AA"
+
+        with self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}):
+            rendered = json.dumps(
+                self.run_verb("recover", "alice/primary/yubikey-primary")
+            )
+
+        self.assertNotIn("cryptid", rendered)
+
+    def test_the_certification_primary_names_oct_sign(self):
+        fingerprint = "SIG0000000000000000000000000000000000AA"
+
+        with self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}):
+            rendered = json.dumps(
+                self.run_verb("recover", "alice/primary/yubikey-primary")
+            )
+
+        self.assertIn("oct", rendered)
+        self.assertIn("sign", rendered)
+        self.assertIn(fingerprint, rendered)
+
+    def test_the_encryption_subkey_names_oct_decrypt(self):
+        fingerprint = "DEC0000000000000000000000000000000000BB"
+
+        with self.mock_oct({0: {"decryption_key": landing_slot(fingerprint)}}):
+            rendered = json.dumps(
+                self.run_verb("recover", "alice/card-decrypt/yubikey-primary")
+            )
+
+        self.assertIn("decrypt", rendered)
+
+    def test_a_certification_primary_with_no_recovery_pair_is_not_recoverable(self):
+        fingerprint = "SIG0000000000000000000000000000000000AA"
+
+        with self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}):
+            rendered = json.dumps(
+                self.run_verb("recover", "alice/primary/yubikey-primary")
+            )
+
+        self.assertIn("Not recoverable", rendered)
+        self.assertIn("by design", rendered)
+
+    def test_a_declared_recovery_pair_is_named_instead(self):
+        self.schema["credentials"]["alice/primary"]["meta"] = {
+            "recovery": "alice/laptop-pgp-bg"
+        }
+        self.manifest = manifest.Manifest(self.schema)
+        fingerprint = "SIG0000000000000000000000000000000000AA"
+
+        with self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}):
+            rendered = json.dumps(
+                self.run_verb("recover", "alice/primary/yubikey-primary")
+            )
+
+        self.assertIn("alice/laptop-pgp-bg", rendered)
+        self.assertNotIn("Not recoverable", rendered)
+
+
 if __name__ == "__main__":
     unittest.main()

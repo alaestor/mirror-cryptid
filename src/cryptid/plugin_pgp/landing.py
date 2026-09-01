@@ -49,6 +49,7 @@ from typing import Any
 
 from .. import generations
 from ..home import Home
+from ..manual import Command, Step
 from . import scope, tool
 from .constants import (
     APPLET,
@@ -1062,6 +1063,149 @@ def landing_proof(
             }
 
         return {"result": "proved", "reason": f"{binding}; a real round trip decrypted"}
+
+
+def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
+    """How to reach a landed slot with cryptid gone: what `oct` (and, for AUT, `gpg`) do
+    with no PIN plumbing behind them (ADR-0032/task 06). Unlike a lone credential's
+    `recover`, a landing wears **no stub of its own** -- `hardware` exposure means the
+    OpenPGP applet's slot is the only copy there ever was, so this reads `oct status`'s
+    fingerprint back live rather than naming a vault artifact.
+
+    A signing-purpose credential is never landed here (`check_landing_scope` refuses it),
+    so this never has to answer for that; what it does answer for is the certification
+    primary itself. If it names no `meta.recovery` pair, losing the card loses it for
+    real -- `protocol.md`'s backup rule (a lost signing key is replaced, not restored)
+    applies to a certification primary the same way, and this says so as a positive
+    instruction (task 06's own `[!IMPORTANT]`) rather than staying silent.
+    """
+    target = request["target"]
+    schema = request["schema"]
+    scoped = check_landing_scope(target, schema)
+    name = target["name"]
+    credential = schema.get("credentials", {}).get(scoped["credential"], {})
+
+    identifier = resolve_identifier(scoped["serial"])
+    observed_status = status(identifier)
+    slot_key, _ = PURPOSE_SLOT[scoped["purpose"]]
+    slot = observed_status.get(slot_key) or {}
+    fingerprint = slot.get("fingerprint")
+
+    if fingerprint is None:
+        return {
+            "steps": [
+                Step(
+                    title=f"{name}: nothing has been landed yet",
+                    body=(
+                        "This landing is declared but its slot is empty, so there is "
+                        "nothing here to recover."
+                    ),
+                ).emit()
+            ]
+        }
+
+    where = Step(
+        title=f"{name}: where the material is",
+        body=(
+            f"This credential wears no vault artifact of its own -- {identifier}'s "
+            f"{scoped['purpose']} slot is the only copy. `oct status` reads its "
+            "fingerprint, algorithm, and touch policy without a PIN."
+        ),
+        commands=(Command(("oct", "status", "--card", identifier)),),
+    )
+
+    if scoped["purpose"] == "certification":
+        userids = scoped["userids"]
+    else:
+        primary = schema.get("credentials", {}).get(scoped["certified_by"] or "", {})
+        userids = primary.get("config", {}).get("userids") or []
+
+    read = Step(
+        title=f"{name}: read what it is",
+        body=(
+            "`oct pubkey` reconstructs a fresh, individually valid certificate live "
+            f"from whatever {identifier} currently holds -- the User PIN authorizes it, "
+            f"nothing else -- and it carries the fingerprint {fingerprint}."
+        ),
+        commands=(
+            Command(
+                ("oct", "pubkey", "--card", identifier, "--userid", userids[0])
+                if userids
+                else ("oct", "pubkey", "--card", identifier),
+                "prompts for the User PIN",
+            ),
+        ),
+    )
+
+    if scoped["purpose"] == "certification":
+        use = Step(
+            title=f"{name}: use it",
+            body=(
+                "`oct sign detached` signs directly off the card's SIG slot -- the User "
+                "PIN authorizes it, and touch policy applies as declared."
+            ),
+            commands=(
+                Command(
+                    ("oct", "sign", "--card", identifier, "detached", "FILE"),
+                    "prompts for the User PIN",
+                ),
+            ),
+        )
+    elif scoped["purpose"] == "encryption":
+        use = Step(
+            title=f"{name}: use it",
+            body=(
+                "`oct decrypt` reads directly off the card's DEC slot -- the User PIN "
+                "authorizes it, and touch policy applies as declared."
+            ),
+            commands=(
+                Command(
+                    ("oct", "decrypt", "--card", identifier, "FILE"),
+                    "prompts for the User PIN",
+                ),
+            ),
+        )
+    else:
+        # scoped["purpose"] == "authentication"
+        use = Step(
+            title=f"{name}: use it",
+            body=(
+                "`oct` has no direct AUT invocation; the OpenPGP card's AUT slot is used "
+                "through `gpg-agent`'s own ssh support once the card is registered with "
+                "`gpg --card-status`."
+            ),
+            commands=(Command(("gpg", "--card-status")),),
+        )
+
+    steps = [where, read, use]
+
+    recovery_name = credential.get("meta", {}).get("recovery")
+
+    if recovery_name:
+        steps.append(
+            Step(
+                title=f"{name}: if {identifier} is gone",
+                body=(
+                    f"'{recovery_name}' is declared as this credential's break-glass "
+                    "pair; use its own recovery instructions instead of trying to "
+                    "reconstruct this one."
+                ),
+            )
+        )
+    elif scoped["purpose"] == "certification":
+        steps.append(
+            Step(
+                title=f"{name}: if {identifier} is gone",
+                body=(
+                    "Not recoverable -- by design. A lost certification primary is "
+                    "replaced, not restored: mint a new keyset and have every "
+                    "correspondent who certified this one certify the new one instead "
+                    "of trying to reconstruct the lost secret."
+                ),
+            )
+        )
+
+    return {"steps": [step.emit() for step in steps]}
 
 
 def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
