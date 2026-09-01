@@ -54,8 +54,16 @@ responder from [[plan/07-hardware-simulation/05-the-applet-responder]] is what t
 - [x] `probe` from `oct status`: `exists`, the landed fingerprint against the credential's
       current generation, and observed touch policy as a `Finding` when it has drifted
 - [ ] `proof` for a landing: certification binding checked from the public certificate
-      (free), and one touch spent on the per-purpose function check -- the cheapest proof
-      that discriminates, since ADR-0044's gate makes it run on every `apply`
+      (free), and one touch spent on the per-purpose function check for SIG/DEC -- the
+      cheapest proof that discriminates, since ADR-0044's gate makes it run on every
+      `apply`. **AUT's functional check is out of scope, deferred by
+      [ADR-0077](../../docs/adr/0077-auts-functional-proof-is-deferred-not-built.md):**
+      no pinned tool sends `INTERNAL AUTHENTICATE`, so an AUT-purpose landing's `proof`
+      checks binding only and reports `constants.AUT_PROOF_UNSUPPORTED` for the
+      functional half rather than skipping it silently. Revisit only if there is real
+      demand for AUT-purpose landings -- ADR-0077 names driving `gpg-agent
+      --enable-ssh-support` for a real SSH handshake as the eventual real fix, not a
+      lower-level card command.
 - [x] Refuse a generative keyset `apply` when it would write an already-occupied,
       unrecorded slot, per ADR-0076 (retired the old destructive-confirmation path,
       ADR-0062, which no longer applies here -- no subkey landing ever mints)

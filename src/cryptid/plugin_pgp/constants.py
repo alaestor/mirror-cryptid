@@ -149,3 +149,17 @@ OCT_ALGORITHMS = {
 # stub, because `oct` keeps no keyring of its own to point at (ADR-0067). What it holds is
 # exactly what `oct status` reports back, unauthenticated, so `probe` never needs a PIN.
 LANDING_RECORD = "landing.json"
+
+# ADR-0077: AUT gets no functional half of `proof` for now -- no pinned tool (`oct`, `sq`)
+# sends `INTERNAL AUTHENTICATE`, unlike SIG/DEC's `oct sign`/`oct decrypt`. Deferred, not
+# solved: real functional coverage means driving `gpg-agent --enable-ssh-support` for an
+# actual SSH handshake, which is real, separate work nobody has built yet. This message is
+# what any future `proof` implementation must surface for an `authentication`-purpose
+# landing's functional check -- binding still runs, this does not -- rather than silently
+# reporting success or skipping the finding entirely.
+AUT_PROOF_UNSUPPORTED = (
+    "AUT's functional check (a real authentication challenge) has no pinned-tool surface "
+    "yet -- neither `oct` nor `sq` sends INTERNAL AUTHENTICATE -- and is deferred per "
+    "ADR-0077 until there is real demand for it; only the certification binding was "
+    "checked for this subkey"
+)

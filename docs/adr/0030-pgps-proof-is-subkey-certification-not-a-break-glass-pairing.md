@@ -10,8 +10,11 @@ for the criterion. **Break-glass pairing was never the test; a meaningful joint 
 was**, and PGP has one that age does not. A primary certifies its subkeys, and each subkey
 is declared for a purpose it either performs or does not. Proving a PGP credential means
 checking that the certification actually binds — that the subkey carries a valid signature
-from the primary it claims — and that the subkey does the thing its `purpose` says
-(sign and verify, encrypt and decrypt, authenticate). That is precisely the gap `proof`
+from the primary it claims — and that the subkey does the thing its `purpose` says (sign
+and verify, encrypt and decrypt; authenticate too, in principle, though
+[ADR-0077](0077-auts-functional-proof-is-deferred-not-built.md) defers that specific check
+— no pinned tool sends `INTERNAL AUTHENTICATE` — until real demand for it, and binding
+alone covers AUT until then). That is precisely the gap `proof`
 exists for, and it is arguably sharper for PGP than for age, because card binding is a
 multi-step operation with a silent failure mode: a subkey can be structurally present,
 correctly declared, and listed on the token while being certified by the wrong primary or
