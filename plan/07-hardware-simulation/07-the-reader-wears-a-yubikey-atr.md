@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/yubikey
-status: todo
+status: done
 ---
 
 Teach `hardware-double/reader/client.py` to present a YubiKey-shaped ATR, so `ykman`

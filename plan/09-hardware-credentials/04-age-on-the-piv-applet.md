@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/age
-status: doing
+status: done
 blocked-by:
   - "[[plan/09-hardware-credentials/02-landings-in-schema-and-core]]"
 ---
