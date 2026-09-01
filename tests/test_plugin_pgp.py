@@ -1400,9 +1400,10 @@ class Landing(LandingFixtures, Plugin):
         ):
             applied = self.run_verb("apply", "alice/card-auth/yubikey-primary", secrets)
 
-        # This is the `copy-to-card` (AUT) shape: `landing_proof` takes the
-        # binding-only path (ADR-0077), so it hits `run_fd_paths` once more for its own
-        # `oct pubkey` read, after `apply`'s own import -- read the first call.
+        # This is the `copy-to-card` (AUT) shape: `landing_proof` reads binding from the
+        # vault-resident certificate rather than `oct pubkey` (the certifying primary is
+        # `offline`, not co-resident -- ADR-0075), and AUT skips the functional check
+        # (ADR-0077) -- so `import` itself is the only call `run_fd_paths` sees.
         argv = run_fd_paths.call_args_list[0].args[0]
         self.assertIn("import", argv)
         self.assertIn("--aut-fp", argv)
@@ -1491,8 +1492,14 @@ class LandingProof(LandingFixtures, Plugin):
         self.assertIn("invalid binding signature", proved["reason"])
 
     def test_authentication_gets_binding_only(self):
+        # `alice/card-auth` is `copy-to-card`, so its certifying primary is `offline`
+        # rather than co-resident (ADR-0075) -- binding reads the credential's own
+        # vault-resident certificate (`mint_subkey`'s real, already-made self-signature)
+        # instead of asking the card to reconstruct one, since there is no primary
+        # secret on this card to do that reconstruction with.
         self.declare_copy_to_card()
         fingerprint = "AUT0000000000000000000000000000000000DD"
+        self.seed_credential("alice/card-auth", fingerprint)
 
         with (
             self.mock_oct({0: {"authentication_key": landing_slot(fingerprint)}}),
@@ -1507,7 +1514,9 @@ class LandingProof(LandingFixtures, Plugin):
 
         self.assertEqual(proved["result"], "proved")
         self.assertIn(plugin_pgp.constants.AUT_PROOF_UNSUPPORTED, proved["reason"])
-        run_fd_paths.assert_called_once()  # `oct pubkey` only, no `oct sign`/`oct decrypt`
+        # No PIN-spending call at all: AUT skips the functional check, and the offline-
+        # primary binding check reads the vault certificate rather than `oct pubkey`.
+        run_fd_paths.assert_not_called()
 
     def test_certification_signs_and_verifies(self):
         fingerprint = "SIG0000000000000000000000000000000000AA"
@@ -1554,6 +1563,65 @@ class LandingProof(LandingFixtures, Plugin):
         self.assertEqual(proved["result"], "proved")
         self.assertIn("a real round trip decrypted", proved["reason"])
         self.assertEqual(run_fd_paths.call_count, 2)  # `oct pubkey`, `oct decrypt`
+
+    def test_copy_to_card_encryption_round_trips_against_the_vault_certificate(self):
+        # `alice/card-auth` is declared `authentication` by `declare_copy_to_card`;
+        # reused here as `encryption` so the functional half of the offline-primary
+        # path (not just AUT's binding-only one, covered above) gets a real exercise:
+        # `landing_proof` has to encrypt against the vault-resident certificate rather
+        # than a live `oct pubkey` readback, since the certifying primary never touches
+        # this card at all.
+        self.declare_copy_to_card()
+        self.schema["credentials"]["alice/card-auth"]["purpose"] = "encryption"
+        self.manifest = manifest.Manifest(self.schema)
+        fingerprint = "DEC0000000000000000000000000000000000BB"
+        self.seed_credential("alice/card-auth", fingerprint)
+
+        with (
+            self.mock_oct({0: {"decryption_key": landing_slot(fingerprint)}}),
+            patch.object(
+                plugin_pgp.tool,
+                "sq",
+                side_effect=[
+                    f"Fingerprint: {fingerprint}\n",  # inspect, off the vault cert
+                    "encrypted material",  # encrypt, --for-file the vault cert
+                ],
+            ) as sq,
+            patch.object(
+                plugin_pgp.tool,
+                "run_fd_paths",
+                return_value=plugin_pgp.constants.PROOF_SAMPLE.decode(),
+            ) as run_fd_paths,
+        ):
+            proved = self.run_verb(
+                "proof", "alice/card-auth/yubikey-primary", self.user_secrets()
+            )
+
+        self.assertEqual(proved["result"], "proved")
+        self.assertIn("a real round trip decrypted", proved["reason"])
+        # No `oct pubkey` here -- only `oct decrypt`, the functional check itself.
+        run_fd_paths.assert_called_once()
+        self.assertIn("decrypt", run_fd_paths.call_args.args[0])
+        # `sq`'s two calls (`inspect`, `encrypt --for-file`) both name the vault
+        # certificate path, not a scratch file `oct pubkey` would have written.
+        for call in sq.call_args_list:
+            self.assertNotIn("pubkey.pgp", " ".join(str(a) for a in call.args))
+
+    def test_copy_to_card_binding_fails_without_a_vault_certificate(self):
+        # The credential's own `apply` has never run, so there is nothing to prove
+        # this card's key against yet -- distinct from `_decide`'s own pre-`import`
+        # check (`copy_to_card_refuses_before_the_source_credential_has_a_secret`),
+        # since `proof` can be invoked standalone against an already-adopted slot.
+        self.declare_copy_to_card()
+        fingerprint = "AUT0000000000000000000000000000000000DD"
+
+        with self.mock_oct({0: {"authentication_key": landing_slot(fingerprint)}}):
+            proved = self.run_verb(
+                "proof", "alice/card-auth/yubikey-primary", self.user_secrets()
+            )
+
+        self.assertEqual(proved["result"], "failed")
+        self.assertIn("no vault-resident certificate", proved["reason"])
 
     def test_a_decrypted_mismatch_fails(self):
         fingerprint = "DEC0000000000000000000000000000000000BB"

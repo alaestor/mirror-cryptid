@@ -45,11 +45,17 @@ responder from [[plan/07-hardware-simulation/05-the-applet-responder]] is what t
 - [x] `apply` for a landing's `generate-on-card` recipe: mint the on-card keyset (jointly,
       per the `[!CAUTION]` above), recording only this landing's own slot
 - [x] `apply` for a landing's `copy-to-card` recipe: the staged import, not implemented yet
-- [ ] Certification of a landed subkey by its `certifiedBy` primary, when that primary is
-      *offline* rather than co-resident on the card -- `apply` above stages and discards
-      `oct generate`'s own `--output` certificate rather than touching the vault-resident
-      primary; ADR-0075/ADR-0076 cover only the co-resident case, so this is real, separate,
-      remaining work
+- [x] Certification of a landed subkey by its `certifiedBy` primary, when that primary is
+      *offline* rather than co-resident on the card -- `landing_proof` now branches on
+      `recipe`: `copy-to-card`'s binding check reads the credential's own vault-resident
+      certificate (already bound for real, once, by `mint_subkey`/`mint`) instead of
+      asking the card to reconstruct one via `oct pubkey`, since an offline primary's
+      secret is never on the card to reconstruct a self-signature with. Nothing is lost
+      by not asking the card: neither `oct generate`'s discarded `--output` (co-resident
+      case) nor `sq key subkey add`'s certificate (offline case, never discarded --
+      persists as the credential's own generation) carries information that can't be
+      recomputed live (co-resident) or was already kept (offline). `src/cryptid/
+      plugin_pgp/landing.py`'s `landing_proof` docstring carries the full reasoning.
 - [x] Per-slot touch policy from the landing's `config`, in `oct`'s own vocabulary
 - [x] `probe` from `oct status`: `exists`, the landed fingerprint against the credential's
       current generation, and observed touch policy as a `Finding` when it has drifted

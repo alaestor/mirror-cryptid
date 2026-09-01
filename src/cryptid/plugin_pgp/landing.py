@@ -855,11 +855,29 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 def landing_proof(
     request: dict[str, Any], *, user_pin: str | None = None
 ) -> dict[str, Any]:
-    """Prove a landing per ADR-0030: certification binding, read live via `oct pubkey`
-    (this module's own note on why nothing is persisted for this), plus a per-purpose
-    function check that spends one touch (`oct sign`/`oct decrypt`). AUT gets binding only,
-    per ADR-0077 -- `constants.AUT_PROOF_UNSUPPORTED` names the skipped functional half
+    """Prove a landing per ADR-0030: certification binding, plus a per-purpose function
+    check that spends one touch (`oct sign`/`oct decrypt`). AUT gets binding only, per
+    ADR-0077 -- `constants.AUT_PROOF_UNSUPPORTED` names the skipped functional half
     explicitly rather than a silent pass or a crash.
+
+    Binding is checked two different ways, chosen by `recipe` rather than `purpose`,
+    because that is what determines whether the certification primary is co-resident
+    (ADR-0075/ADR-0076):
+
+    - `generate-on-card`: the primary's secret is on the same card (jointly minted, or
+      the primary's own landing), so the card can always reconstruct a fresh, live,
+      individually-valid certificate itself -- read via `oct pubkey` (this module's own
+      note on why nothing is persisted for this instead).
+    - `copy-to-card`: the primary is `offline` (ADR-0075's residency vocabulary) --
+      never on this card, sometimes on no card at all -- so `oct pubkey` cannot
+      reconstruct a self-signature there is no primary secret present to make. Nothing
+      is lost by that: the binding this landing vouches for was already made for real,
+      once, by `mint_subkey` (`sq key subkey add`, run with the primary's actual secret
+      key) or by `mint` for a copied primary, and persists as the credential's own
+      vault-resident certificate for as long as the credential does -- so this reads
+      *that* certificate instead of asking the card to reconstruct one, and treats a
+      match between its subkey packet and the card's own reported fingerprint as the
+      binding proof.
 
     Called both from `verbs.proof` directly, and from `landing_apply`'s own generative/
     import shapes before they commit (ADR-0011/ADR-0044's "generate, prove, then commit"
@@ -876,26 +894,6 @@ def landing_proof(
     scoped = check_landing_scope(target, schema)
     identifier = resolve_identifier(scoped["serial"])
 
-    # `oct pubkey --userid` writes into the *primary's* UID packet, regardless of which
-    # slot is being proved -- a subkey's own credential legitimately declares no userids
-    # of its own (only a `certification`-purpose credential is required to, per
-    # `scope.check_scope`), so a subkey landing's proof has to borrow its certifying
-    # primary's userids instead of its own.
-    if scoped["purpose"] == "certification":
-        userids = scoped["userids"]
-    else:
-        primary = schema.get("credentials", {}).get(scoped["certified_by"] or "")
-        userids = (primary or {}).get("config", {}).get("userids")
-
-    if not userids:
-        return {
-            "result": "failed",
-            "reason": (
-                f"'{target['name']}' has no certification primary's userids to "
-                "reconstruct a certificate under"
-            ),
-        }
-
     slot_key, _ = PURPOSE_SLOT[scoped["purpose"]]
     slot = (status(identifier).get(slot_key)) or {}
     fingerprint = slot.get("fingerprint")
@@ -906,26 +904,70 @@ def landing_proof(
             "reason": f"'{target['name']}' is not on {identifier} yet; there is nothing to prove",
         }
 
-    if user_pin is None:
-        user_pin = _pin(request, scoped["device"], "user")
+    live_reconstruction = scoped["recipe"] == GENERATE_ON_CARD
+    vault_pubkey_path: Path | None = None
+
+    if live_reconstruction:
+        # `oct pubkey --userid` writes into the *primary's* UID packet, regardless of
+        # which slot is being proved -- a subkey's own credential legitimately declares
+        # no userids of its own (only a `certification`-purpose credential is required
+        # to, per `scope.check_scope`), so a subkey landing's proof has to borrow its
+        # certifying primary's userids instead of its own.
+        if scoped["purpose"] == "certification":
+            userids = scoped["userids"]
+        else:
+            primary = schema.get("credentials", {}).get(scoped["certified_by"] or "")
+            userids = (primary or {}).get("config", {}).get("userids")
+
+        if not userids:
+            return {
+                "result": "failed",
+                "reason": (
+                    f"'{target['name']}' has no certification primary's userids to "
+                    "reconstruct a certificate under"
+                ),
+            }
+    else:
+        home = Home(Path(request["home"]["root"]))
+        public = generations.current(scope.public_artifact(home, scoped["credential"]))
+
+        if public is None or not (public.path / CERT).is_file():
+            return {
+                "result": "failed",
+                "reason": (
+                    f"'{target['name']}' names credential '{scoped['credential']}', "
+                    "which has no vault-resident certificate to prove this card's key "
+                    "against yet"
+                ),
+            }
+
+        vault_pubkey_path = public.path / CERT
 
     with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
         scratch_path = Path(scratch)
-        pubkey_path = scratch_path / "pubkey.pgp"
         work = scratch_path / "sq-home"
         work.mkdir()
 
-        try:
-            pubkey_path.write_text(
-                tool.run_fd_paths(
-                    pubkey_command(identifier, userids[0]), {"{user}": user_pin}
+        if live_reconstruction:
+            if user_pin is None:
+                user_pin = _pin(request, scoped["device"], "user")
+
+            pubkey_path = scratch_path / "pubkey.pgp"
+
+            try:
+                pubkey_path.write_text(
+                    tool.run_fd_paths(
+                        pubkey_command(identifier, userids[0]), {"{user}": user_pin}
+                    )
                 )
-            )
-        except Refused as failure:
-            return {
-                "result": "failed",
-                "reason": f"could not read {identifier}'s certificate back: {failure}",
-            }
+            except Refused as failure:
+                return {
+                    "result": "failed",
+                    "reason": f"could not read {identifier}'s certificate back: {failure}",
+                }
+        else:
+            assert vault_pubkey_path is not None
+            pubkey_path = vault_pubkey_path
 
         prose = tool.sq(work, "inspect", str(pubkey_path))
 
@@ -955,6 +997,9 @@ def landing_proof(
 
         sample = scratch_path / "sample"
         sample.write_bytes(PROOF_SAMPLE)
+
+        if user_pin is None:
+            user_pin = _pin(request, scoped["device"], "user")
 
         if scoped["purpose"] == "certification":
             signature = scratch_path / "sample.sig"
