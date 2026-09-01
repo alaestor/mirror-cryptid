@@ -94,6 +94,7 @@ a dependency of this responder for GENERATE.
 > "Failed to get fingerprints", regardless of whether the key arrived via `GENERATE` or
 > this task's `import`. This blocks real, `oct`-driven coverage of
 > [[plan/09-hardware-credentials/03-pgp-on-the-openpgp-applet]]'s `proof` and offline-
-> primary certification work, and of `copy-to-card` end to end. Worth its own task under
-> this segment before either of those can be exercised against the double rather than only
-> unit-tested with `oct` mocked.
+> primary certification work, and of `copy-to-card` end to end.
+>
+> **Closed** by
+> [[plan/07-hardware-simulation/11-the-openpgp-responder-answers-get-data-readback]].

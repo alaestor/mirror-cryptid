@@ -24,12 +24,14 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware-double"))
 
 from responder import CommandAPDU, OpenPGPApplet, PIVApplet  # noqa: E402
+from responder.apdu import decode_tlv  # noqa: E402
 from responder.des import (  # noqa: E402
     triple_des_ecb_decrypt,
     triple_des_ecb_encrypt,
 )
 
 SW_OK = b"\x90\x00"
+SW_INCORRECT_PARAMETERS = b"\x6a\x80"
 
 
 def _c(cla, ins, p1, p2, data=b""):
@@ -174,7 +176,7 @@ class OpenPGPKeyGeneration(unittest.TestCase):
         eddsa = bytes([0x16]) + bytes.fromhex("2B06010401DA470F01")
         self.assertEqual(applet.handle(_c(0x00, 0xDA, 0x00, 0xC1, eddsa)), b"\x69\x82")
 
-    def test_put_data_accepts_and_discards_fingerprint_and_generation_time(self):
+    def test_put_data_accepts_fingerprint_and_generation_time(self):
         """`generate_key`'s own metadata PUT DATAs (fingerprint, generation time) must
         succeed, unconditionally, or `oct admin generate` never gets past the first
         subkey -- see task 09's live-fire trace."""
@@ -182,6 +184,37 @@ class OpenPGPKeyGeneration(unittest.TestCase):
         applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
         for tag in (0xC7, 0xC8, 0xC9, 0xCE, 0xCF, 0xD0):
             self.assertEqual(applet.handle(_c(0x00, 0xDA, 0x00, tag, b"\xaa")), SW_OK)
+
+    def test_put_data_fingerprint_and_generation_time_are_read_back(self):
+        """Not merely accepted -- task 10's own gap: `oct status`/`oct sign` GET DATA
+        them back composed into 'C5'/'CD' (all three fingerprints/generation-times
+        concatenated) nested under Application Related Data, and fail outright
+        ("Failed to get fingerprints") without a real readback. Confirmed against a
+        real `oct status`/`oct sign` run through `hardware-double-harness`, not merely
+        unit-tested here."""
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        sig_fp = bytes(range(20))
+        dec_fp = bytes(range(20, 40))
+        applet.handle(_c(0x00, 0xDA, 0x00, 0xC7, sig_fp))
+        applet.handle(_c(0x00, 0xDA, 0x00, 0xC8, dec_fp))
+        sig_time = bytes.fromhex("6A96E364")
+        applet.handle(_c(0x00, 0xDA, 0x00, 0xCE, sig_time))
+
+        resp = applet.handle(_c(0x00, 0xCA, 0x00, 0x6E))
+        self.assertEqual(resp[-2:], SW_OK)
+        [(_, outer_value)] = decode_tlv(resp[:-2])
+        [(_, discretionary)] = [
+            (tag, value) for tag, value in decode_tlv(outer_value) if tag == 0x73
+        ]
+        [(_, fingerprints)] = [
+            (tag, value) for tag, value in decode_tlv(discretionary) if tag == 0xC5
+        ]
+        [(_, generation_times)] = [
+            (tag, value) for tag, value in decode_tlv(discretionary) if tag == 0xCD
+        ]
+        self.assertEqual(fingerprints, sig_fp + dec_fp + bytes(20))
+        self.assertEqual(generation_times, sig_time + bytes(4) + bytes(4))
 
 
 def _key_import_body(crt_tag: int, scalar: bytes) -> bytes:
@@ -330,17 +363,22 @@ class OpenPGPGetData(unittest.TestCase):
     else; a card that can't answer GET DATA can't be discovered at all."""
 
     def test_application_related_data_contains_a_well_formed_aid(self):
+        # Uses `decode_tlv` rather than hand-parsing a single length byte -- the
+        # constructed DO's own body now exceeds 127 bytes (the composite 'C5'/'CD'
+        # fingerprint/generation-time DOs this task added), so its own BER length is
+        # long-form ('81' + one length byte), not the short-form single byte a
+        # hand-rolled parse here used to assume.
         applet = OpenPGPApplet()
         resp = applet.handle(_c(0x00, 0xCA, 0x00, 0x6E))
         self.assertEqual(resp[-2:], SW_OK)
         body = resp[:-2]
-        self.assertEqual(body[0], 0x6E)
-        inner_len = body[1]
-        self.assertEqual(len(body) - 2, inner_len)
-        self.assertEqual(body[2], 0x4F)
-        aid_len = body[3]
-        aid = body[4 : 4 + aid_len]
-        self.assertEqual(aid_len, 16)
+        [(outer_tag, outer_value)] = decode_tlv(body)
+        self.assertEqual(outer_tag, 0x6E)
+        [(aid_tag, aid)] = [
+            (tag, value) for tag, value in decode_tlv(outer_value) if tag == 0x4F
+        ]
+        self.assertEqual(aid_tag, 0x4F)
+        self.assertEqual(len(aid), 16)
         self.assertEqual(aid[:6], bytes.fromhex("D27600012401"))
 
     def test_application_identifier_readable_directly(self):
@@ -365,6 +403,65 @@ class OpenPGPGetData(unittest.TestCase):
         self.assertEqual(resp[-2:], SW_OK)
         # Byte 7 (index 6) of PW Status Bytes is PW3's current retry counter.
         self.assertEqual(resp[6], 2)
+
+    def test_cardholder_related_data_answers_ok_before_application_related_data(self):
+        # Task 10's own gap: `oct status`/`oct sign` both read this DO ('00 65') ahead
+        # of Application Related Data, unconditionally, and fail outright without it --
+        # confirmed against a real `oct status` run through `hardware-double-harness`.
+        applet = OpenPGPApplet()
+        resp = applet.handle(_c(0x00, 0xCA, 0x00, 0x65))
+        self.assertEqual(resp[-2:], SW_OK)
+        [(tag, value)] = decode_tlv(resp[:-2])
+        self.assertEqual(tag, 0x65)
+        self.assertEqual(value, b"")
+
+    def test_login_data_and_url_answer_ok_but_empty(self):
+        applet = OpenPGPApplet()
+        for tag in (0x5E, 0x5F50):
+            resp = applet.handle(_c(0x00, 0xCA, tag >> 8, tag & 0xFF))
+            self.assertEqual(resp, SW_OK)
+
+    def test_security_support_template_carries_a_zero_signature_counter(self):
+        # `oct status` reads this ('00 7A') unconditionally too, to report "Signatures
+        # made"; no counter is tracked in this double's scope, so it stays zero.
+        applet = OpenPGPApplet()
+        resp = applet.handle(_c(0x00, 0xCA, 0x00, 0x7A))
+        self.assertEqual(resp[-2:], SW_OK)
+        [(outer_tag, outer_value)] = decode_tlv(resp[:-2])
+        self.assertEqual(outer_tag, 0x7A)
+        [(counter_tag, counter)] = decode_tlv(outer_value)
+        self.assertEqual(counter_tag, 0x93)
+        self.assertEqual(counter, bytes(3))
+
+
+class OpenPGPReadPublicKey(unittest.TestCase):
+    """GENERATE ASYMMETRIC KEY PAIR's P1 '81' ("read public key") path -- `oct sign`/
+    `oct decrypt` both call this ahead of PSO, unconditionally, to bind the operation to
+    the right public key; found empirically (`IncorrectParametersCommandDataField`
+    against an unpatched build of this responder, this task)."""
+
+    def _generate(self, applet, crt_tag):
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        return applet.handle(_c(0x00, 0x47, 0x80, 0x00, bytes([crt_tag, 0x00])))
+
+    def test_reads_back_the_same_public_key_generate_minted(self):
+        applet = OpenPGPApplet()
+        minted = self._generate(applet, 0xB6)
+        self.assertEqual(minted[-2:], SW_OK)
+        read_back = applet.handle(_c(0x00, 0x47, 0x81, 0x00, bytes([0xB6, 0x00])))
+        self.assertEqual(read_back, minted)
+
+    def test_no_admin_pin_required_to_read(self):
+        applet = OpenPGPApplet()
+        self._generate(applet, 0xB6)
+        applet.handle(_c(0x00, 0x20, 0xFF, 0x83))  # drop PW3's verified status
+        resp = applet.handle(_c(0x00, 0x47, 0x81, 0x00, bytes([0xB6, 0x00])))
+        self.assertEqual(resp[-2:], SW_OK)
+
+    def test_refuses_a_slot_with_no_key_on_it(self):
+        applet = OpenPGPApplet()
+        resp = applet.handle(_c(0x00, 0x47, 0x81, 0x00, bytes([0xB6, 0x00])))
+        self.assertEqual(resp, SW_INCORRECT_PARAMETERS)
 
 
 class PIVGetVersion(unittest.TestCase):

@@ -42,10 +42,12 @@ APDU shapes verified against the OpenPGP Smart Card Application V3.4.1 specifica
   curve25519 shapes GENERATE can act on (EdDSA '16' + OID '2B 06 01 04 01 DA 47 0F 01' for
   'sig'/'aut', ECDH '12' + OID '2B 06 01 04 01 97 55 01 05 01' for 'dec') and refuses
   anything else. Tags 'C7'-'C9'/'CE'-'D0' (per-slot fingerprint/generation-time, section
-  4.4.3.10/4.4.3.11) are accepted and discarded without validation -- `generate_key`'s own
-  doc comment in the `openpgp-card` crate says it "implicitly sets ... fingerprint and
-  timestamp" right after GENERATE, unconditionally, and nothing in this double's scope
-  reads them back.
+  4.4.3.10/4.4.3.11) are accepted without validation and stored per slot -- `generate_key`'s
+  own doc comment in the `openpgp-card` crate says it "implicitly sets ... fingerprint and
+  timestamp" right after GENERATE, unconditionally. GET DATA answers them back composed
+  into 'C5'/'CD' (all three fingerprints/generation-times concatenated), nested under
+  Application Related Data the same way Algorithm Attributes already is -- see that DO's
+  own bullet below and task 10's own `[!NOTE]` for why this needed its own task.
 - PUT DATA key import (INS 'DB', P1 '3F' P2 'FF'), section 7.2.11/4.4.3.12 -- an Extended
   Header List DO ('4D', constructed): one Control Reference Template (`B6`/`B8`/`A4`,
   selecting the sig/dec/aut slot the same way GENERATE's own CRT tag does) followed by the
@@ -75,7 +77,18 @@ APDU shapes verified against the OpenPGP Smart Card Application V3.4.1 specifica
   this DO before it will act on anything else. 'C1'/'C2'/'C3' (Algorithm Attributes) are
   also directly readable, defaulting to the curve25519 shapes above until PUT DATA
   overrides them -- `oct admin generate` with no `--algo` reads these back to learn
-  "the algorithm currently set on card" (its own `--help` wording) before GENERATE.
+  "the algorithm currently set on card" (its own `--help` wording) before GENERATE. 'C5'
+  (all three fingerprints) and 'CD' (all three generation times) are also nested here, one
+  composite DO each, all-zero for a slot with no key on it -- `openpgp-card`'s
+  `ApplicationRelatedData::fingerprints` parses them out of this same tree, never issuing a
+  standalone GET DATA of its own; `oct status`/`oct sign` both read this DO before doing
+  anything else, and fail outright ("Failed to get fingerprints") without it, found while
+  driving them against this responder for real (not merely unit-tested against mocked
+  `oct`) for the first time. Tag '00 65' (Cardholder Related Data, section 4.4.2) is also
+  read unconditionally by the same `oct` commands, ahead of Application Related Data --
+  modelled here as a permanently-empty constructed DO, since nothing in this double's
+  scope ever sets a cardholder name. '00 5E' (Login Data) and '5F 50' (URL) are read the
+  same way and stay permanently empty for the same reason.
 - Status words: '90 00' success, '63 CX' wrong password with X retries left, '69 83'
   password blocked, '69 82' security status not satisfied, '6A 82' data object not found,
   all from section 7.3.
@@ -118,6 +131,10 @@ _CRT_TO_SLOT = {0xB6: "sig", 0xB8: "dec", 0xA4: "aut"}
 
 _TAG_APPLICATION_IDENTIFIER = 0x4F
 _TAG_APPLICATION_RELATED_DATA = 0x6E
+_TAG_CARDHOLDER_RELATED_DATA = 0x0065
+_TAG_LOGIN_DATA = 0x005E
+_TAG_URL = 0x5F50
+_TAG_SECURITY_SUPPORT_TEMPLATE = 0x007A
 _TAG_DISCRETIONARY_DATA_OBJECTS = 0x73
 _TAG_EXTENDED_CAPABILITIES = 0xC0
 _TAG_PW_STATUS_BYTES = 0xC4
@@ -130,10 +147,25 @@ _TAG_ALGORITHM_ATTRIBUTES = {0xC1: "sig", 0xC2: "dec", 0xC3: "aut"}
 # doc-comment: "This implicitly sets the algorithm attributes, fingerprint and
 # timestamp") -- confirmed against `openpgp-card-0.7.0/src/ocard/keys.rs`, found only by
 # running `oct admin generate` for real and reading the APDU trace it left, not from the
-# spec section numbers alone. Accepted and stored without validation: nothing in this
-# double's scope (05's applet-state assertions, task 09's checklist) reads them back, and
-# refusing them would break every GENERATE.
-_TAG_METADATA = {0xC7, 0xC8, 0xC9, 0xCE, 0xCF, 0xD0}
+# spec section numbers alone. Stored per slot (not merely discarded, unlike this
+# responder's earlier revision) so the composite 'C5'/'CD' DOs below can answer GET DATA
+# back out of the parsed Application Related Data tree, the same nesting pattern
+# Algorithm Attributes already uses -- see `_get_data`'s own comment on that, and this
+# task's own note: `openpgp-card`'s `ApplicationRelatedData::fingerprints`/
+# `cardholder_certificates` parse 'C5' (all three fingerprints concatenated, 20 bytes
+# each) and 'CD' (all three generation times, 4 bytes each) as `006E`'s own children,
+# never issuing a standalone GET DATA 'C7'-'C9'/'CE'-'D0' of their own -- confirmed
+# empirically (`oct status` against an unpatched build of this responder failed with
+# "Failed to get fingerprints" despite GET DATA never being asked for those tags
+# directly).
+_TAG_FINGERPRINT = {0xC7: "sig", 0xC8: "dec", 0xC9: "aut"}
+_TAG_GENERATION_TIME = {0xCE: "sig", 0xCF: "dec", 0xD0: "aut"}
+_TAG_METADATA = set(_TAG_FINGERPRINT) | set(_TAG_GENERATION_TIME)
+_TAG_ALL_FINGERPRINTS = 0xC5
+_TAG_ALL_GENERATION_TIMES = 0xCD
+_FINGERPRINT_LENGTH = 20
+_GENERATION_TIME_LENGTH = 4
+_SLOTS = ("sig", "dec", "aut")
 
 # Section 4.4.3.12: the PUT DATA key-import shape, keyed by ('P1', 'P2') the same way
 # every other DO tag in this module is -- 'oct admin import' targets '3F FF' unconditionally
@@ -247,6 +279,12 @@ class OpenPGPApplet:
     algorithm_attributes: dict[str, bytes] = field(
         default_factory=lambda: dict(_DEFAULT_ALGORITHM_ATTRIBUTES)
     )
+    # Per-slot fingerprint ('C7'-'C9') and generation-time ('CE'-'D0') DOs, as PUT DATA
+    # last set them -- composed back into 'C5'/'CD' on GET DATA. See `_TAG_METADATA`'s
+    # own comment for why the readback goes through those composite tags rather than the
+    # per-slot ones PUT DATA writes.
+    fingerprints: dict[str, bytes] = field(default_factory=dict)
+    generation_times: dict[str, bytes] = field(default_factory=dict)
     _terminated: bool = False
 
     def reset(self) -> None:
@@ -255,6 +293,8 @@ class OpenPGPApplet:
         self.subkeys = {}
         self.private_keys = {}
         self.algorithm_attributes = dict(_DEFAULT_ALGORITHM_ATTRIBUTES)
+        self.fingerprints = {}
+        self.generation_times = {}
         self._terminated = False
 
     def deselect(self) -> None:
@@ -316,10 +356,25 @@ class OpenPGPApplet:
                 tlv(tag, self.algorithm_attributes[slot])
                 for tag, slot in _TAG_ALGORITHM_ATTRIBUTES.items()
             )
+            # 'C5'/'CD' -- all three fingerprints/generation-times concatenated in
+            # sig/dec/aut order, one composite DO each, the same nesting Algorithm
+            # Attributes already gets (see `_TAG_METADATA`'s own comment for why). A
+            # slot that has never had a key land on it reads back as all-zero, the
+            # same "absent key" answer a real card gives (section 4.4.3.10/4.4.3.11).
+            all_fingerprints = b"".join(
+                self.fingerprints.get(slot, bytes(_FINGERPRINT_LENGTH))
+                for slot in _SLOTS
+            )
+            all_generation_times = b"".join(
+                self.generation_times.get(slot, bytes(_GENERATION_TIME_LENGTH))
+                for slot in _SLOTS
+            )
             discretionary_data_objects = (
                 tlv(_TAG_EXTENDED_CAPABILITIES, _EXTENDED_CAPABILITIES)
                 + algorithm_attribute_dos
                 + tlv(_TAG_PW_STATUS_BYTES, self._pw_status_bytes())
+                + tlv(_TAG_ALL_FINGERPRINTS, all_fingerprints)
+                + tlv(_TAG_ALL_GENERATION_TIMES, all_generation_times)
             )
             application_related_data = (
                 tlv(_TAG_APPLICATION_IDENTIFIER, _AID)
@@ -328,6 +383,33 @@ class OpenPGPApplet:
             )
             return response(
                 tlv(_TAG_APPLICATION_RELATED_DATA, application_related_data), SW_OK
+            )
+        if tag == _TAG_CARDHOLDER_RELATED_DATA:
+            # Section 4.4.2 -- `openpgp-card`'s `Card::pubkey_output`/`OpenPgp::status`
+            # both read Cardholder Related Data before Application Related Data;
+            # confirmed empirically (`oct status` against this responder, unpatched,
+            # fails outright on this tag alone before ever reaching fingerprints). No
+            # child DO ('5B' Name, '5F2D' Language, '5F35' Sex) is modelled -- nothing
+            # in this double's scope sets a cardholder name, so an empty constructed DO
+            # (no children set) is the correct "none of this is configured" answer.
+            return response(tlv(_TAG_CARDHOLDER_RELATED_DATA, b""), SW_OK)
+        if tag == _TAG_URL:
+            # Section 4.4.3.4 -- 'oct status' reads this back too (the certificate
+            # retrieval URL); no PUT DATA path for it exists in this double's scope, so
+            # it stays permanently empty, same "not configured" answer as above.
+            return response(b"", SW_OK)
+        if tag == _TAG_LOGIN_DATA:
+            # Section 4.4.3.3 -- also read unconditionally by 'oct status'; same
+            # "never configured" answer.
+            return response(b"", SW_OK)
+        if tag == _TAG_SECURITY_SUPPORT_TEMPLATE:
+            # Section 7.2.18/4.4.3.9 -- Security Support Template, a constructed DO
+            # whose only child ('93', Digital Signature Counter) is a 3-byte counter of
+            # PSO:CDS operations since the card's last reset. `oct status` reads this
+            # unconditionally too; no counter is modelled (no test in this double's
+            # scope asserts a value), so it stays permanently zero rather than tracked.
+            return response(
+                tlv(_TAG_SECURITY_SUPPORT_TEMPLATE, tlv(0x93, bytes(3))), SW_OK
             )
         if tag == _TAG_APPLICATION_IDENTIFIER:
             return response(tlv(_TAG_APPLICATION_IDENTIFIER, _AID), SW_OK)
@@ -345,9 +427,15 @@ class OpenPGPApplet:
         tag = (apdu.p1 << 8) | apdu.p2
         if tag == _TAG_PUT_DATA_KEY_IMPORT:
             return self._import_key(apdu)
-        if tag in _TAG_METADATA:
+        fingerprint_slot = _TAG_FINGERPRINT.get(tag)
+        generation_time_slot = _TAG_GENERATION_TIME.get(tag)
+        if fingerprint_slot is not None or generation_time_slot is not None:
             if not self.pw3.verified:
                 return response(b"", SW_SECURITY_NOT_SATISFIED)
+            if fingerprint_slot is not None:
+                self.fingerprints[fingerprint_slot] = apdu.data
+            else:
+                self.generation_times[generation_time_slot] = apdu.data
             return response(b"", SW_OK)
         slot = _TAG_ALGORITHM_ATTRIBUTES.get(tag)
         if slot is None:
@@ -501,11 +589,28 @@ class OpenPGPApplet:
         return response(b"", SW_OK)
 
     def _generate_asymmetric_key_pair(self, apdu: CommandAPDU) -> bytes:
-        if apdu.p1 != 0x80 or len(apdu.data) < 1:
+        if apdu.p1 not in (0x80, 0x81) or len(apdu.data) < 1:
             return response(b"", SW_INCORRECT_PARAMETERS)
         slot = _CRT_TO_SLOT.get(apdu.data[0])
         if slot is None:
             return response(b"", SW_INCORRECT_PARAMETERS)
+        if apdu.p1 == 0x81:
+            # Section 7.2.10: P1 '81' is "read public key" -- fetch an already-landed
+            # slot's public key back out without generating a new one. `oct sign`/`oct
+            # decrypt` both call this ahead of PSO (to bind the signature packet to the
+            # right public key), unconditionally, before this responder's own P1 '80'
+            # path is ever touched by anything other than `oct admin generate` -- found
+            # empirically (`oct sign` against this responder, unpatched, failed with
+            # `IncorrectParametersCommandDataField` on exactly this APDU shape), not
+            # from the spec's P1 '81' text alone. No PW3 requirement -- reading a
+            # public key back is not privileged the way minting a new one is.
+            private_key = self.private_keys.get(slot)
+            if private_key is None:
+                return response(b"", SW_INCORRECT_PARAMETERS)
+            public_key = private_key.public_key().public_bytes(
+                Encoding.Raw, PublicFormat.Raw
+            )
+            return response(tlv(0x7F49, tlv(0x86, public_key)), SW_OK)
         if not self.pw3.verified:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
         algorithm_id = self.algorithm_attributes[slot][0]
