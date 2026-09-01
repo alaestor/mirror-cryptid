@@ -129,5 +129,19 @@ than an opaque tool error.
       `age-plugin-yubikey`'s dependency requests T=1 specifically, matching a real
       YubiKey). `ykman piv keys generate`/`certificates generate` then
       `age-plugin-yubikey --identity --serial ... --slot ...`, all three in one harness
-      session, now succeed end to end. This item itself -- the PIN-policy-cache/ordering
-      question -- is unstarted, not re-attempted yet this session.
+      session, now succeed end to end.
+
+      **Newly found blocker, still open:** `hardware-double/responder/piv.py`'s `_sign`
+      (the `GENERAL AUTHENTICATE` sign path `age-plugin-yubikey` calls) never checks
+      `self.pin_verified` at all -- a signature comes back with no `VERIFY` step ever
+      having run, regardless of the slot's declared `pinPolicy`. The policy metadata
+      itself is real (read back from the certificate extension `ykman` writes; `probe`'s
+      drift detection above already exercises that half), but the applet-side
+      *enforcement* a PIN-caching test would need to mean anything is entirely
+      unmodeled. An empirical test against the double as it stands today would pass
+      trivially -- it never demands a second PIN under any policy -- which is a false
+      green, not a confirmation. Fixing this needs `_sign` gated on `pin_verified`, and
+      (for `Always` specifically) cleared again right after a sign, mirroring how a real
+      PIV chip's cache scope differs by policy -- responder work, filed against
+      [[plan/07-hardware-simulation]], not this task's own checklist to carry, but this
+      item stays blocked on it.

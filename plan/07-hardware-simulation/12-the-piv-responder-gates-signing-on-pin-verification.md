@@ -1,0 +1,56 @@
+---
+tags:
+  - type/plan/task
+  - scope/age
+status: todo
+blocked-by:
+  - "[[plan/07-hardware-simulation/08-the-piv-responder-generates-keys]]"
+---
+
+Close the PIV responder's PIN-enforcement gap: `hardware-double/responder/piv.py`'s
+`_sign` (`GENERAL AUTHENTICATE`'s ECDSA-sign shape, `age-plugin-yubikey`'s own path)
+never checks `self.pin_verified` at all — a signature comes back with no `VERIFY` ever
+having run, regardless of the slot's declared `pinPolicy` (`Always`/`Once`/`Never`).
+`self.pin_verified` already exists as session state (`VERIFY` sets it, a PIN change or
+reset clears it); `_sign` just never reads it. Flagged during
+[[plan/09-hardware-credentials/04-age-on-the-piv-applet]]'s own PIN-policy-cache
+item rather than built unasked; picked up here as its own task, the same gap-shape
+[[plan/07-hardware-simulation/10-the-openpgp-responder-answers-put-data-import]] closed
+for the OpenPGP responder's import path.
+
+**Why it matters:** the policy metadata itself is already real — `probe`'s drift
+detection (`04`'s own checklist) already reads it back from the certificate extension
+`ykman` writes. What's missing is the applet-side *enforcement* a PIN-caching test needs
+to mean anything. Against the double as it stands, an empirical "does the cache survive
+a same-applet batch" test would pass trivially, since the double never demands a second
+PIN under any policy — a false green, not a confirmation.
+
+**The shape**, from `_verify`/`_general_authenticate`/`_sign`'s own code, not re-derived:
+- `_sign` gains a `self.pin_verified` check, mirroring `_general_authenticate`'s existing
+  `management_key_authenticated` guard for the `9B` handshake — refuse with
+  `SW_SECURITY_STATUS_NOT_SATISFIED` (or whichever status code a real YubiKey reports;
+  confirm against `yubikit.piv`'s own source rather than assuming) when unset.
+- A real PIV chip's cache scope differs by the slot's own declared `pinPolicy`, which
+  this responder does not currently track per-key at all (only the certificate extension
+  carries it, written by `ykman`, never read back by the responder itself). Deciding
+  whether to model that distinction (clearing `pin_verified` after a sign for `Always`,
+  leaving it set for `Once`/`Cached`) or to keep the double coarser and let
+  `age-plugin-yubikey`'s own client-side cache be the only thing under test is a real
+  design question this task should settle, not assume — the minimum needed to unblock
+  `04`'s item is *some* PIN gate on `_sign`; whether the double also enforces per-policy
+  timing is a separate question worth confirming against real hardware behavior first if
+  reachable, or against `yubikit.piv`'s own source otherwise.
+
+# Tasks
+- [ ] Confirm the real status word a YubiKey reports for an unverified PIV sign, against
+      `yubikit.piv`'s own source (not `--help`/assumed)
+- [ ] Gate `_sign` on `self.pin_verified`, refusing with that status word when unset
+- [ ] Settle and implement (or explicitly defer, named) whether the double models
+      per-policy cache-clearing (`Always` vs `Once`/`Cached`) or leaves that entirely to
+      the client
+- [ ] A real end-to-end check through `hardware-double-harness`/`hardware-double-reader`
+      and unmodified `age-plugin-yubikey`/`ykman`: a sign without `VERIFY` refused, one
+      with it accepted, and (once the policy question above is settled) whatever
+      cache-survives-a-batch claim that answer makes testable
+- [ ] Unblocks [[plan/09-hardware-credentials/04-age-on-the-piv-applet]]'s own
+      `--pin-policy once` checklist item
