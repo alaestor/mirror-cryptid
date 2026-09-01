@@ -46,6 +46,20 @@ APDU shapes verified against the OpenPGP Smart Card Application V3.4.1 specifica
   doc comment in the `openpgp-card` crate says it "implicitly sets ... fingerprint and
   timestamp" right after GENERATE, unconditionally, and nothing in this double's scope
   reads them back.
+- PUT DATA key import (INS 'DB', P1 '3F' P2 'FF'), section 7.2.11/4.4.3.12 -- an Extended
+  Header List DO ('4D', constructed): one Control Reference Template (`B6`/`B8`/`A4`,
+  selecting the sig/dec/aut slot the same way GENERATE's own CRT tag does) followed by the
+  Cardholder Private Key Template ('7F48', a sequence of tag+length headers with no value
+  bytes of their own, declaring how the private-key components are split) and then '5F48'
+  (those components' raw bytes, concatenated in the order '7F48' declared). Only the
+  private scalar (component tag '92') is read; a '99' (public key) component, had one
+  arrived, would be ignored rather than required -- `import_format` stays `None` here since
+  this responder models no `algorithm_information_cached()` (tag 'FA', task 09's own
+  scope), so real `oct` never sends one on this path. Requires PW3 verified, the same guard
+  `_put_data`'s algorithm-attribute branch already uses. Stores into `private_keys[slot]`
+  and sets `subkeys[slot] = True`, matching GENERATE's own bookkeeping -- `oct status`/GET
+  DATA cannot tell an imported key from a minted one, which is correct: neither can a real
+  card.
 - PSO: COMPUTE DIGITAL SIGNATURE (INS '2A', P1 '9E' P2 '9A'), section 7.2.10 -- signs
   `apdu.data` directly with the 'sig' slot's Ed25519 key (EdDSA hashes internally; there
   is no separate digest-in step the way RSA/ECDSA needs). Requires PW1 verified. This is
@@ -88,6 +102,8 @@ from .apdu import (
     SW_SECURITY_NOT_SATISFIED,
     SW_WRONG_P1P2,
     CommandAPDU,
+    decode_tlv,
+    decode_tlv_lengths,
     response,
     sw_retries_remaining,
     tlv,
@@ -118,6 +134,18 @@ _TAG_ALGORITHM_ATTRIBUTES = {0xC1: "sig", 0xC2: "dec", 0xC3: "aut"}
 # double's scope (05's applet-state assertions, task 09's checklist) reads them back, and
 # refusing them would break every GENERATE.
 _TAG_METADATA = {0xC7, 0xC8, 0xC9, 0xCE, 0xCF, 0xD0}
+
+# Section 4.4.3.12: the PUT DATA key-import shape, keyed by ('P1', 'P2') the same way
+# every other DO tag in this module is -- 'oct admin import' targets '3F FF' unconditionally
+# (`openpgp-card`'s own `import_key`, confirmed against `commands/admin.rs`'s
+# `ImportCommand`), the Extended Header List DO ('4D') carrying everything else this
+# responder needs: which slot (CRT tag), and the private scalar (component '92') inside
+# the Cardholder Private Key Template ('7F48') / concatenated key data ('5F48') pair.
+_TAG_PUT_DATA_KEY_IMPORT = 0x3FFF
+_TAG_EXTENDED_HEADER_LIST = 0x4D
+_TAG_CARDHOLDER_PRIVATE_KEY_TEMPLATE = 0x7F48
+_TAG_CONCATENATED_KEY_DATA = 0x5F48
+_TAG_PRIVATE_SCALAR = 0x92
 
 # Section 4.4.3.7: Algorithm Attributes -- a 1-byte algorithm ID followed by a raw
 # (untagged) curve OID for ECC algorithms. `oct admin generate --algo curve25519` splits
@@ -256,6 +284,12 @@ class OpenPGPApplet:
             return self._get_data(apdu)
         if apdu.ins == 0xDA:
             return self._put_data(apdu)
+        if apdu.ins == 0xDB:
+            # PUT DATA (Odd Instruction), section 7.2.8 -- a separate INS byte from
+            # ordinary PUT DATA above, used for constructed/complex DOs including key
+            # import; the tag-dispatch inside `_put_data` already tells them apart, so
+            # this responder shares the one method rather than duplicating it.
+            return self._put_data(apdu)
         if apdu.ins == 0x2A:
             return self._perform_security_operation(apdu)
         return response(b"", SW_INS_NOT_SUPPORTED)
@@ -309,6 +343,8 @@ class OpenPGPApplet:
 
     def _put_data(self, apdu: CommandAPDU) -> bytes:
         tag = (apdu.p1 << 8) | apdu.p2
+        if tag == _TAG_PUT_DATA_KEY_IMPORT:
+            return self._import_key(apdu)
         if tag in _TAG_METADATA:
             if not self.pw3.verified:
                 return response(b"", SW_SECURITY_NOT_SATISFIED)
@@ -324,6 +360,77 @@ class OpenPGPApplet:
             # not, per the module docstring.
             return response(b"", SW_INCORRECT_PARAMETERS)
         self.algorithm_attributes[slot] = apdu.data
+        return response(b"", SW_OK)
+
+    def _import_key(self, apdu: CommandAPDU) -> bytes:
+        if not self.pw3.verified:
+            return response(b"", SW_SECURITY_NOT_SATISFIED)
+        try:
+            outer = decode_tlv(apdu.data)
+        except ValueError:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        header = next(
+            (value for tag, value in outer if tag == _TAG_EXTENDED_HEADER_LIST), None
+        )
+        if header is None:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        try:
+            inner = decode_tlv(header)
+        except ValueError:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+
+        slot = None
+        template = None
+        concatenated = None
+        for tag, value in inner:
+            if tag in _CRT_TO_SLOT:
+                slot = _CRT_TO_SLOT[tag]
+            elif tag == _TAG_CARDHOLDER_PRIVATE_KEY_TEMPLATE:
+                template = value
+            elif tag == _TAG_CONCATENATED_KEY_DATA:
+                concatenated = value
+            # Anything else (e.g. a '99' public key, had one arrived) is read and
+            # ignored -- this responder never asks for one, per the module docstring.
+
+        if slot is None or template is None or concatenated is None:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+
+        try:
+            lengths = decode_tlv_lengths(template)
+        except ValueError:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+
+        components: dict[int, bytes] = {}
+        offset = 0
+        for component_tag, length in lengths:
+            components[component_tag] = concatenated[offset : offset + length]
+            offset += length
+
+        if offset != len(concatenated):
+            return response(b"", SW_INCORRECT_PARAMETERS)
+
+        scalar = components.get(_TAG_PRIVATE_SCALAR)
+        if not scalar:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+
+        algorithm_id = self.algorithm_attributes[slot][0]
+        try:
+            if algorithm_id == _ALGO_ID_EDDSA:
+                private_key: _PrivateKey = ed25519.Ed25519PrivateKey.from_private_bytes(
+                    scalar
+                )
+            elif algorithm_id == _ALGO_ID_ECDH:
+                private_key = x25519.X25519PrivateKey.from_private_bytes(scalar)
+            else:
+                # Unreachable while `_put_data`'s algorithm-attributes branch only ever
+                # accepts the two curve25519 shapes -- guarded anyway, same reasoning as
+                # `_generate_asymmetric_key_pair`'s own equivalent branch.
+                return response(b"", SW_INCORRECT_PARAMETERS)
+        except ValueError:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+
+        self.subkeys[slot] = True
+        self.private_keys[slot] = private_key
         return response(b"", SW_OK)
 
     def _pw_for(self, p2: int) -> _Password | None:

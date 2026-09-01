@@ -103,6 +103,55 @@ def decode_ber_length(data: bytes) -> tuple[int, bytes] | None:
     return int.from_bytes(data[1 : 1 + width], "big"), data[1 + width :]
 
 
+def _decode_tag(data: bytes) -> tuple[int, bytes]:
+    """The inverse of `tlv()`'s own tag encoding: one byte, or two when the first byte's
+    low five bits are all set ('1F') -- ISO/IEC 7816-4's multi-byte-tag marker, which is
+    exactly the bit pattern '7F'/'5F' (this module's own two-byte tags) share and
+    'B6'/'92'/'4D' and friends (this double's one-byte ones) do not."""
+    if not data:
+        raise ValueError("no tag to decode")
+    first = data[0]
+    if first & 0x1F == 0x1F:
+        if len(data) < 2:
+            raise ValueError("truncated two-byte tag")
+        return (first << 8) | data[1], data[2:]
+    return first, data[1:]
+
+
+def decode_tlv(data: bytes) -> list[tuple[int, bytes]]:
+    """Parse one level of BER-TLV objects (tag, length, value) out of `data`, stopping
+    once it is exhausted -- the inverse of `tlv()`, for the handful of DOs this double
+    needs to read out of a client's own request rather than only build for a response."""
+    entries: list[tuple[int, bytes]] = []
+    while data:
+        tag, data = _decode_tag(data)
+        parsed = decode_ber_length(data)
+        if parsed is None:
+            raise ValueError("truncated BER-TLV length")
+        length, data = parsed
+        if len(data) < length:
+            raise ValueError("BER-TLV value shorter than its declared length")
+        entries.append((tag, data[:length]))
+        data = data[length:]
+    return entries
+
+
+def decode_tlv_lengths(data: bytes) -> list[tuple[int, int]]:
+    """Like `decode_tlv`, but for a DO that holds only tag+length headers with no value
+    bytes of its own -- the OpenPGP card's Cardholder Private Key Template ('7F48'),
+    which declares the lengths of components that follow concatenated in a sibling DO
+    ('5F48') rather than carrying them itself (section 4.4.3.12)."""
+    entries: list[tuple[int, int]] = []
+    while data:
+        tag, data = _decode_tag(data)
+        parsed = decode_ber_length(data)
+        if parsed is None:
+            raise ValueError("truncated BER-TLV length")
+        length, data = parsed
+        entries.append((tag, length))
+    return entries
+
+
 def tlv(tag: int, value: bytes) -> bytes:
     """BER-TLV encoding of one data object: a 1- or 2-byte tag (2-byte tags are those
     whose low byte of the first byte would be '1F', per ISO/IEC 7816-4 -- OpenPGP's own

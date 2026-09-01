@@ -18,6 +18,8 @@ import unittest
 from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware-double"))
 
@@ -180,6 +182,115 @@ class OpenPGPKeyGeneration(unittest.TestCase):
         applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
         for tag in (0xC7, 0xC8, 0xC9, 0xCE, 0xCF, 0xD0):
             self.assertEqual(applet.handle(_c(0x00, 0xDA, 0x00, tag, b"\xaa")), SW_OK)
+
+
+def _key_import_body(crt_tag: int, scalar: bytes) -> bytes:
+    """One Extended Header List DO ('4D'), section 4.4.3.12: a CRT tag selecting the
+    slot, the Cardholder Private Key Template ('7F48', tag+length headers only, no
+    value bytes), then the concatenated component data ('5F48') those headers describe
+    -- here, just the private scalar under component tag '92'."""
+    crt = bytes([crt_tag, 0x00])
+    template = bytes([0x92, len(scalar)])
+    concatenated = scalar
+    inner = (
+        crt
+        + bytes([0x7F, 0x48, len(template)])
+        + template
+        + bytes([0x5F, 0x48, len(concatenated)])
+        + concatenated
+    )
+    return bytes([0x4D, len(inner)]) + inner
+
+
+class OpenPGPKeyImport(unittest.TestCase):
+    """Task 10: PUT DATA (P1 '3F' P2 'FF') key import, `copy-to-card`'s own APDU."""
+
+    def test_imports_a_signing_key_into_the_sig_slot(self):
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        scalar = Ed25519PrivateKey.generate().private_bytes_raw()
+
+        body = _key_import_body(0xB6, scalar)
+        self.assertEqual(applet.handle(_c(0x00, 0xDB, 0x3F, 0xFF, body)), SW_OK)
+
+        self.assertTrue(applet.subkeys["sig"])
+        self.assertEqual(applet.private_keys["sig"].private_bytes_raw(), scalar)
+
+    def test_imports_a_decryption_key_as_x25519_into_the_dec_slot(self):
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        scalar = X25519PrivateKey.generate().private_bytes_raw()
+
+        body = _key_import_body(0xB8, scalar)
+        self.assertEqual(applet.handle(_c(0x00, 0xDB, 0x3F, 0xFF, body)), SW_OK)
+
+        self.assertTrue(applet.subkeys["dec"])
+        self.assertEqual(applet.private_keys["dec"].private_bytes_raw(), scalar)
+        self.assertIsInstance(applet.private_keys["dec"], X25519PrivateKey)
+
+    def test_the_imported_key_actually_signs(self):
+        """Structural APDU coverage alone would not be enough -- the imported key must
+        actually work, the same standard task 09 held GENERATE to."""
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        private_key = Ed25519PrivateKey.generate()
+        scalar = private_key.private_bytes_raw()
+
+        applet.handle(_c(0x00, 0xDB, 0x3F, 0xFF, _key_import_body(0xB6, scalar)))
+        applet.handle(_c(0x00, 0x20, 0x00, 0x81, b"123456"))
+
+        message = b"proof this is the imported key, not a generated one"
+        result = applet.handle(_c(0x00, 0x2A, 0x9E, 0x9A, message))
+        self.assertEqual(result[-2:], SW_OK)
+        private_key.public_key().verify(result[:-2], message)  # raises if invalid
+
+    def test_refused_without_admin_pin(self):
+        applet = OpenPGPApplet()
+        scalar = Ed25519PrivateKey.generate().private_bytes_raw()
+        self.assertEqual(
+            applet.handle(_c(0x00, 0xDB, 0x3F, 0xFF, _key_import_body(0xB6, scalar))),
+            b"\x69\x82",
+        )
+
+    def test_refuses_a_body_with_no_extended_header_list(self):
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        self.assertEqual(
+            applet.handle(_c(0x00, 0xDB, 0x3F, 0xFF, b"\xaa\x01\x00")), b"\x6a\x80"
+        )
+
+    def test_refuses_an_unrecognised_crt_tag(self):
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        scalar = Ed25519PrivateKey.generate().private_bytes_raw()
+        self.assertEqual(
+            applet.handle(_c(0x00, 0xDB, 0x3F, 0xFF, _key_import_body(0x00, scalar))),
+            b"\x6a\x80",
+        )
+
+    def test_ignores_a_public_key_component_rather_than_requiring_one(self):
+        """`import_format` stays `None` here (no `algorithm_information_cached()`
+        modelled) -- a '99' component, had one arrived, must not be required or make
+        the import fail."""
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        scalar = Ed25519PrivateKey.generate().private_bytes_raw()
+        public = bytes(range(32))
+
+        crt = bytes([0xB6, 0x00])
+        template = bytes([0x92, len(scalar), 0x99, len(public)])
+        concatenated = scalar + public
+        inner = (
+            crt
+            + bytes([0x7F, 0x48, len(template)])
+            + template
+            + bytes([0x5F, 0x48, len(concatenated)])
+            + concatenated
+        )
+        body = bytes([0x4D, len(inner)]) + inner
+
+        self.assertEqual(applet.handle(_c(0x00, 0xDB, 0x3F, 0xFF, body)), SW_OK)
+        self.assertEqual(applet.private_keys["sig"].private_bytes_raw(), scalar)
 
 
 class OpenPGPComputeDigitalSignature(unittest.TestCase):
