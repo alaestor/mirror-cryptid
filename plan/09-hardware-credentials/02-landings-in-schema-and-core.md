@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/core
   - scope/schema
-status: doing
+status: done
 blocked-by:
   - "[[plan/09-hardware-credentials/01-grilling-landing-credentials-on-a-token]]"
 ---
@@ -68,10 +68,12 @@ decides. `docs/schema.md#landing` is the reference for the option shapes.
       remains is confirming a real device-side cache (`age-plugin-yubikey --pin-policy
       once`) actually behaves this way once one exists --
       [[plan/09-hardware-credentials/04-age-on-the-piv-applet]]'s own checklist item.
-- [ ] Reset annotation enumerates landings on the applet, slot-scoped where the applet has
+- [x] Reset annotation enumerates landings on the applet, slot-scoped where the applet has
       slots -- `endangered.by` now walks `landings` (was `credentials.<name>.device`) and
-      names the right credentials; it does not yet carry `landing.config.slot` into the
-      annotation, since no real plugin publishes `slot` yet to make that meaningful
+      names the right credentials, and carries `landing.config.slot` into the annotation
+      where the landing declares one (`age`'s PIV landings, `docs/schema.md`'s
+      `config.slot`) -- `pgp`'s landings still declare none, by design, and are named
+      plainly as before
 - [x] A read-only verb never prompts: `probe` answers `exists: null` where it would have to
       ask for a PIN, rather than asking (ADR-0068); `declared_exists` no longer blames the
       vault for a landing's `exists: null`

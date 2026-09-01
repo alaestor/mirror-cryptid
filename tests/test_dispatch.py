@@ -5,6 +5,7 @@ before any mutation, one prompt covers the invocation, and `apply` never runs wi
 `plan` that computed the budget.
 """
 
+import copy
 import io
 import os
 import tempfile
@@ -933,6 +934,19 @@ class Destruction(Plugged):
         _, printed = self.invoke("plan", "yubikey-primary.openpgp")
 
         self.assertIn("endangers alice/token", printed)
+
+    def test_a_reset_names_the_slot_a_landing_declares(self):
+        # `age`'s PIV landings declare `config.slot`; the fake here stands in for one --
+        # the annotation carries it because a PIV reset endangering a named slot is a
+        # more specific fact than the credential name alone (endangered.py's docstring).
+        manifest = copy.deepcopy(MANIFEST_WITH_DEVICE)
+        manifest["landings"]["alice/token/yubikey-primary"]["config"]["slot"] = "82"
+        with patch("cryptid.cli.Manifest.read", lambda _: Manifest(manifest)):
+            self.answers(actions=DESTRUCTIVE, applet="openpgp")
+
+            _, printed = self.invoke("plan", "yubikey-primary.openpgp")
+
+        self.assertIn("endangers alice/token (slot 82)", printed)
 
     def test_a_credential_on_another_applet_is_not_endangered(self):
         # The reset is applet-scoped, so a credential landing on PIV survives an OpenPGP

@@ -13,6 +13,15 @@ docs/plugins.md#applet-provisioning).
 Applet-scoped rather than device-wide, because the reset is: the OpenPGP subkeys on a token
 whose PIV is being wiped are not endangered, and naming them would be the false alarm
 ADR-0055 exists to prevent.
+
+Slot-scoped where the applet has slots to be scoped by: `age`'s PIV landings each declare
+`config.slot` (docs/schema.md's `config.slot`, one of the twenty PIV retired slots) — real,
+mandatory, and already meaningful the way `pgp`'s landings, which declare no such field
+(SIG/DEC/AUT follow one-to-one from `purpose`, so a `slot` field there would only let an
+operator declare a contradiction), are not. Named when present rather than folded into a
+device-wide warning, because a PIV reset endangering `alice/age-key` in slot `82` is a more
+specific fact than "some age credential is on this token" -- the operator who declared the
+slot gets it echoed back, not silently dropped.
 """
 
 from .home import Home
@@ -21,7 +30,8 @@ from .plugins import PluginError, applet
 
 
 def by(target: Target, manifest: Manifest, home: Home) -> tuple[str, ...]:
-    """The credentials landed onto this target's device *and* its applet.
+    """The credentials landed onto this target's device *and* its applet, each named
+    with its `config.slot` where the landing declares one (this module's own docstring).
 
     Empty is the ordinary answer today and is not a failure: no credential plugin lands on
     hardware yet, so nothing publishes a `landing` and no reset endangers anything. It
@@ -50,7 +60,11 @@ def by(target: Target, manifest: Manifest, home: Home) -> tuple[str, ...]:
             # short list beats no list.
             continue
 
-        if where == landing:
-            endangered.append(entry["credential"])
+        if where != landing:
+            continue
+
+        slot = entry.get("config", {}).get("slot")
+        name = entry["credential"]
+        endangered.append(f"{name} (slot {slot})" if slot else name)
 
     return tuple(endangered)
