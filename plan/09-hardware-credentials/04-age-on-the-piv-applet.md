@@ -120,14 +120,14 @@ than an opaque tool error.
       the proof's failure message naming both members and the clashing stanza labels
 - [ ] `--pin-policy once` interacts with core's (device, applet) ordering -- confirm the
       cache survives a same-applet batch and that the fallback engages when it cannot.
-      Blocked empirically, not just unattempted: `age-plugin-yubikey` itself cannot yet
-      reach a key this session minted on the double at all --
+      Was blocked empirically -- `age-plugin-yubikey` could not reach a key minted on the
+      double at all -- but that block is now closed:
       [[plan/07-hardware-simulation/08-the-piv-responder-generates-keys]] closed the
-      responder's own GENERATE/retired-slot gap and confirmed `ykman piv keys
-      generate`/`certificates generate` both work for real against it, but
-      `age-plugin-yubikey --identity --serial ... --slot ...` against the same card in
-      the same harness session fails with `PC/SC error: The requested protocols are
-      incompatible with the protocol currently in use with the smart card` -- a
-      `06-the-virtual-reader`/`client.py` PC/SC protocol-negotiation gap, not a
-      responder one, surfaced only once a second real tool (not `oct`/`ykman`) connects.
-      Needs its own investigation before this item is reachable at all.
+      responder's own GENERATE/retired-slot gap, and
+      [[plan/07-hardware-simulation/06-the-virtual-reader]] closed the `client.py`-own
+      PC/SC protocol-negotiation gap right behind it (`ATR` declared T=0 only;
+      `age-plugin-yubikey`'s dependency requests T=1 specifically, matching a real
+      YubiKey). `ykman piv keys generate`/`certificates generate` then
+      `age-plugin-yubikey --identity --serial ... --slot ...`, all three in one harness
+      session, now succeed end to end. This item itself -- the PIN-policy-cache/ordering
+      question -- is unstarted, not re-attempted yet this session.

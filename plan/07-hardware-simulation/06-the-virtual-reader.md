@@ -45,19 +45,28 @@ counters have no `oct` path, so they stay with the `ykman` stand-in.
       its absence in CI recorded rather than silently tolerated (the posture ADR-0052 set
       for tier two, and ADR-0063 restates for an unavailable harness)
 - [x] Keep the client free of cryptid's vocabulary and imports
-- [ ] PIV applet driven by `age-plugin-yubikey` -- blocked, but the responder-side gap this
-      item originally named is closed
+- [x] PIV applet driven by `age-plugin-yubikey` -- the responder-side gap this item
+      originally named closed first
       ([[plan/07-hardware-simulation/08-the-piv-responder-generates-keys]]: real P-256
       keygen, retired-slot key references, and certificate storage all now work, confirmed
       with a real `ykman piv keys generate`/`certificates generate` sequence against the
-      double). What blocks the claim now is this module's own: `age-plugin-yubikey
-      --identity --serial ... --slot ...`, run against the same card in the same harness
-      session right after that `ykman` sequence, fails with `PC/SC error: The requested
-      protocols are incompatible with the protocol currently in use with the smart card`
-      -- a protocol-negotiation gap in `client.py`/vpcd's own handling, surfaced only once
-      a client other than `oct`/`ykman` connects. Not investigated further this session;
-      see [[plan/09-hardware-credentials/04-age-on-the-piv-applet]]'s `--pin-policy once`
-      item, which inherits this block.
+      double), then a second, `client.py`-own gap surfaced right behind it:
+      `age-plugin-yubikey --identity --serial ... --slot ...`, run against the same card
+      in the same harness session right after that `ykman` sequence, failed with `PC/SC
+      error: The requested protocols are incompatible with the protocol currently in use
+      with the smart card`. Root-caused, not just reproduced: `ATR` (module-level constant
+      above) declared T=0 only, which `ykman`/`oct` never noticed (both request T0|T1, so
+      pcscd happily gave them T=0) but `age-plugin-yubikey`'s own dependency
+      (`yubikey.rs`, via the `pcsc` crate) requests `Protocols::T1` specifically, matching
+      a real YubiKey -- pcscd's `SCardConnect` refuses that against a T=0-only ATR. Fixed
+      by giving `ATR` real T=1 interface bytes (TD1/TD2) and a correct TCK, found by
+      tracing pcsclite's own `ATRDecodeAtr` (`src/atrhandler.c`) against a first, wrong,
+      attempt that put the "TDi present" flag in the wrong bit of Y1 (7816-3's own
+      TA/TB/TC/TD bit order is low-to-high, '1/2/4/8', not high-to-low) and so was
+      silently parsed as T=0 regardless. Verified for real: `ykman piv keys
+      generate`/`certificates generate` then `age-plugin-yubikey --identity --serial ...
+      --slot ...`, all three in one harness session, now succeed end to end and print a
+      real `AGE-PLUGIN-YUBIKEY-...` identity.
 - [x] Update `docs/tooling.md`'s uncoverable list and `docs/adr/0052-*` if building this
       surfaces a claim that turns out not to be provable even by a bespoke double
 
@@ -135,4 +144,8 @@ Task 6 (`docs/tooling.md`/`docs/adr/0052-*`) closes with the empirical gaps fold
 this outcome, not a new documented limitation: once the discovery-layer and reset-
 semantics gaps above were fixed, all three claims held end to end through the real tools,
 so nothing turned out to be unprovable even by this double. PIV via `age-plugin-yubikey`
-(task 5) stays open, blocked on [[plan/09-hardware-credentials]] as noted.
+(task 5) is now closed too, one session later: the T=1 ATR gap above was the only thing
+left blocking it, found and fixed by driving `age-plugin-yubikey` for real against the
+double and tracing `pcsclite`'s own ATR-decoding source, not by reasoning about the ISO
+7816-3 spec alone -- the same idiom that closed this task's first three gaps.
+[[plan/09-hardware-credentials/04-age-on-the-piv-applet]] no longer inherits this block.

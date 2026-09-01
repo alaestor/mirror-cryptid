@@ -66,9 +66,16 @@ _VPCD_CONTROL_VALUES = frozenset(
     {VPCD_CTRL_OFF, VPCD_CTRL_ON, VPCD_CTRL_RESET, VPCD_CTRL_ATR}
 )
 
-# Minimal, spec-valid ISO/IEC 7816-3 ATR: TS='3B' (direct convention), T0='08' (zero
-# interface bytes, so T=0 applies implicitly; 8 historical bytes follow). The 8 historical
-# bytes are the YubiKey 4 vector the `openpgp-card` crate's own test suite carries
+# Spec-valid ISO/IEC 7816-3 ATR, T=1: TS='3B' (direct convention), T0='88' (Y1 nibble
+# '8' -> only TD1 is present -- ISO/IEC 7816-3 5.1.3's own bit order is TA/TB/TC/TD from
+# the *low* bit up, '1/2/4/8', not high-to-low, so 'only TDi' is Y1 bit 0x08, not 0x01;
+# found by tracing pcsclite's own `ATRDecodeAtr` (`src/atrhandler.c`) against this ATR's
+# first, wrong, attempt (Y1='1', which pcsclite read as 'only TAi present' and so never
+# saw a TDi at all, silently defaulting to T=0) -- K=8 -> 8 historical bytes follow),
+# TD1='81' (Y2 nibble '8' -> TD2 only follows, T=1), TD2='01' (Y3 nibble '0' -> no further
+# interface bytes, T=1 restated). The 8 historical bytes are unchanged from this ATR's
+# original T=0-only form
+# and remain the YubiKey 4 vector the `openpgp-card` crate's own test suite carries
 # (`ocard/data/historical.rs::test_yk4`) verbatim: category indicator '00' (o-card 3.4.1
 # pg 44 requires this exact value), a compact-TLV Card Capabilities DO ('73 00 00 80' --
 # command chaining claimed, extended Lc/Le and extended length information both not),
@@ -77,8 +84,24 @@ _VPCD_CONTROL_VALUES = frozenset(
 # in particular) reject a shorter or non-conforming historical-bytes block outright, even
 # though nothing else about the ATR itself changed when `Card` below started actually
 # implementing the chaining this DO claims -- extended Lc/Le still is not, and must not
-# become, true here.
-ATR = bytes([0x3B, 0x08, 0x00, 0x73, 0x00, 0x00, 0x80, 0x05, 0x90, 0x00])
+# become, true here. 'FE' closes the ATR: TCK, the XOR of every byte from T0 through the
+# last historical byte, mandatory once a protocol other than T=0-only is declared (ISO/IEC
+# 7816-3 8.2.5) -- omitted from the original T=0-only ATR because it was, correctly,
+# optional there.
+#
+# T=1 (not T=0) because that's what real YubiKey CCID interfaces actually negotiate --
+# found by driving `age-plugin-yubikey` for real against this double and reading the
+# error it gave, not by reasoning about the spec alone (plan/07-hardware-simulation/06's
+# own idiom for this class of gap). `ykman`/`oct` (pyscard/opensc-pkcs11, both requesting
+# T0|T1 as acceptable) never surfaced this: pcscd happily fell back to T=0, the only
+# protocol this ATR declared as available. `age-plugin-yubikey`'s own dependency
+# (`yubikey.rs`, via the `pcsc` crate) requests `Protocols::T1` specifically, matching a
+# real YubiKey -- against a T=0-only ATR, pcscd's `SCardConnect` returns
+# `SCARD_E_PROTO_MISMATCH` ("The requested protocols are incompatible with the protocol
+# currently in use with the smart card"), since T=1 was never on offer.
+ATR = bytes(
+    [0x3B, 0x88, 0x81, 0x01, 0x00, 0x73, 0x00, 0x00, 0x80, 0x05, 0x90, 0x00, 0x6E]
+)
 
 # AID prefixes/values, from the specs 05's applets are themselves verified against: the
 # OpenPGP card 3.4 spec section 6 registers 'D2 76 00 01 24 01' as the RID+category, with
