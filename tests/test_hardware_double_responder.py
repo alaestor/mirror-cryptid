@@ -17,9 +17,10 @@ import sys
 import unittest
 from pathlib import Path
 
-from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.hazmat.primitives.asymmetric import ec, utils
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+from cryptography.hazmat.primitives.hashes import SHA256
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware-double"))
 
@@ -588,8 +589,37 @@ class PIVKeyGeneration(unittest.TestCase):
 
         response = applet.handle(_c(0x00, 0x47, 0x00, 0x9A, b"\xac\x03\x80\x01\x11"))
         self.assertEqual(response[-2:], SW_OK)
-        self.assertEqual(applet.keys.keys(), {"auth"})
-        self.assertIsInstance(applet.keys["auth"], ec.EllipticCurvePrivateKey)
+        self.assertEqual(applet.keys.keys(), {0x9A})
+        self.assertIsInstance(applet.keys[0x9A], ec.EllipticCurvePrivateKey)
+
+    def test_generates_and_signs_on_a_retired_slot(self):
+        """`age-plugin-yubikey` discovers identities by scanning PIV's twenty retired
+        slots ('82'-'95'), not the four standard ones -- confirmed against
+        `yubikit.piv.SLOT`'s own `RETIRED1`..`RETIRED20`, driving GENERATE against one
+        empirically found ambiguous when this responder only recognised the four
+        standard `yubikit`-named key references."""
+        applet = PIVApplet()
+        encrypted_witness = applet.handle(
+            _c(0x00, 0x87, 0x00, 0x9B, b"\x7c\x02\x80\x00")
+        )[4:12]
+        witness = triple_des_ecb_decrypt(encrypted_witness, applet.management_key)
+        challenge = bytes(range(1, 9))
+        body = b"\x7c\x16\x80\x08" + witness + b"\x81\x08" + challenge + b"\x82\x00"
+        applet.handle(_c(0x00, 0x87, 0x00, 0x9B, body))
+
+        response = applet.handle(_c(0x00, 0x47, 0x00, 0x82, b"\xac\x03\x80\x01\x11"))
+        self.assertEqual(response[-2:], SW_OK)
+        self.assertEqual(applet.keys.keys(), {0x82})
+
+        digest = bytes(range(32))
+        sign_body = b"\x7c\x26\x82\x00\x81\x20" + digest
+        signed = applet.handle(_c(0x00, 0x87, 0x11, 0x82, sign_body))
+        self.assertEqual(signed[-2:], SW_OK)
+
+        public_key = applet.keys[0x82].public_key()
+        [(_, outer_value)] = decode_tlv(signed[:-2])
+        [(_, signature)] = decode_tlv(outer_value)
+        public_key.verify(signature, digest, ec.ECDSA(utils.Prehashed(SHA256())))
 
 
 class PIVReset(unittest.TestCase):
@@ -609,7 +639,7 @@ class PIVReset(unittest.TestCase):
         body = b"\x7c\x16\x80\x08" + witness + b"\x81\x08" + challenge + b"\x82\x00"
         applet.handle(_c(0x00, 0x87, 0x00, 0x9B, body))
         applet.handle(_c(0x00, 0x47, 0x00, 0x9A, b"\xac\x03\x80\x01\x11"))
-        self.assertEqual(applet.keys.keys(), {"auth"})
+        self.assertEqual(applet.keys.keys(), {0x9A})
 
         for _ in range(3):
             applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"000000\xff\xff"))

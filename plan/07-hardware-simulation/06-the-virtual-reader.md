@@ -45,12 +45,19 @@ counters have no `oct` path, so they stay with the `ykman` stand-in.
       its absence in CI recorded rather than silently tolerated (the posture ADR-0052 set
       for tier two, and ADR-0063 restates for an unavailable harness)
 - [x] Keep the client free of cryptid's vocabulary and imports
-- [ ] PIV applet driven by `age-plugin-yubikey` -- blocked: needs the age hardware path
-      ([[plan/09-hardware-credentials/04-age-on-the-piv-applet]]). That task's design is
-      settled (`ykman` provisions the slot; the plugin only reads), and it names what this
-      double still cannot do: `piv.py`'s GENERATE returns an empty `7F 49 00` and there is
-      no PUT DATA, so no real P-256 key and no certificate object to discover. Reaching the
-      claim needs on-card keygen and certificate storage in the responder first.
+- [ ] PIV applet driven by `age-plugin-yubikey` -- blocked, but the responder-side gap this
+      item originally named is closed
+      ([[plan/07-hardware-simulation/08-the-piv-responder-generates-keys]]: real P-256
+      keygen, retired-slot key references, and certificate storage all now work, confirmed
+      with a real `ykman piv keys generate`/`certificates generate` sequence against the
+      double). What blocks the claim now is this module's own: `age-plugin-yubikey
+      --identity --serial ... --slot ...`, run against the same card in the same harness
+      session right after that `ykman` sequence, fails with `PC/SC error: The requested
+      protocols are incompatible with the protocol currently in use with the smart card`
+      -- a protocol-negotiation gap in `client.py`/vpcd's own handling, surfaced only once
+      a client other than `oct`/`ykman` connects. Not investigated further this session;
+      see [[plan/09-hardware-credentials/04-age-on-the-piv-applet]]'s `--pin-policy once`
+      item, which inherits this block.
 - [x] Update `docs/tooling.md`'s uncoverable list and `docs/adr/0052-*` if building this
       surfaces a claim that turns out not to be provable even by a bespoke double
 

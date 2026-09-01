@@ -119,4 +119,15 @@ than an opaque tool error.
 - [x] The break-glass credential and the `mutually-encryptable` group over the pair, with
       the proof's failure message naming both members and the clashing stanza labels
 - [ ] `--pin-policy once` interacts with core's (device, applet) ordering -- confirm the
-      cache survives a same-applet batch and that the fallback engages when it cannot
+      cache survives a same-applet batch and that the fallback engages when it cannot.
+      Blocked empirically, not just unattempted: `age-plugin-yubikey` itself cannot yet
+      reach a key this session minted on the double at all --
+      [[plan/07-hardware-simulation/08-the-piv-responder-generates-keys]] closed the
+      responder's own GENERATE/retired-slot gap and confirmed `ykman piv keys
+      generate`/`certificates generate` both work for real against it, but
+      `age-plugin-yubikey --identity --serial ... --slot ...` against the same card in
+      the same harness session fails with `PC/SC error: The requested protocols are
+      incompatible with the protocol currently in use with the smart card` -- a
+      `06-the-virtual-reader`/`client.py` PC/SC protocol-negotiation gap, not a
+      responder one, surfaced only once a second real tool (not `oct`/`ykman`) connects.
+      Needs its own investigation before this item is reachable at all.

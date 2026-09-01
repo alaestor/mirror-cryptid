@@ -41,7 +41,12 @@ source:
   template, since RSA/decrypt/key-agreement are not modelled.
 - GENERATE ASYMMETRIC KEY PAIR (INS '47'), section 3.2.5 -- P2 is the key-reference slot,
   data is `AC <len> 80 01 <algorithm>`; only algorithm '11' (ECCP256) is implemented
-  (ADR-0072). Requires management-key authentication, like a real card.
+  (ADR-0072). Requires management-key authentication, like a real card. Any of the four
+  standard key references ('9A'/'9C'/'9D'/'9E') or the twenty "retired" ones ('82'-'95')
+  is accepted (`_KEY_REFERENCES`) -- `age-plugin-yubikey` discovers identities by
+  scanning exactly the retired range (`yubikit.piv.SLOT`'s own `RETIRED1`..`RETIRED20`),
+  found empirically driving a real `ykman piv keys generate ... 82` against an earlier
+  version of this responder that only recognised the four standard slots.
 - GET/PUT DATA (INS 'CB'/'DB'), section 3.1.2, P1/P2 always '3F FF' -- generic object
   storage keyed by the request's own '5C'-tagged object ID, so `ykman piv certificates
   generate`'s self-signed certificate (opaque to this responder) round-trips. PUT DATA
@@ -98,7 +103,20 @@ _DEFAULT_RETRIES = 3
 _KEY_REF_PIN = 0x80
 _KEY_REF_PUK = 0x81
 _KEY_REF_MGMT = 0x9B
-_CRT_TO_SLOT = {0x9A: "auth", 0x9C: "sign", 0x9D: "keyMgmt", 0x9E: "cardAuth"}
+# The four standard PIV key references plus all twenty "retired" ones ('82'-'95') --
+# `age-plugin-yubikey` discovers identities by scanning exactly this retired range
+# (`yubikit.piv.SLOT`'s own `RETIRED1`..`RETIRED20`, confirmed against
+# `key::manage`/`key::list_slots` in `age-plugin-yubikey`'s own `src/key.rs`, not
+# `--help`, which never enumerates them), so this responder has to accept a GENERATE/sign
+# on any of them, not only the four `yubikit` names symbolically -- there is nothing
+# semantically distinct about a retired slot's own key reference, it is simply a
+# reference this responder had never been asked to model before. `self.keys`/
+# `self.objects`' certificate object IDs are both keyed by this same raw byte rather
+# than a friendly per-slot name, since there are two dozen of them and no reason to
+# invent names the real card doesn't have either.
+_KEY_REFERENCES = frozenset(
+    {0x9A, 0x9C, 0x9D, 0x9E} | {slot for slot in range(0x82, 0x96)}
+)
 
 # SP 800-73-4's algorithm identifier for three-key Triple DES, the only management-key
 # algorithm this double models. `yubikit.piv.PivSession.authenticate` sends this as P1
@@ -182,10 +200,12 @@ class PIVApplet:
     management_key: bytes = _DEFAULT_MANAGEMENT_KEY
     pin_verified: bool = False
     management_key_authenticated: bool = False
-    # Real EC private keys (ADR-0074), keyed by slot -- never exported off this object;
+    # Real EC private keys (ADR-0074), keyed by the raw key-reference byte (P2 on both
+    # GENERATE and GENERAL AUTHENTICATE's sign shape -- `_KEY_REFERENCES`, the four
+    # standard slots plus all twenty retired ones) -- never exported off this object;
     # only the public point (GENERATE's own response) and signatures ever leave it, the
     # same shape a real card's own key isolation takes.
-    keys: dict[str, ec.EllipticCurvePrivateKey] = field(default_factory=dict)
+    keys: dict[int, ec.EllipticCurvePrivateKey] = field(default_factory=dict)
     # PUT DATA/GET DATA objects (SP 800-73-4 section 3.1.2), keyed by the raw object ID
     # bytes carried in tag '5C' -- generic blob storage, not certificate-shaped, since
     # nothing here needs to parse what a client stores (`ykman piv certificates
@@ -345,8 +365,7 @@ class PIVApplet:
         padding client-side, so what arrives here is exactly a P-256-sized (32-byte)
         digest, never the original message. Response mirrors the request's own template:
         `7C <len> 82 <len> <DER-encoded ECDSA signature>`."""
-        slot = _CRT_TO_SLOT.get(apdu.p2)
-        key = self.keys.get(slot) if slot is not None else None
+        key = self.keys.get(apdu.p2) if apdu.p2 in _KEY_REFERENCES else None
         if key is None:
             return response(b"", SW_INCORRECT_PARAMETERS)
 
@@ -431,8 +450,7 @@ class PIVApplet:
         # enforces neither) -- confirmed against `yubikit.piv.PivSession.generate_key`'s
         # own request shape, which carries no outer '7C' wrapper unlike GENERAL
         # AUTHENTICATE. Only `_ALGORITHM_ECCP256` is ever implemented, per ADR-0072.
-        slot = _CRT_TO_SLOT.get(apdu.p2)
-        if apdu.p1 != 0x00 or slot is None:
+        if apdu.p1 != 0x00 or apdu.p2 not in _KEY_REFERENCES:
             return response(b"", SW_INCORRECT_PARAMETERS)
         if not self.management_key_authenticated:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
@@ -441,7 +459,7 @@ class PIVApplet:
             return response(b"", SW_INCORRECT_PARAMETERS)
 
         private_key = ec.generate_private_key(ec.SECP256R1())
-        self.keys[slot] = private_key
+        self.keys[apdu.p2] = private_key
         point = private_key.public_key().public_bytes(
             Encoding.X962, PublicFormat.UncompressedPoint
         )
