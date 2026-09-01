@@ -1043,6 +1043,30 @@ class Landing(Plugin):
 
         return patch.object(plugin_pgp.tool, "oct", side_effect=answer)
 
+    def mock_sq(self, fingerprint: str):
+        """`plugin_pgp.tool.sq` stand-in: enough of `sq inspect`'s prose for
+        `scope.inspect` to read a fingerprint back out, for `copy-to-card`'s own read of
+        the source credential's certificate -- the same idiom `mock_oct` uses for `oct`."""
+        return patch.object(
+            plugin_pgp.tool, "sq", return_value=f"Fingerprint: {fingerprint}\n"
+        )
+
+    def seed_credential(self, name: str, fingerprint: str) -> None:
+        """A vault-resident secret and certificate for `name`, as `apply` on the
+        credential itself would leave behind -- `copy-to-card`'s own source material.
+        Content is unread except by the mocked `sq`/`oct` above, so placeholders stand in
+        for real key/certificate bytes."""
+        self.open_vault()
+        secret = plugin_pgp.scope.secret_artifact(self.home, name)
+        with generations.stage(secret) as staged:
+            (staged.path / plugin_pgp.constants.KEY).write_text("secret key material")
+            staged.commit()
+
+        public = plugin_pgp.scope.public_artifact(self.home, name)
+        with generations.stage(public) as staged:
+            (staged.path / plugin_pgp.constants.CERT).write_text("certificate material")
+            staged.commit()
+
     def seed_record(
         self, name: str, fingerprint: str, touch_policy: str = "Off"
     ) -> None:
@@ -1259,6 +1283,127 @@ class Landing(Plugin):
         self.assertEqual(len(undeclared), 1)
         self.assertEqual(undeclared[0]["level"], "info")
         self.assertIn(aut_fingerprint, undeclared[0]["message"])
+
+    def declare_copy_to_card(self) -> None:
+        """`alice/card-auth`: an `authentication` subkey, `offline` exposure -- vault-
+        resident, certified by `alice/primary` -- landed on `LANDING_DEVICE` through
+        `copy-to-card` rather than `generate-on-card` (ADR-0064/0065/0075)."""
+        self.schema["credentials"]["alice/card-auth"] = {
+            "type": "pgp",
+            "purpose": "authentication",
+            "exposure": "offline",
+            "config": {
+                "algorithm": "ed25519",
+                "userids": [],
+                "certifiedBy": "alice/primary",
+            },
+        }
+        self.schema["landings"]["alice/card-auth/yubikey-primary"] = {
+            "type": "pgp",
+            "credential": "alice/card-auth",
+            "device": LANDING_DEVICE,
+            "recipe": "copy-to-card",
+            "serial": LANDING_SERIAL,
+            "config": {"touchPolicy": "Off"},
+        }
+        self.manifest = manifest.Manifest(self.schema)
+
+    def test_copy_to_card_refuses_a_hardware_exposure_credential(self):
+        self.declare_copy_to_card()
+        self.schema["credentials"]["alice/card-auth"]["exposure"] = "hardware"
+        self.manifest = manifest.Manifest(self.schema)
+        target = self.request("plan", "alice/card-auth/yubikey-primary")["target"]
+
+        with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
+            plugin_pgp.landing.check_landing_scope(target, self.schema)
+
+        self.assertIn("offline", str(refusal.exception))
+
+    def test_generate_on_card_refuses_an_offline_exposure_credential(self):
+        self.schema["credentials"]["alice/card-decrypt"]["exposure"] = "offline"
+        self.manifest = manifest.Manifest(self.schema)
+        target = self.request("plan", "alice/card-decrypt/yubikey-primary")["target"]
+
+        with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
+            plugin_pgp.landing.check_landing_scope(target, self.schema)
+
+        self.assertIn("hardware", str(refusal.exception))
+
+    def test_copy_to_card_refuses_before_the_source_credential_has_a_secret(self):
+        self.declare_copy_to_card()
+        self.open_vault()
+
+        with self.mock_oct({0: {}}):
+            with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
+                self.run_verb("plan", "alice/card-auth/yubikey-primary")
+
+        self.assertIn("no vault-resident secret", str(refusal.exception))
+
+    def test_an_empty_slot_plans_a_copy_from_the_vault(self):
+        self.declare_copy_to_card()
+        fingerprint = "AUT0000000000000000000000000000000000DD"
+        self.seed_credential("alice/card-auth", fingerprint)
+
+        with self.mock_oct({0: {}}), self.mock_sq(fingerprint):
+            planned = self.run_verb("plan", "alice/card-auth/yubikey-primary")
+
+        self.assertEqual(planned["actions"][0]["kind"], "derived")
+        self.assertIn("copy", planned["actions"][0]["summary"])
+        self.assertNotIn({"pin": f"{LANDING_DEVICE}.openpgp.user"}, planned["requires"])
+
+    def test_apply_imports_the_named_fingerprint_into_its_own_slot_only(self):
+        self.declare_copy_to_card()
+        fingerprint = "AUT0000000000000000000000000000000000DD"
+        self.seed_credential("alice/card-auth", fingerprint)
+
+        secrets, _ = plugins.deliver(
+            {f"pin:{LANDING_DEVICE}.openpgp.admin": b"12345678"}
+        )
+        after = {"authentication_key": landing_slot(fingerprint)}
+
+        with (
+            self.mock_oct({0: {}, 1: after}),
+            self.mock_sq(fingerprint),
+            patch.object(plugin_pgp.tool, "run") as run,
+            patch.object(
+                plugin_pgp.tool, "run_fd_paths", return_value=""
+            ) as run_fd_paths,
+        ):
+            applied = self.run_verb("apply", "alice/card-auth/yubikey-primary", secrets)
+
+        argv = run_fd_paths.call_args.args[0]
+        self.assertIn("import", argv)
+        self.assertIn("--aut-fp", argv)
+        self.assertIn(fingerprint, argv)
+        self.assertNotIn("--sig-fp", argv)
+        self.assertNotIn("--dec-fp", argv)
+        run.assert_called_once()
+        self.assertIn("touch", run.call_args.args[0])
+
+        self.assertEqual(applied["observed"]["fingerprint"], fingerprint)
+
+        record = json.loads(
+            (
+                generations.current(
+                    plugin_pgp.scope.public_artifact(
+                        self.home, "alice/card-auth/yubikey-primary"
+                    )
+                ).path
+                / plugin_pgp.landing.LANDING_RECORD
+            ).read_text()
+        )
+        self.assertEqual(record["fingerprint"], fingerprint)
+
+    def test_a_copy_to_card_slot_already_matching_is_a_noop(self):
+        self.declare_copy_to_card()
+        fingerprint = "AUT0000000000000000000000000000000000DD"
+        self.seed_credential("alice/card-auth", fingerprint)
+        self.seed_record("alice/card-auth/yubikey-primary", fingerprint)
+
+        with self.mock_oct({0: {"authentication_key": landing_slot(fingerprint)}}):
+            applied = self.run_verb("apply", "alice/card-auth/yubikey-primary")
+
+        self.assertEqual(applied["actions"], [])
 
 
 if __name__ == "__main__":

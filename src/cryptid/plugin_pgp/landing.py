@@ -1,7 +1,7 @@
 """Landing an on-card keyset (SIG/DEC/AUT) on the OpenPGP applet: `plan`/`apply`/`probe`
-for a `landings`-kind target, and the `generate-on-card` recipe those answer for
-(ADR-0064, ADR-0065). `copy-to-card` is declared in the schema module but not implemented
-here yet.
+for a `landings`-kind target, and both recipes those answer for (ADR-0064, ADR-0065):
+`generate-on-card`, which mints, and `copy-to-card`, which stages a copy of an already
+vault-resident secret (`oct admin import`) without disturbing it.
 
 **The model, per ADR-0075/ADR-0076.** `oct admin generate` mints one certificate per
 invocation, unconditionally -- confirmed against `openpgp-card`'s own source
@@ -43,6 +43,7 @@ overwrite what it did not make.
 
 import json
 import os
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -51,10 +52,13 @@ from ..home import Home
 from . import scope, tool
 from .constants import (
     APPLET,
+    CERT,
     COPY_TO_CARD,
     GENERATE_ON_CARD,
+    KEY,
     LANDING_RECORD,
     OCT_ALGORITHMS,
+    PURPOSE_IMPORT_FLAG,
     PURPOSE_SLOT,
     PURPOSE_TOUCH_SLOT,
 )
@@ -110,17 +114,10 @@ def check_landing_scope(
     carried by reference (`landings.<credential>.<device>` names it, ADR-0064) rather than
     declared twice."""
     attributes = target["attributes"]
+    recipe = attributes["recipe"]
 
-    if attributes["recipe"] == COPY_TO_CARD:
-        raise Refused(
-            f"'{target['name']}' selects '{COPY_TO_CARD}', which this plugin's landing "
-            "apply does not implement yet -- only 'generate-on-card' does"
-        )
-
-    if attributes["recipe"] != GENERATE_ON_CARD:
-        raise Refused(
-            f"'{target['name']}' selects an unknown recipe '{attributes['recipe']}'"
-        )
+    if recipe not in (GENERATE_ON_CARD, COPY_TO_CARD):
+        raise Refused(f"'{target['name']}' selects an unknown recipe '{recipe}'")
 
     credential = schema.get("credentials", {}).get(attributes["credential"])
 
@@ -146,10 +143,18 @@ def check_landing_scope(
             f"{', '.join(PURPOSE_SLOT)}"
         )
 
-    if credential["exposure"] != "hardware":
+    # `generate-on-card` mints on the token itself, so its credential wears no vault
+    # artifact of its own (ADR-0064's own corollary) and must declare `hardware` exposure.
+    # `copy-to-card` stages a copy of material that already exists, so its credential must
+    # be `offline` -- there has to be a vault-resident secret to copy from (ADR-0075's
+    # residency vocabulary; this plugin's own module docstring).
+    required_exposure = "hardware" if recipe == GENERATE_ON_CARD else "offline"
+
+    if credential["exposure"] != required_exposure:
         raise Refused(
-            f"'{target['name']}' names a credential of exposure '{credential['exposure']}'; "
-            "a landing only ever applies to a hardware-exposure credential"
+            f"'{target['name']}' selects '{recipe}' on a credential of exposure "
+            f"'{credential['exposure']}'; that recipe applies only to a "
+            f"'{required_exposure}'-exposure credential"
         )
 
     if credential["config"]["algorithm"] not in OCT_ALGORITHMS:
@@ -166,6 +171,7 @@ def check_landing_scope(
         )
 
     return {
+        "recipe": recipe,
         "credential": attributes["credential"],
         "device": attributes["device"],
         "serial": attributes["serial"],
@@ -276,6 +282,31 @@ def generate_command(
     return argv
 
 
+def import_command(
+    identifier: str, keyfile: Path, purpose: str, fingerprint: str
+) -> list[str]:
+    """The `oct admin import` argv for `copy-to-card`. `--admin-pin` is `oct admin`'s own
+    flag, same placement as `generate_command`'s; there is no `--user-pin` for import at
+    all -- confirmed against `openpgp-card-tools`' own `commands/admin.rs`
+    (`import_command` calls `util::verify_to_admin` and nothing else, no
+    `ENTER_USER_PIN` on this path). Naming `fingerprint` on `PURPOSE_IMPORT_FLAG`'s flag
+    for this landing's own purpose is what keeps a subkey's `key.pgp` -- which carries its
+    `certifiedBy` primary's secret material too (`sq key subkey add`'s `--output` is the
+    whole updated keyring) -- from importing more of the file than this one role."""
+    return [
+        "oct",
+        "admin",
+        "--card",
+        identifier,
+        "--admin-pin",
+        "{admin}",
+        "import",
+        PURPOSE_IMPORT_FLAG[purpose],
+        fingerprint,
+        str(keyfile),
+    ]
+
+
 def touch_command(identifier: str, slot: str, policy: str) -> list[str]:
     """`oct admin touch`, scoped to the one slot this landing owns -- a sibling purpose's
     slot is not this landing's business to set (ADR-0066: touch policy belongs to the
@@ -360,6 +391,45 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
             "identifier": identifier,
             "observed": observed,
             "recorded": recorded,
+        }
+
+    # The slot is empty. `copy-to-card` stages the credential's own vault-resident secret
+    # rather than minting anything -- a single import, never joint with a sibling subkey
+    # the way `generate-on-card`'s primary is (that joint shape is co-residency's own
+    # mechanism, ADR-0075/ADR-0076; `copy-to-card` is the other residency this plugin
+    # publishes, and each landing of it stands alone).
+    if scoped["recipe"] == COPY_TO_CARD:
+        secret = generations.current(scope.secret_artifact(home, scoped["credential"]))
+
+        if secret is None or not (secret.path / KEY).is_file():
+            raise Refused(
+                f"'{target['name']}' names credential '{scoped['credential']}', which has "
+                "no vault-resident secret key to copy yet -- apply the credential itself "
+                "first"
+            )
+
+        public = generations.current(scope.public_artifact(home, scoped["credential"]))
+
+        if public is None or not (public.path / CERT).is_file():
+            raise Refused(
+                f"'{target['name']}' names credential '{scoped['credential']}', which has "
+                "no certificate to read a fingerprint from yet -- apply the credential "
+                "itself first"
+            )
+
+        with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
+            work = Path(scratch) / "sq-home"
+            work.mkdir()
+            fingerprint = scope.inspect(work, public.path / CERT)["fingerprint"]
+
+        return {
+            "shape": "import",
+            "scoped": scoped,
+            "identifier": identifier,
+            "observed": observed,
+            "box": box,
+            "keyfile": secret.path / KEY,
+            "fingerprint": fingerprint,
         }
 
     # The slot is empty. Only the keyset's primary (`certification` purpose) may mint --
@@ -454,6 +524,24 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
             "(a declared wipe, ADR-0056) first"
         )
 
+    if decision["shape"] == "import":
+        device = scoped["device"]
+        return {
+            "requires": [
+                "vault-unlocked",
+                {"pin": f"{device}.{APPLET}.admin"},
+            ],
+            "actions": [
+                {
+                    "kind": "derived",
+                    "summary": (
+                        f"copy the vault-resident {scoped['purpose']} key from "
+                        f"'{scoped['credential']}' onto {device}"
+                    ),
+                }
+            ],
+        }
+
     device = scoped["device"]
     summary = f"generate a {scoped['algorithm']} certification primary on {device}"
 
@@ -546,6 +634,63 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                     ),
                 }
             ],
+        }
+
+    if decision["shape"] == "import":
+        device = scoped["device"]
+        admin_pin = _pin(request, device, "admin")
+        slot_key, _ = PURPOSE_SLOT[scoped["purpose"]]
+
+        with generations.stage(decision["box"]) as staged:
+            argv = import_command(
+                decision["identifier"],
+                decision["keyfile"],
+                scoped["purpose"],
+                decision["fingerprint"],
+            )
+            tool.run_fd_paths(argv, {"{admin}": admin_pin})
+
+            observed_after = status(decision["identifier"])
+            slot = observed_after.get(slot_key) or {}
+
+            if slot.get("fingerprint") is None:
+                raise Refused(
+                    f"oct admin import ran, but {decision['identifier']} still reports "
+                    f"no {scoped['purpose']} key; nothing was recorded"
+                )
+
+            (staged.path / LANDING_RECORD).write_text(
+                json.dumps(
+                    {
+                        "fingerprint": slot.get("fingerprint"),
+                        "algorithm": slot.get("algorithm"),
+                        "touch_policy": slot.get("touch_policy"),
+                    }
+                )
+            )
+
+            tool.run(
+                touch_command(
+                    decision["identifier"],
+                    PURPOSE_TOUCH_SLOT[scoped["purpose"]],
+                    scoped["touch_policy"],
+                )
+            )
+
+            committed = staged.commit()
+
+        return {
+            "requires": [],
+            "actions": [
+                {
+                    "kind": "derived",
+                    "summary": (
+                        f"copied {slot.get('fingerprint')} onto "
+                        f"{decision['identifier']} as {committed.name}"
+                    ),
+                }
+            ],
+            "observed": {"fingerprint": slot.get("fingerprint")},
         }
 
     # decision["shape"] == "generate"

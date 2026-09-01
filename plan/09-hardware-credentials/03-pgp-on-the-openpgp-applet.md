@@ -44,7 +44,7 @@ responder from [[plan/07-hardware-simulation/05-the-applet-responder]] is what t
 - [x] Publish `generate-on-card` and `copy-to-card` as recipes in the pgp schema module
 - [x] `apply` for a landing's `generate-on-card` recipe: mint the on-card keyset (jointly,
       per the `[!CAUTION]` above), recording only this landing's own slot
-- [ ] `apply` for a landing's `copy-to-card` recipe: the staged import, not implemented yet
+- [x] `apply` for a landing's `copy-to-card` recipe: the staged import, not implemented yet
 - [ ] Certification of a landed subkey by its `certifiedBy` primary, when that primary is
       *offline* rather than co-resident on the card -- `apply` above stages and discards
       `oct generate`'s own `--output` certificate rather than touching the vault-resident

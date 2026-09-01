@@ -121,6 +121,20 @@ PURPOSE_TOUCH_SLOT = {
     "authentication": "AUT",
 }
 
+# `oct admin import`'s own per-slot fingerprint-selection flags (`admin.rs`'s
+# `ImportCommand`, `--sig-fp`/`--dec-fp`/`--aut-fp`): naming exactly the fingerprint this
+# landing owns is what keeps `copy-to-card` from importing more of the TSK than this one
+# purpose's key -- a subkey's own `key.pgp` carries its `certifiedBy` primary's secret
+# material too (`sq key subkey add`'s `--output` is the whole updated keyring), and an
+# unnamed role is never imported (`oct admin import --help`, confirmed against
+# `openpgp-card-tools`' own `commands/admin.rs`: `keys_pick_explicit` selects only what it
+# is asked for).
+PURPOSE_IMPORT_FLAG = {
+    "certification": "--sig-fp",
+    "encryption": "--dec-fp",
+    "authentication": "--aut-fp",
+}
+
 # The schema's `algorithm` (this plugin's own vocabulary, ADR-0038) to `oct admin
 # generate`'s `--algo` value, read from `nixpkgs#openpgp-card-tools.src`'s own
 # `commands/admin.rs` (`enum Algo`, clap's default kebab-case rendering) rather than
