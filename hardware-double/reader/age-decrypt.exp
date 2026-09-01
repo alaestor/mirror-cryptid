@@ -1,0 +1,64 @@
+#!/usr/bin/env expect
+#
+# Drives `age -d`'s own PIN prompt for an `age-plugin-yubikey` identity landed on
+# hardware-double's PIV responder. `age`'s Go CLI reads the PIN prompt from a real
+# terminal (its own "pretty good terminal UI", per words.filippo.io/age-plugins/ -- it
+# works "even if stdin and stderr are redirected"), which is exactly what makes it
+# untestable from a plain piped shell: there is no stdin protocol to answer it
+# non-interactively. `expect` supplies the pty it insists on. Not wired into any `nix`
+# check or flake output -- a manual tool for driving the real double by hand
+# (plan/07-hardware-simulation/12-the-piv-responder-gates-signing-on-pin-verification.md's
+# own outcome, and the starting point for
+# plan/07-hardware-simulation/13-the-piv-responder-implements-ecdh-key-agreement.md), the
+# same posture as `self-test.sh`'s own neighbors in this directory.
+#
+# Usage: age-decrypt.exp <identity-file> <ciphertext-file> <output-file> <pin>
+#
+# Requires `age` (and, transitively, `age-plugin-yubikey` on `$PATH`) already pointed at
+# the double -- run inside `hardware-double-harness -- hardware-double-reader -- ...`,
+# same as any other real-tool invocation against it (docs/tooling.md).
+#
+# Exit status mirrors `age`'s own: 0 on a clean decrypt, non-zero (with the transcript
+# already on stdout, since expect doesn't swallow it) on anything else -- a refused PIN,
+# a prompt that never showed up (timeout), or `age` exiting before either.
+
+set timeout 8
+
+if {$argc != 4} {
+    puts stderr "usage: age_decrypt.exp <identity-file> <ciphertext-file> <output-file> <pin>"
+    exit 2
+}
+
+set identity   [lindex $argv 0]
+set ciphertext [lindex $argv 1]
+set output     [lindex $argv 2]
+set pin        [lindex $argv 3]
+
+log_user 1
+spawn age -d -i $identity -o $output $ciphertext
+
+# The exact prompt text isn't pinned to a specific `age` release -- matched loosely
+# (case-insensitive, "pin" anywhere, no trailing punctuation required) since it was found
+# empirically (`expect -d`) to be `Enter PIN for YubiKey with serial <N> ` -- no colon, no
+# ">", just a trailing space -- rather than the ":"/">"-terminated shape assumed at first.
+# `-nocase`, not an inline `(?i)`: an all-lowercase pattern against an uppercase "PIN" in
+# the buffer made `expect`'s own glob-based gate-keeper optimisation skip straight to
+# "gate=no" without ever running the full regexp -- found empirically (`expect -d`) the
+# same way the prompt text itself was, not documented anywhere obvious.
+expect {
+    -nocase -re {pin} {
+        send -- "$pin\r"
+        exp_continue
+    }
+    -nocase -re {touch} {
+        # No touch policy this script drives exercises 'always', but a clear failure
+        # beats a silent hang if one ever does: nothing here can press a physical key.
+        puts stderr "age_decrypt.exp: unexpected touch prompt, cannot satisfy it"
+        exit 3
+    }
+    eof
+}
+
+catch wait result
+set exit_status [lindex $result 3]
+exit $exit_status
