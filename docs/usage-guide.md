@@ -92,6 +92,50 @@ Stated up front rather than discovered the hard way:
 None of this is a promise cryptid quietly breaks. It is the boundary the design accepted
 on purpose, named so you can plan around it rather than assume it isn't there.
 
+## Exporting material, as a script you write
+
+Cryptid does not export (ADR-0079). It answers `cryptid path <target>` -- one absolute
+path, on stdout, for the target's current generation -- and copying, deploying, or
+encrypting what that path names is a script the operator writes, because that script is
+the only place that knows the destination, the transport, and when it is safe to run.
+
+A minimal one, moving a sealed secret onto the host it belongs to:
+
+```sh
+#!/bin/sh
+set -eu
+
+# The vault has to be open for a secret-class target -- see below.
+cryptid vault open
+
+sealed=$(cryptid path builder-sign-sealed)
+cp "$sealed" /mnt/target-host/etc/cryptid-material/builder-sign.age
+chmod 0600 /mnt/target-host/etc/cryptid-material/builder-sign.age
+
+cryptid vault close
+```
+
+Three things about `path` this script leans on:
+
+- **It answers for `secret`-class targets while the vault is open.** The confidentiality
+  boundary is the vault, not cryptid's process -- once `vault open` has made `private/` an
+  ordinary directory, `path` naming a file inside it buys an adversary nothing they could
+  not already `ls` for themselves, and refusing to say so only costs the script a
+  hand-written path that rots the next time the derivation changes.
+- **It answers for the current generation by default.** No `--generation` needed for the
+  overwhelmingly common case, "what is current"; pass one explicitly (`cryptid path
+  builder-sign-sealed --generation 20260115T093000@3`) to reach an older one, or
+  `--generations` to list what exists, newest first.
+- **A declared-but-never-applied target is refused, not guessed at.** `cryptid path` on
+  something nothing has minted yet exits non-zero with nothing on stdout, so a script that
+  does not check its exit status fails loudly on the `cp` that follows rather than
+  silently producing an empty deployment.
+
+`--json` carries the same answer plus the generation's name, the artifact's class, and its
+type, for a script that wants to log or branch on more than the path alone; the plain
+one-line form is the stable one, so anything a future script needs beyond it grows there
+rather than changing what today's `cp` already parses.
+
 ## Touch policy, and what simulated hardware never proves
 
 If you run cryptid's conformance suite against the simulated double

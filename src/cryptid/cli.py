@@ -17,6 +17,7 @@ makes "runnable anywhere" true rather than aspirational (state.md).
 
 import argparse
 import getpass
+import json
 import os
 import sys
 from pathlib import Path
@@ -28,6 +29,7 @@ from . import (
     endangered,
     explain,
     ordering,
+    path,
     plugins,
     proof,
     recovery,
@@ -135,6 +137,30 @@ def parser() -> argparse.ArgumentParser:
     told.add_argument("target", metavar="TARGET")
     told.add_argument(
         "operation", metavar="OPERATION", nargs="?", default=DEFAULT_OPERATION
+    )
+
+    # One target, like `explain` -- but this asks about an artifact instance and its
+    # generation, called from scripts, and its plain output is a stability commitment
+    # rather than prose for a human (ADR-0079).
+    located = commands.add_parser(
+        "path", help="print where a declared target's current generation lives"
+    )
+    located.add_argument("target", metavar="TARGET")
+    generation = located.add_mutually_exclusive_group()
+    generation.add_argument(
+        "--generation",
+        metavar="NAME",
+        help="a generation by name, instead of the newest",
+    )
+    generation.add_argument(
+        "--generations",
+        action="store_true",
+        help="list every generation's name, newest first, instead of resolving one",
+    )
+    located.add_argument(
+        "--json",
+        action="store_true",
+        help="the path alongside its generation, class, and type, as one JSON object",
     )
 
     commands.add_parser("selftest", help="exercise the pinned toolchain")
@@ -392,6 +418,37 @@ def run_explain(home: Home, target: str, operation: str) -> int:
     return 0
 
 
+def run_path(
+    home: Home,
+    target: str,
+    generation: str | None,
+    generations: bool,
+    as_json: bool,
+) -> int:
+    """Where one target's current generation lives. Touchless, like `explain`/`verify`.
+
+    Plain output is one absolute path on stdout, newline-terminated, and nothing else
+    (ADR-0079) -- a compatibility surface from the first script that reads it, so nothing
+    else is printed alongside it here.
+    """
+    manifest = Manifest.read(home)
+
+    if generations:
+        _, _, found = path.generations_of(home, manifest, target)
+        for entry in reversed(found):
+            print(entry.name)
+        return 0
+
+    location = path.locate(home, manifest, target, generation)
+
+    if as_json:
+        print(json.dumps(location.as_dict()))
+    else:
+        print(location.file)
+
+    return 0
+
+
 def run_verify(home: Home, targets: list[str], werror: bool | None) -> int:
     """Cheap, touchless, and safe to run constantly. No session, because nothing prompts."""
     manifest = Manifest.read(home)
@@ -462,6 +519,14 @@ def main(argv: list[str] | None = None) -> int:
                 return run_proof(home, arguments.targets)
             case "explain":
                 return run_explain(home, arguments.target, arguments.operation)
+            case "path":
+                return run_path(
+                    home,
+                    arguments.target,
+                    arguments.generation,
+                    arguments.generations,
+                    arguments.json,
+                )
     except FAILURES as failure:
         print(f"cryptid: {failure}", file=sys.stderr)
         return 1
