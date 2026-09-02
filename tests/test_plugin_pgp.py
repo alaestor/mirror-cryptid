@@ -249,7 +249,7 @@ class Describe(Plugin):
         artifacts = plugin_pgp.verbs.describe({})["artifacts"]
 
         self.assertEqual(artifacts["secret"], ["key.pgp"])
-        self.assertEqual(sorted(artifacts["public"]), ["cert.pgp", "revocation.pgp"])
+        self.assertEqual(sorted(artifacts["public"]), ["cert.pgp"])
 
     def test_the_plan_apply_proof_ceiling_covers_a_landings_pin_too(self):
         # ADR-0049: one ceiling per verb, over any target kind — a lone credential's
@@ -370,7 +370,6 @@ class Apply(Plugin):
         )
         self.assertTrue((self.secret().path / "key.pgp").is_file())
         self.assertTrue((self.public().path / "cert.pgp").is_file())
-        self.assertTrue((self.public().path / "revocation.pgp").is_file())
 
     def test_the_primary_is_certify_only(self):
         # No signing, authentication, or encryption subkey: `sq` adds all three unless each
@@ -616,9 +615,6 @@ class Probe(Plugin):
         shutil.rmtree(self.home.private)
 
         self.assertIsNone(self.run_verb("probe")["observed"]["key"])
-
-    def test_sees_the_revocation_certificate(self):
-        self.assertTrue(self.run_verb("probe")["observed"]["revocation"])
 
     def test_reports_reality_rather_than_the_record(self):
         # The record is a cache, never an authority: deleting the public generation makes
@@ -948,6 +944,147 @@ class Group(Plugin):
 
         self.assertTrue((self.merged().path / "signers.asc").is_file())
         self.assertFalse(applied.is_generative)
+
+
+def mechanism_schema() -> dict:
+    """`alice/primary`, revoked by its own `pgp-revoke` output -- the simplest shape that
+    exercises a real `sq key revoke` round trip through `mechanism.py`."""
+    return {
+        "schemaVersion": 1,
+        "vault": {"provider": "age-tarball"},
+        "identities": {},
+        "credentials": {"alice/primary": credential("Alice <alice@example.org>")},
+        "outputs": {
+            "revoked": {
+                "mechanism": "pgp-revoke",
+                "plugin": "pgp",
+                "type": "pgp",
+                "class": "public",
+                "config": {"material": "alice/primary"},
+            }
+        },
+    }
+
+
+@unittest.skipUnless(have_sq(), "sq is not on PATH")
+class Mechanism(Plugin):
+    """`pgp-revoke`: an `outputs`-kind target, dispatched through `mechanism.py` rather
+    than `mint.py`/`group.py` (ADR-0080/ADR-0078)."""
+
+    def setUp(self):
+        super().setUp()
+        self.schema = mechanism_schema()
+        self.manifest = manifest.Manifest(self.schema)
+        self.open_vault()
+
+        self.run_verb("apply", "alice/primary")
+
+    def material(self):
+        return generations.current(self.home.artifact("secret", "pgp", "alice/primary"))
+
+    def revoked(self):
+        return generations.current(self.home.artifact("public", "pgp", "revoked"))
+
+    def test_plan_before_anything_is_revoked_is_generative_and_needs_the_vault(self):
+        planned = self.run_verb("plan", "revoked")
+
+        self.assertEqual(planned["requires"], ["vault-unlocked"])
+        self.assertEqual(planned["actions"][0]["kind"], "generative")
+
+    def test_apply_revokes_material_and_the_certificate_names_it(self):
+        applied = self.run_verb("apply", "revoked")
+
+        self.assertEqual(applied["actions"][0]["kind"], "generative")
+        certificate = self.revoked().path / plugin_pgp.constants.REVOCATION
+        self.assertTrue(certificate.is_file())
+        self.assertIn(b"BEGIN PGP PUBLIC KEY BLOCK", certificate.read_bytes())
+
+    def test_apply_records_the_input_generation_it_revoked(self):
+        self.run_verb("apply", "revoked")
+
+        recorded = json.loads(
+            (self.revoked().path / plugin_pgp.constants.INPUTS).read_text()
+        )
+        self.assertEqual(recorded["material"], self.material().name)
+
+    def test_a_re_apply_with_no_change_commits_nothing(self):
+        first = self.run_verb("apply", "revoked")
+        self.assertEqual(first["actions"][0]["kind"], "generative")
+        before = self.revoked().name
+
+        second = self.run_verb("apply", "revoked")
+
+        self.assertEqual(second["actions"], [])
+        self.assertEqual(self.revoked().name, before)
+
+    def test_probe_before_revoking_reports_absence(self):
+        answered = self.run_verb("probe", "revoked")
+
+        self.assertEqual(answered["facts"]["exists"], False)
+
+    def test_probe_after_revoking_reports_currency(self):
+        self.run_verb("apply", "revoked")
+        answered = self.run_verb("probe", "revoked")
+
+        self.assertEqual(answered["facts"]["exists"], True)
+        self.assertTrue(
+            any(finding["level"] == "ok" for finding in answered["findings"]),
+            answered["findings"],
+        )
+
+    def test_probe_reports_stale_once_material_moves_on(self):
+        self.run_verb("apply", "revoked")
+
+        # Rewriting the recorded input underneath the current generation, the same way
+        # `test_plugin_age.py`'s own staleness test does -- rather than needing a second
+        # real primary to mint.
+        stale = json.dumps({"material": "stale-generation"})
+        (self.revoked().path / plugin_pgp.constants.INPUTS).write_text(stale)
+
+        findings = self.run_verb("probe", "revoked")["findings"]
+        self.assertTrue(
+            any(finding["level"] == "problem" for finding in findings), findings
+        )
+
+    def test_proof_fails_before_anything_is_revoked(self):
+        answered = self.run_verb("proof", "revoked")
+
+        self.assertEqual(answered["result"], "failed")
+
+    def test_proof_proves_the_certificate_by_fingerprint(self):
+        self.run_verb("apply", "revoked")
+        answered = self.run_verb("proof", "revoked")
+
+        self.assertEqual(answered["result"], "proved")
+
+    def test_export_names_material_and_its_fingerprint(self):
+        exported = self.run_verb("export", "revoked")
+
+        self.assertEqual(exported["material"], "alice/primary")
+        self.assertIsNotNone(exported["fingerprint"])
+
+    def test_recover_describes_the_certificate_without_naming_cryptid(self):
+        self.run_verb("apply", "revoked")
+        steps = self.run_verb("recover", "revoked")["steps"]
+        document = "\n".join(
+            step["title"]
+            + " "
+            + step["body"]
+            + " ".join(shlex.join(command["argv"]) for command in step["commands"])
+            for step in steps
+        )
+
+        self.assertIn(plugin_pgp.constants.REVOCATION, document)
+        self.assertNotIn("cryptid", document)
+
+    def test_apply_refuses_with_the_vault_closed(self):
+        self.run_verb("apply", "revoked")
+        shutil.rmtree(self.home.private)
+
+        with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
+            self.run_verb("apply", "revoked")
+
+        self.assertIn("vault is closed", str(refusal.exception))
 
 
 LANDING_DEVICE = "yubikey-primary"

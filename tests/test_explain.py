@@ -65,7 +65,7 @@ class Explains(Plugin):
         self.assertIn("algorithm=ed25519", printed)
         self.assertIn(str(self.home.schema), printed)
         self.assertIn(plugin_pgp.constants.KEY, printed)
-        self.assertIn(plugin_pgp.constants.REVOCATION, printed)
+        self.assertIn(plugin_pgp.constants.CERT, printed)
 
     def test_it_prints_the_literal_commands_with_real_paths_substituted_in(self):
         printed = self.printed()
@@ -203,7 +203,7 @@ class Runbook(Plugin):
         public = generations.current(self.home.artifact("public", "pgp", TARGET))
 
         self.assertIn(str(secret.path / plugin_pgp.constants.KEY), self.document)
-        self.assertIn(str(public.path / plugin_pgp.constants.REVOCATION), self.document)
+        self.assertIn(str(public.path / plugin_pgp.constants.CERT), self.document)
 
     def test_every_instruction_is_an_ordinary_tool(self):
         for command in self.commands(self.document):
