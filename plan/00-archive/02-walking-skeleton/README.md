@@ -94,10 +94,11 @@ Not tasks, and not designed. Recorded so the ordering argument isn't re-derived 
    [tooling.md](../../docs/tooling.md#migrating-the-legacy-scripts).
 
 > [!NOTE]
-> Carried from [[plan/01-grilling/README]]: a top-level usage guide advertising cryptid's
-> strengths and weaknesses up front is still unwritten, and
-> [threat-model.md](../../docs/threat-model.md)'s "plaintext exposure during operation"
-> risk still holds a placeholder pointer to it. Not part of this segment.
+> Carried from [[plan/01-grilling/README]]: the top-level usage guide advertising
+> cryptid's strengths and weaknesses up front. Written in
+> [[plan/09-hardware-credentials/07-the-usage-guide]] as
+> [docs/usage-guide.md](../../docs/usage-guide.md), once hardware credentials gave it a
+> real operating environment to describe. Not part of this segment.
 
 # Associated Tasks
 

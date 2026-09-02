@@ -22,8 +22,9 @@ task is `blocked-by` the one before it: later docs assume earlier ones are settl
 > [!NOTE]
 > Follow-up once all eight are done: a top-level usage guide that advertises cryptid's
 > strengths and weaknesses up front (recommended operating environment, what it does and
-> doesn't defend against). No task exists for this yet — `docs/threat-model.md`'s
-> "plaintext exposure during operation" risk currently carries a placeholder pointer to it.
+> doesn't defend against). Done: [[plan/09-hardware-credentials/07-the-usage-guide]] wrote
+> it as `docs/usage-guide.md`, once hardware landed and the guide had a real operating
+> environment to describe.
 
 # Associated Tasks
 

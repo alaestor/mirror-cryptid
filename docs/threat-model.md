@@ -137,9 +137,8 @@ not to do that" is not.
 - **RISK: plaintext exposure during operation.** While the vault is open, secret material
   is readable by anything running as the operator. Mitigated by recommending an
   offline, ephemeral, trusted environment for vault-open operations, short sessions, and
-  keeping derived tool state on tmpfs — full operational guidance belongs in a top-level
-  usage guide cryptid should advertise up front (not yet written; today this is a
-  placeholder pointer, to be filled in later).
+  keeping derived tool state on tmpfs — full operational guidance lives in
+  [usage-guide.md](usage-guide.md), which cryptid should advertise up front.
 - **RISK: the vault passphrase in the environment.** `CRYPTID_VAULT_PASSPHRASE` is an
   operator-supplied convenience for the operator who opens the vault, inspects `private/`,
   and closes it across separate invocations. Where it is exported, the passphrase is
