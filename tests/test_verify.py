@@ -9,6 +9,7 @@ between healing a record and inventing one.
 import shutil
 import tempfile
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -284,6 +285,101 @@ class StaleLanding(unittest.TestCase):
         findings = verify.stale_landing(
             target, {"generation": "some-other-generation@9"}, self.home
         )
+
+        self.assertEqual(findings, [])
+
+
+class ParseCadence(unittest.TestCase):
+    """`parse_cadence` as a pure function -- `rotationCadence`'s own grammar."""
+
+    def test_never_is_none(self):
+        self.assertIsNone(verify.parse_cadence("never"))
+
+    def test_years_months_weeks_days(self):
+        self.assertEqual(verify.parse_cadence("1y"), timedelta(days=365))
+        self.assertEqual(verify.parse_cadence("13mo"), timedelta(days=390))
+        self.assertEqual(verify.parse_cadence("2w"), timedelta(days=14))
+        self.assertEqual(verify.parse_cadence("5d"), timedelta(days=5))
+
+    def test_an_unrecognized_duration_is_refused(self):
+        with self.assertRaises(Refused):
+            verify.parse_cadence("bogus")
+
+    def test_a_bare_number_is_refused(self):
+        with self.assertRaises(Refused):
+            verify.parse_cadence("13")
+
+
+class RotationOverdue(unittest.TestCase):
+    """`rotation_overdue` as a pure function (ADR-0033) -- measured against the
+    credential's current generation's own `created` timestamp, not any other clock.
+    """
+
+    def setUp(self):
+        from cryptid.home import Home
+
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        self.home = Home(Path(self.directory.name))
+        self.home.create()
+
+    def target(self, cadence="13mo"):
+        return manifest.Target(
+            name="alice/primary",
+            kind="credentials",
+            type="fake",
+            attributes={"class": "public", "rotationCadence": cadence},
+        )
+
+    def create(self, created: str, artifact_class: str = "public"):
+        artifact = self.home.artifact(artifact_class, "fake", "alice/primary")
+        with generations.stage(
+            artifact,
+            written=created,
+            metadata=generations.Metadata(created=created),
+        ):
+            pass
+
+    def test_never_never_fires(self):
+        self.create(generations.now())
+
+        findings = verify.rotation_overdue(self.target(cadence="never"), self.home)
+
+        self.assertEqual(findings, [])
+
+    def test_no_generation_says_nothing(self):
+        findings = verify.rotation_overdue(self.target(), self.home)
+
+        self.assertEqual(findings, [])
+
+    def test_within_cadence_is_ok(self):
+        self.create(generations.now())
+
+        findings = verify.rotation_overdue(self.target(cadence="13mo"), self.home)
+
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].level, verify.Level.OK)
+        self.assertEqual(findings[0].name, "rotation-overdue")
+
+    def test_past_cadence_is_a_warning(self):
+        old = (datetime.now(UTC) - timedelta(days=400)).strftime(generations.TIMESTAMP)
+        self.create(old)
+
+        findings = verify.rotation_overdue(self.target(cadence="13mo"), self.home)
+
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0].level, verify.Level.WARNING)
+        self.assertIn("past its 13mo cadence", findings[0].message)
+
+    def test_a_non_credentials_target_is_not_this_functions_business(self):
+        target = manifest.Target(
+            name="alice/token/yubikey-primary",
+            kind="landings",
+            type="fake",
+            attributes={"class": "secret"},
+        )
+
+        findings = verify.rotation_overdue(target, self.home)
 
         self.assertEqual(findings, [])
 

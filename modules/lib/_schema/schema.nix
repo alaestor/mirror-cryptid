@@ -35,6 +35,7 @@ let
     "secret-outside-vault"
     "stale-landing"
     "probe-requires-interaction"
+    "rotation-overdue"
     "age-group-materialization"
     "age-landing-unrecorded"
     "age-landing-vanished"

@@ -31,7 +31,9 @@ rather than stubbed into a shape a later segment would have to unpick.
 """
 
 import dataclasses
+import re
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 from . import generations, plugins
@@ -92,6 +94,7 @@ NAMES = frozenset(
         "secret-outside-vault",
         "stale-landing",
         "probe-requires-interaction",
+        "rotation-overdue",
         # plugin_age
         "age-group-materialization",
         "age-landing-unrecorded",
@@ -348,6 +351,97 @@ def stale_landing(target: Target, facts: dict, home: Home) -> list[Finding]:
     ]
 
 
+# `rotationCadence`'s own grammar (ADR-0033): a bare duration, or `"never"`. Scoped to the
+# one unit set every example in the tree actually uses (`docs/schema.md`) rather than a
+# general date/duration library -- years, months (as `sq key subkey bind --expiration`
+# counts them, 30 days), weeks, days.
+CADENCE_UNITS = {
+    "y": 365,
+    "mo": 30,
+    "w": 7,
+    "d": 1,
+}
+
+CADENCE = re.compile(r"\A(?P<count>\d+)(?P<unit>y|mo|w|d)\Z")
+
+
+def parse_cadence(value: str) -> timedelta | None:
+    """A `rotationCadence` value, as a duration. `None` means `"never"`."""
+    if value == "never":
+        return None
+
+    match = CADENCE.fullmatch(value)
+    if not match:
+        raise Refused(
+            f"rotationCadence '{value}' is not a recognized duration "
+            f"(expected e.g. '13mo', '3mo', '1y', or 'never')"
+        )
+
+    return timedelta(days=int(match["count"]) * CADENCE_UNITS[match["unit"]])
+
+
+def rotation_overdue(target: Target, home: Home) -> list[Finding]:
+    """`rotationCadence` (ADR-0033): "`verify` reports on it and stops there."
+
+    Measured against the credential's *current generation*'s `created` timestamp
+    (`generations.Metadata.created`), not any other clock -- a credential just re-applied
+    is not overdue merely because it was declared a long time ago. `"never"` never fires.
+    A credential type whose plugin keeps no artifact under the credential's own name (a
+    hardware-exposure credential whose tool keeps no stub, ADR-0067) has no generation to
+    measure against here, and says nothing rather than inventing one.
+    """
+    if target.kind != "credentials":
+        return []
+
+    cadence = parse_cadence(target.attributes["rotationCadence"])
+    if cadence is None:
+        return []
+
+    current = None
+    for artifact_class in ("secret", "public"):
+        try:
+            artifact = home.artifact(artifact_class, target.type, target.name)
+        except Refused:
+            continue
+
+        found = generations.current(artifact)
+        if found is not None:
+            current = found
+            break
+
+    if current is None:
+        return []
+
+    try:
+        created = datetime.strptime(
+            current.metadata().created, generations.TIMESTAMP
+        ).replace(tzinfo=UTC)
+    except Refused:
+        return []
+
+    age = datetime.now(UTC) - created
+    cadence_text = target.attributes["rotationCadence"]
+
+    if age <= cadence:
+        return [
+            Finding(
+                Level.OK,
+                target.name,
+                f"last rotated {age.days} day(s) ago, within its {cadence_text} cadence",
+                "rotation-overdue",
+            )
+        ]
+
+    return [
+        Finding(
+            Level.WARNING,
+            target.name,
+            f"last rotated {age.days} day(s) ago, past its {cadence_text} cadence",
+            "rotation-overdue",
+        )
+    ]
+
+
 def check(target: Target, manifest: Manifest, home: Home) -> list[Finding]:
     """Everything `verify` has to say about one declared name."""
     findings = heal(target, home)
@@ -382,6 +476,7 @@ def check(target: Target, manifest: Manifest, home: Home) -> list[Finding]:
 
     findings += declared_exists(target, facts, home)
     findings += stale_landing(target, facts, home)
+    findings += rotation_overdue(target, home)
     findings += plugin_findings(target, answered)
     findings += no_secret_outside_the_vault(target, home, secret_files)
 
