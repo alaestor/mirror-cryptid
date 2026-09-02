@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/plugins
-status: todo
+status: done
 blocked-by:
   - "[[plan/13-deployment-projection/01-grilling-the-projection]]"
 ---
@@ -20,20 +20,29 @@ not gain a new verb or a contract bump; this is ordinary schema and an ordinary 
 recipe, the same machinery `age-encrypt` already exercises.
 
 # Tasks
-- [ ] `plugin_pgp/constants.py`: drop `REVOCATION` from the credential's own file list;
+- [x] `plugin_pgp/constants.py`: drop `REVOCATION` from the credential's own file list;
       it becomes the output file of the new recipe instead
-- [ ] `plugin_pgp/verbs.py`, `mint.py`: stop writing `revocation.pgp` into the credential's
+- [x] `plugin_pgp/verbs.py`, `mint.py`: stop writing `revocation.pgp` into the credential's
       public box at mint time
-- [ ] A new recipe (naming it is part of this task -- `revoke`, `revocation`, or similar)
+- [x] A new recipe (naming it is part of this task -- `revoke`, `revocation`, or similar)
       that takes the credential as a declared reference and produces `revocation.pgp` as
       its own output artifact, with `plan`/`apply`/`probe`/`proof` the same shape
       `age-encrypt` gives `mechanism.py`
-- [ ] `docs/schema.md`, `docs/plugins.md`: the new recipe/output entry, next to
+- [x] `docs/schema.md`, `docs/plugins.md`: the new recipe/output entry, next to
       `mutually-encryptable`'s and `age-encrypt`'s own
-- [ ] Migration note for any existing on-disk `revocation.pgp` under a credential's public
+- [x] Migration note for any existing on-disk `revocation.pgp` under a credential's public
       box -- there is no live deployment yet (pre-v0.1.0), so a note that the shape changed
       is enough; no migration code
-- [ ] Unit tests: the new recipe's `plan`/`apply`/`probe`, and that `pgp`'s public box now
+- [x] Unit tests: the new recipe's `plan`/`apply`/`probe`, and that `pgp`'s public box now
       holds exactly `cert.pgp`
-- [ ] Conformance: the new recipe is part of the fake tier, the same reasoning
+- [x] Conformance: the new recipe is part of the fake tier, the same reasoning
       `mutually-encryptable` already has a fixture for
+
+## Migration note
+
+Pre-v0.1.0, no live deployment exists yet. Any prior on-disk layout with `revocation.pgp`
+under a `pgp` credential's own public box (`public/pgp/<name>/<generation>/revocation.pgp`)
+is superseded by this task: that file now lives under a separate `pgp-revoke` output's own
+public box instead (`public/pgp/<output-name>/<generation>/revocation.pgp`), produced by a
+declared `outputs.<name>` entry rather than automatically at mint time. No migration code
+is provided or needed -- a fresh `apply` on the new output reproduces the certificate.

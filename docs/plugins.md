@@ -586,6 +586,26 @@ operator can open — every member `host-resident` — is refused at evaluation.
 private key nobody can open and leaves `proof` with nothing to do, and the case it would
 serve is sealing to foreign material, which is a non-goal.
 
+`pgp` publishes `pgp-revoke` (ADR-0080), whose single `config.material` names the
+certification primary the certificate revokes — always a `pgp` credential directly, unlike
+`age-encrypt`'s generic references, since a revocation certificate names exactly one key
+and there is nothing else it could mean. This moved revocation out of the primary's own
+public box and into its own mechanism because the two have different currency: a
+credential's own certificate is only ever the *current* one, but a revocation certificate
+pre-generated once and never re-signed would go stale the moment the key it names rotates
+— an output that revokes on demand, at any later `apply`, is what keeps it honest.
+
+Its verbs, alongside `age-encrypt`'s:
+
+| Verb | Answer |
+|---|---|
+| `plan` | Never destructive: revoking mints a generation only when `material` has moved on from the one already revoked. |
+| `apply` | Requires `vault-unlocked` — `sq key revoke` needs `material`'s secret key. Proves the certificate before it commits. |
+| `probe` | Requires nothing. Compares the recorded input generation against `material`'s current one; no crypto, no vault. |
+| `proof` | Requires nothing. Inspects the certificate and compares its fingerprint against `material`'s own certificate — both public, so this stays touchless, unlike `age-encrypt`'s `proof`. |
+| `export` | `material`'s declared name and its certificate's fingerprint — never the certificate's own bytes, which is exactly what an attacker wants. |
+| `recover` | The `gpg --import` step that publishes the certificate, naming the permanent, monotonic retirement that follows. |
+
 ### What a verb is called about
 
 A verb's target is any declared name core can resolve: a credential, a group, or an output.

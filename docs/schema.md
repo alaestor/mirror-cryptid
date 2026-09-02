@@ -392,7 +392,7 @@ under one owning credential would require picking an arbitrary owner where none 
 
 | Attribute | Notes |
 |---|---|
-| `mechanism` | The transformation: `age-encrypt`, `pgp-paperkey`, `qrencode`. Checked against the published menu; naming one no installed plugin offers is refused, as an unpublished `recipe` is. |
+| `mechanism` | The transformation: `age-encrypt`, `pgp-paperkey`, `pgp-revoke`, `qrencode`. Checked against the published menu; naming one no installed plugin offers is refused, as an unpublished `recipe` is. |
 | `config` | The mechanism's own arguments, in the publishing plugin's vocabulary. |
 | `inputs` | **Derived**, never authored: the artifact references found in `config`. |
 | `class` | `secret` or `public`. Mandatory. Picks the tree; the box beneath it follows from the artifact being transformed. |
@@ -412,6 +412,20 @@ outputs."builder-sign-sealed" = {
   config = {
     material = "alice/builder-sign";
     recipients = "may-decrypt-my-files";
+  };
+};
+```
+
+A single-reference mechanism looks the same, minus the extra argument names a
+recipient-sealing one needs — `pgp-revoke` (ADR-0080) has just `config.material`, the
+certification primary it revokes:
+
+```nix
+outputs."revoke-primary" = {
+  mechanism = "pgp-revoke";
+  class = "public";
+  config = {
+    material = "alice/primary";
   };
 };
 ```
