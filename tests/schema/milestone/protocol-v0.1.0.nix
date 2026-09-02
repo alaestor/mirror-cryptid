@@ -173,8 +173,16 @@
   };
 
   landings = {
+    # `generate-on-card` is refused here (ADR-0075): a resident signing subkey needs an
+    # embedded backsig only the subkey's own secret can author, and `sq` cannot make that
+    # true for material an offline `alice/primary` never shared a place with. `copy-to-card`
+    # mints the subkey in the vault under the offline primary -- where both secrets really
+    # are co-resident for the moment binding is possible -- then stages a copy onto the
+    # token; the vault keeps its own copy rather than ever destroying it (ADR-0065), so this
+    # is strictly more recoverable than `generate-on-card` was, at the cost of the subkey's
+    # secret existing somewhere besides the token.
     "alice/card-sign"."yubikey-primary" = {
-      recipe = "generate-on-card";
+      recipe = "copy-to-card";
       config.touchPolicy = "Cached";
     };
     "alice/card-encrypt"."yubikey-primary" = {

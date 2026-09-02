@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/schema
   - scope/core
-status: todo
+status: done
 ---
 
 [ADR-0033](../../docs/adr/0033-rotation-cadence-is-a-flat-cryptid-scope-field.md) is explicit:
@@ -23,13 +23,13 @@ diagnostic. This is the real gap ADR-0033 promised closing, not a fixture typo �
 was written to the ADR's promise, not to the tree.
 
 # Tasks
-- [ ] Pick the name (`rotation-overdue` reads right and matches the fixture's existing
+- [x] Pick the name (`rotation-overdue` reads right and matches the fixture's existing
       guess, but confirm it doesn't collide with anything reserved) and add it to the closed
       registry in both places that must stay in sync by hand: `src/cryptid/verify.py`'s
       `NAMES` and `modules/lib/_schema/schema.nix`'s `diagnosticNames`
       ([[plan/09-hardware-credentials/12-the-settings-block-and-named-diagnostics]] built
       that mirroring convention; follow it rather than reinventing).
-- [ ] Decide what "overdue" reads against. `rotationCadence` is a bare duration
+- [x] Decide what "overdue" reads against. `rotationCadence` is a bare duration
       (`"13mo"`, `"never"` meaning never) with no start date in the schema — the natural
       anchor is the credential's current generation, whose `created` timestamp
       `src/cryptid/generations.py`'s `Metadata` already records. `"never"` never fires.
@@ -37,15 +37,15 @@ was written to the ADR's promise, not to the tree.
       first one, scoped to `rotationCadence`'s own grammar (`N[ymwd]`, per
       `sq key subkey bind --expiration`'s duration syntax `docs/schema.md` already models
       the field on).
-- [ ] Wire the check into `verify.py`'s `check()` for every credential target, alongside the
+- [x] Wire the check into `verify.py`'s `check()` for every credential target, alongside the
       existing core checks (`declared_exists`, `stale_landing`, …) — this is core-scope, not
       a plugin's `probe` opinion, per ADR-0033's own "cadence's consumer is core."
-- [ ] Fixture coverage: a credential past its cadence reports the finding at whatever level
+- [x] Fixture coverage: a credential past its cadence reports the finding at whatever level
       `settings.diagnostics` assigns (WARNING by default framing, PROBLEM if promoted,
       per ADR-0036/ADR-0073's existing override machinery — no new mechanism needed, only
       the finding itself); `"never"` never reports; a credential within cadence is `OK` or
       silent, matching how the other diagnostics in this registry behave.
-- [ ] Once the diagnostic exists, walk `tests/schema/milestone/protocol-v0.1.0.nix` for any
+- [x] Once the diagnostic exists, walk `tests/schema/milestone/protocol-v0.1.0.nix` for any
       remaining evaluation failures — the co-residency refusal
       [ADR-0075](../../docs/adr/0075-certifiedby-is-a-co-residency-claim.md) was just
       corrected to narrow to sign-capable subkeys only, but the code in
@@ -65,7 +65,7 @@ was written to the ADR's promise, not to the tree.
       offline primary" framing and is very unlikely to be what's wanted). Surface this choice
       rather than picking `copy-to-card` silently — it changes what the milestone's real
       protocol actually does, not just whether a fixture evaluates.
-- [ ] Once `alice/card-sign`'s landing is settled and `rotation-overdue`/whatever name it
+- [x] Once `alice/card-sign`'s landing is settled and `rotation-overdue`/whatever name it
       gets exists, re-run evaluation, fix anything else that surfaces, and hand back to
       [[plan/14-v0-1-0-acceptance/01-the-protocol-fixture-graduates]] to finish moving the
       fixture into `tests/schema/valid/` with its milestone commentary trimmed.
