@@ -404,22 +404,41 @@ Two rules get their own check because they are the contract's, not convention's:
   vault must report `facts.exists: null`, never `true` or `false`.
 
 Three tiers exist: a fake core (asserting wire shape only, against throwaway material this
-harness owns), simulated hardware, and real hardware. Only the fake tier runs today —
-[[plan/07-hardware-simulation]] owes the doubles the other two need, this module owes only
-the selection mechanism. A verb's eligible tier is read off its `describe` ceiling, never
-hardcoded and never read off `plan`: anything beyond `vault-unlocked` in that ceiling makes
-it a hardware verb, and a hardware verb's eligible tier is `simulated` by default, never
-`real` — a suite that defaulted to spending real touches or retries could not run
-unattended. Until a tier's provider exists, its verbs are reported `skipped`, which is not
-a failure; only `nonconformant` is. Per-verb checks aggregate to one verdict per plugin,
-`nonconformant` if anything is, `conformant` otherwise — a plugin that declines a verb
-outright for every target (`not-applicable`, ADR-0043) is conformant, same as core reads it.
+harness owns), simulated hardware, and real hardware. A verb's eligible tier is read off
+its `describe` ceiling, never hardcoded and never read off `plan`: anything beyond
+`vault-unlocked` in that ceiling makes it a hardware verb, and a hardware verb's eligible
+tier is `simulated` by default, never `real` — a suite that defaulted to spending real
+touches or retries could not run unattended. `fake` is always eligible; `simulated` and
+`real` must be opted into, per run, via `cryptid conformance --tier TIER` (repeatable) or
+the `CRYPTID_CONFORMANCE_TIERS` env var (comma-separated, read as the CLI flag's default —
+the flag adds to it, never replaces it). Until a tier is registered for a run, its verbs
+are reported `skipped`, which is not a failure; only `nonconformant` is. Per-verb checks
+aggregate to one verdict per plugin, `nonconformant` if anything is, `conformant`
+otherwise — a plugin that declines a verb outright for every target (`not-applicable`,
+ADR-0043) is conformant, same as core reads it.
+
+`checks.conformance` (`modules/core/checks.nix`) runs fake-tier only, gating —
+[[plan/07-hardware-simulation]]'s doubles are the `simulated`-tier provider, but spending
+them on every `nix flake check` would be slow and would need pcscd/a mount namespace
+([[hardware-double-harness-works-in-sandbox]]), so that composition is opt-in instead:
+`nix run .#conformance-simulated -- FIXTURE.json` (`modules/core/hardware-double.nix`)
+wraps the same subcommand with `CRYPTID_CONFORMANCE_TIERS=simulated` and the hardware-
+double harness underneath, non-gating, never part of `nix flake check`.
+
+Fixtures come in two kinds, matching the schema's own `credentials`/`landings` split
+(`tests/conformance/pgp.json`, `age.json`, `ssh.json` for the former;
+`pgp-landing.json`, `age-landing.json`, `ssh-landing.json` for the latter) — a plugin's
+landing verbs (`generate-on-card`, card-resident material) are a separate concern from its
+lone-credential verbs, with their own `describe` ceiling and their own hardware
+requirements, so both kinds are expected per plugin, not just one. `ssh-landing.json` is
+expected to stay `skipped` at every tier this harness knows: `plugin_ssh` registers no
+`simulated`-tier double at all (ADR-0052, no FIDO2 double), so its landing `apply` reports
+`skipped` forever, not `conformant` — that is the honest answer, not a gap to close.
 
 Ships two ways: `cryptid conformance` is the subcommand a third-party author runs against
 their own executable, and `checks.conformance` is cryptid's own composition, running all
-three first-party plugins' fixtures (`tests/conformance/*.json`) against the pinned
-toolchain, so a break in any of them fails `nix flake check` the same way a break in
-`selftest` does.
+six first-party fixtures (`tests/conformance/*.json`) against the pinned toolchain, so a
+break in any of them fails `nix flake check` the same way a break in `selftest` does.
 
 ### What `plan` may say, and in which direction it may be wrong
 

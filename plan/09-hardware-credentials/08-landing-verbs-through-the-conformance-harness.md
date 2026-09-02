@@ -5,7 +5,7 @@ tags:
   - scope/pgp
   - scope/age
   - scope/ssh
-status: todo
+status: done
 blocked-by:
   - "[[plan/09-hardware-credentials/03-pgp-on-the-openpgp-applet]]"
   - "[[plan/09-hardware-credentials/04-age-on-the-piv-applet]]"
@@ -50,15 +50,41 @@ Concretely, expect:
   the same path).
 
 # Tasks
-- [ ] Confirm `target.kind: "landings"` round-trips through `conformance.py` correctly --
+- [x] Confirm `target.kind: "landings"` round-trips through `conformance.py` correctly --
       target resolution, tier selection, and the two shut-vault rules all read the
       landing's own `describe` ceiling, not the credential type's
-- [ ] `tests/conformance/pgp-landing.json`, `age-landing.json`, `ssh-landing.json` (or
+- [x] `tests/conformance/pgp-landing.json`, `age-landing.json`, `ssh-landing.json` (or
       equivalent naming `checks.conformance` composes in) -- one `landings`-kind fixture per
       plugin, alongside the existing credential-kind ones, not replacing them
-- [ ] `ssh-landing.json` specifically: confirm the all-`skipped` outcome is the honest
+- [x] `ssh-landing.json` specifically: confirm the all-`skipped` outcome is the honest
       answer, not a fixture built wrong -- cross-check against `describe`'s `requires`
       ceiling for each landing verb before assuming a verb should have run
-- [ ] `docs/plugins.md`'s conformance section: note that a `landings`-kind fixture is a
+- [x] `docs/plugins.md`'s conformance section: note that a `landings`-kind fixture is a
       separate concern from a `credentials`-kind one and both are expected per plugin,
       alongside the mention `plan/06/10` and `checks.conformance` should keep in sync
+
+# Notes
+
+`checks.conformance` stays fake-tier only, gating (`modules/core/checks.nix`). A new
+opt-in, non-gating `simulated`-tier composition also landed as part of this task:
+`cryptid conformance --tier TIER` / `CRYPTID_CONFORMANCE_TIERS` (env var, CLI flag adds to
+it) in `src/cryptid/conformance.py`, and `nix run .#conformance-simulated -- FIXTURE.json`
+(`modules/core/hardware-double.nix`) which wraps it with the hardware-double harness.
+
+Running the new `pgp-landing.json`/`age-landing.json` fixtures for real against the double
+via `conformance-simulated` surfaced two live-fire bugs, both **out of this task's scope**
+(they belong to already-"done" tasks 03/04) and left unfixed here per "Narrow Changes":
+
+- `plugin_pgp/landing.py`'s `touch_command()` builds an `oct admin ... touch ...` argv with
+  no `--admin-pin` and never delivers one via `tool.run_fd_paths` -- real `oct admin touch`
+  needs the Admin PIN and fails without a controlling TTY to fall back to prompting.
+- `plugin_age/landing.py`'s `landing_plan`'s "generate" shape unconditionally sets
+  `"destructive": True` on its action, even though `_decide` only reaches that shape when
+  `observed is None` (the slot is empty -- nothing to destroy). This makes `plan` violate
+  ADR-0062 whenever it is asked with the vault shut (`_requires_actions` in
+  `conformance.py` correctly flags it: "plan announced a destructive action with the vault
+  shut"). `plugin_pgp/landing.py`'s equivalent "generate" action deliberately carries no
+  `destructive` key for the same empty-slot reason -- `plugin_age` should match.
+  (Separately, `age-landing.json`'s fixture asked for `touchPolicy: "cached"`, which the
+  double's PIV responder rejects as requiring YubiKey ≥4.3; the fixture now uses `"always"`
+  instead, which is a fixture fix, not a plugin one, and is in scope here.)
