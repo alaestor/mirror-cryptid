@@ -72,19 +72,34 @@ it) in `src/cryptid/conformance.py`, and `nix run .#conformance-simulated -- FIX
 (`modules/core/hardware-double.nix`) which wraps it with the hardware-double harness.
 
 Running the new `pgp-landing.json`/`age-landing.json` fixtures for real against the double
-via `conformance-simulated` surfaced two live-fire bugs, both **out of this task's scope**
-(they belong to already-"done" tasks 03/04) and left unfixed here per "Narrow Changes":
+via `conformance-simulated` surfaced three live-fire bugs, all **out of this task's own
+scope** (they belong to already-"done" tasks 03/04) but fixed anyway, each its own commit,
+once diagnosed, since they were small and pinned down precisely:
 
-- `plugin_pgp/landing.py`'s `touch_command()` builds an `oct admin ... touch ...` argv with
-  no `--admin-pin` and never delivers one via `tool.run_fd_paths` -- real `oct admin touch`
-  needs the Admin PIN and fails without a controlling TTY to fall back to prompting.
-- `plugin_age/landing.py`'s `landing_plan`'s "generate" shape unconditionally sets
+- `plugin_pgp/landing.py`'s `touch_command()` built an `oct admin ... touch ...` argv with
+  no `--admin-pin` and never delivered one via `tool.run_fd_paths` -- real `oct admin touch`
+  needs the Admin PIN and failed without a controlling TTY to fall back to prompting.
+  **Fixed** (`4c07c55`).
+- `plugin_age/landing.py`'s `landing_plan`'s "generate" shape unconditionally set
   `"destructive": True` on its action, even though `_decide` only reaches that shape when
-  `observed is None` (the slot is empty -- nothing to destroy). This makes `plan` violate
-  ADR-0062 whenever it is asked with the vault shut (`_requires_actions` in
-  `conformance.py` correctly flags it: "plan announced a destructive action with the vault
-  shut"). `plugin_pgp/landing.py`'s equivalent "generate" action deliberately carries no
-  `destructive` key for the same empty-slot reason -- `plugin_age` should match.
+  `observed is None` (the slot is empty -- nothing to destroy). This made `plan` violate
+  ADR-0062 whenever it was asked with the vault shut. `plugin_pgp/landing.py`'s equivalent
+  "generate" action deliberately carries no `destructive` key for the same empty-slot
+  reason. **Fixed** (`25d6473`), `plugin_age` now matches.
+- `plugin_age/landing.py`'s `landing_apply` never wrote `recipient.txt` into a landing's
+  public generation (only `landing.json`, this plugin's own bookkeeping) -- `verbs.export`
+  and `group.py`'s membership read both actually look for `recipient.txt`, so every age
+  landing that had ever been minted or adopted was permanently unexportable. **Fixed**
+  (`8ba0930`).
   (Separately, `age-landing.json`'s fixture asked for `touchPolicy: "cached"`, which the
   double's PIV responder rejects as requiring YubiKey ≥4.3; the fixture now uses `"always"`
   instead, which is a fixture fix, not a plugin one, and is in scope here.)
+
+With all three fixed, `age-landing.json` reaches fully **conformant, 9/9, zero skips**
+against `conformance-simulated`. `pgp-landing.json` still reports two NONCONFORMANT
+(`apply`, and `export` as its downstream consequence) that are **not** plugin bugs:
+`hardware-double/responder/openpgp.py` implements no User Interaction Flag / touch-policy
+machinery at all, so `oct admin ... touch --key SIG --policy Off` correctly fails with
+`UnsupportedFeature`. That is a feature gap in the OpenPGP applet responder itself
+([[plan/07-hardware-simulation]]'s domain) -- a real addition (UIF state, `PUT DATA`/
+`admin touch` semantics), not a small defect, and left unbuilt here as out of scope.
