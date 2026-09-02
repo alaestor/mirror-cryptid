@@ -92,11 +92,16 @@ class Target:
 
         Equal to `type` for every kind but `outputs`, where `type` is the transformed
         artifact's plugin (path derivation, ADR-0023) and the mechanism plugin that does
-        the actual work -- `paperkey`, `qrencode` -- is a different one, named by
-        `mechanism`.
+        the actual work is a different one. Every mechanism is owned by exactly one
+        plugin (ADR-0078): a format plugin publishing one under `<plugin>-<mechanism>`
+        (`age-encrypt` -> `age`, `pgp-paperkey` -> `pgp`) or a mechanism that is its own
+        plugin under a bare name (`qrencode` -> `qrencode`) -- either way, `mechanism`
+        itself is not the executable name, so this reads `plugin`, which
+        `modules/lib/_schema/schema.nix`'s `mechanismOwner` already derived from the
+        composed menu at evaluation time rather than guessing at the string.
         """
         if self.kind == "outputs":
-            return str(self.attributes["mechanism"])
+            return str(self.attributes["plugin"])
 
         return self.type
 

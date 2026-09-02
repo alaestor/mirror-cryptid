@@ -46,7 +46,9 @@ FALLBACK = {
             "output": "yubikey-primary.env",
         }
     },
-    "outputs": {"paper-primary": {"type": "pgp", "mechanism": "pgp-paperkey"}},
+    "outputs": {
+        "paper-primary": {"type": "pgp", "mechanism": "pgp-paperkey", "plugin": "pgp"}
+    },
 }
 
 
@@ -103,10 +105,12 @@ class Resolution(unittest.TestCase):
         self.assertEqual(target.kind, "outputs")
         self.assertEqual(target.type, "pgp")
 
-    def test_an_output_dispatches_to_its_mechanism_plugin(self):
+    def test_an_output_dispatches_to_its_mechanisms_owning_plugin(self):
+        # Not `mechanism` itself (`pgp-paperkey`): the owning plugin's own executable
+        # name, `plugin`, derived by the evaluator (ADR-0078).
         target = self.manifest.resolve("paper-primary")
 
-        self.assertEqual(target.plugin, "pgp-paperkey")
+        self.assertEqual(target.plugin, "pgp")
 
     def test_every_other_kind_dispatches_to_its_own_type(self):
         target = self.manifest.resolve("alice/primary")

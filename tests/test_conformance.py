@@ -226,9 +226,11 @@ class TierRegistration(unittest.TestCase):
     def test_tiers_from_env_is_empty_by_default(self):
         self.assertEqual(conformance.tiers_from_env({}), frozenset())
 
-    def test_an_output_fixture_dispatches_through_its_mechanism(self):
+    def test_an_output_fixture_dispatches_through_its_mechanisms_owner(self):
         # `type` names the transformed artifact's plugin (path derivation, ADR-0023); the
-        # harness has to run the *mechanism* plugin the fixture is actually about.
+        # harness has to run the plugin that *owns the mechanism* the fixture is actually
+        # about, named by `plugin` (ADR-0078) -- not `mechanism` itself, since
+        # `pgp-paperkey` is not an executable name.
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "fixture.json"
             path.write_text(
@@ -238,7 +240,11 @@ class TierRegistration(unittest.TestCase):
                             "name": "paper-primary",
                             "kind": "outputs",
                             "type": "pgp",
-                            "attributes": {"type": "pgp", "mechanism": "paperkey"},
+                            "attributes": {
+                                "type": "pgp",
+                                "mechanism": "pgp-paperkey",
+                                "plugin": "pgp",
+                            },
                         },
                         "schema": {"schemaVersion": 1},
                     }
@@ -247,7 +253,7 @@ class TierRegistration(unittest.TestCase):
 
             plugin_type, target, _manifest, _secrets = conformance.load_fixture(path)
 
-            self.assertEqual(plugin_type, "paperkey")
+            self.assertEqual(plugin_type, "pgp")
             self.assertEqual(target.type, "pgp")
 
 

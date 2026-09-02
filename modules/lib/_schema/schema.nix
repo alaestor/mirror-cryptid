@@ -172,6 +172,21 @@ let
 
   mechanismReferences = name: lib.concatMap (entry: entry.references) (mechanismEntries name);
 
+  # The one plugin type whose menu publishes `name`, or `null` when none does (the
+  # `outputAssertions` refusal below is what actually enforces that a name resolves).
+  # This is the fact `manifest.Target.plugin` (core) dispatches an `outputs` target by --
+  # every mechanism is owned by exactly one plugin (ADR-0078's naming rule: `<plugin>-
+  # <mechanism>` for a mechanism a format plugin publishes, a bare name for one that is
+  # its own plugin, e.g. `qrencode`) -- so the executable to run is never derived from
+  # the mechanism string itself, only looked up here, the same way `ownerType` resolves a
+  # group's recipe to a plugin rather than guessing from `group.recipe`'s spelling.
+  mechanismOwner =
+    name:
+    let
+      owners = lib.filter (type: mechanisms.${type} ? ${name}) (lib.attrNames mechanisms);
+    in
+    if owners == [ ] then null else lib.head owners;
+
   # A reference's value shape decides its cardinality -- a credential-reference option can
   # be `null`, a bare string, or a list/attrset of them, and nothing is declared about
   # which (ADR-0040). Duplicated from `eval.nix`'s copy of the same function rather than
@@ -262,7 +277,7 @@ let
       {
         # ADR-0078: a mechanism no installed plugin publishes is unrepresentable rather
         # than checked, the same argument ADR-0048 makes for a group's `recipe`.
-        assertion = lib.any (menu: menu ? ${output.mechanism}) (lib.attrValues mechanisms);
+        assertion = mechanismOwner output.mechanism != null;
         message = "output '${name}' selects mechanism '${output.mechanism}', which no installed plugin publishes";
       }
       {
@@ -567,6 +582,22 @@ in
                 description = ''
                   The publishing plugin's own arguments, layered here the way a
                   credential's and a landing's already are (ADR-0037, ADR-0078).
+                '';
+              };
+
+              plugin = lib.mkOption {
+                type = lib.types.nullOr lib.types.str;
+                internal = true;
+                readOnly = true;
+                default = mechanismOwner config.mechanism;
+                description = ''
+                  The one plugin type whose menu publishes `mechanism`, derived rather
+                  than authored. `manifest.Target.plugin` (core) reads this to dispatch
+                  an output to its owning plugin's executable -- `age-encrypt` runs
+                  `cryptid-plugin-age`, not a package named after the mechanism itself
+                  (ADR-0071 rules that package out on purpose). `null` only when
+                  `mechanism` names nothing an installed plugin publishes, which
+                  `outputAssertions` below refuses before this would ever be read.
                 '';
               };
 

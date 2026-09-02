@@ -141,12 +141,16 @@ class Invocation(Plugged):
 
         self.assertIn("cryptid-plugin-absent", str(failure.exception))
 
-    def test_an_output_dispatches_to_its_mechanism_not_its_path_type(self):
+    def test_an_output_dispatches_to_its_mechanism_owner_not_its_path_type(self):
         # `type` on an output is the artifact it transforms, carried for path derivation
-        # only (ADR-0023) -- dispatch reads `mechanism` instead (plan/09-hardware-
-        # credentials/11).
+        # only (ADR-0023) -- dispatch reads `plugin`, the mechanism's owning plugin
+        # (plan/09-hardware-credentials/11, ADR-0078), not `mechanism` itself: a
+        # format-owned mechanism's name (`age-encrypt`) is not its owner's executable name.
         output = Target(
-            "paper-primary", "outputs", "pgp", {"type": "pgp", "mechanism": "fake"}
+            "paper-primary",
+            "outputs",
+            "pgp",
+            {"type": "pgp", "mechanism": "fake-thing", "plugin": "fake"},
         )
         self.answers(actions=[{"kind": "derived", "summary": "regenerate"}])
 
