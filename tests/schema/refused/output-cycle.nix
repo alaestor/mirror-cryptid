@@ -10,13 +10,13 @@
   };
   outputs = {
     paper-primary = {
-      mechanism = "paperkey";
-      inputs = [ "qr-paper-primary" ];
+      mechanism = "pgp-paperkey";
+      config.material = "qr-paper-primary";
       class = "secret";
     };
     qr-paper-primary = {
       mechanism = "qrencode";
-      inputs = [ "paper-primary" ];
+      config.material = "paper-primary";
       class = "secret";
     };
   };

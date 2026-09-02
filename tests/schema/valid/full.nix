@@ -84,14 +84,14 @@
 
   outputs = {
     paper-primary = {
-      mechanism = "paperkey";
-      inputs = [ "alice/primary" ];
+      mechanism = "pgp-paperkey";
+      config.material = "alice/primary";
       class = "secret";
     };
 
     qr-paper-primary = {
       mechanism = "qrencode";
-      inputs = [ "paper-primary" ];
+      config.material = "paper-primary";
       class = "secret";
     };
   };

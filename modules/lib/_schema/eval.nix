@@ -124,6 +124,12 @@ let
   # checks a name against the one menu its own members' type resolves to.
   recipes = lib.mapAttrs (_: plugin: plugin.recipes) composed;
 
+  # Type name -> the menu of mechanisms that type's plugin publishes (ADR-0078), the
+  # `outputs.<name>.mechanism` counterpart of `recipes` above. Keyed the same way and for
+  # the same reason -- schema.nix's own lookup searches across every plugin's menu rather
+  # than by key, since an output has no owner type to key by.
+  mechanisms = lib.mapAttrs (_: plugin: plugin.mechanisms) composed;
+
   top =
     (lib.evalModules {
       specialArgs = {
@@ -132,6 +138,7 @@ let
           vaultProviders
           credentialEdges
           recipes
+          mechanisms
           landingsByCredential
           landingRecipes
           ;

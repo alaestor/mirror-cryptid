@@ -9,8 +9,8 @@
     config.algorithm = "ed25519";
   };
   outputs.paper-primary = {
-    mechanism = "paperkey";
-    inputs = [ "alice/secondary" ];
+    mechanism = "pgp-paperkey";
+    config.material = "alice/secondary";
     class = "secret";
   };
 }

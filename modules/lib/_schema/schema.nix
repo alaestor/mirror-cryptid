@@ -13,6 +13,7 @@
   vaultProviders,
   credentialEdges,
   recipes,
+  mechanisms,
   landingsByCredential,
   landingRecipes,
   rawDevices ? { },
@@ -158,6 +159,37 @@ let
     else
       lib.concatMap (menu: lib.optional (menu ? ${name}) menu.${name}) (lib.attrValues recipes);
 
+  # The mechanism entries (`{ config; references; }`, plugin.nix) naming `name`, searched
+  # flatly across every plugin's own menu the same way `recipeModule` is and for the same
+  # reason: at the point an output's `config` submodule is built, there is no owner type
+  # to key the lookup by (ADR-0078). `outputAssertions` below is what actually enforces
+  # the name belongs to *some* plugin's menu; this only finds the module to build the
+  # ingredient shape.
+  mechanismEntries =
+    name: lib.concatMap (menu: lib.optional (menu ? ${name}) menu.${name}) (lib.attrValues mechanisms);
+
+  mechanismModule = name: map (entry: entry.config) (mechanismEntries name);
+
+  mechanismReferences = name: lib.concatMap (entry: entry.references) (mechanismEntries name);
+
+  # A reference's value shape decides its cardinality -- a credential-reference option can
+  # be `null`, a bare string, or a list/attrset of them, and nothing is declared about
+  # which (ADR-0040). Duplicated from `eval.nix`'s copy of the same function rather than
+  # threaded through `specialArgs`, for the reason `diagnosticNames` above already gives:
+  # this one is a small, stable fact worth not adding another plumbing seam for.
+  referenceNames =
+    value:
+    if value == null then
+      [ ]
+    else if lib.isString value then
+      [ value ]
+    else if lib.isList value then
+      value
+    else if lib.isAttrs value then
+      lib.attrNames value
+    else
+      throw "mechanism reference resolved to a value of unsupported shape: ${toString value}";
+
   declared = name: credentials ? ${name} || config.groups ? ${name} || config.outputs ? ${name};
 
   # An output's edges are its declared inputs; a credential's are whatever its plugin's
@@ -228,8 +260,14 @@ let
   outputAssertions = lib.concatLists (
     lib.mapAttrsToList (name: output: [
       {
+        # ADR-0078: a mechanism no installed plugin publishes is unrepresentable rather
+        # than checked, the same argument ADR-0048 makes for a group's `recipe`.
+        assertion = lib.any (menu: menu ? ${output.mechanism}) (lib.attrValues mechanisms);
+        message = "output '${name}' selects mechanism '${output.mechanism}', which no installed plugin publishes";
+      }
+      {
         assertion = lib.all declared output.inputs;
-        message = "output '${name}' takes inputs that are not declared: ${
+        message = "output '${name}' names, through its `config`, an artifact that is not declared: ${
           toString (lib.filter (input: !declared input) output.inputs)
         }";
       }
@@ -510,27 +548,51 @@ in
         a credential, because an output's input may be another output.
       '';
       type = lib.types.attrsOf (
-        lib.types.submodule {
-          options = {
-            mechanism = lib.mkOption {
-              type = lib.types.str;
-              description = "The transformation: `paperkey`, `qrencode`, `export-cert`, ...";
-            };
+        lib.types.submodule (
+          { config, ... }:
+          {
+            options = {
+              mechanism = lib.mkOption {
+                type = lib.types.str;
+                description = ''
+                  The transformation, checked against a published menu (ADR-0078):
+                  `pgp-paperkey`, `qrencode`, `age-encrypt`, ... Naming one no installed
+                  plugin publishes is refused at evaluation.
+                '';
+              };
 
-            inputs = lib.mkOption {
-              type = lib.types.listOf lib.types.str;
-              description = "Artifact references: credentials, groups, or other outputs.";
-            };
+              config = lib.mkOption {
+                type = lib.types.submoduleWith { modules = mechanismModule config.mechanism; };
+                default = { };
+                description = ''
+                  The publishing plugin's own arguments, layered here the way a
+                  credential's and a landing's already are (ADR-0037, ADR-0078).
+                '';
+              };
 
-            class = lib.mkOption {
-              type = lib.types.enum [
-                "secret"
-                "public"
-              ];
-              description = "Which half of the app home the artifact lives in.";
+              inputs = lib.mkOption {
+                type = lib.types.listOf lib.types.str;
+                internal = true;
+                readOnly = true;
+                default = lib.concatMap (path: referenceNames (lib.attrByPath path null config.config)) (
+                  mechanismReferences config.mechanism
+                );
+                description = ''
+                  Artifact references resolved out of `config`, per the publishing
+                  mechanism's own `references` (ADR-0078). Derived, never authored.
+                '';
+              };
+
+              class = lib.mkOption {
+                type = lib.types.enum [
+                  "secret"
+                  "public"
+                ];
+                description = "Which half of the app home the artifact lives in.";
+              };
             };
-          };
-        }
+          }
+        )
       );
     };
 

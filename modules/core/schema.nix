@@ -65,6 +65,11 @@
             config.packages.cryptid-plugin-pgp
             config.packages.cryptid-plugin-age
             config.packages.cryptid-plugin-ssh
+            # A stub, not an implementation (plan/12-sealing-host-material's task 01):
+            # `qrencode` owns no format and has no plugin of its own yet, but its
+            # mechanism is menu-published (ADR-0078) and the runtime schema evaluator
+            # this list feeds needs to see it or `full.nix`'s worked example refuses.
+            config.packages.cryptid-plugin-qrencode
           ];
           description = ''
             First-party plugin packages, each carrying both halves — executable and schema

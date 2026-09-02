@@ -70,6 +70,44 @@
       '';
     };
 
+    mechanisms = lib.mkOption {
+      type = lib.types.attrsOf (
+        lib.types.submodule {
+          options = {
+            config = lib.mkOption {
+              type = lib.types.deferredModule;
+              default = { };
+              description = ''
+                The mechanism's own arguments, nested under `outputs.<name>.config` the
+                way a credential's plugin-owned options already are (ADR-0037).
+              '';
+            };
+
+            references = lib.mkOption {
+              type = lib.types.listOf (lib.types.listOf lib.types.str);
+              default = [ ];
+              description = ''
+                Attribute paths into this mechanism's `config` that name another declared
+                artifact -- `references` above, one level down. `outputs.<name>.inputs` is
+                derived by resolving each path the same way `references` already is, and
+                folded into the one dependency graph, so an output naming an undeclared
+                artifact or completing a cycle is refused exactly like a credential
+                reference is (ADR-0040, ADR-0078). A path absent from this list is never an
+                edge, however artifact-shaped its value looks -- core does not guess.
+              '';
+            };
+          };
+        }
+      );
+      default = { };
+      description = ''
+        The named mechanisms this plugin publishes (ADR-0078): a transformation over
+        declared artifacts, selected by `outputs.<name>.mechanism`. Selecting a name no
+        plugin publishes is refused at evaluation -- the same unrepresentable-selection
+        argument `recipes` above makes for a group's `recipe`.
+      '';
+    };
+
     landing = lib.mkOption {
       type = lib.types.deferredModule;
       default = { };

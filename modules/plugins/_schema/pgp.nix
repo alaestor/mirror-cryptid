@@ -69,6 +69,22 @@
   # empty.
   recipes.mutually-encryptable = { };
 
+  # ADR-0078: the paper-backup mechanism `paperkey` implements, published under `pgp`'s
+  # own name (ADR-0071's `<plugin>-<mechanism>` rule) since paper backup is PGP's format
+  # to own. `config.material` is the one thing it transforms; no other arguments exist
+  # yet, since the mechanism itself is unbuilt (plan/12-sealing-host-material).
+  mechanisms.pgp-paperkey = {
+    config =
+      { lib, ... }:
+      {
+        options.material = lib.mkOption {
+          type = lib.types.str;
+          description = "The certification primary this paper backup carries.";
+        };
+      };
+    references = [ [ "material" ] ];
+  };
+
   # `oct` both generates on-card and imports (ADR-0065), so `pgp` is the only plugin in
   # this segment publishing both origins -- `copy-to-card` never disturbs the vault copy
   # it stages from, and is how one subkey lands on a second token without a second

@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/schema
-status: todo
+status: done
 blocked-by: []
 ---
 
@@ -20,20 +20,31 @@ refusal is the same shape as `groups.*.recipe`'s.
 > the menus below are not optional cleanup, they are what keeps the fixtures evaluating.
 
 # Tasks
-- [ ] `plugin.nix`: `mechanisms = attrsOf deferredModule`, sibling of `recipes`, documented
+- [x] `plugin.nix`: `mechanisms = attrsOf deferredModule`, sibling of `recipes`, documented
       as the same unrepresentable-selection argument
-- [ ] `schema.nix`: refuse a `mechanism` no installed plugin publishes, mirroring the
+      -- landed as `attrsOf (submodule { config; references; })`, not a bare
+      `deferredModule`: a mechanism needs to say which of its own `config` paths are
+      artifact references before `inputs` can be derived, the same way the plugin-level
+      `references` field already does one level up.
+- [x] `schema.nix`: refuse a `mechanism` no installed plugin publishes, mirroring the
       `recipe` assertion; the message names the mechanism and what is published
-- [ ] `outputs.<name>.config`: the publishing plugin's option block, layered as a
+- [x] `outputs.<name>.config`: the publishing plugin's option block, layered as a
       credential's and a landing's already are (ADR-0037)
-- [ ] `inputs` becomes derived from the artifact references found in `config`, not authored;
+- [x] `inputs` becomes derived from the artifact references found in `config`, not authored;
       it must still feed `edgesOf` so cycle and dangling-reference refusal keep working
       unchanged
-- [ ] `pgp` publishes `mechanisms.pgp-paperkey`; `qrencode` gets a menu somewhere it can live
-      before its plugin exists -- decide where, since it is owned by no format
-- [ ] Fixtures: `full.nix` and `protocol-v0.1.0.nix` move to `config`; rename `paperkey` to
+- [x] `pgp` publishes `mechanisms.pgp-paperkey`; `age` publishes `mechanisms.age-encrypt`'s
+      menu (config.material/config.recipients only -- the transformation itself is task 02);
+      `qrencode` gets its own bare-named plugin, `modules/plugins/_schema/qrencode.nix`,
+      composed the same dual way `pgp`/`age`/`ssh` are but with `purposes = [ ]` so no
+      credential can ever select `type = "qrencode"`. Its runtime package
+      (`cryptid-plugin-qrencode`) is a stub binary that refuses if invoked -- present on
+      `$PATH` so the real schema evaluator (`official-plugins`) resolves the mechanism,
+      with nothing behind it yet.
+- [x] Fixtures: `full.nix` and `protocol-v0.1.0.nix` move to `config`; rename `paperkey` to
       `pgp-paperkey`
-- [ ] `refused/output-unpublished-mechanism.nix`, and a refused fixture for a `config` naming
-      an undeclared artifact
-- [ ] Check `refused/output-cycle.nix` and `output-dangling-input.nix` still refuse for the
-      same reason once `inputs` is derived
+- [x] `refused/output-unpublished-mechanism.nix`; `output-dangling-input.nix` now exercises
+      a `config` naming an undeclared artifact directly (it always tested exactly this
+      shape, just spelled with authored `inputs` before), so no separate fixture was added
+- [x] `refused/output-cycle.nix` and `output-dangling-input.nix` still refuse for the same
+      reason: both moved to `mechanism`/`config` and still fail on cycle / undeclared name.

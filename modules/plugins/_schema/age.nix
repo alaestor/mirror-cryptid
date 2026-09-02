@@ -35,6 +35,33 @@
   # recipient with -- so the module is empty.
   recipes.mutually-encryptable = { };
 
+  # ADR-0071/ADR-0078: sealing, the mechanism that moves private material out of the
+  # vault at all, published under `age`'s own name since encrypting to age recipients in
+  # age's vocabulary is age's operation. `config.material` is the private artifact being
+  # sealed; `config.recipients` is the public one naming who may open it -- named rather
+  # than positional, so a mechanism cannot silently re-target which is which (the ADR's
+  # whole argument). The transformation itself is plan/12's task 02, still unbuilt; this
+  # is the menu entry that lets a fixture name the mechanism at all.
+  mechanisms.age-encrypt = {
+    config =
+      { lib, ... }:
+      {
+        options.material = lib.mkOption {
+          type = lib.types.str;
+          description = "The private artifact being sealed.";
+        };
+
+        options.recipients = lib.mkOption {
+          type = lib.types.str;
+          description = "The declared group or credential naming who may open it.";
+        };
+      };
+    references = [
+      [ "material" ]
+      [ "recipients" ]
+    ];
+  };
+
   # PIV cannot import (there is no "write this exact private key" operation
   # `age-plugin-yubikey` exposes), so unlike `pgp`, only the one origin exists to publish.
   landingRecipes = [ "generate-on-card" ];

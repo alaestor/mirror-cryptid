@@ -244,12 +244,10 @@
     # compare against the material it claims -- something cryptid can actually run.
     "builder-sign-sealed" = {
       mechanism = "age-encrypt";
-      # ADR-0078 replaces this authored list with `config.material` / `config.recipients`,
-      # from which `inputs` is derived. Written the old way until the schema module lands.
-      inputs = [
-        "alice/builder-sign"
-        "may-decrypt-my-files"
-      ];
+      config = {
+        material = "alice/builder-sign";
+        recipients = "may-decrypt-my-files";
+      };
       # Private key material, encrypted at rest. `secret` because a mechanism gives no
       # guarantee its product is public-safe, so the operator states the judgement rather
       # than inheriting it; leaving the vault is the export's business, not the class's.
