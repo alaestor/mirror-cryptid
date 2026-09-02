@@ -89,6 +89,38 @@ APDU shapes verified against the OpenPGP Smart Card Application V3.4.1 specifica
   modelled here as a permanently-empty constructed DO, since nothing in this double's
   scope ever sets a cardholder name. '00 5E' (Login Data) and '5F 50' (URL) are read the
   same way and stay permanently empty for the same reason.
+- PUT DATA (INS 'DA') tags 'D6'/'D7'/'D8' (User Interaction Flag, section 4.4.3.6) --
+  `oct admin touch --key SLOT --policy POLICY` PUT DATAs a 2-byte value (policy byte,
+  feature-support byte) to the sig/dec/aut slot's own UIF tag after a PW3 VERIFY, the
+  same gating `_put_data`'s algorithm-attribute/metadata branches already use. This
+  responder never reads the feature-support byte for anything -- it is round-tripped,
+  never inspected. Modelled as inert state only, per task 15's own scope: nothing here
+  or in `plugin_pgp`/the conformance harness ever makes a `PSO`/`GENERATE ASYMMETRIC KEY
+  PAIR` actually gate on it, matching `01-grilling-hardware-test-doubles.md`'s standing
+  verdict that touch *enforcement* cannot be simulated by the applet route. Confirmed
+  empirically, not from the spec's tag numbers alone: `openpgp-card-0.7.0`'s
+  `Card::set_touch_policy` (`src/lib.rs`) reads the *current* UIF back first
+  (`ApplicationRelatedData::uif_pso_cds`/`uif_pso_dec`/`uif_pso_aut`, `src/ocard/
+  data.rs`, tags `Tags::UifSig`/`UifDec`/`UifAuth` = `'D6'`/`'D7'`/`'D8'`,
+  `src/ocard/tags.rs`) and raises `UnsupportedFeature("User Interaction Flag not
+  available")` -- the exact error this task closes -- whenever that read comes back
+  `None`, i.e. whenever the tag is simply absent from Application Related Data's own
+  tree. There is no Extended Capabilities gating bit for this at all (the task's own
+  "likely shape" notes guessed one; tracing `oct admin touch` against an unpatched build
+  of this responder found a standalone `GET DATA '00 F9'` -- `Tags::KdfDo`, unrelated to
+  touch -- immediately before the PW3 VERIFY, then nothing else reads Extended
+  Capabilities on this path at all). So the fix is presence, not a flag: 'D6'/'D7'/'D8'
+  are now always in the tree (like Algorithm Attributes' own defaults), never withheld.
+  `TouchPolicy`'s own wire encoding (`data.rs`'s `From<u8>`) is the crate's own
+  `0`/`1`/`2`/`3`/`4` for Off/On/Fixed/Cached/CachedFixed -- not the vendor
+  `0x20`-family byte values the task's own "likely shape" notes guessed from the spec
+  alone.
+- GET DATA answers 'D6'/'D7'/'D8' back the same way Algorithm Attributes/metadata are --
+  nested under Application Related Data's Discretionary Data Objects ('73'), never as a
+  standalone GET DATA of their own, matching `find()`'s own recursive-search shape
+  (`ocard/tlv.rs`) rather than a flat lookup: `set_touch_policy` only ever calls
+  `self.state.tx.state.ard().uif_pso_cds()`, which walks the cached '00 6E' tree, so
+  nesting is enough regardless of which composite DO it lands under.
 - Status words: '90 00' success, '63 CX' wrong password with X retries left, '69 83'
   password blocked, '69 82' security status not satisfied, '6A 82' data object not found,
   all from section 7.3.
@@ -166,6 +198,21 @@ _TAG_ALL_GENERATION_TIMES = 0xCD
 _FINGERPRINT_LENGTH = 20
 _GENERATION_TIME_LENGTH = 4
 _SLOTS = ("sig", "dec", "aut")
+
+# Section 4.4.3.6: User Interaction Flag -- 'D6'/'D7'/'D8', one per sig/dec/aut slot
+# (`plugin_pgp`'s own `PURPOSE_TOUCH_SLOT` never targets the OpenPGP card application's
+# separate Attestation slot 'D9', so this responder does not model it either). A 2-byte
+# value: a policy byte (`openpgp-card-0.7.0`'s own `TouchPolicy` wire encoding --
+# `0`/`1`/`2`/`3`/`4` for Off/On/Fixed/Cached/CachedFixed, confirmed against
+# `ocard/data.rs`'s `From<u8>`, not the vendor `0x20`-family byte values guessed before
+# tracing) plus a feature-support byte this responder only ever round-trips, never reads.
+# See the module docstring's own PUT DATA/GET DATA bullets for why *presence* of the tag
+# in Application Related Data, not any Extended Capabilities bit, is what
+# `Card::set_touch_policy` actually gates on -- so every slot defaults to present
+# (`_DEFAULT_TOUCH_POLICY`, Off/no features) rather than absent.
+_TAG_UIF = {0xD6: "sig", 0xD7: "dec", 0xD8: "aut"}
+_TOUCH_POLICY_LENGTH = 2
+_DEFAULT_TOUCH_POLICY = bytes([0x00, 0x00])
 
 # Section 4.4.3.12: the PUT DATA key-import shape, keyed by ('P1', 'P2') the same way
 # every other DO tag in this module is -- 'oct admin import' targets '3F FF' unconditionally
@@ -285,6 +332,13 @@ class OpenPGPApplet:
     # per-slot ones PUT DATA writes.
     fingerprints: dict[str, bytes] = field(default_factory=dict)
     generation_times: dict[str, bytes] = field(default_factory=dict)
+    # Per-slot User Interaction Flag ('D6'/'D7'/'D8'), as PUT DATA last set them --
+    # defaults to `_DEFAULT_TOUCH_POLICY` (Off) for every slot, never absent. See
+    # `_TAG_UIF`'s own comment for why presence, not a default value, is the part that
+    # matters.
+    touch_policies: dict[str, bytes] = field(
+        default_factory=lambda: {slot: _DEFAULT_TOUCH_POLICY for slot in _SLOTS}
+    )
     _terminated: bool = False
 
     def reset(self) -> None:
@@ -295,6 +349,7 @@ class OpenPGPApplet:
         self.algorithm_attributes = dict(_DEFAULT_ALGORITHM_ATTRIBUTES)
         self.fingerprints = {}
         self.generation_times = {}
+        self.touch_policies = {slot: _DEFAULT_TOUCH_POLICY for slot in _SLOTS}
         self._terminated = False
 
     def deselect(self) -> None:
@@ -369,12 +424,19 @@ class OpenPGPApplet:
                 self.generation_times.get(slot, bytes(_GENERATION_TIME_LENGTH))
                 for slot in _SLOTS
             )
+            # 'D6'/'D7'/'D8' -- User Interaction Flag, one per slot, always present (see
+            # `_TAG_UIF`'s own comment for why absence, not any Extended Capabilities
+            # bit, is what `oct admin touch` actually refuses on).
+            touch_policy_dos = b"".join(
+                tlv(tag, self.touch_policies[slot]) for tag, slot in _TAG_UIF.items()
+            )
             discretionary_data_objects = (
                 tlv(_TAG_EXTENDED_CAPABILITIES, _EXTENDED_CAPABILITIES)
                 + algorithm_attribute_dos
                 + tlv(_TAG_PW_STATUS_BYTES, self._pw_status_bytes())
                 + tlv(_TAG_ALL_FINGERPRINTS, all_fingerprints)
                 + tlv(_TAG_ALL_GENERATION_TIMES, all_generation_times)
+                + touch_policy_dos
             )
             application_related_data = (
                 tlv(_TAG_APPLICATION_IDENTIFIER, _AID)
@@ -427,6 +489,14 @@ class OpenPGPApplet:
         tag = (apdu.p1 << 8) | apdu.p2
         if tag == _TAG_PUT_DATA_KEY_IMPORT:
             return self._import_key(apdu)
+        touch_policy_slot = _TAG_UIF.get(tag)
+        if touch_policy_slot is not None:
+            if not self.pw3.verified:
+                return response(b"", SW_SECURITY_NOT_SATISFIED)
+            if len(apdu.data) != _TOUCH_POLICY_LENGTH:
+                return response(b"", SW_INCORRECT_PARAMETERS)
+            self.touch_policies[touch_policy_slot] = apdu.data
+            return response(b"", SW_OK)
         fingerprint_slot = _TAG_FINGERPRINT.get(tag)
         generation_time_slot = _TAG_GENERATION_TIME.get(tag)
         if fingerprint_slot is not None or generation_time_slot is not None:

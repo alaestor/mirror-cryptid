@@ -219,6 +219,66 @@ class OpenPGPKeyGeneration(unittest.TestCase):
         self.assertEqual(generation_times, sig_time + bytes(4) + bytes(4))
 
 
+class OpenPGPTouchPolicy(unittest.TestCase):
+    """Task 15: 'D6'/'D7'/'D8' (User Interaction Flag) are always present in Application
+    Related Data -- `openpgp-card-0.7.0`'s `Card::set_touch_policy` refuses outright with
+    `UnsupportedFeature("User Interaction Flag not available")` whenever a read of the
+    slot's own UIF tag comes back absent, confirmed by tracing a real `oct admin touch`
+    against an unpatched build of this responder (module docstring's own PUT DATA/GET
+    DATA bullets)."""
+
+    def test_default_touch_policy_is_present_for_every_slot(self):
+        applet = OpenPGPApplet()
+        resp = applet.handle(_c(0x00, 0xCA, 0x00, 0x6E))
+        self.assertEqual(resp[-2:], SW_OK)
+        [(_, outer_value)] = decode_tlv(resp[:-2])
+        [(_, discretionary)] = [
+            (tag, value) for tag, value in decode_tlv(outer_value) if tag == 0x73
+        ]
+        present = dict(decode_tlv(discretionary))
+        for tag in (0xD6, 0xD7, 0xD8):
+            self.assertEqual(present[tag], bytes([0x00, 0x00]))
+
+    def test_put_data_sets_the_touch_policy_and_it_reads_back(self):
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        fixed = bytes([0x02, 0x00])  # TouchPolicy::Fixed, ocard/data.rs's own encoding
+        self.assertEqual(applet.handle(_c(0x00, 0xDA, 0x00, 0xD6, fixed)), SW_OK)
+
+        resp = applet.handle(_c(0x00, 0xCA, 0x00, 0x6E))
+        [(_, outer_value)] = decode_tlv(resp[:-2])
+        [(_, discretionary)] = [
+            (tag, value) for tag, value in decode_tlv(outer_value) if tag == 0x73
+        ]
+        present = dict(decode_tlv(discretionary))
+        self.assertEqual(present[0xD6], fixed)
+        # Untouched slots stay at the default -- `oct admin touch` scopes to one slot
+        # at a time (ADR-0066), never all three.
+        self.assertEqual(present[0xD7], bytes([0x00, 0x00]))
+
+    def test_put_data_requires_admin_pin(self):
+        applet = OpenPGPApplet()
+        self.assertEqual(
+            applet.handle(_c(0x00, 0xDA, 0x00, 0xD6, bytes([0x01, 0x00]))),
+            b"\x69\x82",
+        )
+
+    def test_put_data_refuses_a_value_of_the_wrong_length(self):
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        self.assertEqual(
+            applet.handle(_c(0x00, 0xDA, 0x00, 0xD6, bytes([0x01]))),
+            b"\x6a\x80",
+        )
+
+    def test_factory_reset_restores_the_default_touch_policy(self):
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        applet.handle(_c(0x00, 0xDA, 0x00, 0xD6, bytes([0x02, 0x00])))
+        applet.reset()
+        self.assertEqual(applet.touch_policies["sig"], bytes([0x00, 0x00]))
+
+
 def _key_import_body(crt_tag: int, scalar: bytes) -> bytes:
     """One Extended Header List DO ('4D'), section 4.4.3.12: a CRT tag selecting the
     slot, the Cardholder Private Key Template ('7F48', tag+length headers only, no
