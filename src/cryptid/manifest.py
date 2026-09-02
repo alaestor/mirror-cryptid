@@ -54,10 +54,12 @@ KINDS = (
 # materialization both dispatch to `type`/`materializedBy` = "yubikey" literally: there is
 # exactly one device plugin, so nothing is derived from an enum the way a group's is. A
 # landing dispatches through its credential's `type`, carried onto it by the evaluator for
-# exactly this reason -- a landing has no `type` field of its own to write (ADR-0064).
-# `declared()` still walks `outputs` with `type`, the attribute the evaluator gives every
-# kind for path derivation (ADR-0023); only `resolve()` refuses to hand one back, since
-# outputs are not yet dispatchable.
+# exactly this reason -- a landing has no `type` field of its own to write (ADR-0064). An
+# output is the one kind where `type` and dispatch diverge on purpose: the evaluator writes
+# `type` as the *transformed* artifact's plugin, for path derivation only (ADR-0023, "an
+# output's directory follows from the artifact it transforms"), while the plugin actually
+# doing the work is named by `mechanism`. `Target.plugin` is what reads that; `TYPE_FIELD`
+# stays about path derivation, uniformly, for every kind including this one.
 TYPE_FIELD = {
     "credentials": "type",
     "landings": "type",
@@ -83,6 +85,20 @@ class Target:
 
     def describe(self) -> str:
         return f"{self.name} ({self.kind[:-1]}, {self.type})"
+
+    @property
+    def plugin(self) -> str:
+        """The plugin this target dispatches to.
+
+        Equal to `type` for every kind but `outputs`, where `type` is the transformed
+        artifact's plugin (path derivation, ADR-0023) and the mechanism plugin that does
+        the actual work -- `paperkey`, `qrencode` -- is a different one, named by
+        `mechanism`.
+        """
+        if self.kind == "outputs":
+            return str(self.attributes["mechanism"])
+
+        return self.type
 
 
 def evaluate(schema: Path) -> dict[str, Any]:
@@ -160,15 +176,6 @@ class Manifest:
             declared = self.data.get(kind, {})
 
             if name in declared:
-                if kind == "outputs":
-                    # Mechanism plugins do not exist, so there is no plugin to dispatch
-                    # to. Failing loudly here beats inventing a mapping this segment
-                    # cannot test (ADR-0042).
-                    raise SchemaError(
-                        f"'{name}' is an output; outputs are not resolvable targets "
-                        "yet, since no mechanism plugin exists to materialize them"
-                    )
-
                 attributes = declared[name]
                 return Target(name, kind, attributes[TYPE_FIELD[kind]], attributes)
 

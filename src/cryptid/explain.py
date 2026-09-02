@@ -38,7 +38,7 @@ def explain(
     if operation not in known:
         offered = ", ".join(known) or "nothing yet"
         raise Unexplainable(
-            f"'{target.type}' cannot explain '{operation}'; it offers {offered}"
+            f"'{target.plugin}' cannot explain '{operation}'; it offers {offered}"
         )
 
     answer = plugins.ask("plan", target, manifest, home)

@@ -278,7 +278,7 @@ def call(
     if verb not in VERBS and verb != CARD_PRESENT:
         raise PluginError(f"'{verb}' is not a plugin verb")
 
-    executable = EXECUTABLE.format(type=target.type)
+    executable = EXECUTABLE.format(type=target.plugin)
     named, descriptors = deliver(secrets or {})
 
     try:

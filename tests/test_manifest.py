@@ -95,13 +95,23 @@ class Resolution(unittest.TestCase):
         self.assertEqual(target.kind, "materializations")
         self.assertEqual(target.type, "yubikey")
 
-    def test_an_output_target_is_refused_legibly(self):
-        # Mechanism plugins do not exist, so an output is not a dispatchable target yet.
-        with self.assertRaises(manifest.SchemaError) as refusal:
-            self.manifest.resolve("paper-primary")
+    def test_an_output_resolves_to_its_transformed_artifacts_type(self):
+        # `type` is for path derivation (ADR-0023): the artifact the output transforms,
+        # not the mechanism plugin that builds it.
+        target = self.manifest.resolve("paper-primary")
 
-        self.assertIn("paper-primary", str(refusal.exception))
-        self.assertIn("output", str(refusal.exception))
+        self.assertEqual(target.kind, "outputs")
+        self.assertEqual(target.type, "pgp")
+
+    def test_an_output_dispatches_to_its_mechanism_plugin(self):
+        target = self.manifest.resolve("paper-primary")
+
+        self.assertEqual(target.plugin, "paperkey")
+
+    def test_every_other_kind_dispatches_to_its_own_type(self):
+        target = self.manifest.resolve("alice/primary")
+
+        self.assertEqual(target.plugin, target.type)
 
     def test_an_undeclared_name_is_refused_without_a_suggestion(self):
         with self.assertRaises(manifest.SchemaError) as refusal:

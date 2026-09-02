@@ -341,7 +341,7 @@ def load_fixture(path: Path) -> tuple[str, Target, Manifest]:
     )
     manifest = Manifest(data.get("schema", {}))
 
-    return target.type, target, manifest
+    return target.plugin, target, manifest
 
 
 def main(argv: list[str] | None = None) -> int:

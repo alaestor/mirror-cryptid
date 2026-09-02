@@ -144,6 +144,30 @@ class Fixture(unittest.TestCase):
             self.assertEqual(target.name, "alice/laptop-age")
             self.assertEqual(loaded_manifest.data["schemaVersion"], 1)
 
+    def test_an_output_fixture_dispatches_through_its_mechanism(self):
+        # `type` names the transformed artifact's plugin (path derivation, ADR-0023); the
+        # harness has to run the *mechanism* plugin the fixture is actually about.
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fixture.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "target": {
+                            "name": "paper-primary",
+                            "kind": "outputs",
+                            "type": "pgp",
+                            "attributes": {"type": "pgp", "mechanism": "paperkey"},
+                        },
+                        "schema": {"schemaVersion": 1},
+                    }
+                )
+            )
+
+            plugin_type, target, _ = conformance.load_fixture(path)
+
+            self.assertEqual(plugin_type, "paperkey")
+            self.assertEqual(target.type, "pgp")
+
 
 if __name__ == "__main__":
     unittest.main()

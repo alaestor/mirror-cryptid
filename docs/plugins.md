@@ -505,12 +505,15 @@ decision. Its plugin-facing consequences:
 
 ### What a verb is called about
 
-A verb's target is any declared name core can resolve: a credential, or a group. Credentials
-resolve through their `type`; a group resolves through `materializedBy`, derived by the
-evaluator from the one type its members share and never written down by the operator
-([ADR-0042](adr/0042-any-declared-artifact-is-a-verb-target.md)). `outputs` are deliberately
-not resolvable yet — mechanism plugins do not exist, and a mechanism-to-plugin mapping
-invented against nothing would be untestable.
+A verb's target is any declared name core can resolve: a credential, a group, or an output.
+Credentials resolve through their `type`; a group resolves through `materializedBy`,
+derived by the evaluator from the one type its members share and never written down by the
+operator ([ADR-0042](adr/0042-any-declared-artifact-is-a-verb-target.md)). An output
+resolves through `mechanism` — its own `type` is the artifact it transforms, carried for
+path derivation only ([ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md)), and
+is never what core dispatches to. No mechanism plugin ships yet, so an output is
+dispatchable in the same sense a `pgp` credential was before the first `pgp` plugin
+existed: the wiring holds, waiting for the first plugin to exercise it.
 
 A group is an ordinary target, not a second kind of thing: `apply` materializes it, `probe`
 reports whether the file on disk still matches the members, `proof` round-trips it,

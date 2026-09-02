@@ -70,7 +70,14 @@ def evaluated() -> dict:
     provided = os.environ.get("CRYPTID_TEST_MANIFEST")
 
     if provided:
-        return json.loads(Path(provided).read_text())
+        real = json.loads(Path(provided).read_text())
+        # `full.nix` also declares an `outputs` block, to exercise the evaluator's shape
+        # (test_manifest.py wants exactly that). No mechanism plugin exists to answer for
+        # one, and this suite is about a credential plugin's own behaviour -- dropping it
+        # here keeps that unrelated fact from failing every test that walks
+        # `manifest.declared()` (recovery.render, in particular).
+        real.pop("outputs", None)
+        return real
 
     # A copy, because the scope tests edit the credential they are handed and a shared
     # fallback would leak those edits into every test that ran after them.

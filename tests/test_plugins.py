@@ -141,6 +141,19 @@ class Invocation(Plugged):
 
         self.assertIn("cryptid-plugin-absent", str(failure.exception))
 
+    def test_an_output_dispatches_to_its_mechanism_not_its_path_type(self):
+        # `type` on an output is the artifact it transforms, carried for path derivation
+        # only (ADR-0023) -- dispatch reads `mechanism` instead (plan/09-hardware-
+        # credentials/11).
+        output = Target(
+            "paper-primary", "outputs", "pgp", {"type": "pgp", "mechanism": "fake"}
+        )
+        self.answers(actions=[{"kind": "derived", "summary": "regenerate"}])
+
+        plugins.ask("plan", output, SCHEMA, self.home)
+
+        self.assertEqual(self.calls()[0]["verb"], "plan")
+
     def test_prove_asks_the_plugin_and_parses_the_tri_state(self):
         self.answers(proof="proved", reason="the round trip succeeded")
 

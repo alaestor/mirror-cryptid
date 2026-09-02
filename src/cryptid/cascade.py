@@ -8,10 +8,12 @@ This module computes that closure, `plan`/`apply` print what it added, and `appl
 the wider set — never a query, never a flag, because the edges are already written down in
 the schema and the walk is deterministic (ADR-0045).
 
-Only `groups` are walked. `outputs` are declared but `manifest.resolve()` itself refuses to
-resolve one — no mechanism plugin exists yet to materialize an output (ADR-0042) — so
-including `outputs` in this walk would call `resolve()` on something guaranteed to raise.
-When a mechanism plugin exists, this module's restriction is the first thing to revisit.
+Only `groups` are walked. `outputs` are declared and `manifest.resolve()` now hands one
+back like any other target (plan/09-hardware-credentials/11), but no mechanism plugin
+ships yet to actually materialize one, and an output-that-feeds-an-output graph is a
+different shape of walk than a group's flat membership — this module's own restriction is
+deliberately left alone rather than widened speculatively ahead of the first mechanism
+plugin that would exercise it.
 
 `proof.walk` is this graph's opposite direction: it flattens *upstream*, from a group to the
 members it names, so a group's own `proof` never has to re-derive what a member's already
