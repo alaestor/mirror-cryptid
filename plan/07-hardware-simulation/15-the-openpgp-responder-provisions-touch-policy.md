@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/pgp
-status: todo
+status: done
 blocked-by:
   - "[[plan/07-hardware-simulation/11-the-openpgp-responder-answers-get-data-readback]]"
 ---
@@ -57,26 +57,48 @@ double, the way tasks 09-11 did, not by spec section numbers alone):
   nested, not standalone.
 
 # Tasks
-- [ ] Trace real `oct admin touch --key SLOT --policy POLICY` against an unpatched
+- [x] Trace real `oct admin touch --key SLOT --policy POLICY` against an unpatched
       double, APDU by APDU, to find the actual tag(s), PW3 gating, and response shape --
-      do not assume the bullets above are exactly right
-- [ ] Set the Extended Capabilities (`'C0'`) UIF-support bit so `oct` stops refusing
-      `admin touch` outright with `UnsupportedFeature`
-- [ ] Model the per-slot UIF DO(s) as inert state: `PUT DATA` stores a policy value,
+      do not assume the bullets above are exactly right. **Found wrong**: there is no
+      Extended Capabilities gating bit at all -- `Card::set_touch_policy`
+      (`openpgp-card-0.7.0/src/lib.rs`) refuses with `UnsupportedFeature` whenever a
+      *read* of the slot's own UIF tag (`'D6'`/`'D7'`/`'D8'`, confirmed against
+      `ocard/tags.rs`) comes back absent from Application Related Data's own tree
+      (`ocard/data.rs`'s `uif_pso_cds`/`uif_pso_dec`/`uif_pso_aut`) -- presence, not a
+      flag, is what gates it. The trace also found a standalone `GET DATA '00 F9'`
+      (`Tags::KdfDo`, unrelated to touch) immediately before the PW3 VERIFY.
+- [x] ~~Set the Extended Capabilities (`'C0'`) UIF-support bit~~ -- superseded by the
+      finding above; no such bit exists on this path
+- [x] Model the per-slot UIF DO(s) as inert state: `PUT DATA` stores a policy value,
       `GET DATA`/`oct status` reads it back faithfully -- never gates any operation on it
-- [ ] Confirm `oct`'s own touch-policy vocabulary (`Off`/`On`/`Fixed`/`Cached`/
-      `Cached-Fixed` or whatever it actually enumerates) round-trips faithfully, including
-      whatever policy value(s) `plugin_pgp`'s own fixtures/schema actually exercise
-      (`modules/plugins/_schema/pgp.nix`'s `touchPolicy` enum)
-- [ ] Module docstring's GET DATA/PUT DATA bullets and any new tag constants documented
+- [x] Confirm `oct`'s own touch-policy vocabulary round-trips faithfully -- `oct`'s CLI
+      enum is `Off`/`On`/`Fixed`/`Cached`, matching `modules/plugins/_schema/pgp.nix`'s
+      `touchPolicy` enum exactly (`CachedFixed` exists in the crate but not `oct`'s own
+      CLI or this schema); confirmed `Off`/`On`/`Fixed` round-trip live through
+      `hardware-double-reader` against a real `oct admin touch`/`oct status -v`
+- [x] Module docstring's GET DATA/PUT DATA bullets and any new tag constants documented
       the way `_TAG_METADATA`'s own comment is, including the empirical trace this task's
       own bullets above ask for
-- [ ] Unit tests for the UIF DO(s), the Extended Capabilities bit, and PW3 gating
-- [ ] Real end-to-end check, empirically, through `hardware-double-harness`/
+- [x] Unit tests for the UIF DO(s) (`OpenPGPTouchPolicy`, `tests/
+      test_hardware_double_responder.py`) and PW3 gating
+- [x] Real end-to-end check, empirically, through `hardware-double-harness`/
       `hardware-double-reader` and real (unpatched) `oct admin touch`, then `oct status`
-      reporting the policy back
-- [ ] Re-run `nix run .#conformance-simulated -- tests/conformance/pgp-landing.json` and
+      reporting the policy back -- confirmed nested under one `hardware-double-reader`
+      invocation (state does not survive across separate invocations, only across
+      commands within one)
+- [x] Re-run `nix run .#conformance-simulated -- tests/conformance/pgp-landing.json` and
       confirm it reaches fully conformant (mirroring what
       [[plan/09-hardware-credentials/08-landing-verbs-through-the-conformance-harness]]
       already got `age-landing.json` to) -- `checks.conformance` itself stays fake-tier
-      only and does not need touching
+      only and does not need touching. **9/9, zero skips**, but only after a second,
+      downstream fix this task's own scope had to widen to reach: `apply`'s "generate"
+      shape discarded `oct admin generate --output`'s own certificate
+      (`output.unlink(missing_ok=True)`) rather than persisting it as the landing's
+      `cert.pgp` -- the exact `recipient.txt` bug
+      [[plan/09-hardware-credentials/08-landing-verbs-through-the-conformance-harness]]
+      already found and fixed for `plugin_age` (`8ba0930`), un-diagnosable for `plugin_pgp`
+      until this task's own touch-policy fix let `apply` run to completion for the first
+      time. `export` is touchless (ADR-0049's ceiling) and has no PIN to spend
+      reconstructing a certificate live the way `landing_proof`'s own `oct pubkey`
+      readback does, so a persisted file is the only way it can ever answer
+      (`src/cryptid/plugin_pgp/landing.py`).
