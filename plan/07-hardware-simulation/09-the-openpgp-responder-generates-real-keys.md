@@ -11,7 +11,7 @@ Close the OpenPGP responder's GENERATE gap:
 attribute DOs (GET/PUT DATA tags `C1`/`C2`/`C3` for sig/dec/auth) are modelled at all, so
 `oct admin generate` fails outright against the double with `Data not found: Failed to get
 algorithm attributes for Signing` before it ever reaches GENERATE. Found while starting
-[[plan/12-host-material-rekeying]]'s subkey-certification item (queue item 2, ADR-0030):
+[[plan/12-sealing-host-material]]'s subkey-certification item (queue item 2, ADR-0030):
 there is currently no path to a real OpenPGP certificate out of the double, so certification
 code (`sq` binding a subkey to an offline primary) cannot be exercised in simulation at all.
 

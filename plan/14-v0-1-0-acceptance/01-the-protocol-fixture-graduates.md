@@ -21,7 +21,7 @@ nothing until it graduates.
 Known gaps at filing, each owned elsewhere:
 - `settings.diagnostics.<name>` -- [[plan/09-hardware-credentials/12-the-settings-block-and-named-diagnostics]]
 - `hardware` primaries and vault-resident subkeys -- [[plan/09-hardware-credentials/10-pgp-hardware-exposure-and-vault-subkeys]]
-- a dispatchable `outputs` and a `rekey` mechanism -- [[plan/09-hardware-credentials/11-outputs-become-dispatchable]], [[plan/12-host-material-rekeying]]
+- a dispatchable `outputs` and the `age-encrypt` mechanism -- [[plan/09-hardware-credentials/11-outputs-become-dispatchable]], [[plan/12-sealing-host-material]]
 
 All three were closed before this task's first real evaluation pass, and the fixture still
 does not evaluate. Two live failures surfaced, neither a leftover from the list above:

@@ -11,7 +11,7 @@ Make `outputs` a real verb target. They are declared in the schema today
 the `mechanism` kind has never carried weight.
 
 Core owns this, and builds it before the plugin that needs it exists --
-[[plan/12-host-material-rekeying]] is the first, and one plugin needing an entity first does
+[[plan/12-sealing-host-material]] is the first, and one plugin needing an entity first does
 not make core's entity that plugin's property. `02` built `landings` on exactly this
 reasoning.
 
