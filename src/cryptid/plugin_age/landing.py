@@ -39,6 +39,7 @@ from .constants import (
     GENERATE_ON_CARD,
     LANDING_RECORD,
     PURPOSE,
+    RECIPIENT,
     STUB,
 )
 from .errors import Refused
@@ -376,6 +377,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             generations.stage(decision["public_box"], written=written) as staged_public,
         ):
             (staged_secret.path / STUB).write_text(observed["identity"] + "\n")
+            (staged_public.path / RECIPIENT).write_text(observed["recipient"] + "\n")
             (staged_public.path / LANDING_RECORD).write_text(
                 json.dumps(
                     {
@@ -460,6 +462,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         minted = staged_secret.commit()
 
     with generations.stage(decision["public_box"]) as staged_public:
+        (staged_public.path / RECIPIENT).write_text(observed["recipient"] + "\n")
         (staged_public.path / LANDING_RECORD).write_text(
             json.dumps(
                 {

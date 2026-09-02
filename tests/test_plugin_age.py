@@ -1165,6 +1165,14 @@ class Landing(unittest.TestCase):
         )
         self.assertEqual(stub_file.read_text().strip(), stub)
 
+        # `verbs.export` reads this straight off the public generation -- without it,
+        # `export` refuses every landing that has ever been adopted.
+        recipient_file = (
+            generations.current(self.home.artifact("public", "age", LANDING_NAME)).path
+            / plugin_age.landing.RECIPIENT
+        )
+        self.assertEqual(recipient_file.read_text().strip(), recipient)
+
     def test_a_recorded_identity_disagreeing_with_the_card_is_drifted_not_healed(self):
         stub, recipient = landing_expected()
         self.seed_record("AGE-PLUGIN-YUBIKEY-1STALE", "age1yubikey1stale")
@@ -1230,6 +1238,14 @@ class Landing(unittest.TestCase):
             / plugin_age.landing.STUB
         )
         self.assertEqual(stub_file.read_text().strip(), stub)
+
+        # `verbs.export` reads this straight off the public generation -- without it,
+        # `export` refuses every landing that has ever been minted.
+        recipient_file = (
+            generations.current(self.home.artifact("public", "age", LANDING_NAME)).path
+            / plugin_age.landing.RECIPIENT
+        )
+        self.assertEqual(recipient_file.read_text().strip(), recipient)
 
     def test_apply_refuses_a_derived_stub_mismatch(self):
         self.home.private.mkdir(exist_ok=True)
