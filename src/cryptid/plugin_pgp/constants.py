@@ -50,7 +50,25 @@ ALGORITHMS = {
 
 KEY = "key.pgp"
 CERT = "cert.pgp"
+
+# `pgp-revoke` (ADR-0080): the mechanism's own output filename, inside its own `outputs`
+# box the same way `KEY`/`CERT` are inside a credential's -- no longer written into a
+# certification primary's own public box (`mint.py`'s job before ADR-0080 corrected it).
+# `INPUTS` records the input generation `apply` revoked from, since `sq key revoke` stamps
+# its own signature with the current time on every run and cannot be compared byte-for-byte
+# (`age-encrypt`'s own "currency is judged by inputs, never bytes", ADR-0071, carried over
+# unmodified) -- `plan`/`probe` read it back rather than re-deriving.
 REVOCATION = "revocation.pgp"
+INPUTS = "inputs.json"
+
+# `sq key revoke`'s own mandatory `--reason`/`--message` flags, fixed to the same values
+# `sq key generate --rev-cert` itself defaults to for its built-in "emergency" certificate
+# (verified empirically against a real `sq` 1.4: `unspecified`/empty). This is a
+# pre-generated certificate, not an act of revocation -- the operator forms their own
+# reason and message at the moment they actually publish it, which this plugin cannot know
+# in advance and does not pretend to.
+REVOKE_REASON = "unspecified"
+REVOKE_MESSAGE = ""
 
 # `sq` 1.4 has no machine-readable output, so `probe` reads the prose. `selftest`'s
 # `sq.inspect-fingerprint` check is what makes that load-bearing rather than incidental:

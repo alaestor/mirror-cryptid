@@ -10,7 +10,7 @@ from typing import Any
 from .. import generations, plugins
 from ..home import Home
 from ..manual import Command, Step
-from . import group, landing, mint, scope, tool
+from . import group, landing, mechanism, mint, scope, tool
 from .constants import (
     ALGORITHMS,
     APPLET,
@@ -21,7 +21,6 @@ from .constants import (
     KEY,
     OPERATIONS,
     PURPOSE,
-    REVOCATION,
     SUBKEY_PURPOSES,
     WARNING_WINDOW,
 )
@@ -62,7 +61,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
         "operations": list(OPERATIONS),
         "artifacts": {
             "secret": [KEY],
-            "public": [CERT, REVOCATION],
+            "public": [CERT],
         },
         # `plan`/`apply`/`proof` share one ceiling across both `credentials` and
         # `landings` targets (ADR-0049: the most a verb could ever need, over any target),
@@ -89,18 +88,22 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
 
 
 def proof(request: dict[str, Any]) -> dict[str, Any]:
-    """A landing dispatches to `landing.landing_proof` (ADR-0030); everything else this
-    plugin can be handed answers `not-applicable`.
+    """A landing dispatches to `landing.landing_proof` (ADR-0030), an `outputs` target to
+    `mechanism.mechanism_proof` (ADR-0080); everything else this plugin can be handed
+    answers `not-applicable`.
 
     A lone certify-only primary has no subkey pairing to check, and a group here is a merge
-    of certificates rather than a joint operation to re-verify -- card subkeys are the one
-    shape with a real joint operation to prove, so they are the one shape this dispatches
-    rather than answering the same way as everything else.
+    of certificates rather than a joint operation to re-verify -- card subkeys and
+    `pgp-revoke` outputs are the two shapes with a real proof to run, so they are the ones
+    this dispatches rather than answering the same way as everything else.
     """
     target = request["target"]
 
     if target["kind"] == "landings":
         return landing.landing_proof(request)
+
+    if target["kind"] == "outputs":
+        return mechanism.mechanism_proof(request)
 
     return {
         "result": "not-applicable",
@@ -134,6 +137,9 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
 
     if target["kind"] == "landings":
         return landing.landing_plan(request)
+
+    if target["kind"] == "outputs":
+        return mechanism.mechanism_plan(request)
 
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
@@ -179,7 +185,7 @@ def _plan_primary(
                 "kind": "generative",
                 "summary": (
                     f"mint a certify-only {attributes['algorithm']} primary for "
-                    f"{', '.join(identities)}, with its revocation certificate"
+                    f"{', '.join(identities)}"
                 ),
                 "commands": mint.mint_commands(
                     home, target["name"], attributes, identities
@@ -249,6 +255,9 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     if target["kind"] == "landings":
         return landing.landing_apply(request)
 
+    if target["kind"] == "outputs":
+        return mechanism.mechanism_apply(request)
+
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
 
@@ -302,11 +311,15 @@ def _apply_primary(
             generations.stage(public, written=written) as staged_public,
         ):
             key = staged_secret.path / KEY
-            revocation = staged_public.path / REVOCATION
             certificate = staged_public.path / CERT
 
             for argv in mint.mint(
-                tool_home, key, certificate, revocation, attributes, identities
+                tool_home,
+                key,
+                certificate,
+                tool_home / "rev-cert.pgp",
+                attributes,
+                identities,
             ):
                 tool.run(argv)
 
@@ -325,7 +338,7 @@ def _apply_primary(
                 "kind": "generative",
                 "summary": (
                     f"minted {observed['fingerprint']} as {minted.name}, with its "
-                    f"certificate and revocation certificate as {published.name}"
+                    f"certificate as {published.name}"
                 ),
             }
         ],
@@ -415,6 +428,9 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     if target["kind"] == "landings":
         return landing.landing_probe(request)
 
+    if target["kind"] == "outputs":
+        return mechanism.mechanism_probe(request)
+
     home = Home(Path(request["home"]["root"]))
 
     public = generations.current(scope.public_artifact(home, target["name"]))
@@ -438,8 +454,6 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
             work = Path(scratch) / "sq-home"
             work.mkdir()
             observed["certificate"] = scope.inspect(work, public.path / CERT)
-
-        observed["revocation"] = (public.path / REVOCATION).is_file()
 
     declared = {**target["attributes"], **target["attributes"].get("config", {})}
     known = facts(observed)
@@ -634,6 +648,10 @@ def expires(reported: str | None) -> str | None:
 def export(request: dict[str, Any]) -> dict[str, Any]:
     """Emit the public certificate. Derived, touchless, and safe to hand anyone."""
     target = request["target"]
+
+    if target["kind"] == "outputs":
+        return mechanism.mechanism_export(request)
+
     home = Home(Path(request["home"]["root"]))
 
     public = generations.current(scope.public_artifact(home, target["name"]))
@@ -677,6 +695,9 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     if target["kind"] == "landings":
         return landing.landing_recover(request)
 
+    if target["kind"] == "outputs":
+        return mechanism.mechanism_recover(request)
+
     name = target["name"]
     home = Home(Path(request["home"]["root"]))
 
@@ -690,8 +711,10 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
         body=(
             f"Every version of this key is a directory named `<when>@<n>`, newest last. "
             f"The secret key is `{KEY}`, under {secret_box}, which only exists while the "
-            f"container is open. The certificate `{CERT}` and the pre-made revocation "
-            f"certificate `{REVOCATION}` are under {public_box} and are never encrypted."
+            f"container is open. The certificate `{CERT}` is under {public_box} and is "
+            "never encrypted. A revocation certificate, if one has been declared for this "
+            "credential, is a separate `pgp-revoke` output with its own recovery -- ask "
+            "for that output's name instead of this credential's own."
         ),
         commands=(
             Command(("ls", "-1", str(secret_box)), "the versions of the secret key"),
@@ -713,7 +736,6 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     certificate = public.path / CERT
-    revocation = public.path / REVOCATION
 
     read = Step(
         title=f"{name}: read what it is",
@@ -738,20 +760,7 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
         ),
     )
 
-    revoke = Step(
-        title=f"{name}: turn it off",
-        body=(
-            "The revocation certificate was made at the same time as the key and needs "
-            "neither the key nor the container. Importing it and publishing the result "
-            "retires the key permanently; there is no undo, which is why it lives beside "
-            "the certificate rather than inside the container."
-        ),
-        commands=(
-            Command(("gpg", "--import", str(revocation)), "revoke it, irreversibly"),
-        ),
-    )
-
-    return {"steps": [step.emit() for step in (where, read, use, revoke)]}
+    return {"steps": [step.emit() for step in (where, read, use)]}
 
 
 VERBS = {

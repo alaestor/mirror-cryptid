@@ -12,7 +12,6 @@ from .constants import (
     CIPHER_SUITES,
     KEY,
     PRINTED_HOME,
-    REVOCATION,
     SUBKEY_CAPABILITY,
 )
 from .errors import Refused
@@ -22,7 +21,7 @@ def mint(
     tool_home: Path,
     key: Path,
     certificate: Path,
-    revocation: Path,
+    rev_cert: Path,
     attributes: dict[str, Any],
     identities: list[str],
 ) -> list[list[str]]:
@@ -32,6 +31,13 @@ def mint(
     spellings of the same sequence is exactly the drift ADR-0004 is about. There is no
     branch in it: the same state produces the same words every time, which is what makes
     the printed sequence a promise rather than an illustration (ADR-0003).
+
+    `rev_cert` is a throwaway: the pinned `sq` (unlike the newer one this plugin was first
+    designed against) makes `--rev-cert` mandatory on `key generate`, so this mint still
+    produces *an* emergency certificate, but into scratch space the caller discards with
+    the rest of `tool_home`'s temp directory. ADR-0080 still holds -- the certificate an
+    operator actually gets comes from `pgp-revoke`'s own `mechanism.py`, generated on
+    demand from the vault-resident secret key via `sq key revoke`, never from this one.
     """
     generate = [
         "key",
@@ -47,10 +53,8 @@ def mint(
         CIPHER_SUITES[attributes["algorithm"]],
         "--output",
         str(key),
-        # Written straight into the public directory: the revocation certificate is never
-        # secret and never needs to pass through the vault.
         "--rev-cert",
-        str(revocation),
+        str(rev_cert),
     ]
 
     for identity in identities:
@@ -169,7 +173,7 @@ def mint_commands(
         PRINTED_HOME,
         secret / KEY,
         public / CERT,
-        public / REVOCATION,
+        PRINTED_HOME / "rev-cert.pgp",
         attributes,
         identities,
     )
@@ -181,7 +185,7 @@ def mint_commands(
         },
         {
             "argv": generate,
-            "summary": "mint the primary and its revocation certificate",
+            "summary": "mint the primary",
         },
         {"argv": strip, "summary": "strip the secret halves, leaving the certificate"},
         {

@@ -85,6 +85,23 @@
     references = [ [ "material" ] ];
   };
 
+  # ADR-0080: revocation moves out of the certification primary's own public box and
+  # into its own recipe-published output, `age-encrypt`'s shape (ADR-0071/ADR-0078) one
+  # plugin over. `config.material` is the certification primary the certificate revokes
+  # -- the one thing this mechanism transforms, the same single-reference shape
+  # `pgp-paperkey` already has.
+  mechanisms.pgp-revoke = {
+    config =
+      { lib, ... }:
+      {
+        options.material = lib.mkOption {
+          type = lib.types.str;
+          description = "The certification primary this revocation certificate revokes.";
+        };
+      };
+    references = [ [ "material" ] ];
+  };
+
   # `oct` both generates on-card and imports (ADR-0065), so `pgp` is the only plugin in
   # this segment publishing both origins -- `copy-to-card` never disturbs the vault copy
   # it stages from, and is how one subkey lands on a second token without a second
