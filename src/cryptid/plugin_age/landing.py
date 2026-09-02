@@ -316,7 +316,12 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
                     f"generate a P-256 identity in slot {scoped['slot']} of "
                     f"{device} (serial {scoped['serial']})"
                 ),
-                "destructive": True,
+                # `_decide` only reaches this shape when `observed is None` -- the slot is
+                # empty, so there is nothing here to destroy (unlike `plugin_pgp.landing`'s
+                # own "occupied" refusal, this recipe has no path that would generate over
+                # populated material); ADR-0062 makes overstating destruction a conformance
+                # violation, not a free caution, so this carries no `destructive` key, same
+                # as `plugin_pgp.landing.landing_plan`'s own empty-slot "generate" action.
             }
         ],
     }

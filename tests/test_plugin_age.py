@@ -1111,12 +1111,17 @@ class Landing(unittest.TestCase):
         subject = plugin_age.landing.subject_for(LANDING_NAME)
         self.assertNotIn("age-plugin-yubikey", subject)
 
-    def test_an_empty_slot_plans_a_destructive_generate(self):
+    def test_an_empty_slot_plans_a_generate_that_is_not_destructive(self):
+        # `_decide` only reaches this shape when the slot is observed empty -- nothing
+        # there to destroy, so unlike `apply`'s own post-hoc report (which always writes
+        # over a retired slot once one is actually seen), `plan`'s speculative action here
+        # carries no `destructive` key (ADR-0062, same as `plugin_pgp.landing`'s own
+        # empty-slot "generate").
         with self.mock_identity(present=False):
             planned = self.run_verb("plan")
 
         self.assertEqual(planned["actions"][0]["kind"], "generative")
-        self.assertTrue(planned["actions"][0]["destructive"])
+        self.assertNotIn("destructive", planned["actions"][0])
         self.assertIn(
             {"pin": f"{LANDING_DEVICE}.piv.management-key"}, planned["requires"]
         )
