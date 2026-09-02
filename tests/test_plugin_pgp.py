@@ -251,6 +251,21 @@ class Describe(Plugin):
         self.assertEqual(artifacts["secret"], ["key.pgp"])
         self.assertEqual(sorted(artifacts["public"]), ["cert.pgp", "revocation.pgp"])
 
+    def test_the_plan_apply_proof_ceiling_covers_a_landings_pin_too(self):
+        # ADR-0049: one ceiling per verb, over any target kind — a lone credential's
+        # `plan`/`apply` never spends a PIN, but a landing's does (`landing.landing_plan`/
+        # `landing_apply`/`landing_proof`), so the ceiling this ships has to cover both
+        # shapes at once rather than only the credential one.
+        requires = plugin_pgp.verbs.describe({})["requires"]
+
+        for verb in ("plan", "apply", "proof"):
+            kinds = {
+                entry if isinstance(entry, str) else next(iter(entry))
+                for entry in requires[verb]
+            }
+            self.assertIn("vault-unlocked", kinds)
+            self.assertIn("pin", kinds)
+
     def test_names_the_applet_a_landing_lands_on(self):
         # `plugins.applet` reads this to scope a reset's blast radius (ADR-0055); a card
         # subkey lives on the OpenPGP applet, and a missing key here would make it

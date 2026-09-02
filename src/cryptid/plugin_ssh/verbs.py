@@ -49,9 +49,19 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
             "secret": [PRIVATE],
             "public": [PUBLIC],
         },
+        # `apply` is touchless for a lone credential (`ssh-keygen -t ed25519`, no `-sk`
+        # variant), but `landing.landing_apply`'s `generate-on-card` recipe always runs
+        # `ssh-keygen -t *-sk`, which enrolls against a real, present FIDO2 authenticator
+        # -- there is no PIN this module ever reads (its own docstring: neither the PIN
+        # nor the touch travels through it), but the device itself has to be there to
+        # answer. One ceiling per verb, over both target kinds (ADR-0049), so `touch`
+        # names that here the same way `card-present`/`pin` do for `plugin_pgp`/
+        # `plugin_age`'s own landing verbs -- and per ADR-0052/plan-09/task-08, this
+        # plugin registers no simulated-tier double for it, so a landing's `apply` is
+        # expected to report `skipped` forever, not `conformant`.
         "requires": {
             "plan": ["vault-unlocked"],
-            "apply": ["vault-unlocked"],
+            "apply": ["vault-unlocked", {"touch": True}],
             "proof": ["vault-unlocked"],
         },
         "applet": APPLET,

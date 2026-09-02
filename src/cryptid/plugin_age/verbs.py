@@ -48,10 +48,19 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
             "secret": [IDENTITY],
             "public": [RECIPIENT],
         },
+        # See plugin_pgp.verbs.describe's identical note: one ceiling per verb, over both
+        # `credentials` and `landings` targets (ADR-0049) — a landing's `plan`/`apply`
+        # spends the management key and the PIV PIN (`landing.landing_plan`/
+        # `landing_apply`), and `proof` spends the PIN too, so `pin` has to be in the
+        # ceiling alongside `vault-unlocked`, not just the lone-credential case.
+        # `probe` is touchless for a lone credential, but `landing.landing_probe` always
+        # calls `age-plugin-yubikey --identity` for real -- the same "card-present" note
+        # `plugin_pgp.verbs.describe` carries for its own landing probe.
         "requires": {
-            "plan": ["vault-unlocked"],
-            "apply": ["vault-unlocked"],
-            "proof": ["vault-unlocked"],
+            "plan": ["vault-unlocked", {"pin": True}],
+            "apply": ["vault-unlocked", {"pin": True}],
+            "proof": ["vault-unlocked", {"pin": True}],
+            "probe": [{"card-present": True}],
         },
         "applet": APPLET,
     }

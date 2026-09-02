@@ -64,10 +64,25 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
             "secret": [KEY],
             "public": [CERT, REVOCATION],
         },
+        # `plan`/`apply`/`proof` share one ceiling across both `credentials` and
+        # `landings` targets (ADR-0049: the most a verb could ever need, over any target),
+        # rather than a ceiling per target kind — a lone credential's `plan`/`apply` never
+        # exceeds `vault-unlocked`, but a landing's does: `oct admin generate`/`import`
+        # spend both the Admin and User PIN, and `landing.landing_proof` spends the User
+        # PIN to read the card back. The `pin` entry covers any role or device
+        # (`Requirement.kind` alone is what a ceiling check compares against, never its
+        # detail), so it names the requirement kind once rather than enumerating every
+        # `{device}.{applet}.{role}` a schema could ever produce.
+        # `probe` is touchless for a lone credential (reads only what a shut vault already
+        # exposes), but `landing.landing_probe` always calls `oct status` for real -- a
+        # landing's own reality has no other source (module docstring, "PIN-less, like the
+        # credential plugin's own `probe`"). `card-present` names that: no PIN, no touch,
+        # but a real reader has to answer, which a fake-tier run has none of.
         "requires": {
-            "plan": ["vault-unlocked"],
-            "apply": ["vault-unlocked"],
-            "proof": ["vault-unlocked"],
+            "plan": ["vault-unlocked", {"pin": True}],
+            "apply": ["vault-unlocked", {"pin": True}],
+            "proof": ["vault-unlocked", {"pin": True}],
+            "probe": [{"card-present": True}],
         },
         "applet": APPLET,
     }
