@@ -388,7 +388,7 @@ no-lock-in already allows. A `secret`-class artifact is answerable while the vau
 with it shut, there is nothing on disk to answer with.
 
 See [ADR-0079](adr/0079-cryptid-answers-a-path-query-and-does-not-export.md) and
-[ADR-0080](adr/0080-a-plugin-publishes-a-role-vocabulary-for-the-files-it-writes.md).
+[ADR-0080](adr/0080-revocation-is-a-recipe-published-artifact-not-a-role.md).
 
 ## Open questions
 

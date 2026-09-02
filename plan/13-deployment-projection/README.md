@@ -25,7 +25,7 @@ deferred -- transforming material against a public key cryptid never minted -- i
 same way and is now closed.
 
 [ADR-0079](../../docs/adr/0079-cryptid-answers-a-path-query-and-does-not-export.md) and
-[ADR-0080](../../docs/adr/0080-a-plugin-publishes-a-role-vocabulary-for-the-files-it-writes.md)
+[ADR-0080](../../docs/adr/0080-revocation-is-a-recipe-published-artifact-not-a-role.md)
 carry it.
 
 # Associated Tasks

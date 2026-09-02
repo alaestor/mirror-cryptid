@@ -38,7 +38,7 @@ session that separated it from `outputs`:
 - [x] Write the ADR --
       [ADR-0079](../../docs/adr/0079-cryptid-answers-a-path-query-and-does-not-export.md)
       (the query replaces the projection) and
-      [ADR-0080](../../docs/adr/0080-a-plugin-publishes-a-role-vocabulary-for-the-files-it-writes.md)
+      [ADR-0080](../../docs/adr/0080-revocation-is-a-recipe-published-artifact-not-a-role.md)
       (the role vocabulary that lets it answer a file)
 - [x] File the implementation tasks -- `02`, `03`, `04`
 

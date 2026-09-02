@@ -512,25 +512,24 @@ that [[Generation]]s and downstream closure already handle here, and colliding w
 [[Vault]] backend's own `rekey` verb, which is the passphrase change and keeps the word.
 
 **Path query**:
-Cryptid's answer to "you made X -- where is X now?": given a [[Target]], a [[Generation]] (the
-newest unless another is named), and a [[Role]], the filesystem path of that file. It produces
-nothing, has no [[Proof]], and is the whole of cryptid's involvement in [[Export]]. A
-`secret`-class artifact is answerable while the [[Vault]] is open, since the boundary is the
-vault and not cryptid's process; with the vault shut the query cannot answer at all. A target
-declared but never applied is an error, never a would-be path
-([ADR-0079](docs/adr/0079-cryptid-answers-a-path-query-and-does-not-export.md)).
+Cryptid's answer to "you made X -- where is X now?": given a [[Target]] and a [[Generation]]
+(the newest unless another is named), the filesystem path of that target's one file. It
+produces nothing, has no [[Proof]], and is the whole of cryptid's involvement in [[Export]].
+A `secret`-class artifact is answerable while the [[Vault]] is open, since the boundary is
+the vault and not cryptid's process; with the vault shut the query cannot answer at all. A
+target declared but never applied is an error, never a would-be path
+([ADR-0079](docs/adr/0079-cryptid-answers-a-path-query-and-does-not-export.md)). Every
+declared artifact resolves to exactly one file per generation -- `pgp`'s revocation
+certificate is a recipe-published output in its own right rather than a second file
+alongside a credential's certificate, which is what keeps this a plain join instead of
+needing a name for "which file"
+([ADR-0080](docs/adr/0080-revocation-is-a-recipe-published-artifact-not-a-role.md)).
 _Avoid_: **deployment projection** -- a declared `deployments.<name>` layout that cryptid
 copied into, considered and not built; **export**, which is what the operator does with the
-answer
-
-**Role**:
-A plugin-published name for one of the files it writes into a [[Generation]] -- `pgp`'s
-private key, certificate, and revocation certificate -- mapped to that file's own name.
-Filenames are the plugin's ([ADR-0023](docs/adr/0023-artifact-paths-are-derived-not-declared.md))
-and a box holds several, so a role is how a [[Path query]] names one without a caller
-hardcoding a spelling the plugin may change. Core reads the map and never interprets it, the
-way it already treats the `export` verb's keys
-([ADR-0080](docs/adr/0080-a-plugin-publishes-a-role-vocabulary-for-the-files-it-writes.md)).
+answer; **role** -- considered as a name for disambiguating multiple files in one box, and
+dropped once the one box that needed it (`pgp`'s public box) stopped holding more than one
+file. The word is also already taken, for a key inside a device secret's payload
+([ADR-0061](docs/adr/0061-a-role-keyed-secret-payload-is-cores-convention.md)).
 
 **Downstream closure**:
 The set of steps `plan` adds beyond the names the operator typed: every declared artifact
