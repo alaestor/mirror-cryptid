@@ -375,22 +375,20 @@ Consequences:
 - No operation may rely on a tool's implicit default home. Every invocation points at
   an explicit, ephemeral location. See [tooling.md](tooling.md).
 
-## Export is a separate concern
+## Export is not cryptid's
 
-Copying an artifact somewhere outside the app home directory — onto a USB drive, into
-an email, wherever an operator actually needs it — is not part of generation or
-versioning. It's opt-in per artifact, and cryptid's only involvement is exposing a
-place for the operator to say where a given artifact's current generation should be
-copied. Bundling, transforming, or encrypting that copy for a specific destination is
-the exporter's job, not cryptid's — and an exporter may not even be a cryptid plugin;
-it may be an entirely separate program that only reads the schema and the app home
-directory, same as any other consumer no-lock-in already allows.
+Copying an artifact somewhere outside the app home directory — onto a USB drive, into an
+email, wherever an operator actually needs it — is not part of generation or versioning, and
+is not cryptid's at all. There is no schema shape for declaring a destination and no verb
+that copies. What cryptid contributes is the one answer it is uniquely able to give: a
+**path query**, which resolves a target, a generation, and a plugin-published role to a
+filesystem path. The operator's own script asks it and does the rest — bundling,
+transforming, encrypting for a specific destination — the same way any other consumer
+no-lock-in already allows. A `secret`-class artifact is answerable while the vault is open;
+with it shut, there is nothing on disk to answer with.
 
-The concrete schema shape for declaring an export destination (a candidate:
-`extension.<name>`, a namespace for data cryptid itself doesn't interpret but still
-validates the presence of unrecognized keys around) is left to
-[plugins.md](plugins.md), where export gets designed as an actual consumer rather than
-speculatively.
+See [ADR-0079](adr/0079-cryptid-answers-a-path-query-and-does-not-export.md) and
+[ADR-0080](adr/0080-a-plugin-publishes-a-role-vocabulary-for-the-files-it-writes.md).
 
 ## Open questions
 

@@ -7,48 +7,28 @@ blocked-by:
   - "[[plan/12-sealing-host-material]]"
 ---
 
-Projecting artifacts out of the app home directory into a deployment layout the operator
-chooses: "these artifacts, at these paths, under this directory".
+Cryptid answers a **path query** -- "you made X, where is X now?" -- and does not export.
+The `deployments.<name>` block this segment was named for was grilled on 2026-09-02 and
+**not built**: a declared layout would have to re-promise, outside the app home, every
+invariant [ADR-0013](../../docs/adr/0013-app-home-schema-is-cryptids-sole-operating-source-of-truth.md)
+and [ADR-0015](../../docs/adr/0015-app-home-directory-is-a-private-artifact-store-not-the-nix-store.md)
+give cryptid inside it, in a place where cryptid can neither enforce nor observe them. What
+the operator lacked was never the copying; it was knowing where a thing is, since
+[ADR-0023](../../docs/adr/0023-artifact-paths-are-derived-not-declared.md) made the path
+derived so nobody has to write it down.
 
-Deliberately last in v0.1.0 and deliberately **not yet designed**. What is settled is only
-that it is a distinct concept from `outputs`, and why: an `outputs` entry *produces new
-material* through a mechanism plugin -- generative, versioned, proof-carrying -- while a
-projection produces nothing, names artifacts that already exist, has no proof, is idempotent,
-and manifests **outside** the app home. Collapsing them would make "is this thing an
-artifact?" unanswerable and would falsify ADR-0034.
+So: a `path` verb resolving a target, a generation, and a plugin-published role to a
+filesystem path; `secret`-class artifacts answerable while the vault is open, which is the
+primary case; one stable line on stdout for `"$(cryptid path ...)"` to consume. Export,
+bundling, and deployment are the operator's own script. The escape hatch `plugins.md`
+deferred -- transforming material against a public key cryptid never minted -- is served the
+same way and is now closed.
 
-`outputs` may originally have been introduced with this job in mind; its purpose has since
-drifted toward generative mechanisms, and the two roles have separated.
+[ADR-0079](../../docs/adr/0079-cryptid-answers-a-path-query-and-does-not-export.md) and
+[ADR-0080](../../docs/adr/0080-a-plugin-publishes-a-role-vocabulary-for-the-files-it-writes.md)
+carry it.
 
 # Associated Tasks
 
-## Superseding idea, 2026-08-29 — grill this FIRST
-
-The operator's own proposal. Segment 12 has since been grilled and **did not dissolve**:
-sealing stays cryptid's, as the `age-encrypt` mechanism, because the operation needs the
-opened vault's `secret`-class material
-([ADR-0071](../../docs/adr/0071-host-material-sealing-is-a-mechanism-the-age-plugin-publishes.md)).
-What survives of the proposal is this segment's own shape, and it may still be much smaller
-than a projection block:
-
-> Cryptid answers a **path query**: given an artifact target, hand back the filepath.
-> "Export" then stops being a cryptid feature at all — it is an external script that
-> asks cryptid where things are and copies, encrypts, or deploys them however the
-> operator wants, entirely outside cryptid.
-
-Host-bound secrets become part of the same export problem rather than a separate mechanism.
-ADR-0071 refused an external tool because it would need either vault access or raw private
-material handed to it — so **the crux to grill is whether a path query to a `secret`-class
-artifact, while cryptid holds the vault open, is that same containment break or an
-acceptable, explicit, operator-invoked hand-off.** Note that ADR-0071's answer does not
-settle this one: sealing is inside cryptid regardless, and the question here is whether the
-*sealed* artifact — and any other — can be located by an external script.
-
-The same crux governs the escape hatch `plugins.md` still defers: transforming material
-against a public key cryptid never minted (a host's SSH key, a colleague's certificate).
-Naming foreign material in the schema is a settled non-goal, so if that case is served at
-all it is served here, unproven and unversioned.
-
-Other questions this shape raises: does the query name a generation; is it a verb
-(`cryptid path <target>`) or part of `explain`/`state`; does answering it require the vault
-open; and what stops the answer from becoming an API nobody can change.
+- `01` grilled the shape (done); `02` adds the role vocabulary to the plugin contract; `03`
+  builds the `path` verb; `04` sweeps the projection out of the docs.

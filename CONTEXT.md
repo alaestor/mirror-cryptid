@@ -396,18 +396,21 @@ cryptid never produces two generations with identical content. Generations belon
 own `@N` under its own path and they advance at different rates, since extending an expiry
 signs a new public certificate while leaving the secret key where it was, and only rotation
 moves both. Rotation appends a generation; nothing is
-overwritten. Cryptid's own bookkeeping about a generation is never destructive by
+overwritten. The **current** generation is *the* artifact -- what every consumer and every
+[[Path query]] means by the name; older ones are backup and posterity, and are prunable at the
+operator's direction. Cryptid's own bookkeeping about a generation is never destructive by
 choice — where the underlying credential type is itself physically destructive to
 rotate (e.g. overwriting a hardware token's resident-key slot), that's a property of the
 hardware, not a cryptid design decision. See [state.md](docs/state.md) for the on-disk
 `@N`/write-timestamp mechanics.
 
 **Export**:
-Copying an artifact's current generation out of the app home directory to an
-operator-specified destination — separate from generation and versioning, opt-in per
-artifact, and outside cryptid core's concern once the copy is made. May be performed by
-a dedicated plugin or by an entirely separate program that only reads cryptid's schema
-and app home directory.
+Copying an artifact out of the app home directory to wherever the operator needs it. Not
+cryptid's: it is a script the operator writes, which asks a [[Path query]] where a thing is
+and does the copying, encrypting, or deploying itself
+([ADR-0079](docs/adr/0079-cryptid-answers-a-path-query-and-does-not-export.md)). Distinct
+from the `export` **plugin verb**, which emits an artifact's public material as a *value* (a
+certificate, a recipient string) and never a location.
 _Avoid_: bundling (early, looser name for the same idea)
 
 **Group**:
@@ -508,14 +511,26 @@ _Avoid_: **rekeying** -- borrowed from agenix, where it names the re-encrypt-eve
 that [[Generation]]s and downstream closure already handle here, and colliding with the
 [[Vault]] backend's own `rekey` verb, which is the passphrase change and keeps the word.
 
-**Deployment projection**:
-Naming existing artifacts and placing them, unchanged, into a layout the operator chooses
-outside the [[App home directory]]. Distinct from an [[Output]] on every axis that matters: it
-produces no new material, has no [[Proof]], is idempotent, and manifests where cryptid's own
-state invariants stop applying. It names a [[Generation]], which is what makes it reproducible
-rather than a snapshot of whatever was current. Its shape is not yet settled -- see
-`plan/13-deployment-projection`.
-_Avoid_: calling it an output, or modelling it per-artifact
+**Path query**:
+Cryptid's answer to "you made X -- where is X now?": given a [[Target]], a [[Generation]] (the
+newest unless another is named), and a [[Role]], the filesystem path of that file. It produces
+nothing, has no [[Proof]], and is the whole of cryptid's involvement in [[Export]]. A
+`secret`-class artifact is answerable while the [[Vault]] is open, since the boundary is the
+vault and not cryptid's process; with the vault shut the query cannot answer at all. A target
+declared but never applied is an error, never a would-be path
+([ADR-0079](docs/adr/0079-cryptid-answers-a-path-query-and-does-not-export.md)).
+_Avoid_: **deployment projection** -- a declared `deployments.<name>` layout that cryptid
+copied into, considered and not built; **export**, which is what the operator does with the
+answer
+
+**Role**:
+A plugin-published name for one of the files it writes into a [[Generation]] -- `pgp`'s
+private key, certificate, and revocation certificate -- mapped to that file's own name.
+Filenames are the plugin's ([ADR-0023](docs/adr/0023-artifact-paths-are-derived-not-declared.md))
+and a box holds several, so a role is how a [[Path query]] names one without a caller
+hardcoding a spelling the plugin may change. Core reads the map and never interprets it, the
+way it already treats the `export` verb's keys
+([ADR-0080](docs/adr/0080-a-plugin-publishes-a-role-vocabulary-for-the-files-it-writes.md)).
 
 **Downstream closure**:
 The set of steps `plan` adds beyond the names the operator typed: every declared artifact

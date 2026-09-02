@@ -79,16 +79,16 @@ names its own arguments in a `config` block on the output rather than reading a 
 [schema.md](schema.md#output--mechanism).
 
 > [!NOTE]
-> Mechanisms are a closed set today — each one is published by a plugin, so a
-> transformation cryptid doesn't ship has no expression short of writing one. Whether that stays true is open:
-> an escape hatch that lets a mechanism be an operator-supplied command, and the
-> `export`-shaped cases that motivate wanting one, are unexplored. Deliberately left for
-> after the artifact model has settled in practice, since the answer likely depends on how
-> often the gap is actually hit. The motivating case is known: transforming material
-> against a public key cryptid never minted — a host's SSH key, a colleague's certificate.
-> Naming foreign material inside the schema is a deliberate non-goal, so if that case is
-> to be served at all, it is served by the escape hatch and not by the artifact graph.
-> Whatever it produces would be unproven and unversioned, which is the trade it makes.
+> Mechanisms are a closed set: each one is published by a plugin, so a transformation
+> cryptid doesn't ship has no expression short of writing one. An escape hatch letting a
+> mechanism be an operator-supplied command was considered and is **not** wanted. Its
+> motivating case — transforming material against a public key cryptid never minted, a
+> host's SSH key or a colleague's certificate — is served instead by the path query: the
+> operator locates the material and performs the transformation outside the artifact graph,
+> unproven and unversioned. Naming foreign material inside the schema remains a deliberate
+> non-goal, and the graph keeps the property that everything in it is versioned and
+> provable. See
+> [ADR-0079](adr/0079-cryptid-answers-a-path-query-and-does-not-export.md).
 
 **Sealing host material** — age-encrypting a private key so it can leave the vault at all
 — is a mechanism rather than a separate category or an external tool. Mechanically it's an
