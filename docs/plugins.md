@@ -51,35 +51,63 @@ backend, whereas it can run with zero mechanism plugins installed.
 
 ## Three plugin kinds
 
-### Mechanism plugins — the ordinary case
+The three kinds partition **capabilities, not packages**. One package may publish a
+credential type *and* mechanisms over that type's format — `age` publishes the `age`
+credential and the `age-encrypt` mechanism — because the plugin that owns a format owns
+operations on it ([ADR-0071](adr/0071-host-material-sealing-is-a-mechanism-the-age-plugin-publishes.md)).
+A package that is *only* a mechanism exists where no format owns the transformation.
+
+### Mechanisms — the ordinary case
 
 Pure transformations: inputs in, outputs out. QR encoding, paperkey, merging public keys,
-extracting a certificate from a key, importing into a tool keystore, host-material
-rekeying.
+extracting a certificate from a key, importing into a tool keystore, sealing host material.
 
 These are the *normal* case: deterministic, consuming only inputs that can be read again,
 so they need no consent and re-run freely. Nothing about them is special-cased.
 
+A mechanism is named `<plugin>-<mechanism>` where a format owns it — `age-encrypt`,
+`pgp-paperkey` — and bare where none does. `qrencode` encodes arbitrary bytes and knows no
+format, so it is a plugin in its own right with a bare name. The test is the underlying
+tool's own scope: paperkey parses OpenPGP secret-key packets and cannot consume an SSH or
+PEM key, so `pgp` owns it. Core publishing an unscoped mechanism — something purely
+OS-level — stays available and is not needed yet.
+
+Naming a mechanism no installed plugin publishes is refused at evaluation, and a mechanism
+names its own arguments in a `config` block on the output rather than reading a positional
+`inputs` list. See
+[ADR-0078](adr/0078-a-mechanism-is-published-in-a-menu-and-names-its-own-arguments.md) and
+[schema.md](schema.md#output--mechanism).
+
 > [!NOTE]
-> Mechanisms are a closed set today — each one is a plugin, so a transformation cryptid
-> doesn't ship has no expression short of writing one. Whether that stays true is open:
+> Mechanisms are a closed set today — each one is published by a plugin, so a
+> transformation cryptid doesn't ship has no expression short of writing one. Whether that stays true is open:
 > an escape hatch that lets a mechanism be an operator-supplied command, and the
 > `export`-shaped cases that motivate wanting one, are unexplored. Deliberately left for
 > after the artifact model has settled in practice, since the answer likely depends on how
-> often the gap is actually hit.
+> often the gap is actually hit. The motivating case is known: transforming material
+> against a public key cryptid never minted — a host's SSH key, a colleague's certificate.
+> Naming foreign material inside the schema is a deliberate non-goal, so if that case is
+> to be served at all, it is served by the escape hatch and not by the artifact graph.
+> Whatever it produces would be unproven and unversioned, which is the trade it makes.
 
-Host-material export/rekeying — re-encrypting private material for delivery to a
-specific host, or an agenix-style rekey — belongs here rather than as a separate
-category or an external tool. Mechanically it's an ordinary transformation (private
-material plus a target public key in, a new rekeyed secret out), and the deciding factor
-for keeping it inside cryptid isn't the transform shape, it's the confidentiality-class
-invariant: the operation needs the opened vault's `secret`-class material, and nothing
-outside cryptid should ever touch that. An external tool doing this would need either
-direct vault access (a containment break) or cryptid to hand out raw private material —
-neither is acceptable. Once produced, the rekeyed secret is versioned like any other
-derived artifact: it goes stale and is regenerated when the host key it depends on
-changes, the same dependency-graph mechanism that already re-derives a group's merged
-`recipients.txt` when membership changes.
+**Sealing host material** — age-encrypting a private key so it can leave the vault at all
+— is a mechanism rather than a separate category or an external tool. Mechanically it's an
+ordinary transformation (private material plus recipient public keys in, an encrypted blob
+out), and the deciding factor for keeping it inside cryptid isn't the transform shape, it's
+the confidentiality-class invariant: the operation needs the opened vault's `secret`-class
+material, and nothing outside cryptid should ever touch that. An external tool doing this
+would need either direct vault access (a containment break) or cryptid to hand out raw
+private material — neither is acceptable. It is `age-encrypt`, published by the `age`
+plugin ([ADR-0071](adr/0071-host-material-sealing-is-a-mechanism-the-age-plugin-publishes.md)).
+
+Cryptid seals to the operator's *own* recipients, never to a host's key. There is no way to
+name material cryptid did not produce, deliberately: the sealed blob is handed to whatever
+deployment system owns the last hop — agenix, typically, whose own rekey re-encrypts it to
+the target host. Once produced, the sealed secret is versioned like any other derived
+artifact: it goes stale and is regenerated when its material or its recipient set changes,
+the same dependency-graph mechanism that already re-derives a group's merged
+`recipients.txt` when membership changes. Its currency is judged by those inputs' generations
+and never by comparing bytes, since age ciphertext is randomised.
 
 ### Credential plugins — the unusual case
 
@@ -521,6 +549,42 @@ decision. Its plugin-facing consequences:
   there rather than false — so `ssh` publishes a different recipe, `grant-usable`, and
   naming `mutually-encryptable` on an `ssh` group is refused generically, the same way any
   unpublished recipe name is, rather than by a hand-written assertion.
+
+### Mechanisms: the same menu, one block over
+
+A plugin's schema module publishes `mechanisms` beside `recipes`, and the two behave
+alike: naming a mechanism no installed plugin publishes is refused at evaluation, for
+ADR-0048's reasons unchanged. The difference is what the menu entry carries. A recipe's
+module qualifies a group's *ingredients*; a mechanism's module declares the arguments the
+output itself takes, layered into `outputs.<name>.config` the way a credential's and a
+landing's options already are. `inputs` is then derived from those arguments and never
+authored, so no positional convention decides which reference is the subject of the
+transformation. See
+[ADR-0078](adr/0078-a-mechanism-is-published-in-a-menu-and-names-its-own-arguments.md).
+
+`age` publishes `age-encrypt`, whose `config.material` names the artifact to seal and
+whose `config.recipients` names a materialized recipient file — a group's `recipients.txt`
+or `authorized_keys`, handed to `rage -R` — or a single `age` credential. Age accepts what
+age accepts, and the plugin does not ask another plugin's `export` what a recipient looks
+like: that would require knowing all three export vocabularies, which are convention and
+deliberately unlike each other. An unusable recipient file fails at `apply`, from `rage`,
+rather than at evaluation.
+
+Its verbs, as a worked example of a mechanism's shape:
+
+| Verb | Answer |
+|---|---|
+| `plan` | Never destructive: sealing overwrites nothing, it mints a generation. |
+| `apply` | Requires `vault-unlocked`. Seals, and commits only if `proof` passes. |
+| `probe` | Requires nothing. Compares recorded input generations; no crypto, no vault. |
+| `proof` | Requires `vault-unlocked`. Decrypts and compares against the material it claims, preferring the cheapest openable recipient — vault-resident over a token, since a touch on every `apply` is a feature people work around — and naming which it used. |
+| `export` | The recipient list and the material's fingerprint: public facts about a `secret` artifact. |
+| `recover` | The `rage -d -i … \| gpg --import` steps, rendering recipients as literal age strings rather than credential names, since a credential name means nothing with cryptid gone. |
+
+One refusal is core's and lives in the schema: a recipient set containing nothing the
+operator can open — every member `host-resident` — is refused at evaluation. It seals a
+private key nobody can open and leaves `proof` with nothing to do, and the case it would
+serve is sealing to foreign material, which is a non-goal.
 
 ### What a verb is called about
 

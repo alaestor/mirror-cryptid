@@ -15,8 +15,8 @@ of declaring things.
 about which credentials should be declared → [protocol.md](protocol.md). File-path and
 on-disk naming conventions → [state.md](state.md), whose layout the schema derives paths
 from rather than restating ([ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md)).
-Whether host-material export/rekeying is a cryptid subfeature →
-[plugins.md](plugins.md) (open; not yet settled).
+How host material is sealed for delivery → [plugins.md](plugins.md); it is the
+`age-encrypt` mechanism ([ADR-0071](adr/0071-host-material-sealing-is-a-mechanism-the-age-plugin-publishes.md)).
 
 ---
 
@@ -392,9 +392,29 @@ under one owning credential would require picking an arbitrary owner where none 
 
 | Attribute | Notes |
 |---|---|
-| `mechanism` | The transformation: `qrencode`, `paperkey`, `merge`, `export-cert`. |
-| `inputs` | Artifact references — credentials, groups, or other outputs. Always a list, even of one. |
+| `mechanism` | The transformation: `age-encrypt`, `pgp-paperkey`, `qrencode`. Checked against the published menu; naming one no installed plugin offers is refused, as an unpublished `recipe` is. |
+| `config` | The mechanism's own arguments, in the publishing plugin's vocabulary. |
+| `inputs` | **Derived**, never authored: the artifact references found in `config`. |
 | `class` | `secret` or `public`. Mandatory. Picks the tree; the box beneath it follows from the artifact being transformed. |
+
+A mechanism is named `<plugin>-<mechanism>` where a format owns the transformation and
+bare where none does, and `config` is where its arguments live — `age-encrypt` takes
+`config.material` and `config.recipients`, so which reference is the private material and
+which is the recipient set is stated rather than positional. An earlier version had
+`inputs` authored as a flat list, which could not say that. See
+[ADR-0078](adr/0078-a-mechanism-is-published-in-a-menu-and-names-its-own-arguments.md) and
+[ADR-0071](adr/0071-host-material-sealing-is-a-mechanism-the-age-plugin-publishes.md).
+
+```nix
+outputs."builder-sign-sealed" = {
+  mechanism = "age-encrypt";
+  class = "secret";
+  config = {
+    material = "alice/builder-sign";
+    recipients = "may-decrypt-my-files";
+  };
+};
+```
 
 `class` has no default here, unlike a credential's, and the difference is deliberate. A
 credential's class is mechanically forced — hardware-resident material cannot land on disk,
@@ -548,12 +568,14 @@ but that is entirely outside cryptid's scope. See
 
 ## Open questions
 
-- **OPEN, deferred to [plugins.md](plugins.md):** should host-material export/rekeying
-  (e.g. re-encrypting private material for delivery to a specific host, or an
-  agenix-style rekey) be a cryptid subfeature, or an external tool that consumes the
-  schema's soft-relation names? No shape yet — deliberately left open rather than forced.
+- **SETTLED:** host-material sealing is a cryptid subfeature, not an external tool — the
+  `age-encrypt` mechanism the `age` plugin publishes
+  ([ADR-0071](adr/0071-host-material-sealing-is-a-mechanism-the-age-plugin-publishes.md)),
+  because the operation needs the opened vault's `secret`-class material and no external
+  tool may have that. Cryptid seals to the operator's own recipients and stops there; the
+  hop to a host belongs to whatever deployment system owns it.
 
-  The file-path half of this question is settled:
+  The file-path half of this question is settled too:
   [ADR-0023](adr/0023-artifact-paths-are-derived-not-declared.md) gives the top two
   levels to state.md's layout and derives them, leaving each plugin the filenames inside
   its own box. Vault-internal naming is still the vault backend's business.

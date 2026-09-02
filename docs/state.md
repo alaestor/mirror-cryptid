@@ -130,6 +130,16 @@ identical bytes commits no generation and says so, which keeps the counter in lo
 real production events even though the downstream closure re-derives this file often
 ([ADR-0045](adr/0045-apply-re-derives-the-downstream-closure.md)).
 
+Byte comparison is an optimisation, not the definition of currency, and it does not work
+everywhere: an `age-encrypt` artifact is randomised ciphertext, so re-sealing never
+reproduces bytes even when nothing changed. **Currency is judged by inputs' generations**,
+which the artifact graph already records — the package-like model it has always been:
+identical inputs mean an identical artifact by definition, whatever the bytes say. A
+plugin whose output is not byte-stable therefore neither churns generations nor escapes
+the rule; it is judged one level up. Randomised output is also still *reproducible* in
+[ADR-0035](adr/0035-garbage-collection-keys-off-reproducibility-not-class.md)'s sense,
+since every input can still be read.
+
 Two identifiers travel with a generation, and they answer different questions:
 
 - **`@N`** — the stable, operator-facing generation number, assigned once at creation
@@ -288,7 +298,20 @@ that the model states that property directly, GC keys off it directly. See
 
 No prune command is designed here; the invariant above is state.md's whole
 contribution. The command surface belongs with the rest of cryptid's tooling, not the
-state model.
+state model. Three constraints on it are the state model's, though, because they are
+properties of the store rather than of a command:
+
+- **Collection is operator-invoked, never automatic.** No verb prunes as a side effect of
+  doing something else.
+- **It is bounded**, by the retention policy above rather than by whatever the sweep
+  happens to reach.
+- **It never collects a current generation**, whatever the retention policy says and
+  whatever ADR-0035 permits. Reproducible does not mean disposable, and the artifact the
+  operator is using is not a cache entry.
+
+Regenerating a *retired* generation is out of scope entirely: the inputs that produced it
+have moved on, and an old artifact is not recoverable from a newer one any more than a
+program is recoverable from source you deleted.
 
 ## Record keeping
 
@@ -389,7 +412,12 @@ speculatively.
   grow without bound and keeps rotated-out material a valid recipient forever. Wrong in the
   safe direction, and visibly.
 
-- **OPEN, carried forward from schema.md and 05-schema:** whether host-material
-  export/rekeying (re-encrypting private material for delivery to a specific host, or
-  an agenix-style rekey) is itself a cryptid plugin or a fully external tool. Genuinely
-  unresolved, not a gap in this doc.
+- **SETTLED, carried forward from schema.md and 05-schema:** host-material sealing is
+  cryptid's, as the `age` plugin's `age-encrypt` mechanism
+  ([ADR-0071](adr/0071-host-material-sealing-is-a-mechanism-the-age-plugin-publishes.md)).
+  Its artifact lands at `private/age/<output-name>/<generation>/sealed.age` — under the
+  *producing* plugin's subtree, `age`, even though the material inside it is PGP, because
+  the layout rule keys off the plugin that owns the artifact and one rule beats a special
+  case. The filename is the plugin's, not the operator's: nothing external expects a
+  particular name here, and the name that matters to a deployment is chosen where the
+  artifact is projected.

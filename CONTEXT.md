@@ -92,11 +92,13 @@ are the first instance, not the whole concept.
 **Plugin**:
 An extension: a separate executable adding a credential or mechanism capability, invoked
 by cryptid core via a fixed set of verbs (`describe`/`plan`/`apply`/`probe`/`export`) —
-the interface *between* the plugin and core, never exposed in the schema. Three kinds:
-_mechanism_ (pure transformation — QR encoding, format conversion, host-material
-rekeying; the ordinary case, and the only kind that touches `secret`-class material
-outside a credential's own type, which is why rekeying is a cryptid plugin rather than
-an external tool), _credential_ (owns a credential type end to end, including how it
+the interface *between* the plugin and core, never exposed in the schema. Three kinds, and
+they partition *capabilities* rather than packages — one package may publish a credential
+type and [[Mechanism]]s over that type's format:
+_mechanism_ (pure transformation — QR encoding, format conversion, [[Sealing]] host
+material; the ordinary case, and the only kind that touches `secret`-class material
+outside a credential's own type, which is why sealing is cryptid's rather than
+an external tool's), _credential_ (owns a credential type end to end, including how it
 lands on a token — `pgp`, `age`, `ssh`), and _device_ (owns a physical token's generic
 lifecycle — reset, PIN/PUK/management-key policy, touch policy, retry counters,
 attestation, serial enumeration — shared across whatever credential types live on it;
@@ -481,13 +483,30 @@ from `warnings-as-errors` and `--werror`, which say how strict *one run* is rath
 finding is worth. See [ADR-0073](docs/adr/0073-diagnostics-are-named-and-levelled-individually-by-the-operator.md)
 and [ADR-0036](docs/adr/0036-verify-severity-is-an-operator-setting-not-a-property-of-a-finding.md).
 
-**Rekeying**:
-Re-encrypting private material for delivery to a specific host -- agenix-style. A first-party
-[[Plugin]] of the *mechanism* kind, not an external tool: it is the one step that moves a
-private key out of the [[Vault]], and so the last step that should be unplannable and
-unprovable. Its result is an ordinary artifact with declared [[Input]]s, generation-numbered
-and garbage-collected like any other. See
-[ADR-0071](docs/adr/0071-host-material-rekeying-is-a-first-party-mechanism-plugin.md).
+**Mechanism**:
+A pure transformation a [[Plugin]] publishes: declared artifacts in, a new artifact out. The
+publishing plugin is the one that owns the *format* being operated on, and the name follows —
+`age-encrypt`, `pgp-paperkey` — while a transformation no format owns is a plugin in its own
+right under a bare name, as `qrencode` is. Published in a menu in the plugin's schema module
+exactly as a [[Recipe]] is, so naming one nobody publishes is unrepresentable rather than
+checked; the menu entry declares the arguments the [[Output]] carries under `config`, from
+which its [[Input]]s are derived rather than authored. See
+[ADR-0078](docs/adr/0078-a-mechanism-is-published-in-a-menu-and-names-its-own-arguments.md).
+_Avoid_: treating "mechanism plugin" as a package rather than a capability -- one package may
+publish a credential type and mechanisms over that type's format.
+
+**Sealing**:
+Age-encrypting private material so that it may leave the [[Vault]] at all -- the `age-encrypt`
+[[Mechanism]]. Nothing about it is special: it is an ordinary artifact with declared
+[[Input]]s, generation-numbered and garbage-collected like any other, and it is a mechanism
+rather than an external tool only because the operation needs the opened vault's `secret`-class
+material. Cryptid seals to the operator's *own* recipients and stops; the hop to a host belongs
+to whatever deployment system owns it, since material cryptid did not produce cannot be named
+at all. See
+[ADR-0071](docs/adr/0071-host-material-sealing-is-a-mechanism-the-age-plugin-publishes.md).
+_Avoid_: **rekeying** -- borrowed from agenix, where it names the re-encrypt-everything sweep
+that [[Generation]]s and downstream closure already handle here, and colliding with the
+[[Vault]] backend's own `rekey` verb, which is the passphrase change and keeps the word.
 
 **Deployment projection**:
 Naming existing artifacts and placing them, unchanged, into a layout the operator chooses

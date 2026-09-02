@@ -1,6 +1,6 @@
 # The operator's real protocol, written in the schema's own language: an eternal offline
 # PGP certification primary; resident sign and encrypt subkeys with expiry, landed on the
-# token; a further signing subkey delivered to a host under age encryption; two age keys
+# token; a further signing subkey sealed under age encryption for hand-off to a host; two age keys
 # and two ssh keys, each resident plus offline recovery; and the tested `recipients.txt`
 # and `authorized_keys` those pairs materialize into.
 {
@@ -223,17 +223,36 @@
   };
 
   outputs = {
-    # ADR-0071: the host subkey, re-encrypted for delivery to the builder. The one step that
-    # moves private material out of the vault, and therefore one cryptid plans and proves.
-    "builder-sign-for-builder" = {
-      # `mechanism` name and `class` are both placeholders -- see
-      # plan/12-host-material-rekeying's two open questions (the name collides with the
-      # vault's own `rekey` verb, and an encrypted-at-rest blob's class is undecided).
-      mechanism = "rekey";
+    # ADR-0071: the host subkey, age-encrypted so it can leave the vault at all. The one
+    # step that moves private material out, and therefore one cryptid plans and proves.
+    #
+    # The deployment story this models, end to end:
+    #
+    #   1. cryptid mints `alice/builder-sign` offline, in the vault, certified by the
+    #      primary and generation-numbered like any credential.
+    #   2. This output seals it *to the operator's own admin keys* -- the
+    #      `may-decrypt-my-files` recipients, alice's laptop age key plus its offline
+    #      backup. Not to the builder: the builder's host key was minted by sshd, cryptid
+    #      never saw it, and the schema has no way to name foreign material on purpose.
+    #   3. The sealed blob is exported, and the operator drops it into their NixOS flake's
+    #      agenix secrets.
+    #   4. agenix's own `--rekey` re-encrypts it to the builder's host key and deploys it.
+    #
+    # So cryptid's job ends at "safe to hand to a deployment system", and agenix's begins
+    # there. Sealing to yourself is the whole point, not a placeholder: every recipient is
+    # one the operator can open, which is what makes this output's `proof` -- decrypt and
+    # compare against the material it claims -- something cryptid can actually run.
+    "builder-sign-sealed" = {
+      mechanism = "age-encrypt";
+      # ADR-0078 replaces this authored list with `config.material` / `config.recipients`,
+      # from which `inputs` is derived. Written the old way until the schema module lands.
       inputs = [
         "alice/builder-sign"
         "may-decrypt-my-files"
       ];
+      # Private key material, encrypted at rest. `secret` because a mechanism gives no
+      # guarantee its product is public-safe, so the operator states the judgement rather
+      # than inheriting it; leaving the vault is the export's business, not the class's.
       class = "secret";
     };
   };
