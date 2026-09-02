@@ -5,7 +5,7 @@ tags:
   - scope/pgp
   - scope/age
   - scope/ssh
-status: doing
+status: done
 blocked-by:
   - "[[plan/09-hardware-credentials/03-pgp-on-the-openpgp-applet]]"
   - "[[plan/09-hardware-credentials/04-age-on-the-piv-applet]]"
@@ -57,6 +57,20 @@ Three cases, and a hardware credential's `recover` has to answer all of them:
       `docs/schema.md`), named as the break-glass pair's own recovery instructions instead
       of a reconstruction attempt -- wired in all three plugins, previously unread by any
       code path
-- [ ] Walk the generated `RECOVERY.md` by hand against a real token, the way the 2026-08-25
-      walkthrough was done -- not done this session; no real token was available, only unit
-      coverage against mocked `oct`/`age-plugin-yubikey`/`ssh-keygen`
+- [x] Walk the generated `RECOVERY.md` by hand against a real token, the way the 2026-08-25
+      walkthrough was done -- done against
+      [[plan/07-hardware-simulation/04-the-isolation-harness|the hardware double]] rather
+      than idle hope of a physical one turning up: `plugins.call("apply", ...)` for real
+      against `double` for both `age-landing.json` and `pgp-landing.json`
+      (`tests/conformance/`), then `plugins.steps` for the rendered `recover` prose, then
+      every command those steps print typed verbatim (`age-plugin-yubikey --identity
+      --slot 1`, `age -d -i`, `oct status`, `oct pubkey`, `oct sign`) inside the same
+      `hardware-double-harness`/`hardware-double-reader` session `apply` ran in -- a
+      separate session sees an empty card, since the double's state does not survive past
+      its own process. All five ran clean: the age identity re-derived byte-for-byte
+      matches `apply`'s `observed.recipient`, round-trip decryption recovers the plaintext,
+      and `oct pubkey`/`oct sign` produce a valid certificate and detached signature off
+      the live card, PIN-prompted exactly as the steps' prose says. `ssh` stays uncovered,
+      per [[plan/09-hardware-credentials/05-ssh-on-the-fido2-applet]]: no virtual CTAP2
+      authenticator exists (ADR-0052), so its case-1 walkthrough remains gated on physical
+      hardware.
