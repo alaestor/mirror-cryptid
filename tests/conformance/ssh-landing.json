@@ -1,0 +1,51 @@
+{
+  "target": {
+    "name": "alice/laptop-ssh/double",
+    "kind": "landings",
+    "type": "ssh",
+    "attributes": {
+      "recipe": "generate-on-card",
+      "credential": "alice/laptop-ssh",
+      "device": "double",
+      "config": {
+        "discoverable": false,
+        "application": "ssh:",
+        "verifyRequired": false,
+        "touchRequired": true
+      }
+    }
+  },
+  "schema": {
+    "schemaVersion": 1,
+    "vault": {
+      "provider": "age-tarball"
+    },
+    "identities": {
+      "alice": {
+        "meta": {
+          "description": ""
+        }
+      }
+    },
+    "credentials": {
+      "alice/laptop-ssh": {
+        "type": "ssh",
+        "identity": "alice",
+        "purpose": "authentication",
+        "exposure": "hardware",
+        "rotationCadence": "1y",
+        "config": {
+          "algorithm": "ed25519"
+        }
+      }
+    },
+    "landings": {
+      "alice/laptop-ssh/double": {
+        "type": "ssh",
+        "credential": "alice/laptop-ssh",
+        "device": "double",
+        "recipe": "generate-on-card"
+      }
+    }
+  }
+}

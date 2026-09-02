@@ -1,0 +1,55 @@
+{
+  "target": {
+    "name": "alice/laptop-age/double",
+    "kind": "landings",
+    "type": "age",
+    "attributes": {
+      "recipe": "generate-on-card",
+      "credential": "alice/laptop-age",
+      "device": "double",
+      "serial": "12345678",
+      "config": {
+        "slot": "82",
+        "pinPolicy": "once",
+        "touchPolicy": "always"
+      }
+    }
+  },
+  "schema": {
+    "schemaVersion": 1,
+    "vault": {
+      "provider": "age-tarball"
+    },
+    "identities": {
+      "alice": {
+        "meta": {
+          "description": ""
+        }
+      }
+    },
+    "credentials": {
+      "alice/laptop-age": {
+        "type": "age",
+        "identity": "alice",
+        "purpose": "encryption",
+        "exposure": "hardware",
+        "rotationCadence": "1y",
+        "config": {
+          "algorithm": "x25519"
+        }
+      }
+    },
+    "landings": {
+      "alice/laptop-age/double": {
+        "type": "age",
+        "credential": "alice/laptop-age",
+        "device": "double",
+        "recipe": "generate-on-card"
+      }
+    }
+  },
+  "secrets": {
+    "pin:double.piv.management-key": "010203040506070801020304050607080102030405060708",
+    "pin:double.piv.pin": "123456"
+  }
+}

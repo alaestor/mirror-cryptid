@@ -34,19 +34,29 @@ top@{ inputs, ... }:
       '';
 
       # `cryptid conformance` against each first-party plugin's own fixture (plan/06/10):
-      # the fake tier only, since simulated hardware has no double yet
-      # ([[plan/07-hardware-simulation]] owes that). A hardware verb's ceiling makes it
-      # ineligible for this tier and the harness reports it `skipped`, which is not a
-      # failure -- only `nonconformant` is.
+      # the fake tier only -- no tier is registered here (`CRYPTID_CONFORMANCE_TIERS` is
+      # unset, `conformance.py`), so a verb whose ceiling exceeds `vault-unlocked` is
+      # ineligible and the harness reports it `skipped`, which is not a failure -- only
+      # `nonconformant` is. `checks.conformance-simulated`
+      # (modules/core/hardware-double.nix) is where pgp/age's landing fixtures actually
+      # run their hardware verbs, against the double, opt-in and non-gating the same way
+      # `hardware-double-reader-self-test` is.
+      #
+      # Each plugin's *credential* fixture and its *landing* fixture are both run
+      # (plan/09-hardware-credentials/08): the same plugin executable answers for two
+      # different target shapes, and a landing's `describe` ceiling reaches past
+      # `vault-unlocked` in ways a lone credential's never does (`pin`/`card-present` for
+      # pgp/age, `touch` for ssh's `apply`) -- worth asserting each fixture actually
+      # exercises its own shape rather than only ever the credential one.
       # `config.packages.cryptid`'s own wrapper already prefixes `$PATH` with both the
       # pinned toolchain and every composed plugin package (modules/core/package.nix), so
       # nothing more needs composing here to reach the real `cryptid-plugin-{pgp,age,ssh}`.
       checks.conformance = pkgs.runCommandLocal "check-conformance" { } ''
         status=0
-        for plugin in pgp age ssh; do
-          echo "== $plugin =="
+        for fixture in pgp pgp-landing age age-landing ssh ssh-landing; do
+          echo "== $fixture =="
           ${lib.getExe config.packages.cryptid} conformance \
-            ${../../tests/conformance}/"$plugin".json || status=1
+            ${../../tests/conformance}/"$fixture".json || status=1
         done
         (( status == 0 )) || exit 1
         touch $out

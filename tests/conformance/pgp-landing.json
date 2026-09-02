@@ -1,0 +1,57 @@
+{
+  "target": {
+    "name": "alice/primary/double",
+    "kind": "landings",
+    "type": "pgp",
+    "attributes": {
+      "recipe": "generate-on-card",
+      "credential": "alice/primary",
+      "device": "double",
+      "serial": "1",
+      "config": {
+        "touchPolicy": "Off"
+      }
+    }
+  },
+  "schema": {
+    "schemaVersion": 1,
+    "vault": {
+      "provider": "age-tarball"
+    },
+    "identities": {
+      "alice": {
+        "meta": {
+          "description": ""
+        }
+      }
+    },
+    "credentials": {
+      "alice/primary": {
+        "type": "pgp",
+        "identity": "alice",
+        "purpose": "certification",
+        "exposure": "hardware",
+        "rotationCadence": "never",
+        "config": {
+          "algorithm": "ed25519",
+          "userids": [
+            "Alice Adams <alice@example.org>"
+          ],
+          "expiry": "never"
+        }
+      }
+    },
+    "landings": {
+      "alice/primary/double": {
+        "type": "pgp",
+        "credential": "alice/primary",
+        "device": "double",
+        "recipe": "generate-on-card"
+      }
+    }
+  },
+  "secrets": {
+    "pin:double.openpgp.admin": "12345678",
+    "pin:double.openpgp.user": "123456"
+  }
+}
