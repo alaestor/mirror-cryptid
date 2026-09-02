@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/schema
-status: todo
+status: done
 ---
 
 `tests/schema/milestone/protocol-v0.1.0.nix` moves to `tests/schema/valid/`, unchanged, and
@@ -54,6 +54,6 @@ PSO:COMPUTE DIGITAL SIGNATURE itself, which stays out of scope). Re-running `eva
 against `tests/schema/milestone/protocol-v0.1.0.nix` now succeeds with no refusals.
 
 # Tasks
-- [ ] Move the fixture into `tests/schema/valid/` now that it evaluates, with its milestone
+- [x] Move the fixture into `tests/schema/valid/` now that it evaluates, with its milestone
       commentary (the "Known gaps" preamble, all now closed) trimmed to what a fixture
       belongs to carry.

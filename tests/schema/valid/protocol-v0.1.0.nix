@@ -1,18 +1,8 @@
-# The v0.1.0 acceptance target: the operator's real protocol, written in the schema's own
-# language, before the schema can express all of it.
-#
-# This fixture is deliberately NOT under `valid/` or `refused/` -- `tests/schema/default.nix`
-# scans only those two, so nothing here gates a check today. It is a milestone, not a test:
-# every way it fails to evaluate is a named gap in v0.1.0's expressiveness, and the release
-# is done when this file moves to `valid/` unchanged and the corpus accepts it. See
-# `plan/README.md`'s v0.1.0 milestone.
-#
-# Known gaps, as of writing -- each one is a task on that milestone:
-#   * `settings.diagnostics.<name>` does not exist (ADR-0073).
-#   * `pgp` refuses any credential that is not an `offline` certification primary, so every
-#     subkey below is refused by `plugin_pgp/scope.py` rather than by the schema (ADR-0070).
-#   * `outputs` are declared but not dispatchable, and no `rekey` mechanism exists yet
-#     (ADR-0071).
+# The operator's real protocol, written in the schema's own language: an eternal offline
+# PGP certification primary; resident sign and encrypt subkeys with expiry, landed on the
+# token; a further signing subkey delivered to a host under age encryption; two age keys
+# and two ssh keys, each resident plus offline recovery; and the tested `recipients.txt`
+# and `authorized_keys` those pairs materialize into.
 {
   schemaVersion = 1;
 
