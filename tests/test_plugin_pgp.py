@@ -1185,8 +1185,13 @@ class Landing(LandingFixtures, Plugin):
         self.assertIn("--userid", argv)
         self.assertNotIn("--no-dec", argv)
         self.assertIn("--no-aut", argv)
-        run.assert_called_once()
-        self.assertIn("touch", run.call_args.args[0])
+        run.assert_not_called()
+        # `touch` needs the Admin PIN too, so it travels through `run_fd_paths` like
+        # `generate`/`import`/`proof`'s own calls do, not bare `run`.
+        touch_argv, touch_secrets = run_fd_paths.call_args_list[-1].args
+        self.assertIn("touch", touch_argv)
+        self.assertIn("--admin-pin", touch_argv)
+        self.assertEqual(set(touch_secrets), {"{admin}"})
 
         self.assertEqual(
             applied["observed"]["fingerprint"], after["signature_key"]["fingerprint"]
@@ -1432,8 +1437,13 @@ class Landing(LandingFixtures, Plugin):
         self.assertIn(fingerprint, argv)
         self.assertNotIn("--sig-fp", argv)
         self.assertNotIn("--dec-fp", argv)
-        run.assert_called_once()
-        self.assertIn("touch", run.call_args.args[0])
+        run.assert_not_called()
+        # `touch` needs the Admin PIN too, so it travels through `run_fd_paths` like
+        # `import`'s own call does, not bare `run`.
+        touch_argv, touch_secrets = run_fd_paths.call_args_list[-1].args
+        self.assertIn("touch", touch_argv)
+        self.assertIn("--admin-pin", touch_argv)
+        self.assertEqual(set(touch_secrets), {"{admin}"})
 
         self.assertEqual(applied["observed"]["fingerprint"], fingerprint)
 

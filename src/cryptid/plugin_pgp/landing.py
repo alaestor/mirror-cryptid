@@ -359,12 +359,17 @@ def decrypt_command(identifier: str, data: Path) -> list[str]:
 def touch_command(identifier: str, slot: str, policy: str) -> list[str]:
     """`oct admin touch`, scoped to the one slot this landing owns -- a sibling purpose's
     slot is not this landing's business to set (ADR-0066: touch policy belongs to the
-    landing, not the applet)."""
+    landing, not the applet). `--admin-pin` is `oct admin`'s own flag, same placement as
+    `generate_command`'s/`import_command`'s -- `oct admin touch` needs it too, confirmed
+    against a live invocation against the hardware double, where its absence fails with no
+    controlling TTY to fall back to prompting on."""
     return [
         "oct",
         "admin",
         "--card",
         identifier,
+        "--admin-pin",
+        "{admin}",
         "touch",
         "--key",
         slot,
@@ -755,12 +760,13 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 )
             )
 
-            tool.run(
+            tool.run_fd_paths(
                 touch_command(
                     decision["identifier"],
                     PURPOSE_TOUCH_SLOT[scoped["purpose"]],
                     scoped["touch_policy"],
-                )
+                ),
+                {"{admin}": admin_pin},
             )
 
             committed = staged.commit()
@@ -833,12 +839,13 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             )
         )
 
-        tool.run(
+        tool.run_fd_paths(
             touch_command(
                 decision["identifier"],
                 PURPOSE_TOUCH_SLOT[scoped["purpose"]],
                 scoped["touch_policy"],
-            )
+            ),
+            {"{admin}": admin_pin},
         )
 
         committed = staged.commit()
