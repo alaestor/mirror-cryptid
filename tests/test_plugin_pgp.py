@@ -1168,12 +1168,21 @@ class Landing(LandingFixtures, Plugin):
             "decryption_key": landing_slot("DEC0000000000000000000000000000000000BB"),
         }
 
+        def answer_run_fd_paths(argv, *_args, **_kwargs):
+            # `oct admin generate --output PATH ...` writes the certificate to PATH as a
+            # side effect of the real tool -- this stand-in does the same, since
+            # `landing_apply`'s "generate" shape now renames that file into place
+            # (`cert.pgp`, task 15) rather than discarding it.
+            if "--output" in argv:
+                Path(argv[argv.index("--output") + 1]).write_text("certificate material")
+            return ""
+
         with (
             self.mock_oct({0: {}, 1: after, 2: after}),
             self.mock_sq(after["signature_key"]["fingerprint"]),
             patch.object(plugin_pgp.tool, "run") as run,
             patch.object(
-                plugin_pgp.tool, "run_fd_paths", return_value=""
+                plugin_pgp.tool, "run_fd_paths", side_effect=answer_run_fd_paths
             ) as run_fd_paths,
         ):
             applied = self.run_verb("apply", "alice/primary/yubikey-primary", secrets)
@@ -1208,6 +1217,22 @@ class Landing(LandingFixtures, Plugin):
             ).read_text()
         )
         self.assertEqual(record["fingerprint"], after["signature_key"]["fingerprint"])
+
+        # Task 15: `export` is touchless (ADR-0049's ceiling) and has no PIN to spend
+        # reconstructing a certificate live the way `landing_proof`'s own `oct pubkey`
+        # readback does -- so `oct admin generate --output`'s own certificate must be
+        # persisted into the landing's public generation as `cert.pgp`, not discarded,
+        # or `verbs.export` has nothing to read.
+        certificate = (
+            generations.current(
+                plugin_pgp.scope.public_artifact(
+                    self.home, "alice/primary/yubikey-primary"
+                )
+            ).path
+            / plugin_pgp.constants.CERT
+        )
+        self.assertTrue(certificate.is_file())
+        self.assertEqual(certificate.read_text(), "certificate material")
 
     def test_a_slot_already_recorded_and_matching_is_a_noop(self):
         fingerprint = "SIG0000000000000000000000000000000000AA"

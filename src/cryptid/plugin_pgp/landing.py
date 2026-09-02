@@ -813,14 +813,25 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 f"{scoped['purpose']} key; nothing was recorded"
             )
 
-        output.unlink(missing_ok=True)
+        # `export` (ADR-0049's ceiling, `describe`'s own docstring: "touchless") has no
+        # PIN to spend reconstructing a certificate live the way `landing_proof`'s own
+        # `oct pubkey` readback does below -- so this landing's box needs its own
+        # persisted `cert.pgp`, the same artifact a lone credential's `mint` already
+        # leaves behind, or `verbs.export` has nothing to read for as long as this
+        # landing exists (age's own `landing_apply` had the identical gap for
+        # `recipient.txt`, fixed the same way: `8ba0930`). `output` is exactly that
+        # certificate -- `oct admin generate --output`'s own armored, self-certified
+        # `cert.save(true, ...)`, confirmed against `openpgp-card-tools`' `commands/
+        # admin.rs::generate_command` -- so it is renamed into place rather than
+        # discarded.
+        output.rename(staged.path / CERT)
 
         # Same gate as the `import` shape above -- proved before this landing's own
-        # record commits, reusing `landing_proof`'s live `oct pubkey` readback rather than
-        # `output` (already discarded: it was never this landing's only source for this,
-        # see `pubkey_command`'s own docstring). `user_pin` was already read above for
-        # `oct admin generate` itself -- its fd is one-shot, so it's handed through
-        # rather than asked for again.
+        # record commits, reusing `landing_proof`'s live `oct pubkey` readback rather
+        # than the persisted `cert.pgp` just written above (a fresh card readback catches
+        # drift a stale file could not, see `pubkey_command`'s own docstring). `user_pin`
+        # was already read above for `oct admin generate` itself -- its fd is one-shot,
+        # so it's handed through rather than asked for again.
         proved = landing_proof(request, user_pin=user_pin)
 
         if proved["result"] != "proved":
