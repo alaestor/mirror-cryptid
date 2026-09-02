@@ -1174,7 +1174,9 @@ class Landing(LandingFixtures, Plugin):
             # `landing_apply`'s "generate" shape now renames that file into place
             # (`cert.pgp`, task 15) rather than discarding it.
             if "--output" in argv:
-                Path(argv[argv.index("--output") + 1]).write_text("certificate material")
+                Path(argv[argv.index("--output") + 1]).write_text(
+                    "certificate material"
+                )
             return ""
 
         with (

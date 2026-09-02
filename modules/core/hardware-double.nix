@@ -5,7 +5,12 @@
 # plan/07-hardware-simulation/04-the-isolation-harness.md.
 {
   config.perSystem =
-    { pkgs, lib, config, ... }:
+    {
+      pkgs,
+      lib,
+      config,
+      ...
+    }:
     {
       # `checks.conformance` (modules/core/checks.nix) never registers `simulated`, so a
       # landing fixture's hardware verbs report `skipped` there -- true, but not the whole

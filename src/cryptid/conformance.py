@@ -59,6 +59,7 @@ def tiers_from_env(env: dict[str, str] | None = None) -> frozenset[str]:
     raw = (env if env is not None else os.environ).get(TIER_ENV, "")
     return frozenset(entry.strip() for entry in raw.split(",") if entry.strip())
 
+
 # The one requirement kind that implies nothing about physical hardware. Anything else a
 # verb's ceiling names — a PIN, a touch, a retry — only a device can satisfy.
 VAULT_ONLY = frozenset({"vault-unlocked"})
@@ -412,8 +413,7 @@ def load_fixture(path: Path) -> tuple[str, Target, Manifest, dict[str, bytes]]:
     )
     manifest = Manifest(data.get("schema", {}))
     secrets = {
-        str(key): str(value).encode()
-        for key, value in data.get("secrets", {}).items()
+        str(key): str(value).encode() for key, value in data.get("secrets", {}).items()
     }
 
     return target.plugin, target, manifest, secrets
@@ -428,7 +428,10 @@ def main(argv: list[str] | None = None) -> int:
     while index < len(args):
         if args[index] == "--tier":
             if index + 1 >= len(args):
-                print("usage: cryptid conformance [--tier TIER]... FIXTURE.json", file=sys.stderr)
+                print(
+                    "usage: cryptid conformance [--tier TIER]... FIXTURE.json",
+                    file=sys.stderr,
+                )
                 return 2
             enabled_tiers.add(args[index + 1])
             index += 2
@@ -437,7 +440,9 @@ def main(argv: list[str] | None = None) -> int:
         index += 1
 
     if not fixtures:
-        print("usage: cryptid conformance [--tier TIER]... FIXTURE.json", file=sys.stderr)
+        print(
+            "usage: cryptid conformance [--tier TIER]... FIXTURE.json", file=sys.stderr
+        )
         return 2
 
     plugin_type, target, manifest, secrets = load_fixture(Path(fixtures[0]))

@@ -181,7 +181,9 @@ class Fixture(unittest.TestCase):
                 )
             )
 
-            plugin_type, target, loaded_manifest, _secrets = conformance.load_fixture(path)
+            plugin_type, target, loaded_manifest, _secrets = conformance.load_fixture(
+                path
+            )
 
             self.assertEqual(plugin_type, "age")
             self.assertEqual(target.name, "alice/laptop-age")
