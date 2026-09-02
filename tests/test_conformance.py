@@ -105,6 +105,49 @@ class Run(Plugged):
         ]
         self.assertEqual(shut[0].status, conformance.Status.NONCONFORMANT)
 
+    def test_a_hardware_verb_is_skipped_when_its_tier_is_not_registered(self):
+        self.answers(requires=["pin"], proof="proved")
+
+        report = self.run_report()
+
+        apply_checks = [check for check in report.checks if check.verb == "apply"]
+        self.assertTrue(
+            all(check.status is conformance.Status.SKIPPED for check in apply_checks)
+        )
+
+    def test_a_hardware_verb_runs_once_its_tier_is_registered(self):
+        self.answers(requires=["pin"], proof="proved")
+
+        report = conformance.run(
+            "fake",
+            self.target,
+            self.manifest,
+            Path(self.work.name),
+            enabled_tiers=frozenset({conformance.SIMULATED}),
+        )
+
+        apply_checks = [check for check in report.checks if check.verb == "apply"]
+        self.assertTrue(apply_checks)
+        self.assertTrue(
+            all(check.status is conformance.Status.CONFORMANT for check in apply_checks)
+        )
+
+    def test_secrets_reach_the_plugin_by_the_pin_key_the_fixture_names(self):
+        self.answers(requires=["pin"], proof="proved")
+
+        conformance.run(
+            "fake",
+            self.target,
+            self.manifest,
+            Path(self.work.name),
+            enabled_tiers=frozenset({conformance.SIMULATED}),
+            secrets={"pin:token.applet.user": b"123456"},
+        )
+
+        apply_calls = [call for call in self.calls() if call["verb"] == "apply"]
+        self.assertTrue(apply_calls)
+        self.assertEqual(apply_calls[0]["secrets"]["pin:token.applet.user"], "123456")
+
     def test_a_bad_proof_result_is_nonconformant(self):
         self.answers(proof="maybe")
 
@@ -138,11 +181,48 @@ class Fixture(unittest.TestCase):
                 )
             )
 
-            plugin_type, target, loaded_manifest = conformance.load_fixture(path)
+            plugin_type, target, loaded_manifest, _secrets = conformance.load_fixture(path)
 
             self.assertEqual(plugin_type, "age")
             self.assertEqual(target.name, "alice/laptop-age")
             self.assertEqual(loaded_manifest.data["schemaVersion"], 1)
+
+    def test_load_fixture_reads_secrets_as_bytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fixture.json"
+            path.write_text(
+                json.dumps(
+                    {
+                        "target": {"name": "t", "kind": "landings", "type": "pgp"},
+                        "schema": {},
+                        "secrets": {"pin:token.openpgp.user": "123456"},
+                    }
+                )
+            )
+
+            _plugin_type, _target, _manifest, secrets = conformance.load_fixture(path)
+
+            self.assertEqual(secrets, {"pin:token.openpgp.user": b"123456"})
+
+    def test_load_fixture_defaults_secrets_to_empty(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fixture.json"
+            path.write_text(
+                json.dumps({"target": {"name": "t", "type": "age"}, "schema": {}})
+            )
+
+            _plugin_type, _target, _manifest, secrets = conformance.load_fixture(path)
+
+            self.assertEqual(secrets, {})
+
+
+class TierRegistration(unittest.TestCase):
+    def test_tiers_from_env_parses_a_comma_separated_list(self):
+        result = conformance.tiers_from_env({conformance.TIER_ENV: "simulated, real"})
+        self.assertEqual(result, frozenset({"simulated", "real"}))
+
+    def test_tiers_from_env_is_empty_by_default(self):
+        self.assertEqual(conformance.tiers_from_env({}), frozenset())
 
     def test_an_output_fixture_dispatches_through_its_mechanism(self):
         # `type` names the transformed artifact's plugin (path derivation, ADR-0023); the
@@ -163,7 +243,7 @@ class Fixture(unittest.TestCase):
                 )
             )
 
-            plugin_type, target, _ = conformance.load_fixture(path)
+            plugin_type, target, _manifest, _secrets = conformance.load_fixture(path)
 
             self.assertEqual(plugin_type, "paperkey")
             self.assertEqual(target.type, "pgp")

@@ -25,6 +25,7 @@ through this same module), not this module's.
 """
 
 import json
+import os
 import sys
 import tempfile
 from dataclasses import dataclass, field
@@ -41,6 +42,22 @@ FAKE = "fake"
 SIMULATED = "simulated"
 REAL = "real"
 TIERS = (FAKE, SIMULATED, REAL)
+
+# `fake` needs no registration -- this module invents its own throwaway home for it and
+# owes no hardware anything. Every other tier is opt-in only: a bare `cryptid conformance`
+# run must never reach for real or simulated hardware on its own. `--tier` (repeatable) is
+# the CLI's own way to register one; `CRYPTID_CONFORMANCE_TIERS` (comma-separated) is what
+# a wrapper that cannot pass argv of its own -- the Nix app that runs a fixture inside
+# hardware-double-harness -- sets instead. Either registers a tier for this run; neither is
+# read by `run()` itself, which only ever sees the resolved `enabled_tiers` set.
+TIER_ENV = "CRYPTID_CONFORMANCE_TIERS"
+
+
+def tiers_from_env(env: dict[str, str] | None = None) -> frozenset[str]:
+    """`CRYPTID_CONFORMANCE_TIERS`, parsed to the set of tiers it registers beyond `fake`,
+    which is always eligible and never needs naming."""
+    raw = (env if env is not None else os.environ).get(TIER_ENV, "")
+    return frozenset(entry.strip() for entry in raw.split(",") if entry.strip())
 
 # The one requirement kind that implies nothing about physical hardware. Anything else a
 # verb's ceiling names — a PIN, a touch, a retry — only a device can satisfy.
@@ -220,6 +237,13 @@ def _scratch_home(root: Path, *, vault_open: bool) -> Home:
 # about the same target.
 SHUT_VAULT_OPINIONATED = frozenset({"plan", "probe"})
 
+# `probe` is deliberately not here: a vault-only target's shut-vault opinion is its own,
+# exercised above, and an open-vault probe of nothing applied is exactly the "reports
+# absence honestly" case the contract already wants proven, not a call this harness should
+# suppress. `export`, `recover`, and `proof` have no such opinion of their own to prove --
+# they only ever describe what `apply` minted.
+DEPENDS_ON_APPLY = frozenset({"export", "recover", "proof"})
+
 
 def _check_one(
     verb: str,
@@ -228,11 +252,12 @@ def _check_one(
     manifest: Manifest,
     home: Home,
     ceiling: tuple[plugins.Requirement, ...],
+    secrets: dict[str, bytes],
 ) -> Check:
     checker = SHAPE_CHECKS[verb]
 
     try:
-        answered = plugins.call(verb, target, manifest, home)
+        answered = plugins.call(verb, target, manifest, home, secrets)
     except plugins.PluginError as error:
         if verb == "plan" and not home.vault_is_open:
             # ADR-0062: a plugin that cannot classify a step's destructiveness with the
@@ -255,10 +280,26 @@ def _check_one(
     return Check(verb, label, Status.CONFORMANT, "answered the contract's shape")
 
 
-def run(plugin_type: str, target: Target, manifest: Manifest, work: Path) -> Report:
+def run(
+    plugin_type: str,
+    target: Target,
+    manifest: Manifest,
+    work: Path,
+    *,
+    enabled_tiers: frozenset[str] = frozenset(),
+    secrets: dict[str, bytes] | None = None,
+) -> Report:
     """Run every verb the contract names, at whatever tier it is eligible for, and
     aggregate to one verdict. `target` and `manifest` are the caller's fixture — this
-    harness has no schema of its own to invent one from."""
+    harness has no schema of its own to invent one from.
+
+    `fake` is always eligible; `enabled_tiers` is what registers anything past it
+    (`tiers_from_env`, `--tier`) — a caller that registers nothing gets the same
+    all-hardware-skipped run this harness has always produced. `secrets` is the fixture's
+    own answer to a hardware verb's `pin` requirements (`plugins.deliver`'s vocabulary,
+    `f"pin:{device}.{applet}.{role}"` keyed) — plumbed straight through to every
+    `plugins.call` this makes, each of which gets its own fresh one-shot pipe, so a fixture
+    reusing the same key across several verbs is not reusing the same fd."""
     checks: list[Check] = []
     describe_home = Home(work / "describe")
     describe_home.create()
@@ -282,6 +323,15 @@ def run(plugin_type: str, target: Target, manifest: Manifest, work: Path) -> Rep
 
     shut = _scratch_home(work / "shut", vault_open=False)
     opened = _scratch_home(work / "opened", vault_open=True)
+    registered = frozenset({FAKE}) | enabled_tiers
+    secrets = secrets or {}
+
+    # `export`, `recover`, and `proof` inspect what `apply` minted (the comment below);
+    # if `apply` itself never ran -- its own tier unregistered, not merely a verb this one
+    # happens to share a home with -- there is nothing for them to inspect either, and
+    # running them anyway would report a "no generation to export" refusal as this
+    # harness's failure rather than the un-registered tier's.
+    apply_skipped = False
 
     for verb in plugins.VERBS:
         if verb == "describe":
@@ -290,23 +340,34 @@ def run(plugin_type: str, target: Target, manifest: Manifest, work: Path) -> Rep
         requirements = ceiling.get(verb, ())
         tier = eligible_tier(requirements)
 
-        if tier != FAKE:
+        if tier not in registered or (verb in DEPENDS_ON_APPLY and apply_skipped):
             checks.append(
                 Check(
                     verb,
                     "tier",
                     Status.SKIPPED,
-                    f"eligible tier is '{tier}', not registered in this run",
+                    (
+                        f"eligible tier is '{tier}', not registered in this run"
+                        if tier not in registered
+                        else "apply's own tier is not registered in this run, so "
+                        f"there is nothing '{verb}' minted to inspect"
+                    ),
                 )
             )
+            if verb == "apply":
+                apply_skipped = True
             continue
 
         if verb in SHUT_VAULT_OPINIONATED:
             checks.append(
-                _check_one(verb, "vault-shut", target, manifest, shut, requirements)
+                _check_one(
+                    verb, "vault-shut", target, manifest, shut, requirements, secrets
+                )
             )
             checks.append(
-                _check_one(verb, "vault-open", target, manifest, opened, requirements)
+                _check_one(
+                    verb, "vault-open", target, manifest, opened, requirements, secrets
+                )
             )
             continue
 
@@ -315,17 +376,27 @@ def run(plugin_type: str, target: Target, manifest: Manifest, work: Path) -> Rep
         # themselves, but what they answer about is what `apply` minted, not a pristine
         # fixture the harness invented separately.
         checks.append(
-            _check_one(verb, "vault-open", target, manifest, opened, requirements)
+            _check_one(
+                verb, "vault-open", target, manifest, opened, requirements, secrets
+            )
         )
 
     return Report(plugin_type, tuple(checks))
 
 
-def load_fixture(path: Path) -> tuple[str, Target, Manifest]:
+def load_fixture(path: Path) -> tuple[str, Target, Manifest, dict[str, bytes]]:
     """A fixture is the one thing this harness cannot invent: a target the plugin under
     test would actually recognise, in the shape `describe`'s own `attributes` promises.
     Third-party vocabulary is exactly what ADR-0047 keeps this module ignorant of, so a
-    caller supplies it: `{"target": {"name", "kind", "type", "attributes"}, "schema": {}}`.
+    caller supplies it: `{"target": {"name", "kind", "type", "attributes"}, "schema": {},
+    "secrets": {}}`.
+
+    `secrets` is optional and empty for every fixture that never exceeds `vault-unlocked`
+    -- only a hardware-tier fixture registered for a real run needs one, keyed the same way
+    `landing._pin` reads it (`f"pin:{device}.{applet}.{role}"`), valued by the plaintext a
+    real double or token would actually accept. A fixture committed to this repository
+    names only the double's own well-known factory defaults (never a real secret) --
+    `run()` never persists what it is handed.
     """
     data = json.loads(path.read_text())
     raw = data.get("target")
@@ -340,21 +411,46 @@ def load_fixture(path: Path) -> tuple[str, Target, Manifest]:
         attributes=raw.get("attributes", {}),
     )
     manifest = Manifest(data.get("schema", {}))
+    secrets = {
+        str(key): str(value).encode()
+        for key, value in data.get("secrets", {}).items()
+    }
 
-    return target.plugin, target, manifest
+    return target.plugin, target, manifest, secrets
 
 
 def main(argv: list[str] | None = None) -> int:
-    args = argv if argv is not None else sys.argv[1:]
+    args = list(argv if argv is not None else sys.argv[1:])
 
-    if not args:
-        print("usage: cryptid conformance FIXTURE.json", file=sys.stderr)
+    enabled_tiers = set(tiers_from_env())
+    fixtures: list[str] = []
+    index = 0
+    while index < len(args):
+        if args[index] == "--tier":
+            if index + 1 >= len(args):
+                print("usage: cryptid conformance [--tier TIER]... FIXTURE.json", file=sys.stderr)
+                return 2
+            enabled_tiers.add(args[index + 1])
+            index += 2
+            continue
+        fixtures.append(args[index])
+        index += 1
+
+    if not fixtures:
+        print("usage: cryptid conformance [--tier TIER]... FIXTURE.json", file=sys.stderr)
         return 2
 
-    plugin_type, target, manifest = load_fixture(Path(args[0]))
+    plugin_type, target, manifest, secrets = load_fixture(Path(fixtures[0]))
 
     with tempfile.TemporaryDirectory(prefix="cryptid-conformance.") as directory:
-        report = run(plugin_type, target, manifest, Path(directory))
+        report = run(
+            plugin_type,
+            target,
+            manifest,
+            Path(directory),
+            enabled_tiers=frozenset(enabled_tiers),
+            secrets=secrets,
+        )
 
     width = max(
         (len(f"{check.verb}.{check.name}") for check in report.checks), default=0
