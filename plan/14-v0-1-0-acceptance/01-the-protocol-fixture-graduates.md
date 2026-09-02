@@ -3,6 +3,8 @@ tags:
   - type/plan/task
   - scope/schema
 status: todo
+blocked-by:
+  - "[[plan/09-hardware-credentials/13-rotation-cadence-gets-a-diagnostic]]"
 ---
 
 `tests/schema/milestone/protocol-v0.1.0.nix` moves to `tests/schema/valid/`, unchanged, and
@@ -23,7 +25,31 @@ Known gaps at filing, each owned elsewhere:
 - `hardware` primaries and vault-resident subkeys -- [[plan/09-hardware-credentials/10-pgp-hardware-exposure-and-vault-subkeys]]
 - a dispatchable `outputs` and a `rekey` mechanism -- [[plan/09-hardware-credentials/11-outputs-become-dispatchable]], [[plan/12-host-material-rekeying]]
 
+All three were closed before this task's first real evaluation pass, and the fixture still
+does not evaluate. Two live failures surfaced, neither a leftover from the list above:
+
+- `settings.diagnostics.rotation-overdue` names a diagnostic that does not exist.
+  `rotationCadence` (ADR-0033) is mandatory on every credential and its own ADR promises
+  "`verify` reports on it and stops there," but no core-scope rotation finding was ever
+  built -- filed as [[plan/09-hardware-credentials/13-rotation-cadence-gets-a-diagnostic]].
+- `alice/card-sign` and `alice/card-encrypt` both named `certifiedBy = "alice/primary"`
+  (vault-resident, offline) while `generate-on-card`, which
+  [ADR-0075](../../docs/adr/0075-certifiedby-is-a-co-residency-claim.md) refused outright
+  for every purpose. That refusal was too wide -- corrected in place to scope it to
+  sign-capable subkeys only, since encrypt/authenticate subkeys need no embedded backsig and
+  bind cleanly under an offline primary with no tooling gap at all. The schema code
+  (`modules/plugins/_schema/pgp.nix`) has not been updated to match the corrected ADR yet,
+  and `alice/card-sign` (purpose `signing`) needs an operator decision on how to land it
+  since the corrected ADR still refuses that one. Both folded into
+  [[plan/09-hardware-credentials/13-rotation-cadence-gets-a-diagnostic]] rather than a
+  second task, since both block the same fixture and the rotation diagnostic has to land
+  first to see whether anything else is hiding behind it.
+
 # Tasks
-- [ ] Walk the evaluation failures and file anything not already owned above
+- [ ] Blocked on [[plan/09-hardware-credentials/13-rotation-cadence-gets-a-diagnostic]]:
+      the rotation diagnostic, the `generate-on-card` co-residency code fix, and
+      `alice/card-sign`'s landing decision all need to land first.
+- [ ] Walk the evaluation failures once more after that lands, and file anything not already
+      owned above -- do not assume the two found so far are the only ones
 - [ ] Move the fixture into `valid/` once it evaluates, with its milestone commentary trimmed
       to what a fixture should carry
