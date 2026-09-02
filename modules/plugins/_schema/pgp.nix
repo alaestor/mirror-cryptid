@@ -144,7 +144,10 @@
       # that *same* device by the same recipe (`oct admin generate` mints the whole keyset
       # in one invocation, ADR-0076); naming a primary anywhere else -- offline, or landed
       # on a different device -- is an offline primary reaching across into a token it was
-      # never inside, unrepresentable and knowable from the declaration alone.
+      # never inside, unrepresentable and knowable from the declaration alone. The refusal
+      # is scoped to `purpose == "signing"` only (ADR-0075, corrected in place): encrypt and
+      # authenticate subkeys need no embedded backsig and bind cleanly under an offline
+      # primary, so only a resident signing subkey is what `sq` cannot build this way.
       generateOnCardCollisions = lib.concatMap (
         name:
         let
@@ -162,7 +165,7 @@
                 deviceName: (landingsByCredential.${certifiedBy}.${deviceName}.recipe or null) == "generate-on-card"
               ) (lib.attrNames (landingsByCredential.${certifiedBy} or { }));
         in
-        if certifiedBy == null then
+        if certifiedBy == null || credential.purpose != "signing" then
           [ ]
         else
           map (deviceName: { inherit name deviceName certifiedBy; }) (
@@ -201,7 +204,7 @@
         }) sigCollisions
         ++ map (collision: {
           assertion = false;
-          message = "credential '${collision.name}' names `certifiedBy` primary '${collision.certifiedBy}', but is not co-resident with it: it carries a `generate-on-card` landing on device '${collision.deviceName}', and '${collision.certifiedBy}' names no `generate-on-card` landing on that same device (ADR-0075). Land '${collision.certifiedBy}' on '${collision.deviceName}' with `generate-on-card` too, or land '${collision.name}' with `copy-to-card` under a vault-resident '${collision.certifiedBy}' instead.";
+          message = "credential '${collision.name}' is a signing subkey naming `certifiedBy` primary '${collision.certifiedBy}', but is not co-resident with it: it carries a `generate-on-card` landing on device '${collision.deviceName}', and '${collision.certifiedBy}' names no `generate-on-card` landing on that same device (ADR-0075). Land '${collision.certifiedBy}' on '${collision.deviceName}' with `generate-on-card` too, or land '${collision.name}' with `copy-to-card` under a vault-resident '${collision.certifiedBy}' instead.";
         }) generateOnCardCollisions;
     };
 }
