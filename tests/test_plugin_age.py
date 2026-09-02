@@ -943,9 +943,7 @@ class Mechanism(Plugin):
         self.assertEqual(recorded["material"], self.material().name)
         self.assertEqual(
             recorded["recipients"],
-            generations.current(
-                self.home.artifact("public", "age", "recipients")
-            ).name,
+            generations.current(self.home.artifact("public", "age", "recipients")).name,
         )
 
     def test_a_re_apply_with_no_change_commits_nothing(self):
@@ -1054,9 +1052,7 @@ class Mechanism(Plugin):
 
         applied = plugins.ask("apply", target, self.manifest, self.home)
 
-        self.assertTrue(
-            (self.sealed().path / plugin_age.constants.SEALED).is_file()
-        )
+        self.assertTrue((self.sealed().path / plugin_age.constants.SEALED).is_file())
         self.assertTrue(applied.is_generative)
 
 

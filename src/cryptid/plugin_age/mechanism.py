@@ -176,7 +176,9 @@ def mechanism_apply(request: dict[str, Any]) -> dict[str, Any]:
     with generations.stage(sealed_box) as staged:
         sealed = staged.path / SEALED
 
-        tool.run(["age", "-R", str(recipients_file), "-o", str(sealed), str(material_file)])
+        tool.run(
+            ["age", "-R", str(recipients_file), "-o", str(sealed), str(material_file)]
+        )
 
         proved, reason, opened_with = _proof(sealed, home, schema, config)
         if not proved:
@@ -297,11 +299,17 @@ def _proof(
     exposure_rank = {"offline": 0, "hardware": 1, "host-resident": 2}
     candidates = sorted(
         _candidates(schema, config["recipients"]),
-        key=lambda name: exposure_rank.get(credentials.get(name, {}).get("exposure"), 99),
+        key=lambda name: exposure_rank.get(
+            credentials.get(name, {}).get("exposure"), 99
+        ),
     )
 
     if not candidates:
-        return False, "'recipients' names no age credential this plugin can decrypt with", ""
+        return (
+            False,
+            "'recipients' names no age credential this plugin can decrypt with",
+            "",
+        )
 
     try:
         material_file, _ = _current_file(home, schema, config["material"])
@@ -318,7 +326,15 @@ def _proof(
 
         try:
             plaintext = tool.run(
-                ["age", "-d", "-i", str(identity.path / IDENTITY), "-o", "-", str(sealed)]
+                [
+                    "age",
+                    "-d",
+                    "-i",
+                    str(identity.path / IDENTITY),
+                    "-o",
+                    "-",
+                    str(sealed),
+                ]
             )
         except Refused:
             continue
