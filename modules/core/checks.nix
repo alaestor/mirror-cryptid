@@ -53,7 +53,7 @@ top@{ inputs, ... }:
       # nothing more needs composing here to reach the real `cryptid-plugin-{pgp,age,ssh}`.
       checks.conformance = pkgs.runCommandLocal "check-conformance" { } ''
         status=0
-        for fixture in pgp pgp-landing age age-landing ssh ssh-landing; do
+        for fixture in pgp pgp-landing age age-landing age-encrypt ssh ssh-landing; do
           echo "== $fixture =="
           ${lib.getExe config.packages.cryptid} conformance \
             ${../../tests/conformance}/"$fixture".json || status=1

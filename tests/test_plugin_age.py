@@ -18,6 +18,7 @@ this file runnable outside that check and is the same shape by construction.
 
 import base64
 import copy
+import hashlib
 import json
 import os
 import shlex
@@ -852,6 +853,211 @@ class IncompatibleRecipientsDiagnosis(unittest.TestCase):
         self.assertIn("a (classic)", reason)
         self.assertIn("b (post-quantum)", reason)
         self.assertIn("c (classic)", reason)
+
+
+def mechanism_schema() -> dict:
+    """`alice/primary` sealed to a group it is itself the sole member of: the simplest
+    shape that still exercises a real `age -R`/`age -d` round trip through `mechanism.py`,
+    without needing a second identity to make `proof` decrypt with.
+    """
+    return {
+        "schemaVersion": 1,
+        "vault": {"provider": "age-tarball"},
+        "identities": {},
+        "credentials": {"alice/primary": credential()},
+        "groups": {
+            "recipients": {
+                "materializedBy": "age",
+                "members": [{"name": "alice/primary"}],
+                "output": "recipients.txt",
+                "class": "public",
+                "recipe": None,
+                "policy": {"max-exposure": None},
+            }
+        },
+        "outputs": {
+            "sealed": {
+                "mechanism": "age-encrypt",
+                "plugin": "age",
+                "type": "age",
+                "class": "secret",
+                "config": {"material": "alice/primary", "recipients": "recipients"},
+            }
+        },
+    }
+
+
+@unittest.skipUnless(have_age(), "age is not on PATH")
+class Mechanism(Plugin):
+    """`age-encrypt`: an `outputs`-kind target, dispatched through `mechanism.py` rather
+    than `mint.py`/`group.py` (ADR-0071/ADR-0078)."""
+
+    def setUp(self):
+        super().setUp()
+        self.schema = mechanism_schema()
+        self.manifest = manifest.Manifest(self.schema)
+        self.open_vault()
+
+        self.run_verb("apply", "alice/primary")
+        self.run_verb("apply", "recipients")
+
+    def sealed(self):
+        return generations.current(self.home.artifact("secret", "age", "sealed"))
+
+    def material(self):
+        return generations.current(self.home.artifact("secret", "age", "alice/primary"))
+
+    def material_bytes(self):
+        return (self.material().path / plugin_age.constants.IDENTITY).read_bytes()
+
+    def test_plan_before_anything_is_sealed_is_generative_and_needs_the_vault(self):
+        planned = self.run_verb("plan", "sealed")
+
+        self.assertEqual(planned["requires"], ["vault-unlocked"])
+        self.assertEqual(planned["actions"][0]["kind"], "generative")
+
+    def test_apply_seals_material_to_recipients_and_it_decrypts_back(self):
+        applied = self.run_verb("apply", "sealed")
+
+        self.assertEqual(applied["actions"][0]["kind"], "generative")
+        blob = self.sealed().path / plugin_age.constants.SEALED
+        self.assertTrue(blob.is_file())
+
+        opened = tool.run(
+            [
+                "age",
+                "-d",
+                "-i",
+                str(self.material().path / plugin_age.constants.IDENTITY),
+                str(blob),
+            ]
+        )
+        self.assertEqual(opened, self.material_bytes())
+
+    def test_apply_records_the_input_generations_it_sealed(self):
+        self.run_verb("apply", "sealed")
+
+        recorded = json.loads(
+            (self.sealed().path / plugin_age.constants.INPUTS).read_text()
+        )
+        self.assertEqual(recorded["material"], self.material().name)
+        self.assertEqual(
+            recorded["recipients"],
+            generations.current(
+                self.home.artifact("public", "age", "recipients")
+            ).name,
+        )
+
+    def test_a_re_apply_with_no_change_commits_nothing(self):
+        first = self.run_verb("apply", "sealed")
+        self.assertEqual(first["actions"][0]["kind"], "generative")
+        before = self.sealed().name
+
+        second = self.run_verb("apply", "sealed")
+
+        self.assertEqual(second["actions"], [])
+        self.assertEqual(self.sealed().name, before)
+
+    def test_probe_before_sealing_reports_absence(self):
+        answered = self.run_verb("probe", "sealed")
+
+        self.assertEqual(answered["facts"]["exists"], False)
+
+    def test_probe_after_sealing_reports_currency(self):
+        self.run_verb("apply", "sealed")
+        answered = self.run_verb("probe", "sealed")
+
+        self.assertEqual(answered["facts"]["exists"], True)
+        self.assertTrue(
+            any(finding["level"] == "ok" for finding in answered["findings"]),
+            answered["findings"],
+        )
+
+    def test_probe_reports_stale_once_material_moves_on(self):
+        self.run_verb("apply", "sealed")
+
+        # Re-mint would refuse (material already exists); staleness is exercised the same
+        # way Group's own membership-change test does -- by rewriting the recorded inputs
+        # underneath the current generation directly, rather than needing a second real
+        # `age-keygen` identity.
+        stale = json.dumps({"material": "stale-generation", "recipients": "stale-too"})
+        (self.sealed().path / plugin_age.constants.INPUTS).write_text(stale)
+
+        findings = self.run_verb("probe", "sealed")["findings"]
+        self.assertTrue(
+            any(finding["level"] == "problem" for finding in findings), findings
+        )
+
+    def test_proof_fails_before_anything_is_sealed(self):
+        answered = self.run_verb("proof", "sealed")
+
+        self.assertEqual(answered["result"], "failed")
+
+    def test_proof_proves_a_sealed_blob(self):
+        self.run_verb("apply", "sealed")
+        answered = self.run_verb("proof", "sealed")
+
+        self.assertEqual(answered["result"], "proved")
+        self.assertIn("alice/primary", answered["reason"])
+
+    def test_proof_fails_cleanly_when_no_recipient_is_age_typed(self):
+        self.run_verb("apply", "sealed")
+        # Every recipient in `recipients` is age-typed by construction here; drop the
+        # group down to nothing this plugin can decrypt with, mirroring how `_candidates`
+        # would see a group of e.g. only ssh recipients.
+        self.schema["groups"]["recipients"]["members"] = []
+        self.manifest = manifest.Manifest(self.schema)
+
+        answered = self.run_verb("proof", "sealed")
+
+        self.assertEqual(answered["result"], "failed")
+        self.assertIn("no age credential", answered["reason"])
+
+    def test_export_fingerprints_the_material_and_needs_the_vault(self):
+        exported = self.run_verb("export", "sealed")
+
+        self.assertEqual(exported["material"], "alice/primary")
+        self.assertEqual(exported["recipients"], "recipients")
+        self.assertEqual(
+            exported["fingerprint"],
+            hashlib.sha256(self.material_bytes()).hexdigest(),
+        )
+
+    def test_recover_describes_the_blob_without_naming_cryptid(self):
+        self.run_verb("apply", "sealed")
+        steps = self.run_verb("recover", "sealed")["steps"]
+        document = "\n".join(
+            step["title"]
+            + " "
+            + step["body"]
+            + " ".join(shlex.join(command["argv"]) for command in step["commands"])
+            for step in steps
+        )
+
+        self.assertIn(plugin_age.constants.SEALED, document)
+        self.assertNotIn("cryptid", document)
+
+    def test_apply_refuses_with_the_vault_closed(self):
+        shutil.rmtree(self.home.private)
+
+        with self.assertRaises(plugin_age.errors.Refused) as refusal:
+            self.run_verb("apply", "sealed")
+
+        self.assertIn("vault is closed", str(refusal.exception))
+
+    def test_core_resolves_and_dispatches_an_output(self):
+        self.on_path()
+        target = self.manifest.resolve("sealed")
+
+        self.assertEqual(target.kind, "outputs")
+        self.assertEqual(target.plugin, "age")
+
+        applied = plugins.ask("apply", target, self.manifest, self.home)
+
+        self.assertTrue(
+            (self.sealed().path / plugin_age.constants.SEALED).is_file()
+        )
+        self.assertTrue(applied.is_generative)
 
 
 class Tool(unittest.TestCase):

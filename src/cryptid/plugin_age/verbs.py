@@ -9,7 +9,7 @@ from typing import Any
 from .. import generations, plugins
 from ..home import Home
 from ..manual import Command, Step
-from . import group, landing, mint, roundtrip, scope, tool
+from . import group, landing, mechanism, mint, roundtrip, scope, tool
 from .constants import (
     APPLET,
     EXPOSURE,
@@ -56,11 +56,17 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
         # `probe` is touchless for a lone credential, but `landing.landing_probe` always
         # calls `age-plugin-yubikey --identity` for real -- the same "card-present" note
         # `plugin_pgp.verbs.describe` carries for its own landing probe.
+        # `export` gains its own entry alongside the three that already needed one:
+        # `age-encrypt`'s `export` (ADR-0071/ADR-0078) fingerprints `material`, which is
+        # always `secret`-class, so it needs the vault open where a lone credential's own
+        # `export` -- the public recipient -- never did. Over-declaring the ceiling for
+        # the targets that do not need it is exactly what ADR-0049 allows.
         "requires": {
             "plan": ["vault-unlocked", {"pin": True}],
             "apply": ["vault-unlocked", {"pin": True}],
             "proof": ["vault-unlocked", {"pin": True}],
             "probe": [{"card-present": True}],
+            "export": ["vault-unlocked"],
         },
         "applet": APPLET,
     }
@@ -77,6 +83,9 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
 
     if target["kind"] == "groups":
         return group.group_proof(request)
+
+    if target["kind"] == "outputs":
+        return mechanism.mechanism_proof(request)
 
     home = Home(Path(request["home"]["root"]))
     name = target["name"]
@@ -129,6 +138,9 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     if target["kind"] == "landings":
         return landing.landing_plan(request)
 
+    if target["kind"] == "outputs":
+        return mechanism.mechanism_plan(request)
+
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
 
@@ -180,6 +192,9 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 
     if target["kind"] == "landings":
         return landing.landing_apply(request)
+
+    if target["kind"] == "outputs":
+        return mechanism.mechanism_apply(request)
 
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
@@ -249,6 +264,9 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
 
     if target["kind"] == "landings":
         return landing.landing_probe(request)
+
+    if target["kind"] == "outputs":
+        return mechanism.mechanism_probe(request)
 
     home = Home(Path(request["home"]["root"]))
 
@@ -351,6 +369,10 @@ def algorithm_agrees(
 def export(request: dict[str, Any]) -> dict[str, Any]:
     """Emit the public recipient. Derived, touchless, and safe to hand anyone."""
     target = request["target"]
+
+    if target["kind"] == "outputs":
+        return mechanism.mechanism_export(request)
+
     home = Home(Path(request["home"]["root"]))
 
     public = generations.current(scope.public_artifact(home, target["name"]))
@@ -389,6 +411,9 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
 
     if target["kind"] == "landings":
         return landing.landing_recover(request)
+
+    if target["kind"] == "outputs":
+        return mechanism.mechanism_recover(request)
 
     name = target["name"]
     home = Home(Path(request["home"]["root"]))

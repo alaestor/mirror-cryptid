@@ -11,6 +11,14 @@ EXPOSURE = "offline"
 IDENTITY = "identity.txt"
 RECIPIENT = "recipient.txt"
 
+# `age-encrypt` (ADR-0071/ADR-0078): the mechanism's own two filenames, inside its own
+# `outputs`-kind box the same way `IDENTITY`/`RECIPIENT` are inside a credential's.
+# `INPUTS` records the input generations `apply` sealed, since ciphertext is randomised
+# and cannot be compared byte-for-byte the way a group's merge can (ADR-0071's "currency
+# is judged by inputs, never bytes") -- `plan`/`probe` read it back rather than re-deriving.
+SEALED = "sealed.age"
+INPUTS = "inputs.json"
+
 # The schema's `algorithm` is age's own vocabulary (schema.md), so translating it into
 # `age-keygen`'s flag is this plugin's job. `x25519` needs no flag at all.
 KEYGEN_FLAG: dict[str, tuple[str, ...]] = {

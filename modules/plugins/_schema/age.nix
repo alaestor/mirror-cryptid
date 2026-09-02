@@ -175,6 +175,42 @@
             }
           ]
         ) config.groups
+      ) ++ lib.concatLists (
+        lib.mapAttrsToList (
+          name: output:
+          let
+            # `config.recipients` names either a declared group or a single credential
+            # (plugins.md's "or a single age credential"); either way it resolves to
+            # the exposure(s) of whoever could ever hold the matching private half.
+            # `or null` is safe against every other mechanism's `config`, which
+            # declares no `recipients` option at all (ADR-0078 -- each mechanism's
+            # module is its own, and a missing option reads as a missing attribute).
+            recipientsName = output.config.recipients or null;
+
+            openable =
+              if config.groups ? ${recipientsName} then
+                lib.any (
+                  member: (credentials.${member.name}.exposure or "host-resident") != "host-resident"
+                ) config.groups.${recipientsName}.members
+              else if credentials ? ${recipientsName} then
+                credentials.${recipientsName}.exposure != "host-resident"
+              else
+                # Names nothing declared -- `outputAssertions`' own "config names an
+                # undeclared artifact" refusal already covers this; this assertion has
+                # no further opinion.
+                true;
+          in
+          [
+            {
+              # ADR-0071: a recipient set with no member the operator can open seals a
+              # key nobody can open and leaves `proof` with nothing to decrypt --
+              # refused at evaluation, not discovered at `apply`. `||` short-circuits
+              # lazily, so `openable` is never forced for any other mechanism.
+              assertion = output.mechanism != "age-encrypt" || openable;
+              message = "output '${name}' seals to '${toString recipientsName}', which names no recipient the operator can open -- every member is host-resident";
+            }
+          ]
+        ) config.outputs
       );
     };
 }

@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/age
-status: todo
+status: done
 blocked-by:
   - "[[plan/12-sealing-host-material/01-mechanisms-become-menu-published]]"
 ---
@@ -16,10 +16,10 @@ because the plugin that owns a format owns operations on it
 
 > [!NOTE]
 > Recipients arrive as a **materialized file** -- a group's `recipients.txt` or
-> `authorized_keys` -- handed to `rage -R`. The plugin never asks another plugin's `export`
+> `authorized_keys` -- handed to `age -R`. The plugin never asks another plugin's `export`
 > what a recipient looks like: export vocabularies are convention and deliberately unlike
 > each other (`plugins.md`), so reading them would couple `age` to `ssh` and `pgp`. Age
-> accepts what age accepts, and an unusable recipient file fails at `apply`, from `rage`.
+> accepts what age accepts, and an unusable recipient file fails at `apply`, from `age`.
 
 > [!CAUTION]
 > `proof` decrypts, so it needs a recipient's private half. Prefer the cheapest openable one
@@ -27,18 +27,22 @@ because the plugin that owns a format owns operations on it
 > inline on every `apply` (ADR-0044); a touch every time is how a feature gets worked around.
 
 # Tasks
-- [ ] Schema menu entry: `mechanisms.age-encrypt` declaring `config.material` and
+- [x] Schema menu entry: `mechanisms.age-encrypt` declaring `config.material` and
       `config.recipients`, both artifact references
-- [ ] Eval refusal: a recipient set with no member the operator can open -- every member
+- [x] Eval refusal: a recipient set with no member the operator can open -- every member
       `host-resident` -- is refused, not warned. It seals a key nobody can open and leaves
       `proof` with nothing to do
-- [ ] `apply`: seal with `rage`, requiring `vault-unlocked`, committing only if `proof` passes
-- [ ] `proof`: decrypt and compare against the material it claims, cheapest openable recipient
+- [x] `apply`: seal with `age`, requiring `vault-unlocked`, committing only if `proof` passes
+- [x] `proof`: decrypt and compare against the material it claims, cheapest openable recipient
       first, naming it
-- [ ] `probe`: compare recorded input generations. Requires nothing -- no crypto, no vault
-- [ ] `plan`: never destructive; sealing overwrites nothing
-- [ ] `export`: the recipient list and the material's fingerprint
-- [ ] `recover`: `rage -d -i … | gpg --import`, recipients rendered as literal age strings
-- [ ] Artifact lands at `private/age/<output-name>/<generation>/sealed.age`; filename is the
-      plugin's, generation-numbered and collected like any artifact
-- [ ] Conformance fixture for the mechanism target shape
+- [x] `probe`: compare recorded input generations. Requires nothing -- no crypto, no vault
+- [x] `plan`: never destructive; sealing overwrites nothing
+- [x] `export`: the recipient list and the material's fingerprint
+- [x] `recover`: `age -d -i …`, recipients rendered as literal age strings or SSH private
+      keys, whichever kind of recipient this was sealed to
+- [x] Artifact lands at `private/<material's-artifact-type>/<output-name>/<generation>/sealed.age`
+      -- the *material's own* type (ADR-0023's "an output's directory follows the artifact
+      it transforms"), not `private/age/...` unconditionally; e.g. sealing a PGP subkey
+      lands under `private/pgp/<output-name>/...`. Filename is the plugin's,
+      generation-numbered and collected like any artifact
+- [x] Conformance fixture for the mechanism target shape
