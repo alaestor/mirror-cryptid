@@ -4,11 +4,14 @@
 {
   schemaVersion = 1;
   vault.provider = "luks";
-  credentials."alice/card-sign" = {
+  credentials."alice/primary" = {
     type = "pgp";
-    purpose = "signing";
+    purpose = "certification";
     exposure = "hardware";
     rotationCadence = "13mo";
-    config.algorithm = "ed25519";
+    config = {
+      algorithm = "ed25519";
+      userids = [ "Alice Adams <alice@example.org>" ];
+    };
   };
 }
