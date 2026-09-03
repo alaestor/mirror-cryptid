@@ -277,13 +277,15 @@ _PW_STATUS_VALIDITY = bytes([0x01])
 _PW_MAX_LENGTHS = bytes([0x7F, 0x00, 0x7F])
 
 # Section 4.2.1: RID 'D2 76 00 01 24' + application '01', a version, a manufacturer, a
-# serial, and 2 RFU bytes -- 16 bytes total. The version/manufacturer/serial values are
-# this double's own, not a real card's; nothing in 05 or 06 depends on their meaning,
-# only on the AID parsing as a well-formed 16-byte value (see application_id.rs in the
-# openpgp-card crate, which `oct` is built on: an all-consuming parse of exactly this
-# shape).
+# serial, and 2 RFU bytes -- 16 bytes total. The version/manufacturer values are this
+# double's own, not a real card's, and nothing depends on their meaning. The serial is
+# not free, though: `plugin_yubikey.provision.resolve_identifier`/
+# `plugin_pgp.landing.resolve_identifier` both read it back out of this AID to pick this
+# card by the schema's declared `serial`, so it has to agree with `otp.py`'s own
+# `_SERIAL` -- this double presenting two different serials off two different applets
+# would be a bug in the double, not a fact worth modelling.
 _AID = (
-    bytes.fromhex("D276000124") + bytes([0x01]) + bytes.fromhex("0304F5F5000000010000")
+    bytes.fromhex("D276000124") + bytes([0x01]) + bytes.fromhex("0304F5F500BC614E0000")
 )
 
 
