@@ -98,7 +98,7 @@
       exposure = "hardware";
       rotationCadence = "13mo";
       config = {
-        algorithm = "cv25519";
+        algorithm = "ed25519";
         expiry = "13mo";
         certifiedBy = "alice/primary";
       };
