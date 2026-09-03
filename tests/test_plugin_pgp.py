@@ -338,12 +338,10 @@ class Scope(Plugin):
         self.assertIn("certifiedBy", self.refuses(purpose="signing"))
 
     def test_a_subkey_of_no_known_exposure(self):
-        # A subkey is either `offline` (minted here) or `hardware` (landed straight onto
-        # a token, `HardwareSubkey` below); anything else is not a shape this plugin
-        # knows.
-        self.assertIn(
-            "exposure", self.refuses(purpose="signing", exposure="nonsense")
-        )
+        # A subkey is `offline` or `host-resident` (both minted here) or `hardware`
+        # (landed straight onto a token, `HardwareSubkey` below); anything else is not a
+        # shape this plugin knows.
+        self.assertIn("exposure", self.refuses(purpose="signing", exposure="nonsense"))
 
     def test_an_algorithm_it_cannot_mint(self):
         self.assertIn("ed25519", self.refuses(algorithm="brainpoolp512"))
