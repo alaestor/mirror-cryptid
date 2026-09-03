@@ -7,7 +7,7 @@ right to write to both boxes under one name -- a stub on the `secret` side, a re
 `public` side -- and `modules/lib/_schema/eval.nix` gives the flattened
 `landings.<credential>.<device>` name no `class` of its own as a result: "a question for the
 side being written, not for the target as a whole." `path` refuses a landing target outright
-([plan/13-deployment-projection/03-the-path-verb.md](../../plan/13-deployment-projection/03-the-path-verb.md)'s
+([plan/13-the-path-query/03-the-path-verb.md](../../plan/13-the-path-query/03-the-path-verb.md)'s
 "What landed") because `attributes["class"]` is the only thing it knows how to resolve
 through, and a landing has none. That refusal was never its own decision; it is a gap the
 task file and a since-written memory carried, not an ADR.

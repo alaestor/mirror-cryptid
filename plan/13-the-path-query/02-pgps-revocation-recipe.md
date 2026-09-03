@@ -4,7 +4,7 @@ tags:
   - scope/plugins
 status: done
 blocked-by:
-  - "[[plan/13-deployment-projection/01-grilling-the-projection]]"
+  - "[[plan/13-the-path-query/01-grilling-the-projection]]"
 ---
 
 Move `pgp`'s revocation certificate out of the credential's public box and into its own

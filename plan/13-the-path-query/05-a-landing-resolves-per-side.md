@@ -4,7 +4,7 @@ tags:
   - scope/schema
   - scope/core
 blocked-by:
-  - "[[plan/13-deployment-projection/03-the-path-verb]]"
+  - "[[plan/13-the-path-query/03-the-path-verb]]"
 ---
 
 Close the gap `03` left open, per

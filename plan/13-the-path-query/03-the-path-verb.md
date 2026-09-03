@@ -4,7 +4,7 @@ tags:
   - scope/core
 status: done
 blocked-by:
-  - "[[plan/13-deployment-projection/02-pgps-revocation-recipe]]"
+  - "[[plan/13-the-path-query/02-pgps-revocation-recipe]]"
 ---
 
 Build `cryptid path`, per

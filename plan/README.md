@@ -188,7 +188,7 @@ Segments, in dependency order:
 | [[plan/07-hardware-simulation]] | The two double gaps that block simulated coverage: a YubiKey-shaped ATR (`07`) and PIV GENERATE (`08`, ADR-0072) |
 | [[plan/09-hardware-credentials]] | All three credential types landing, proving, and recovering; `card-present` (ADR-0069); `pgp`'s widened scope (ADR-0070); dispatchable `outputs`; the `settings` block (ADR-0073) |
 | [[plan/12-sealing-host-material]] | Menu-published mechanisms (ADR-0078) and `age-encrypt` (ADR-0071) -- the first mechanism, and the only step that moves private material out of the vault |
-| [[plan/13-deployment-projection]] | Artifacts projected into an operator-chosen layout. Opens with a grilling task; shape deliberately undecided |
+| [[plan/13-the-path-query]] | The `path` verb (ADR-0079/ADR-0080/ADR-0081): cryptid answers where an artifact is, and does not export it |
 | [[plan/10-documentation-reconciliation]] | The drift audit. A release whose docs describe a different program is not one |
 | [[plan/11-vault-session-ergonomics]] | Closing a vault across invocations, and the honesty audit |
 | [[plan/14-v0-1-0-acceptance]] | The gate itself |

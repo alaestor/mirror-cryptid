@@ -1,6 +1,6 @@
 # Cryptid answers a path query and does not export
 
-`plan/13-deployment-projection` opened with a `deployments.<name>` block: a declared layout
+`plan/13-the-path-query` opened with a `deployments.<name>` block: a declared layout
 naming artifacts and the paths they are copied to, outside the app home. That block is
 **not built**. Cryptid instead answers a **path query** -- given an artifact target, where
 is it on disk -- and copying, encrypting, and deploying stop being cryptid's concern

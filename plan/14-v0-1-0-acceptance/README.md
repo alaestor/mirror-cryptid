@@ -3,7 +3,7 @@ tags:
   - type/plan/segment
   - scope/core
 blocked-by:
-  - "[[plan/13-deployment-projection]]"
+  - "[[plan/13-the-path-query]]"
 ---
 
 The release gate. v0.1.0 is not "every task checked off" -- it is **the operator's real

@@ -2,9 +2,9 @@
 tags:
   - type/plan/task
   - scope/docs
-status: todo
+status: done
 blocked-by:
-  - "[[plan/13-deployment-projection/01-grilling-the-projection]]"
+  - "[[plan/13-the-path-query/01-grilling-the-projection]]"
 ---
 
 The projection was documented as a future feature in several places before it was decided
@@ -17,10 +17,10 @@ a correction, and [ADR-0004](../../docs/adr/0004-generated-documentation-never-h
 for anything generated.
 
 # Tasks
-- [ ] Grep `docs/` and the plan tree for `export`, `deploy`, `projection`, and `extension.`
+- [x] Grep `docs/` and the plan tree for `export`, `deploy`, `projection`, and `extension.`
       and reconcile each hit against ADR-0079
-- [ ] `docs/artifact-model.md`: confirm it never implies an output can land outside the app
+- [x] `docs/artifact-model.md`: confirm it never implies an output can land outside the app
       home
-- [ ] `docs/unplanned-feature-ideas.md`: drop or rewrite anything the query now serves
-- [ ] Rename the segment directory once the tree is otherwise clean --
-      `13-deployment-projection` names the thing that was not built
+- [x] `docs/unplanned-feature-ideas.md`: drop or rewrite anything the query now serves
+- [x] Rename the segment directory once the tree is otherwise clean --
+      `13-the-path-query` names the thing that was not built

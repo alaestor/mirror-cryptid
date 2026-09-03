@@ -61,9 +61,9 @@ whose comment carries the deployment story in full.
 - **`recover` is the host operator's instructions** with cryptid gone, per ADR-0032, rendering
   recipients as literal age strings rather than credential names.
 
-It is *not* [[plan/13-deployment-projection]]. Sealing produces new material; a projection
-places existing files somewhere. The sealed blob is one of the things a projection would later
-place.
+It is *not* [[plan/13-the-path-query]]. Sealing produces new material; a path query locates
+material that already exists. The sealed blob is one of the things an operator's own export
+script later locates and moves.
 
 ## Scope beyond sealing
 
