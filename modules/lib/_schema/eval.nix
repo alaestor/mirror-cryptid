@@ -221,13 +221,24 @@ let
       # `<credential>/<device>` -- a slash-joined name resolves through
       # `home.artifact_name` exactly as a credential's own does, which is what lets a
       # landing's artifacts land at `<class>/<type>/<credential>/<device>/<generation>/`
-      # with no path logic of its own (ADR-0064). No single `class` here: a landing has
-      # artifacts on both sides (ADR-0067), so `class` is a question for the side being
-      # written, not for the target as a whole.
+      # with no path logic of its own (ADR-0064). This is still the one name `plan`,
+      # `apply`, `probe`, and `proof` dispatch through -- ADR-0081 splits how the two
+      # sides are *addressed* by `path`, not this recipe-bearing name itself.
+      #
+      # `artifacts.secret`/`artifacts.public` (ADR-0081) is what `path` resolves a
+      # trailing `.secret`/`.public` on this same name into (`Manifest.resolve`): each
+      # carries its own `class`, exactly as a credential's, a group's, or an output's own
+      # flattened entry already does, so `path` needs no landing-specific case to answer
+      # for either side. `landingHasSecret` is the owning plugin's own answer to whether a
+      # `secret`-class side exists at all (`oct` keeps no keyring, so `pgp` has none) --
+      # core reads that fact rather than special-casing a plugin by name (ADR-0012).
       landings = lib.listToAttrs (
         lib.concatLists (
           lib.mapAttrsToList (
             credentialName: perDevice:
+            let
+              hasSecret = composed.${credentials.${credentialName}.type}.landingHasSecret;
+            in
             lib.mapAttrsToList (deviceName: landing: {
               name = "${credentialName}/${deviceName}";
               value = landing // {
@@ -239,6 +250,17 @@ let
                 # the shape of `devices.<name>` to look this back up itself. `null` when
                 # undeclared, the same as there.
                 serial = top.devices.${deviceName}.serial;
+                artifacts =
+                  (lib.optionalAttrs hasSecret {
+                    secret = {
+                      class = "secret";
+                    };
+                  })
+                  // {
+                    public = {
+                      class = "public";
+                    };
+                  };
               };
             }) perDevice
           ) landingsByCredential

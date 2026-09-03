@@ -120,6 +120,19 @@
       '';
     };
 
+    landingHasSecret = lib.mkOption {
+      type = lib.types.bool;
+      default = true;
+      description = ''
+        Whether this plugin's landing writes a `secret`-class stub at all (ADR-0067,
+        ADR-0081). True for every plugin but `pgp`: `oct` keeps no keyring of its own to
+        derive a stub from, so a `pgp` landing's artifacts live wholly on the `public`
+        side. What lets `modules/lib/_schema/eval.nix` flatten a landing's addressable
+        names, `.secret`/`.public`, without core learning a per-plugin case to do it
+        (ADR-0012) -- the plugin declares the fact, core reads it uniformly.
+      '';
+    };
+
     landingRecipes = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];

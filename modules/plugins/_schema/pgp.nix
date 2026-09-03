@@ -111,6 +111,11 @@
     "copy-to-card"
   ];
 
+  # ADR-0081: `oct` keeps no keyring of its own, so a `pgp` landing's stub never exists
+  # (`constants.LANDING_RECORD`'s own comment: "never a secret-class stub"). The one file
+  # a landing writes here, `landing.json`, is wholly `public`-class.
+  landingHasSecret = false;
+
   # No `slot` here (ADR-0064/schema.md#landing): OpenPGP's SIG/DEC/AUT slots follow
   # one-to-one from the credential's own `purpose`, so a field here would only let an
   # operator declare a contradiction with what `purpose` already says.
