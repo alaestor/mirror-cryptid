@@ -9,6 +9,9 @@
     exposure = "offline";
     rotationCadence = "13mo";
     meta.recovery = "alice/primary-bg";
-    config.algorithm = "ed25519";
+    config = {
+      algorithm = "ed25519";
+      userids = [ "Alice Adams <alice@example.org>" ];
+    };
   };
 }
