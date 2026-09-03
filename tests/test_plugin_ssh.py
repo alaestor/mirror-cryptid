@@ -670,11 +670,19 @@ class Group(Plugin):
         for member in GROUP_MEMBERS:
             self.assertIn(f"# {member}", content)
 
-    def test_apply_refuses_a_member_with_no_key_yet(self):
+    def test_apply_defers_the_merge_when_a_member_has_no_key_yet(self):
+        """A group is a DAG a member at a time, not a batch (ADR-0045): a member that has
+        simply never been minted yet defers the merge rather than refusing outright, so
+        naming a bare member cascades into this without also aborting that member's own
+        mint in the same `apply`.
+        """
         self.run_verb("apply", GROUP_MEMBERS[0])
 
-        with self.assertRaises(plugin_ssh.errors.Refused):
-            self.run_verb("apply", "builders")
+        applied = self.run_verb("apply", "builders")
+
+        self.assertEqual(applied["actions"][0]["kind"], "derived")
+        self.assertIn(GROUP_MEMBERS[1], applied["actions"][0]["summary"])
+        self.assertIsNone(self.merged())
 
     def test_probe_reports_a_fresh_merge_as_matching(self):
         self.mint_members()

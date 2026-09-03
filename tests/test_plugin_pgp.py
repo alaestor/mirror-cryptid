@@ -929,7 +929,12 @@ class Group(Plugin):
         observed = self.run_verb("probe", "signers")["observed"]
         self.assertEqual(len(observed["fingerprints"]), len(GROUP_MEMBERS))
 
-    def test_apply_refuses_a_member_with_no_certificate_yet(self):
+    def test_apply_defers_the_merge_when_a_member_has_no_certificate_yet(self):
+        """A group is a DAG a member at a time, not a batch (ADR-0045): a member that has
+        simply never been minted yet defers the merge rather than refusing outright, so
+        naming a bare member cascades into this without also aborting that member's own
+        mint in the same `apply`.
+        """
         self.schema["credentials"]["group/three"] = credential(
             "Three <three@example.org>"
         )
@@ -939,10 +944,11 @@ class Group(Plugin):
         ]
         self.manifest = manifest.Manifest(self.schema)
 
-        with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
-            self.run_verb("apply", "signers")
+        applied = self.run_verb("apply", "signers")
 
-        self.assertIn("group/three", str(refusal.exception))
+        self.assertEqual(applied["actions"][0]["kind"], "derived")
+        self.assertIn("group/three", applied["actions"][0]["summary"])
+        self.assertIsNone(self.merged())
 
     def test_probe_reports_a_fresh_merge_as_matching(self):
         self.run_verb("apply", "signers")

@@ -16,7 +16,7 @@ from ..home import Home
 from ..manual import Command, Step
 from . import scope, sign
 from .constants import PUBLIC
-from .errors import Refused
+from .errors import NotReady, Refused
 
 
 def member_names(members: list[dict[str, Any]]) -> list[str]:
@@ -36,13 +36,22 @@ def member_lines(home: Home, members: list[str]) -> dict[str, str]:
     Reads only the always-public half of each member, so materializing a group never needs
     the vault open, unlike minting one or proving one — an SSH proof needs the private key,
     which is where a group's proof stops resembling its materialization.
+
+    Raises `NotReady` (never a plain `Refused`) for a member that has never had a single
+    generation -- a group is a DAG a member at a time, not a batch, and a member still
+    waiting to be minted is this call's normal, expected state, not a configuration error.
+    A member whose generation exists but whose file is missing is the real error, and still
+    raises the plain `Refused` a caller can't route around.
     """
     lines = {}
 
     for member in members:
         public = generations.current(scope.public_artifact(home, member))
 
-        if public is None or not (public.path / PUBLIC).is_file():
+        if public is None:
+            raise NotReady(f"group member '{member}' has no public key yet")
+
+        if not (public.path / PUBLIC).is_file():
             raise Refused(
                 f"group member '{member}' has no public key yet; mint it first"
             )
@@ -86,13 +95,30 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     and the answer is always the same shape (ADR-0045 — a group re-derives, never mints).
     Byte-identical re-derivation is idempotent (state.md), so a merge that would change
     nothing reports no work rather than a merge it never runs.
+
+    A member still waiting on its own first generation (`NotReady`) reports the same
+    "nothing to do yet" shape rather than refusing: a group is a DAG built up a member at a
+    time, and the merge is meant to wait for the rest, not block whichever member this same
+    cascaded `apply` was minting alongside it (ADR-0045).
     """
     target = request["target"]
     attributes = target["attributes"]
     home = Home(Path(request["home"]["root"]))
     members = member_names(attributes["members"])
 
-    content = merged_text(member_lines(home, members))
+    try:
+        content = merged_text(member_lines(home, members))
+    except NotReady as error:
+        return {
+            "requires": [],
+            "actions": [
+                {
+                    "kind": "derived",
+                    "summary": f"{error}; deferring the merge until every member exists",
+                }
+            ],
+        }
+
     current = generations.current(group_box(home, target))
 
     if (
@@ -137,7 +163,19 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
     home = Home(Path(request["home"]["root"]))
     members = member_names(attributes["members"])
 
-    lines = member_lines(home, members)
+    try:
+        lines = member_lines(home, members)
+    except NotReady as error:
+        return {
+            "requires": [],
+            "actions": [
+                {
+                    "kind": "derived",
+                    "summary": f"{error}; deferring the merge until every member exists",
+                }
+            ],
+        }
+
     content = merged_text(lines)
 
     box = home.artifact(attributes["class"], "ssh", target["name"])

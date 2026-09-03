@@ -10,7 +10,7 @@ from ..home import Home
 from ..manual import Command, Step
 from . import scope, tool
 from .constants import CERT, FINGERPRINT, PRINTED_HOME
-from .errors import Refused
+from .errors import NotReady, Refused
 
 
 def member_names(members: list[dict[str, Any]]) -> list[str]:
@@ -30,13 +30,22 @@ def group_certificates(home: Home, members: list[str]) -> list[Path]:
     Merging reads only the always-public `cert.pgp` half of each member (the file a PGP
     credential produces regardless of its own exposure), so materializing a group never
     needs the vault open, unlike minting one.
+
+    Raises `NotReady` (never a plain `Refused`) for a member that has never had a single
+    generation -- a group is a DAG a member at a time, not a batch, and a member still
+    waiting to be minted is this call's normal, expected state, not a configuration error.
+    A member whose generation exists but whose certificate file is missing is the real
+    error, and still raises the plain `Refused` a caller can't route around.
     """
     certificates = []
 
     for member in members:
         public = generations.current(scope.public_artifact(home, member))
 
-        if public is None or not (public.path / CERT).is_file():
+        if public is None:
+            raise NotReady(f"group member '{member}' has no certificate yet")
+
+        if not (public.path / CERT).is_file():
             raise Refused(
                 f"group member '{member}' has no certificate to merge yet; mint it first"
             )
@@ -100,12 +109,29 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     generative case: merging reads only public certificates, so whether they exist is
     always readable from here, and the answer is always the same shape (ADR-0045 — a
     group re-derives, it never mints).
+
+    A member still waiting on its own first generation (`NotReady`) reports the same
+    "nothing to do yet" shape rather than refusing: a group is a DAG built up a member at
+    a time, and the merge is meant to wait for the rest, not block whichever member this
+    same cascaded `apply` was minting alongside it (ADR-0045).
     """
     target = request["target"]
     home = Home(Path(request["home"]["root"]))
-    certificates = group_certificates(
-        home, member_names(target["attributes"]["members"])
-    )
+
+    try:
+        certificates = group_certificates(
+            home, member_names(target["attributes"]["members"])
+        )
+    except NotReady as error:
+        return {
+            "requires": [],
+            "actions": [
+                {
+                    "kind": "derived",
+                    "summary": f"{error}; deferring the merge until every member exists",
+                }
+            ],
+        }
 
     return {
         "requires": [],
@@ -132,7 +158,19 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
     target = request["target"]
     attributes = target["attributes"]
     home = Home(Path(request["home"]["root"]))
-    certificates = group_certificates(home, member_names(attributes["members"]))
+
+    try:
+        certificates = group_certificates(home, member_names(attributes["members"]))
+    except NotReady as error:
+        return {
+            "requires": [],
+            "actions": [
+                {
+                    "kind": "derived",
+                    "summary": f"{error}; deferring the merge until every member exists",
+                }
+            ],
+        }
 
     box = home.artifact(attributes["class"], "pgp", target["name"])
 
