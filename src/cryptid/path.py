@@ -10,10 +10,11 @@ A declared name's `class` (`secret` or `public`) is what used to leave several f
 one box ambiguous; now that a `pgp` box is down to one file per class (ADR-0080), `class`
 is also what picks *which* box -- a credential's plugin still writes both a secret half
 and a public half, and `class` says which one the target itself is declared as
-(docs/schema.md, "Credentials"). A landing is the one kind with no such attribute: its
-artifacts are split across both sides by design (`modules/lib/_schema/eval.nix`'s own
-note, "`class` is a question for the side being written, not for the target as a whole"),
-so it is refused here rather than guessed at.
+(docs/schema.md, "Credentials"). A landing's own artifacts are split across both sides by
+design, so `Manifest.resolve` reads its `class` off one of two names, `.secret`/`.public`,
+rather than off the landing's own recipe-bearing name (ADR-0081) -- this module never has
+to know that split exists at all; it only ever reads `attributes["class"]`, the same as
+for anything else.
 
 Nothing here mutates or creates -- no `home.artifact`, no `generations.stage`. A refusal
 here is the operator's answer, not a crash: the target may be declared but never applied,
@@ -58,12 +59,6 @@ def generations_of(
     """
     target = manifest.resolve(name)
     artifact_class = target.attributes.get("class")
-
-    if artifact_class is None:
-        raise Refused(
-            f"'{target.name}' has no single class of its own -- a landing's artifacts "
-            "are split across both, so 'path' cannot answer for it"
-        )
 
     if artifact_class == "secret" and not home.vault_is_open:
         raise Refused(f"'{target.name}' is secret-class and the vault is not open")

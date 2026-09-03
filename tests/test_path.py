@@ -38,6 +38,16 @@ SCHEMA = {
             "type": "pgp",
             "credential": "alice/primary",
             "device": "token1",
+            "artifacts": {"public": {"class": "public"}},
+        },
+        "alice/primary/yubikey1": {
+            "type": "age",
+            "credential": "alice/primary",
+            "device": "yubikey1",
+            "artifacts": {
+                "secret": {"class": "secret"},
+                "public": {"class": "public"},
+            },
         },
     },
 }
@@ -137,11 +147,45 @@ class Located(unittest.TestCase):
 
         self.assertIn("vault is not open", str(refusal.exception))
 
-    def test_a_landing_has_no_single_class_and_is_refused(self):
+    def test_a_landings_own_recipe_bearing_name_has_no_class_and_is_refused(self):
         with self.assertRaises(Refused) as refusal:
             path.locate(self.home, self.manifest, "alice/primary/token1")
 
-        self.assertIn("no single class", str(refusal.exception))
+        self.assertIn("unknown artifact class 'None'", str(refusal.exception))
+
+    def test_a_pgp_landings_public_side_resolves(self):
+        newest = self.build(
+            "public", "pgp", "alice/primary/token1", "landing.json", "20250101T000000"
+        )
+
+        located = path.locate(self.home, self.manifest, "alice/primary/token1.public")
+
+        self.assertEqual(located.file, newest.path / "landing.json")
+        self.assertEqual(located.artifact_class, "public")
+
+    def test_an_age_landings_secret_side_resolves(self):
+        newest = self.build(
+            "secret", "age", "alice/primary/yubikey1", "secret.age", "20250101T000000"
+        )
+
+        located = path.locate(self.home, self.manifest, "alice/primary/yubikey1.secret")
+
+        self.assertEqual(located.file, newest.path / "secret.age")
+        self.assertEqual(located.artifact_class, "secret")
+
+    def test_an_age_landings_public_side_resolves(self):
+        newest = self.build(
+            "public",
+            "age",
+            "alice/primary/yubikey1",
+            "recipient.txt",
+            "20250101T000000",
+        )
+
+        located = path.locate(self.home, self.manifest, "alice/primary/yubikey1.public")
+
+        self.assertEqual(located.file, newest.path / "recipient.txt")
+        self.assertEqual(located.artifact_class, "public")
 
 
 if __name__ == "__main__":

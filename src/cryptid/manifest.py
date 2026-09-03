@@ -184,6 +184,21 @@ class Manifest:
                 attributes = declared[name]
                 return Target(name, kind, attributes[TYPE_FIELD[kind]], attributes)
 
+        # ADR-0081: a landing's two sides, addressed by a trailing `.secret`/`.public` on
+        # its own recipe-bearing name rather than a second name `declared()` (and every
+        # other generic walk over `landings`, e.g. `endangered.py`) would have to learn to
+        # skip. The base name resolves to the same entry either way; only `class` differs,
+        # read from `artifacts.<side>`, the same place every other kind's flattened entry
+        # already carries its own `class`.
+        base, dot, side = name.rpartition(".")
+        landings = self.data.get("landings", {})
+
+        if dot and base in landings and side in landings[base].get("artifacts", {}):
+            attributes = {**landings[base], **landings[base]["artifacts"][side]}
+            return Target(
+                base, "landings", attributes[TYPE_FIELD["landings"]], attributes
+            )
+
         raise SchemaError(f"'{name}' is not declared in the schema")
 
     def declared(self) -> tuple[Target, ...]:
