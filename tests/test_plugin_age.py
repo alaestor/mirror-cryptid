@@ -199,7 +199,7 @@ class Describe(Plugin):
         described = plugin_age.verbs.describe({})
 
         self.assertEqual(described["purposes"], ["encryption"])
-        self.assertEqual(described["exposures"], ["offline"])
+        self.assertEqual(described["exposures"], ["offline", "hardware"])
         self.assertIn("x25519", described["algorithms"])
         self.assertIn("mlkem768x25519", described["algorithms"])
 
@@ -281,14 +281,17 @@ class Scope(Plugin):
         self.assertIn("encryption", self.refuses(purpose="signing"))
 
     def test_a_hardware_credential(self):
-        # A card-resident age credential needs `age-plugin-yubikey` and is not built yet;
-        # minting offline material for a credential declared never to have any would be
-        # worse than refusing.
-        message = self.refuses(exposure="hardware")
+        # `hardware`-exposure is not refused: its landing mints it (`landing.py`'s own
+        # `generate-on-card`, via `age-plugin-yubikey`), so a lone credential's own `plan`
+        # has nothing to do.
+        self.open_vault()
+        credential = self.schema["credentials"][TARGET]
+        credential["exposure"] = "hardware"
+        self.manifest = manifest.Manifest(self.schema)
 
-        self.assertIn("hardware", message)
-        self.assertIn("age-plugin-yubikey", message)
-        self.assertIn("plan/09-hardware-credentials", message)
+        planned = self.run_verb("plan")
+
+        self.assertEqual(planned, {"requires": [], "actions": []})
 
     def test_a_host_resident_credential(self):
         self.assertIn("offline", self.refuses(exposure="host-resident"))

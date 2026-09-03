@@ -2,9 +2,10 @@
 own public line names itself with. Nothing here does anything; every other module reads
 these."""
 
-# The credential shape this segment implements. `-sk` (FIDO2) key types are hardware and
-# belong to plan/09-hardware-credentials; refusing them loudly is better than minting
-# offline material for a credential declared never to have any.
+# The credential shape this module mints in software. `-sk` (FIDO2) key types are
+# `hardware`-exposure and belong to `landing.py`'s `generate-on-card` instead
+# (plan/09-hardware-credentials/05) -- `scope.check_scope` accepts `hardware` too, but
+# only to report "nothing to mint here", never to reach for a software `ssh-keygen`.
 PURPOSE = "authentication"
 EXPOSURE = "offline"
 

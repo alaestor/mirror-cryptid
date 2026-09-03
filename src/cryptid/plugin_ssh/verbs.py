@@ -39,7 +39,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
     """
     return {
         "purposes": [PURPOSE],
-        "exposures": [EXPOSURE],
+        "exposures": [EXPOSURE, "hardware"],
         "contract": plugins.CONTRACT_VERSION,
         "algorithms": sorted(KEYGEN_FLAGS),
         "attributes": ["algorithm", "purpose", "exposure"],
@@ -138,6 +138,13 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
 
+    # A `hardware`-exposure credential (plan/09-hardware-credentials/05) has nothing for
+    # this to mint at all: its material comes only from a landing's `ssh-keygen -sk`, so
+    # this reports no action rather than reaching for a software `ssh-keygen` it has no
+    # business running (mirrors `plugin_pgp.verbs._plan_primary`'s own hardware branch).
+    if attributes["exposure"] == "hardware":
+        return {"requires": [], "actions": []}
+
     if not home.vault_is_open:
         return {
             "requires": ["vault-unlocked"],
@@ -197,6 +204,13 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
     name = target["name"]
+
+    if attributes["exposure"] == "hardware":
+        return {
+            "requires": [],
+            "actions": [],
+            "summary": f"{name} is hardware-exposure; its landing mints the key, not this apply",
+        }
 
     if not home.vault_is_open:
         raise Refused("the vault is closed; secret material has nowhere to go")

@@ -17,6 +17,12 @@ def check_scope(target: dict[str, Any]) -> dict[str, Any]:
     (ADR-0037) rather than at its root, so it is folded back onto the attributes this
     function returns — the rest of this plugin reads it by name and has no reason to know
     it arrived nested.
+
+    `hardware`-exposure is a credential this module never mints itself (`landing.py`'s
+    `generate-on-card` does, onto the PIV applet, via `age-plugin-yubikey`) -- it is
+    accepted here the same way `plugin_pgp.scope.check_scope`/`plugin_ssh.scope.check_scope`
+    accept their own hardware exposure, so `verbs.plan`/`apply` can report "nothing to
+    mint here" rather than refusing a credential a landing already handles.
     """
     attributes = {**target["attributes"], **target["attributes"].get("config", {})}
 
@@ -26,16 +32,10 @@ def check_scope(target: dict[str, Any]) -> dict[str, Any]:
             f"implements only {PURPOSE} so far"
         )
 
-    if attributes["exposure"] == "hardware":
-        raise Refused(
-            f"'{target['name']}' is hardware-resident; that needs `age-plugin-yubikey` "
-            "and is not built yet (plan/09-hardware-credentials)"
-        )
-
-    if attributes["exposure"] != EXPOSURE:
+    if attributes["exposure"] not in (EXPOSURE, "hardware"):
         raise Refused(
             f"'{target['name']}' is {attributes['exposure']}-exposure; this plugin "
-            f"implements only {EXPOSURE} so far"
+            f"implements only {EXPOSURE} (minted here) or hardware (minted by a landing)"
         )
 
     if attributes["algorithm"] not in KEYGEN_FLAG:

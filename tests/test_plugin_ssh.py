@@ -200,7 +200,7 @@ class Describe(Plugin):
         described = plugin_ssh.verbs.describe({})
 
         self.assertEqual(described["purposes"], ["authentication"])
-        self.assertEqual(described["exposures"], ["offline"])
+        self.assertEqual(described["exposures"], ["offline", "hardware"])
         self.assertIn("ed25519", described["algorithms"])
         self.assertIn("ecdsa-p256", described["algorithms"])
 
@@ -316,12 +316,13 @@ class Scope(Plugin):
             plugin_ssh.verbs.plan(self.edited(purpose="signing"))
 
     def test_a_hardware_credential(self):
-        with self.assertRaises(plugin_ssh.errors.Refused) as refusal:
-            plugin_ssh.verbs.plan(
-                self.edited(exposure="hardware", device="yubikey-primary")
-            )
+        # `hardware`-exposure is not refused: its landing mints it (`landing.py`'s own
+        # `generate-on-card`), so a lone credential's own `plan` has nothing to do.
+        planned = plugin_ssh.verbs.plan(
+            self.edited(exposure="hardware", device="yubikey-primary")
+        )
 
-        self.assertIn("-sk", str(refusal.exception))
+        self.assertEqual(planned, {"requires": [], "actions": []})
 
     def test_a_host_resident_credential(self):
         with self.assertRaises(plugin_ssh.errors.Refused):
