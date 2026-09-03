@@ -38,11 +38,10 @@ def check_scope(target: dict[str, Any]) -> dict[str, Any]:
         if not attributes["userids"]:
             raise Refused(f"'{target['name']}' declares no user IDs to mint under")
     elif purpose in SUBKEY_PURPOSES:
-        if attributes["exposure"] != EXPOSURE:
+        if attributes["exposure"] not in (EXPOSURE, "hardware"):
             raise Refused(
-                f"'{target['name']}' is {attributes['exposure']}-exposure; this plugin "
-                f"mints a {purpose} subkey only when it is {EXPOSURE} — a hardware one is "
-                "landed straight onto a token, never minted here"
+                f"'{target['name']}' is {attributes['exposure']}-exposure; a "
+                f"{purpose} subkey is either {EXPOSURE} or hardware"
             )
 
         if not attributes.get("certifiedBy"):

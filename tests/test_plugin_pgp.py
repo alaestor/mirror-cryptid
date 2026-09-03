@@ -335,11 +335,13 @@ class Scope(Plugin):
         # `certifiedBy` primary; naming none leaves nothing to bind it to.
         self.assertIn("certifiedBy", self.refuses(purpose="signing"))
 
-    def test_a_hardware_subkey(self):
-        # A `hardware`-exposure subkey is landed straight onto a token (`landing.py`'s
-        # own scope); minting one offline here would be material for a credential
-        # declared never to have any.
-        self.assertIn("hardware", self.refuses(purpose="signing", exposure="hardware"))
+    def test_a_subkey_of_no_known_exposure(self):
+        # A subkey is either `offline` (minted here) or `hardware` (landed straight onto
+        # a token, `HardwareSubkey` below); anything else is not a shape this plugin
+        # knows.
+        self.assertIn(
+            "exposure", self.refuses(purpose="signing", exposure="nonsense")
+        )
 
     def test_an_algorithm_it_cannot_mint(self):
         self.assertIn("ed25519", self.refuses(algorithm="brainpoolp512"))
@@ -579,6 +581,39 @@ class HardwarePrimary(Plugin):
 
         self.assertFalse(
             [entry for entry in probed["findings"] if entry["name"] == "sole-certifier"]
+        )
+
+
+class HardwareSubkey(Plugin):
+    """ADR-0070: a `hardware`-exposure sign/encrypt/authenticate subkey. Its material
+    comes only from a landing's `generate-on-card`/`copy-to-card`, so this module's
+    `plan`/`apply` have nothing to mint and say so without reaching for `sq` at all —
+    mirrors `HardwarePrimary` above, no `have_sq()` gate needed."""
+
+    def setUp(self):
+        super().setUp()
+        self.schema["credentials"][SUBKEY_TARGET] = subkey(TARGET)
+        self.schema["credentials"][SUBKEY_TARGET]["exposure"] = "hardware"
+        self.manifest = manifest.Manifest(self.schema)
+
+    def test_plan_is_a_no_op_with_the_vault_shut(self):
+        planned = self.run_verb("plan", SUBKEY_TARGET)
+
+        self.assertEqual(planned, {"requires": [], "actions": []})
+
+    def test_plan_is_a_no_op_with_the_vault_open(self):
+        self.open_vault()
+        planned = self.run_verb("plan", SUBKEY_TARGET)
+
+        self.assertEqual(planned, {"requires": [], "actions": []})
+
+    def test_apply_mints_nothing(self):
+        self.open_vault()
+        applied = self.run_verb("apply", SUBKEY_TARGET)
+
+        self.assertEqual(applied["actions"], [])
+        self.assertIsNone(
+            generations.current(self.home.artifact("secret", "pgp", SUBKEY_TARGET))
         )
 
 

@@ -202,7 +202,14 @@ def _plan_subkey(
     named, already-vault-resident `certifiedBy` primary. Unlike a primary, the commands
     themselves depend on that primary's current key, which the vault holds — so with the
     vault shut this can still overstate honestly (`plan` may), but it cannot print the
-    words `apply` will run, only say what it will do once it can read them."""
+    words `apply` will run, only say what it will do once it can read them.
+
+    A `hardware`-exposure subkey (ADR-0070) is landed straight onto a token by
+    `landing.py`'s own `generate-on-card`/`copy-to-card` origins; there is nothing for this
+    to mint, mirroring `_plan_primary`'s own hardware branch above."""
+    if attributes["exposure"] == "hardware":
+        return {"requires": [], "actions": []}
+
     certified_by = attributes["certifiedBy"]
 
     if not home.vault_is_open:
@@ -352,6 +359,16 @@ def _apply_subkey(
     """Mint an `offline` sign/encrypt/authenticate subkey under `certifiedBy`'s current
     secret key. No revocation certificate — unlike a primary, a subkey is retired by
     revoking or expiring itself, never by the primary's own."""
+    if attributes["exposure"] == "hardware":
+        return {
+            "requires": [],
+            "actions": [],
+            "summary": (
+                f"{target['name']} is hardware-exposure; its landing mints the key, "
+                "not this apply"
+            ),
+        }
+
     if not home.vault_is_open:
         raise Refused("the vault is closed; secret material has nowhere to go")
 
