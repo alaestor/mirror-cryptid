@@ -351,6 +351,12 @@ class Scope(Plugin):
         # inventing one would put a name in a certificate the schema never declared.
         self.assertIn("no user IDs", self.refuses(userids=[]))
 
+    def test_an_expiry_in_no_recognized_duration(self):
+        # `expiry` reads cryptid's own duration grammar (the same words `rotationCadence`
+        # does, ADR-0038), not `sq`'s -- a value in neither grammar is this plugin's own
+        # refusal to make, before ever reaching for `sq`.
+        self.assertIn("expiry", self.refuses(expiry="3 months"))
+
 
 @unittest.skipUnless(have_sq(), "sq is not on PATH")
 class Apply(Plugin):
@@ -461,6 +467,20 @@ class Apply(Plugin):
 
         self.assertEqual(list(self.home.public.rglob("*.staging")), [])
         self.assertIsNone(self.secret())
+
+    def test_a_declared_expiry_reaches_sq_translated_into_its_own_grammar(self):
+        # `sq --expiration` knows nothing of cryptid's `mo`/`w` duration words (only a
+        # unit test on `scope.sq_expiration` would prove the string translation alone);
+        # this proves the translated value is one the real `sq` binary actually accepts
+        # and carries into the certificate it mints, not merely one this plugin believes
+        # is right.
+        self.schema["credentials"][TARGET]["config"]["expiry"] = "1y"
+        self.manifest = manifest.Manifest(self.schema)
+
+        self.run_verb("apply")
+        observed = self.run_verb("probe")["observed"]["certificate"]
+
+        self.assertIsNotNone(observed["expires"])
 
 
 @unittest.skipUnless(have_sq(), "sq is not on PATH")

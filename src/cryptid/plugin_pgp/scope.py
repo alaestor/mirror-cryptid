@@ -1,6 +1,7 @@
 """What this plugin will mint, where its artifacts live, and the toolchain gate in front
 of generative work."""
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -10,6 +11,34 @@ from . import tool
 from .constants import CIPHER_SUITES, EXPOSURE, FIELDS, PURPOSE, SUBKEY_PURPOSES, USERID
 from .errors import Refused
 
+# `config.expiry`'s own grammar (ADR-0038: cryptid's business, not core's) -- the same
+# `y`/`mo`/`w`/`d`/`never` `rotationCadence` uses (ADR-0033, `verify.py`'s `CADENCE`),
+# reused on purpose: ADR-0038's own "an operator can bind them by setting an expiry to
+# match the cadence" only works if both fields read the same words. `sq --expiration`
+# (`sq key generate --help`/`sq key subkey add --help`) reads `N[ymwds]` and the literal
+# keyword `never` -- the same units, `never` included, one spelling apart: its `m` is
+# cryptid's `mo` with the `o` dropped, everything else is identical. No day-count
+# approximation needed; this is a spelling change, not a unit conversion.
+EXPIRY = re.compile(r"\A(?P<count>\d+)(?P<unit>y|mo|w|d)\Z")
+EXPIRY_SQ_UNIT = {"y": "y", "mo": "m", "w": "w", "d": "d"}
+
+
+def sq_expiration(value: str) -> str:
+    """`config.expiry`, in cryptid's own duration grammar, as the `sq --expiration`
+    argument that actually carries the same meaning to `sq`."""
+    if value == "never":
+        return value
+
+    match = EXPIRY.fullmatch(value)
+
+    if match is None:
+        raise Refused(
+            f"expiry '{value}' is not a recognized duration (expected e.g. '13mo', "
+            "'3mo', '1y', or 'never')"
+        )
+
+    return f"{match['count']}{EXPIRY_SQ_UNIT[match['unit']]}"
+
 
 def check_scope(target: dict[str, Any]) -> dict[str, Any]:
     """Refuse the credentials this segment does not implement, before anything happens.
@@ -17,7 +46,8 @@ def check_scope(target: dict[str, Any]) -> dict[str, Any]:
     `algorithm` and `expiry` are this plugin's own, declared under the credential's
     `config` block (ADR-0037) rather than at its root, so they are folded back onto the
     attributes this function returns — the rest of this plugin reads them by name and has
-    no reason to know they arrived nested.
+    no reason to know they arrived nested. `expiry` is translated to `sq`'s own grammar
+    here too, so `mint.py` never needs to know cryptid's duration words exist.
 
     ADR-0070 widens this from a single shape to two: a certification primary (`offline`,
     minted here, or `hardware`, minted only through a landing — this module's `plan`/
@@ -64,6 +94,9 @@ def check_scope(target: dict[str, Any]) -> dict[str, Any]:
             f"'{target['name']}' records algorithm '{attributes['algorithm']}', which this "
             f"plugin cannot mint; it knows {known}"
         )
+
+    if attributes.get("expiry") is not None:
+        attributes["expiry"] = sq_expiration(attributes["expiry"])
 
     return attributes
 
