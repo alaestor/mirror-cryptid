@@ -189,7 +189,12 @@ its own. Not a property of either half -- it carries the [[Slot]], the touch pol
 slot was configured with, and its own generations, so a credential copied onto two tokens
 has two landings that move independently and may lag each other. Independent of
 [[Provisioning]]: cryptid may land a credential on an applet it does not provision,
-prompting for that applet's PIN rather than resolving one it holds.
+prompting for that applet's PIN rather than resolving one it holds. Its artifacts split
+across both sides of [[Confidentiality class]] -- a stub on `secret`, a record on
+`public` -- so as a [[Path query]] target it is two names, `.secret`/`.public`, not one;
+each resolves to the single file its side's plugin writes, and the plugin's own record
+(`landing.json`) is never itself a name. See
+[ADR-0081](docs/adr/0081-a-landing-is-addressed-per-side-not-per-pairing.md).
 _Avoid_: deployment, binding, installation
 
 **Origin**:
@@ -523,7 +528,9 @@ declared artifact resolves to exactly one file per generation -- `pgp`'s revocat
 certificate is a recipe-published output in its own right rather than a second file
 alongside a credential's certificate, which is what keeps this a plain join instead of
 needing a name for "which file"
-([ADR-0080](docs/adr/0080-revocation-is-a-recipe-published-artifact-not-a-role.md)).
+([ADR-0080](docs/adr/0080-revocation-is-a-recipe-published-artifact-not-a-role.md)) -- and a
+[[Landing]] resolves per side rather than per pairing for the same reason
+([ADR-0081](docs/adr/0081-a-landing-is-addressed-per-side-not-per-pairing.md)).
 _Avoid_: **deployment projection** -- a declared `deployments.<name>` layout that cryptid
 copied into, considered and not built; **export**, which is what the operator does with the
 answer; **role** -- considered as a name for disambiguating multiple files in one box, and

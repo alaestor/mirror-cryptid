@@ -136,6 +136,19 @@ type, for a script that wants to log or branch on more than the path alone; the 
 one-line form is the stable one, so anything a future script needs beyond it grows there
 rather than changing what today's `cp` already parses.
 
+A [landing](schema.md#landing) is one name (`landings.<credential>.<device>`) for `plan`,
+`apply`, `probe`, and `proof`, but two for `path`, since its artifacts split across both
+sides of confidentiality class: append `.secret` or `.public` to ask for one side
+([ADR-0081](adr/0081-a-landing-is-addressed-per-side-not-per-pairing.md)).
+
+```sh
+cryptid path alice/primary/yubikey1.public   # the certificate, plaintext
+cryptid path alice/primary/yubikey1.secret   # the stub, vault must be open
+```
+
+There is no bare `cryptid path alice/primary/yubikey1` -- the landing's own name carries no
+single class, so it is refused the same way any other class-less name would be.
+
 ## Touch policy, and what simulated hardware never proves
 
 If you run cryptid's conformance suite against the simulated double

@@ -329,6 +329,18 @@ level deeper than a credential's the same way a device secret's are
 state; its [stub](#landing), where the tool keeps one, is `secret`-class and lives in the
 vault ([ADR-0067](adr/0067-a-hardware-credentials-stub-is-secret-class.md)).
 
+Evaluation adds `artifacts.secret`/`artifacts.public` to each flattened landing entry, one
+per side that actually exists, each carrying its own `class` the same way a credential's or
+an output's flattened entry already does. `artifacts.secret` is present unless the owning
+plugin sets `landingHasSecret = false` (`pgp`'s only, since `oct` keeps no keyring) — a fact
+the plugin declares rather than core special-casing a plugin by name
+([ADR-0012](adr/0012-schema-is-a-nix-module-system-with-a-shared-base.md)).
+`landings.<credential>.<device>` itself is still the one name `plan`, `apply`, `probe`, and
+`proof` dispatch through; `path` addresses the two sides separately, as trailing
+`.secret`/`.public` on that same name, resolving through `artifacts` rather than a
+landing-specific case
+([ADR-0081](adr/0081-a-landing-is-addressed-per-side-not-per-pairing.md)).
+
 Two refusals at evaluation:
 
 - **At most one landing of a credential may select `generate-on-card`.** Generating on-card

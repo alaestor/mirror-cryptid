@@ -26,9 +26,12 @@ same way and is now closed.
 
 [ADR-0079](../../docs/adr/0079-cryptid-answers-a-path-query-and-does-not-export.md) and
 [ADR-0080](../../docs/adr/0080-revocation-is-a-recipe-published-artifact-not-a-role.md)
-carry it.
+carry it. `03` left one target kind unreachable -- a landing, which has no single `class`
+-- and [ADR-0081](../../docs/adr/0081-a-landing-is-addressed-per-side-not-per-pairing.md)
+closes that gap by addressing a landing per side instead of per pairing.
 
 # Associated Tasks
 
 - `01` grilled the shape (done); `02` adds the role vocabulary to the plugin contract; `03`
-  builds the `path` verb; `04` sweeps the projection out of the docs.
+  builds the `path` verb; `04` sweeps the projection out of the docs; `05` extends `path`
+  to a landing's two sides.
