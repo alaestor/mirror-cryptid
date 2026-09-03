@@ -236,7 +236,9 @@ class Describe(Plugin):
             described["purposes"],
             ["certification", "signing", "encryption", "authentication"],
         )
-        self.assertEqual(described["exposures"], ["offline", "hardware"])
+        self.assertEqual(
+            described["exposures"], ["offline", "hardware", "host-resident"]
+        )
         self.assertIn("ed25519", described["algorithms"])
 
     def test_offers_proof_like_every_plugin(self):
@@ -530,6 +532,39 @@ class Subkey(Plugin):
 
         self.assertEqual(planned["requires"], ["vault-unlocked"])
         self.assertNotIn("commands", planned["actions"][0])
+
+
+class HostResidentSubkey(Plugin):
+    """plan/12-sealing-host-material: a `host-resident` subkey mints exactly like an
+    `offline` one -- the vault mints and certifies it here, same as `Subkey` above; only
+    what happens to it afterwards (sealed for delivery off the vault by `age-encrypt`)
+    differs, and that is the mechanism's story, not this module's."""
+
+    def setUp(self):
+        super().setUp()
+        self.schema["credentials"][SUBKEY_TARGET] = subkey(TARGET)
+        self.schema["credentials"][SUBKEY_TARGET]["exposure"] = "host-resident"
+        self.schema["credentials"][SUBKEY_TARGET]["host"] = "builder"
+        self.manifest = manifest.Manifest(self.schema)
+
+    def test_a_closed_vault_plan_names_no_commands_it_cannot_honestly_print(self):
+        planned = self.run_verb("plan", SUBKEY_TARGET)
+
+        self.assertEqual(planned["requires"], ["vault-unlocked"])
+        self.assertNotIn("commands", planned["actions"][0])
+
+    @unittest.skipUnless(have_sq(), "sq is not on PATH")
+    def test_mints_under_the_named_primary(self):
+        self.open_vault()
+        self.run_verb("apply", TARGET)
+        applied = self.run_verb("apply", SUBKEY_TARGET)
+
+        self.assertEqual(
+            [action["kind"] for action in applied["actions"]], ["generative"]
+        )
+        self.assertIsNotNone(
+            generations.current(self.home.artifact("secret", "pgp", SUBKEY_TARGET))
+        )
 
 
 class HardwarePrimary(Plugin):

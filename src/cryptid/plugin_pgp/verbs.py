@@ -46,7 +46,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
     """
     return {
         "purposes": [PURPOSE, *SUBKEY_PURPOSES],
-        "exposures": [EXPOSURE, "hardware"],
+        "exposures": [EXPOSURE, "hardware", "host-resident"],
         "contract": plugins.CONTRACT_VERSION,
         "algorithms": sorted(CIPHER_SUITES),
         "attributes": [

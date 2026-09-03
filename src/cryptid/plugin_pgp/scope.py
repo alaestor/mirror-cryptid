@@ -22,8 +22,11 @@ def check_scope(target: dict[str, Any]) -> dict[str, Any]:
     ADR-0070 widens this from a single shape to two: a certification primary (`offline`,
     minted here, or `hardware`, minted only through a landing — this module's `plan`/
     `apply` have nothing to do for one of those, and say so rather than reaching for `sq`),
-    and a sign/encrypt/authenticate subkey (`offline` only — a `hardware` one is
-    `landing.py`'s to land, never this module's to mint).
+    and a sign/encrypt/authenticate subkey, which this module mints for either of two
+    exposures that both leave the vault to be minted at all — `offline`, staying there, or
+    `host-resident`, which plan/12-sealing-host-material's `age-encrypt` mechanism later
+    seals for delivery elsewhere — and never mints for the third, `hardware`, which is
+    `landing.py`'s to land instead.
     """
     attributes = {**target["attributes"], **target["attributes"].get("config", {})}
     purpose = attributes["purpose"]
@@ -38,10 +41,10 @@ def check_scope(target: dict[str, Any]) -> dict[str, Any]:
         if not attributes["userids"]:
             raise Refused(f"'{target['name']}' declares no user IDs to mint under")
     elif purpose in SUBKEY_PURPOSES:
-        if attributes["exposure"] not in (EXPOSURE, "hardware"):
+        if attributes["exposure"] not in (EXPOSURE, "hardware", "host-resident"):
             raise Refused(
                 f"'{target['name']}' is {attributes['exposure']}-exposure; a "
-                f"{purpose} subkey is either {EXPOSURE} or hardware"
+                f"{purpose} subkey is {EXPOSURE}, hardware, or host-resident"
             )
 
         if not attributes.get("certifiedBy"):
