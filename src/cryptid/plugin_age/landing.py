@@ -172,11 +172,13 @@ def subject_for(name: str) -> str:
     return f"O=cryptid,CN={name}"
 
 
-def _record(generation: generations.Generation | None) -> dict[str, Any] | None:
-    if generation is None:
-        return None
-
-    path = generation.path / LANDING_RECORD
+def _record(public_box: Path) -> dict[str, Any] | None:
+    """The plugin's own bookkeeping about this landing, read back from the box itself
+    (ADR-0081) -- not from a generation. `recipient.txt` is what `path` resolves the
+    `.public` side to (`Manifest.resolve`'s own `class` lookup requires the box hold
+    exactly one file per generation), so this record cannot live alongside it there; it is
+    written once per apply, beside the generations rather than inside one."""
+    path = public_box / LANDING_RECORD
 
     if not path.is_file():
         return None
@@ -228,7 +230,7 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
     secret_box = home.prospective("secret", "age", target["name"])
     public_box = home.artifact("public", "age", target["name"])
     recorded_generation = generations.current(public_box)
-    recorded = _record(recorded_generation)
+    recorded = _record(public_box)
 
     if (
         observed is not None
@@ -378,18 +380,22 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         ):
             (staged_secret.path / STUB).write_text(observed["identity"] + "\n")
             (staged_public.path / RECIPIENT).write_text(observed["recipient"] + "\n")
-            (staged_public.path / LANDING_RECORD).write_text(
-                json.dumps(
-                    {
-                        "identity": observed["identity"],
-                        "recipient": observed["recipient"],
-                        "pin_policy": observed["pin_policy"],
-                        "touch_policy": observed["touch_policy"],
-                    }
-                )
-            )
             staged_secret.commit()
             committed = staged_public.commit()
+
+        # Beside the generations, not inside one (ADR-0081, this module's own `_record`
+        # docstring) -- `recipient.txt` is what `path` resolves the `.public` side to, and
+        # a box holding two files there would refuse it.
+        (decision["public_box"] / LANDING_RECORD).write_text(
+            json.dumps(
+                {
+                    "identity": observed["identity"],
+                    "recipient": observed["recipient"],
+                    "pin_policy": observed["pin_policy"],
+                    "touch_policy": observed["touch_policy"],
+                }
+            )
+        )
 
         return {
             "requires": [],
@@ -463,17 +469,19 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 
     with generations.stage(decision["public_box"]) as staged_public:
         (staged_public.path / RECIPIENT).write_text(observed["recipient"] + "\n")
-        (staged_public.path / LANDING_RECORD).write_text(
-            json.dumps(
-                {
-                    "identity": observed["identity"],
-                    "recipient": observed["recipient"],
-                    "pin_policy": observed["pin_policy"],
-                    "touch_policy": observed["touch_policy"],
-                }
-            )
-        )
         published = staged_public.commit()
+
+    # Beside the generations, not inside one -- see the "adopt" shape's own comment above.
+    (decision["public_box"] / LANDING_RECORD).write_text(
+        json.dumps(
+            {
+                "identity": observed["identity"],
+                "recipient": observed["recipient"],
+                "pin_policy": observed["pin_policy"],
+                "touch_policy": observed["touch_policy"],
+            }
+        )
+    )
 
     return {
         "requires": [],
@@ -585,7 +593,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
 
     public_box = home.artifact("public", "age", target["name"])
     current = generations.current(public_box)
-    recorded = _record(current)
+    recorded = _record(public_box)
 
     observed: dict[str, Any] = {
         "generation": current.name if current else None,

@@ -1291,19 +1291,24 @@ class Landing(unittest.TestCase):
         return patch.object(plugin_age.tool, "age_plugin_yubikey", side_effect=answer)
 
     def seed_record(self, stub: str, recipient: str) -> None:
+        # `landing.json` lives beside the generations, not inside one (ADR-0081) -- a
+        # generation with `recipient.txt` alone is what `path` requires to answer for the
+        # `.public` side.
         box = self.home.artifact("public", "age", LANDING_NAME)
         with generations.stage(box) as staged:
-            (staged.path / plugin_age.landing.LANDING_RECORD).write_text(
-                json.dumps(
-                    {
-                        "identity": stub,
-                        "recipient": recipient,
-                        "pin_policy": "Once",
-                        "touch_policy": "Cached",
-                    }
-                )
-            )
+            (staged.path / plugin_age.landing.RECIPIENT).write_text(recipient + "\n")
             staged.commit()
+
+        (box / plugin_age.landing.LANDING_RECORD).write_text(
+            json.dumps(
+                {
+                    "identity": stub,
+                    "recipient": recipient,
+                    "pin_policy": "Once",
+                    "touch_policy": "Cached",
+                }
+            )
+        )
 
     def test_slot_ui_converts_the_piv_byte_to_a_one_based_index(self):
         self.assertEqual(plugin_age.landing.slot_ui("82"), "1")
@@ -1353,9 +1358,7 @@ class Landing(unittest.TestCase):
 
         record = json.loads(
             (
-                generations.current(
-                    self.home.artifact("public", "age", LANDING_NAME)
-                ).path
+                self.home.artifact("public", "age", LANDING_NAME)
                 / plugin_age.landing.LANDING_RECORD
             ).read_text()
         )
