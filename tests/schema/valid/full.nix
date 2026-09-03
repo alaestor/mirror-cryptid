@@ -28,7 +28,10 @@
       exposure = "hardware";
       rotationCadence = "13mo";
       meta.recovery = "alice/primary";
-      config.algorithm = "ed25519";
+      config = {
+        algorithm = "ed25519";
+        certifiedBy = "alice/primary";
+      };
     };
 
     "alice/laptop-age" = {
