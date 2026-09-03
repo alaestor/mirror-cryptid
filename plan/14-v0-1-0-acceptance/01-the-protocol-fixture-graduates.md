@@ -57,3 +57,34 @@ against `tests/schema/milestone/protocol-v0.1.0.nix` now succeeds with no refusa
 - [x] Move the fixture into `tests/schema/valid/` now that it evaluates, with its milestone
       commentary (the "Known gaps" preamble, all now closed) trimmed to what a fixture
       belongs to carry.
+
+## Note, added later: `nix run .#schema-simulated` surfaced two more, now fixed
+
+`schema-simulated` (`modules/core/hardware-double.nix`) actually dispatches `plan` for
+every name a schema declares, against the double -- one step past `evalSchema`'s pure
+evaluation. Running it against this fixture surfaced two real bugs, neither present in the
+list above because `evalSchema` alone can't reach them:
+
+- `plugin_ssh.scope.check_scope` and `plugin_age.scope.check_scope` both unconditionally
+  refused any `hardware`-exposure lone `credentials` target, even though both plugins'
+  `landing.py` already fully implement minting one (`ssh-keygen -sk` resident credentials,
+  `age-plugin-yubikey` identities respectively). Fixed to defer to the landing instead,
+  mirroring `plugin_pgp.verbs._plan_primary`/`_apply_primary`'s existing pattern.
+- `alice/card-sign` and `alice/card-encrypt` both declared `exposure = "hardware"` on the
+  credential while landing via `copy-to-card`, which stages a *vault-resident* secret onto
+  the card (`plugin_pgp/landing.py`'s own `check_landing_scope` contract) -- contradicting
+  their own exposure. Corrected both to `exposure = "offline"`, matching the pattern
+  `tests/test_plugin_pgp.py`'s own `alice/card-auth`/`alice/card-decrypt` fixtures already
+  used for the same recipe.
+
+With both fixed, `schema-simulated` gets past every target's scope/landing checks. One
+remaining refusal is not a fixture bug: `alice/card-encrypt`'s `copy-to-card` plan reads the
+vault to compare the card's slot against the credential's own vault-resident secret
+(`plugin_pgp/landing.py`'s `_decide`, shared by `plan` and `apply`), so it needs the vault
+open -- but `schema-simulated` deliberately never opens one (`packages.schema-simulated`'s
+own comment: "`plan` only: non-mutating, so it needs no vault"). `devices-provisioned.nix`
+hits the identical class of refusal (`cryptid-plugin-yubikey`: "the vault is shut, so what
+is already provisioned cannot be read"), for the same underlying reason: a `deviceSecrets`
+plan also has to read existing vault state to tell a rotation from a reset. This is a
+structural scope limit of `schema-simulated` as designed, not a defect in either fixture --
+recorded here rather than reopening this task's `status`.

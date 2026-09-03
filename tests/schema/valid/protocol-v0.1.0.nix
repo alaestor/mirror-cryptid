@@ -82,7 +82,10 @@
       type = "pgp";
       identity = "alice";
       purpose = "signing";
-      exposure = "hardware";
+      # Vault-resident until copy-to-card lands it (plugin_pgp.landing's own
+      # check_landing_scope contract: copy-to-card stages a vault-resident secret
+      # onto the card, so its credential must be "offline", not "hardware").
+      exposure = "offline";
       rotationCadence = "13mo";
       config = {
         algorithm = "ed25519";
@@ -95,7 +98,9 @@
       type = "pgp";
       identity = "alice";
       purpose = "encryption";
-      exposure = "hardware";
+      # Vault-resident until copy-to-card lands it -- same contract as
+      # alice/card-sign above.
+      exposure = "offline";
       rotationCadence = "13mo";
       config = {
         algorithm = "ed25519";
@@ -175,8 +180,14 @@
       recipe = "copy-to-card";
       config.touchPolicy = "Cached";
     };
+    # `generate-on-card` only ever mints jointly with its `certifiedBy` primary's own
+    # landing (ADR-0075/ADR-0076's co-residency, `plugin_pgp.landing`'s own docstring) --
+    # `alice/primary` is `offline` and declares no landing of its own, so nothing ever
+    # lands the SIG slot that a joint generate needs. `copy-to-card` has no such
+    # dependency (it stages the vault-resident subkey the offline primary already
+    # certified), the same reasoning `alice/card-sign` above already follows.
     "alice/card-encrypt"."yubikey-primary" = {
-      recipe = "generate-on-card";
+      recipe = "copy-to-card";
       config.touchPolicy = "Cached";
     };
     "alice/laptop-age"."yubikey-primary" = {
