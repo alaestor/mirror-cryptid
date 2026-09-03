@@ -119,12 +119,15 @@ APPLET = "openpgp"
 # that slot and the flag that skips generating it (`None` for SIG, which `admin generate`
 # has no flag to skip -- see `landing.py`). One-to-one from `purpose`
 # (ADR-0064/schema.md#landing): there is no `slot` field to declare, so this is the only
-# place that mapping lives. `certification`, not `signing`: ADR-0076 makes the SIG slot the
-# keyset's *primary* -- a certification-purpose credential's own landing -- never a
-# sign-purpose subkey's, which ADR-0070/ADR-0076 both refuse `generate-on-card` for
-# outright (the applet has no way to author one, see `landing.py`'s module docstring).
+# place that mapping lives. `certification` and `signing` share the SIG slot's field names
+# because they share the physical slot -- never at once, the schema's own SIG-collision
+# assertion refuses two landings naming it on one device -- but never *generated*: ADR-0076
+# makes SIG's `generate-on-card` shape the keyset's certification primary alone; a
+# sign-purpose subkey lands there only through `copy-to-card`, under an offline primary
+# `sq` can still author a backsig for (`landing.py`'s own `check_landing_scope`, ADR-0075).
 PURPOSE_SLOT = {
     "certification": ("signature_key", None),
+    "signing": ("signature_key", None),
     "encryption": ("decryption_key", "--no-dec"),
     "authentication": ("authentication_key", "--no-aut"),
 }
@@ -135,6 +138,7 @@ PURPOSE_SLOT = {
 # as its own mapping rather than derived from one.
 PURPOSE_TOUCH_SLOT = {
     "certification": "SIG",
+    "signing": "SIG",
     "encryption": "DEC",
     "authentication": "AUT",
 }
@@ -149,6 +153,7 @@ PURPOSE_TOUCH_SLOT = {
 # is asked for).
 PURPOSE_IMPORT_FLAG = {
     "certification": "--sig-fp",
+    "signing": "--sig-fp",
     "encryption": "--dec-fp",
     "authentication": "--aut-fp",
 }

@@ -1553,6 +1553,43 @@ class Landing(LandingFixtures, Plugin):
 
         self.assertIn("certification primary", str(refusal.exception))
 
+    def test_check_landing_scope_accepts_a_signing_purpose_copy_to_card_landing(self):
+        # `sq` cannot author the embedded backsig `generate-on-card` would need, but
+        # `copy-to-card` mints the subkey in the vault under an offline primary first --
+        # both secrets are in the room at that moment, so the backsig is no obstacle
+        # (ADR-0075). This is the shape `protocol-v0.1.0.nix`'s `alice/card-sign` uses.
+        self.schema["credentials"]["alice/card-sign"] = {
+            "type": "pgp",
+            "purpose": "signing",
+            "exposure": "offline",
+            "config": {
+                "algorithm": "ed25519",
+                "userids": [],
+                "certifiedBy": "alice/primary",
+            },
+        }
+        self.schema["landings"]["alice/card-sign/yubikey-primary"] = {
+            "type": "pgp",
+            "credential": "alice/card-sign",
+            "device": LANDING_DEVICE,
+            "recipe": "copy-to-card",
+            "serial": LANDING_SERIAL,
+            "config": {"touchPolicy": "Cached"},
+        }
+        self.manifest = manifest.Manifest(self.schema)
+        target = self.request("plan", "alice/card-sign/yubikey-primary")["target"]
+
+        scoped = plugin_pgp.landing.check_landing_scope(target, self.schema)
+
+        self.assertEqual(scoped["purpose"], "signing")
+
+    def test_import_command_selects_the_sig_slot_for_a_signing_purpose_landing(self):
+        argv = plugin_pgp.landing.import_command(
+            LANDING_IDENT, Path("/key.pgp"), "signing", "AAAA"
+        )
+
+        self.assertIn("--sig-fp", argv)
+
     def test_probe_reports_a_key_the_plugin_has_no_record_of(self):
         fingerprint = "SIG0000000000000000000000000000000000AA"
 

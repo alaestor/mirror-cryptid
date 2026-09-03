@@ -132,13 +132,15 @@ def check_landing_scope(
 
     purpose = credential["purpose"]
 
-    if purpose == "signing":
+    if purpose == "signing" and recipe == GENERATE_ON_CARD:
         raise Refused(
-            f"'{target['name']}' lands a signing credential; the OpenPGP applet's SIG "
-            "slot holds the keyset's certification primary, not a signing-purpose "
-            "subkey, so `oct admin generate` cannot author one under this recipe "
-            "(ADR-0070, ADR-0076) -- land a certification-purpose credential instead, "
-            "or use `copy-to-card` under an offline primary"
+            f"'{target['name']}' lands a signing credential with `generate-on-card`; "
+            "the OpenPGP applet's SIG slot holds the keyset's certification primary "
+            "when generated, not a signing-purpose subkey -- `sq` cannot author the "
+            "embedded backsig a resident signing subkey needs without both secrets in "
+            "one place at the moment of minting (ADR-0070, ADR-0075, ADR-0076) -- land "
+            "a certification-purpose credential instead, or use `copy-to-card` under "
+            "an offline primary, which mints the backsig in the vault first"
         )
 
     if purpose not in PURPOSE_SLOT:
