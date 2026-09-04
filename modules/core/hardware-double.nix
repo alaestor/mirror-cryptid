@@ -98,6 +98,12 @@
           # shell would, so `apply` actually exercises running it rather than refusing on
           # a missing binary that has nothing to do with what this proves.
           pkgs.diceware
+          # `protocol-v0.1.0.nix`'s PIV `management-key` producer -- its own constraint
+          # (`PIN_CONSTRAINTS`, plugin_yubikey/constants.py) is 24 bytes hex-encoded, a
+          # shape a passphrase-word producer like `diceware` cannot satisfy, so the
+          # fixture's own `command` is `openssl rand -hex 24` -- same reasoning as
+          # `diceware` above, an operator's own tool rather than one cryptid stubs.
+          pkgs.openssl
         ];
         text = ''
           if [ "$#" -ne 1 ]; then
@@ -143,7 +149,16 @@
           # this reorders `deviceSecrets` ahead of `materializations` -- a device secret
           # has to be provisioned before its own materialization can read it back out --
           # the same "mint before you use it" reasoning `credentials` ahead of `landings`
-          # already reflects, which happens to match `KINDS`.
+          # already reflects, which happens to match `KINDS`. `deviceSecrets` also has to
+          # come ahead of `landings`, not merely `materializations`: a landing's PIN
+          # requirement resolves through `session.py`'s `stored()` first (the applet's
+          # rotated value, once one exists) and only falls back to running the schema's own
+          # producer when no device-secret artifact has been minted yet -- a landing
+          # dispatched before its device's own `deviceSecrets` name authenticates with a
+          # freshly-run producer's value the token was never actually given, not the
+          # factory default still in force. Found the hard way: `PasswordNotChecked` on
+          # `oct admin import`'s Admin PIN, with no `provisioned yubikey-primary.openpgp`
+          # line anywhere earlier in the same run's own log.
           # `credentials` itself is not a flat namespace to walk in whatever order `jq`'s
           # (alphabetical, always -- not declaration order) `keys` happens to hand back:
           # a subkey names its own primary via `certifiedBy` (a plain credential-name
@@ -216,7 +231,7 @@
                   names.extend(
                       topo_sorted_credentials(schema.get("credentials") or {}, landed)
                   )
-                  for kind in ("landings", "groups", "deviceSecrets", "materializations", "outputs"):
+                  for kind in ("deviceSecrets", "landings", "groups", "materializations", "outputs"):
                       names.extend((schema.get(kind) or {}).keys())
                   print("\n".join(names))
                 '
@@ -249,13 +264,29 @@
           # `yes` never exits on its own, and piping it in would make `set -o pipefail`
           # (`writeShellApplication`'s own default) read its SIGPIPE exit as this whole
           # invocation having failed even when every `apply` below it succeeded.
+          # The one answer fed is `"123456"`, not an arbitrary placeholder: every
+          # `prompt = true` role across every fixture this runs has to accept it, and
+          # `plugin_yubikey.constants.PIN_CONSTRAINTS`' own floor (`pin`: 6 to 8 digits,
+          # `user`: 6 or more characters) is the tightest any of them declare --
+          # 6 digits satisfies both. A non-numeric canned answer (e.g. the app's own
+          # name) satisfied `user` alone and only ever surfaced against a PIV fixture
+          # once `deviceSecrets` ordering stopped masking it.
+          # Each `apply` gets its own `< <(yes ...)` stream, not one shared across the
+          # whole loop: Python's buffered stdin reads a full chunk per `readline()`
+          # (not line-by-line off a pipe), so one invocation's buffer can swallow several
+          # of `yes`'s repeated lines and, worse, cut one off mid-line on process exit --
+          # bytes the kernel pipe already handed out and gone for good, not returned for
+          # the next invocation to see. A loose constraint (`user`: 6 or more characters)
+          # never noticed; `pin`'s exact 6-to-8-digit count did, once `deviceSecrets`
+          # ordering stopped masking it -- reproduced empirically, not inferred from the
+          # regex alone.
           # shellcheck disable=SC2086,SC2016
           exec "$HARNESS_RUN" -- "$READER_RUN" -- bash -c '
             set -e
             for name in "$@"; do
-              "$CRYPTID_RUN" apply --yes "$name"
+              "$CRYPTID_RUN" apply --yes "$name" < <(yes "123456")
             done
-          ' bash $names < <(yes "schema-simulated")
+          ' bash $names
         '';
       };
 

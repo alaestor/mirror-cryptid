@@ -45,17 +45,28 @@
         prompt = true;
       };
       pins.puk = {
+        # Exactly 8 digits (`PIN_CONSTRAINTS`, plugin_yubikey/constants.py) -- a
+        # passphrase-word producer like `pins.admin`'s `diceware` cannot satisfy that
+        # shape, so this one is a `shuf`-picked 8-digit integer instead (the `-i` range's
+        # own low bound keeps every draw exactly 8 digits, never fewer with a dropped
+        # leading zero).
         command = [
-          "diceware"
+          "shuf"
+          "-i"
+          "10000000-99999999"
           "-n"
-          "5"
+          "1"
         ];
       };
       pins.management-key = {
+        # 24 bytes, hex-encoded (`PIN_CONSTRAINTS`, plugin_yubikey/constants.py) -- a
+        # passphrase-word producer like `pins.admin`'s `diceware` cannot satisfy that
+        # shape, so this one is `openssl rand -hex 24` instead.
         command = [
-          "diceware"
-          "-n"
-          "5"
+          "openssl"
+          "rand"
+          "-hex"
+          "24"
         ];
       };
     };
