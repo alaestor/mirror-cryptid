@@ -29,6 +29,8 @@ KEYGEN_FLAGS: dict[str, tuple[str, ...]] = {
 KEY_TYPES: dict[str, str] = {
     "ssh-ed25519": "ed25519",
     "ecdsa-sha2-nistp256": "ecdsa-p256",
+    "sk-ssh-ed25519@openssh.com": "ed25519",
+    "sk-ecdsa-sha2-nistp256@openssh.com": "ecdsa-p256",
 }
 
 # The signature namespace every proof signs under. `ssh-keygen -Y` requires one, it is

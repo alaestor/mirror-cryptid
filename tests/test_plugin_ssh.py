@@ -517,6 +517,16 @@ class Judgment(Plugin):
 
         self.assertEqual(findings[0]["level"], "warning")
 
+    def test_fido2_public_key_types_report_their_underlying_algorithm(self):
+        self.assertEqual(
+            plugin_ssh.scope.algorithm_of("sk-ssh-ed25519@openssh.com AAAA"),
+            "ed25519",
+        )
+        self.assertEqual(
+            plugin_ssh.scope.algorithm_of("sk-ecdsa-sha2-nistp256@openssh.com AAAA"),
+            "ecdsa-p256",
+        )
+
     def test_an_options_prefix_is_not_a_key_line_this_plugin_reads(self):
         # Options are a property of a grant of access, not of a key. A line carrying them
         # is not something this plugin produces, and reading one as a key would be reading
