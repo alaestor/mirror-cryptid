@@ -23,7 +23,9 @@ MANIFEST = Manifest(
         "groups": {
             "alice/pair": {
                 "materializedBy": "fake",
-                "members": ["alice/one", "alice/two"],
+                # `{"name": ...}` entries, matching the real schema evaluator's own
+                # ingredient shape (ADR-0048) -- see test_dispatch.py's MANIFEST_WITH_GROUP.
+                "members": [{"name": "alice/one"}, {"name": "alice/two"}],
             }
         },
         "outputs": {},
@@ -59,7 +61,7 @@ class Walk(unittest.TestCase):
             **schema["groups"],
             "alice/other-pair": {
                 "materializedBy": "fake",
-                "members": ["alice/two", "alice/three"],
+                "members": [{"name": "alice/two"}, {"name": "alice/three"}],
             },
         }
         manifest = Manifest(schema)

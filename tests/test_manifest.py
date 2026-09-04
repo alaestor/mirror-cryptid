@@ -30,7 +30,9 @@ FALLBACK = {
             "identity": "alice",
         }
     },
-    "groups": {"signers": {"materializedBy": "pgp", "members": ["alice/primary"]}},
+    "groups": {
+        "signers": {"materializedBy": "pgp", "members": [{"name": "alice/primary"}]}
+    },
     "deviceSecrets": {
         "yubikey-primary.openpgp": {
             "type": "yubikey",

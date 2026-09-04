@@ -44,7 +44,7 @@ def downstream(start: tuple[Target, ...], manifest: Manifest) -> tuple[Target, .
             if name in seen:
                 continue
 
-            if any(member in seen for member in group["members"]):
+            if any(member["name"] in seen for member in group["members"]):
                 resolved.append(manifest.resolve(name))
                 seen.add(name)
                 changed = True

@@ -42,7 +42,12 @@ MANIFEST_WITH_GROUP = {
     "groups": {
         "alice/pair": {
             "materializedBy": "fake",
-            "members": ["alice/one", "alice/two"],
+            # `{"name": ...}` entries, not bare strings: `modules/lib/_schema/schema.nix`
+            # evaluates every group member into an ingredient dict (ADR-0048), and
+            # `member_names`-style helpers across the real plugins unwrap it the same
+            # way -- a bare-string fixture here would never catch a caller that forgot
+            # to.
+            "members": [{"name": "alice/one"}, {"name": "alice/two"}],
         }
     },
     "outputs": {},

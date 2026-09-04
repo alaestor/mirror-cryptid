@@ -39,7 +39,7 @@ def walk(names: list[str], manifest: Manifest) -> tuple[Target, ...]:
 
         if target.kind == "groups":
             for member in target.attributes["members"]:
-                add(manifest.resolve(member))
+                add(manifest.resolve(member["name"]))
 
         ordered.append(target)
         seen.add(target.name)
