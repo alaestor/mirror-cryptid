@@ -459,9 +459,13 @@ Fixtures come in two kinds, matching the schema's own `credentials`/`landings` s
 landing verbs (`generate-on-card`, card-resident material) are a separate concern from its
 lone-credential verbs, with their own `describe` ceiling and their own hardware
 requirements, so both kinds are expected per plugin, not just one. `ssh-landing.json` is
-expected to stay `skipped` at every tier this harness knows: `plugin_ssh` registers no
-`simulated`-tier double at all (ADR-0052, no FIDO2 double), so its landing `apply` reports
-`skipped` forever, not `conformant` — that is the honest answer, not a gap to close.
+`skipped` at every tier this harness knows today: `plugin_ssh` registers no
+`simulated`-tier double, so its landing `apply` reports `skipped` rather than `conformant`.
+That is the honest answer for now rather than a permanent one — ADR-0052's FIDO2 exclusion
+was struck as defective (it mistook CTAP-over-USB-HID for the whole protocol; the
+contactless binding is ISO 7816 over PC/SC, which the double already speaks), so a
+`simulated` tier here is buildable and filed as
+`plan/07-hardware-simulation/16-the-fido2-responder-answers-ctap2.md`.
 
 Ships two ways: `cryptid conformance` is the subcommand a third-party author runs against
 their own executable, and `checks.conformance` is cryptid's own composition, running all

@@ -292,7 +292,7 @@ See [ADR-0053](adr/0053-a-double-is-substituted-outside-cryptids-code.md).
 | Attestation against Yubico's roots | A double holds no Yubico attestation key. |
 | Real entropy | A simulator's randomness is a simulator's randomness. |
 | Firmware behaviour | Not modelled by any applet. |
-| FIDO2 applet state | The only non-browser CTAP2 double is beta, unpackaged, and presents a virtual USB device — out of reach of a sandboxed check. SSH resident keys get tier one only. |
+| CTAP2 over USB HID | The double is reached over PC/SC, which is CTAP2's contactless binding — same commands, different framing. An `ssh-keygen -sk` enrollment that passes against the double can still fail on metal for a report-size or keepalive reason. FIDO2 applet *state* is coverable; the transport a real token is actually reached over is not. |
 
 The honest complement is a manual checklist run against a real token, covering exactly this
 list and nothing else. It is deferred to the first live-fire migration onto real hardware,

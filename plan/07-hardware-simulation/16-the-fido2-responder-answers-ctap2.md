@@ -14,8 +14,12 @@ put "FIDO2 applet state" on the list of things **neither tier may prove**, and
 [[plan/09-hardware-credentials/05-ssh-on-the-fido2-applet]] carries a `> [!CAUTION]` saying
 so in as many words -- *"Do not extend the tier-two rig for this; if a claim here turns out
 to need tier two, that is a finding worth reopening ADR-0052 for, not a thing to quietly
-build."* This task is that reopening, in the open. Nothing here gets built before the ADR
-amendment below is written.
+build."* This task is that reopening, in the open. **The ADR half is already done**: the exclusion
+turned out to be a defect rather than a judgement call -- it silently equates FIDO2 with
+CTAP-over-USB-HID, and CTAP2's second standard transport is ISO 7816 over PC/SC, which is
+what tier two already runs on. ADR-0052's FIDO2 bullet is struck in place and carries a
+"the FIDO2 transport" amendment holding the evidence. Read that amendment before this
+file; it is the authority, and this task is its execution.
 
 ## Why now: the fixture stops here
 
@@ -68,7 +72,10 @@ different spec.
 > build flag, an environment variable, or a device-count heuristic that a bare `-L` does not
 > reveal. Settle that with a stub that answers `SELECT` and nothing else, before writing a
 > line of CTAP2. If it turns out `ssh-keygen` never consults the PC/SC manifest, the finding
-> is worth writing down and the rest of this task is `dropped`, not worked around.
+> is worth writing down and the rest of this task is `dropped`, not worked around -- and
+> ADR-0052's amendment gains a third paragraph saying which of its claims survived, since
+> the struck text does not come back either way. The old reasoning is wrong independently
+> of whether the new approach works.
 
 ## Fidelity, stated up front
 
@@ -115,20 +122,33 @@ estimate of stage 3's size.
 
 ## Stage 2 -- the decision, written before the build
 
-- [ ] Amend ADR-0052 in place (accepted ADRs are correctable, not immutable) with a second
+- [x] Amend ADR-0052 in place (accepted ADRs are correctable, not immutable) with a second
       amendment beside the applet-rig one: the PC/SC/NFC transport finding, what it moves off
       the "neither tier may prove" list (FIDO2 applet state, conditionally), what stays on it
       (HID framing, attestation roots, real entropy), and the touch gap's change of character
-      from "impossible" to "modellable, not yet modelled".
-- [ ] Reconcile every place the old ruling is written down, so the tree stops disagreeing
+      from "impossible" to "modellable, not yet modelled" -- done, ahead of the spike rather
+      than after it, because the defect is in the *reasoning* and is demonstrable from the
+      closure alone (`ldd`, `fido_pcsc_manifest`, the AID, and `oct list` answering where
+      `fido2-token -L` does not). What the spike settles is whether the correction is
+      *sufficient* to make `ssh-keygen` enroll, not whether the original text was wrong.
+- [x] Reconcile every place the old ruling is written down, so the tree stops disagreeing
       with itself: `docs/tooling.md`'s coverage table (line ~295, "out of reach of a sandboxed
       check ... SSH resident keys get tier one only"), `docs/plugins.md`'s ~line 463 ("no
       FIDO2 double"), this segment's own `README.md` ("not jCardSim at all -- virtual
       authenticator"), and [[plan/09-hardware-credentials/05-ssh-on-the-fido2-applet]]'s
-      `> [!CAUTION]` callout, which should point here rather than forbid what is now filed.
-- [ ] Say plainly in `docs/tooling.md` what a green `-sk` enrollment against the double does
+      `> [!CAUTION]` callout, which should point here rather than forbid what is now filed --
+      all four done. `tooling.md`'s uncoverable row is not deleted but *replaced*: "CTAP2 over
+      USB HID" is the claim that survives, since the double is reached over the contactless
+      binding. `plugins.md`'s `ssh-landing.json` stays `skipped`, now stated as "for now"
+      rather than "forever". 09/05's callout is demoted `CAUTION` -> `NOTE` and points here;
+      what that task shipped is untouched.
+- [x] Say plainly in `docs/tooling.md` what a green `-sk` enrollment against the double does
       and does not license, in the same voice the table's other rows use -- the NFC/HID split
-      above is the honest version and belongs where an operator reads it, not only in an ADR.
+      above is the honest version and belongs where an operator reads it, not only in an ADR
+      -- done, as that table's replacement FIDO2 row. Note the touch row needed no change:
+      it already argues from "a double can be written to pretend, which proves only that we
+      wrote it that way", not from the Java Card GPIO limit the ADR used, so it survives the
+      amendment intact.
 
 ## Stage 3 -- the responder (file as its own task(s) once stage 1 reports)
 

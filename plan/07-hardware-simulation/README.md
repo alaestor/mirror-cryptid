@@ -23,7 +23,7 @@ Three hardware paths, three applets, and no single fake covers them:
 | --- | --- | --- | --- |
 | PGP card subkeys | OpenPGP | `oct` | jCardSim + NeoPGP or SmartPGP, bridged to PC/SC by vsmartcard |
 | age resident key | PIV | `age-plugin-yubikey` | jCardSim + PivApplet, same bridge |
-| SSH resident key | FIDO2 / CTAP2 | `ssh-keygen -sk` | not jCardSim at all -- a virtual authenticator |
+| SSH resident key | FIDO2 / CTAP2 | `ssh-keygen -sk` | a bespoke CTAP2 applet on the same PC/SC reader ([[plan/07-hardware-simulation/16-the-fido2-responder-answers-ctap2]]) |
 | Device lifecycle | proprietary | `ykman` | nothing obvious |
 
 That last row is the uncomfortable one. Reset, retry counters, touch policy, and
@@ -49,6 +49,12 @@ Whatever gets built stays in this repository, exposed as its own flake output an
 consumed where needed -- vendored the way nucleus is, and held at arm's length so that
 extracting it later is a folder deletion and a few lines of `flake.nix`. The task note
 records the reasoning and the constraint that keeps that true.
+
+**The FIDO2 row above was rewritten after the fact.** It read "not jCardSim at all -- a
+virtual authenticator", which is what ADR-0052 concluded and is wrong: it mistakes
+CTAP-over-USB-HID for the whole of CTAP2. The contactless binding is ISO 7816 over PC/SC,
+so FIDO2 is one more applet on the reader tier two already runs, not a separate rig. The
+ADR's own FIDO2 amendment carries the correction and the evidence.
 
 **Tier two is bespoke, and the table's candidates are closed.** The jCardSim route died in
 03 on a licensing wall rather than a packaging one: every open Java Card applet compiles
