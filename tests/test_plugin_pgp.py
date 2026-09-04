@@ -1324,7 +1324,14 @@ class LandingFixtures:
         `scope.inspect` to read a fingerprint back out, for `copy-to-card`'s own read of
         the source credential's certificate -- the same idiom `mock_oct` uses for `oct`."""
         return patch.object(
-            plugin_pgp.tool, "sq", return_value=f"Fingerprint: {fingerprint}\n"
+            plugin_pgp.tool,
+            "sq",
+            return_value=(
+                "Fingerprint: FFFF000000000000000000000000000000000000\n"
+                f"\nSubkey: {fingerprint}\n"
+                "  Key flags: signing, transport encryption, "
+                "data-at-rest encryption, authentication\n"
+            ),
         )
 
     def seed_credential(self, name: str, fingerprint: str) -> None:
@@ -1872,11 +1879,11 @@ class LandingProof(LandingFixtures, Plugin):
             patch.object(
                 plugin_pgp.tool,
                 "sq",
-                side_effect=[
-                    f"Fingerprint: {fingerprint}\n",  # inspect
-                    "encrypted material",  # encrypt
-                ],
+                side_effect=[f"Fingerprint: {fingerprint}\n"],  # inspect
             ),
+            # DEC's sample is sealed by `gpg`, not `sq` -- `tool.gpg_invocation`'s own
+            # note on why (`oct decrypt` reads only v3 PKESKs; `sq` emits v6).
+            patch.object(plugin_pgp.tool, "gpg", return_value="encrypted material"),
             patch.object(
                 plugin_pgp.tool,
                 "run_fd_paths",
@@ -1909,11 +1916,11 @@ class LandingProof(LandingFixtures, Plugin):
             patch.object(
                 plugin_pgp.tool,
                 "sq",
-                side_effect=[
-                    f"Fingerprint: {fingerprint}\n",  # inspect, off the vault cert
-                    "encrypted material",  # encrypt, --for-file the vault cert
-                ],
+                side_effect=[f"Fingerprint: {fingerprint}\n"],  # the vault cert
             ) as sq,
+            patch.object(
+                plugin_pgp.tool, "gpg", return_value="encrypted material"
+            ) as gpg,
             patch.object(
                 plugin_pgp.tool,
                 "run_fd_paths",
@@ -1958,8 +1965,9 @@ class LandingProof(LandingFixtures, Plugin):
             patch.object(
                 plugin_pgp.tool,
                 "sq",
-                side_effect=[f"Fingerprint: {fingerprint}\n", "encrypted material"],
+                side_effect=[f"Fingerprint: {fingerprint}\n"],
             ),
+            patch.object(plugin_pgp.tool, "gpg", return_value="encrypted material"),
             patch.object(
                 plugin_pgp.tool, "run_fd_paths", side_effect=["", "not the sample"]
             ),

@@ -74,6 +74,12 @@ top@{ ... }:
           sq = pkgs.sequoia-sq;
           oct = pkgs.openpgp-card-tools;
           sqop = pkgs.sequoia-sqop;
+          # Not a walk-back of docs/tooling.md#replacing-gnupg: `gpg` is pinned for one
+          # operation only, DEC's round-trip proof, because it is the only tool that can
+          # produce a message `oct decrypt` accepts (a v3 PKESK -- every `sq`/`sqop`/
+          # `rsop` encryption to an `sq`-made certificate is v6, which `oct` ignores
+          # outright). See `plugin_pgp/tool.py`'s `gpg_invocation` for the full finding.
+          gpg = pkgs.gnupg;
           cryptsetup = pkgs.cryptsetup;
           # A LUKS container is useless without a filesystem in it and a way to attach
           # that filesystem, so the vault backend's toolchain is these three as much as

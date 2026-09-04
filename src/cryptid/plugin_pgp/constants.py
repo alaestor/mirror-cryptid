@@ -23,6 +23,18 @@ SUBKEY_PURPOSES = ("signing", "encryption", "authentication")
 # `sq key subkey add`'s own capability flags, one per subkey purpose. `--can-encrypt`
 # takes a value; `universal` is both storage and transport, and this plugin draws no
 # distinction between them -- the schema's `purpose` doesn't either (schema.md).
+# `sq inspect`'s own "Key flags:" wording, one per subkey purpose -- what tells a
+# certificate's subkey blocks apart when a landing has to name *which* key it is
+# uploading (`scope.purpose_fingerprint`). `encryption` reads as "transport encryption,
+# data-at-rest encryption" for a `--can-encrypt=universal` subkey, so the shared word is
+# what is matched, the same way `SUBKEY_CAPABILITY` draws no storage/transport
+# distinction.
+PURPOSE_KEY_FLAG = {
+    "signing": "signing",
+    "encryption": "encryption",
+    "authentication": "authentication",
+}
+
 SUBKEY_CAPABILITY = {
     "signing": ["--can-sign"],
     "encryption": ["--can-encrypt=universal"],

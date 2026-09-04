@@ -43,6 +43,32 @@ def oct(*args: str) -> str:
     return run(oct_invocation(*args))
 
 
+def gpg_invocation(home: Path, *args: str) -> list[str]:
+    """One `gpg` argv, with an explicit, ephemeral homedir, for the one job `sq` cannot
+    do: producing a message a card can actually decrypt.
+
+    `sq` is this plugin's OpenPGP tool everywhere else (docs/tooling.md#replacing-gnupg),
+    and this is not a walk-back of that. It is a single, narrow interop fact, found
+    empirically against the double: `sq encrypt` picks its container from the recipient's
+    own `Features` subpacket, every `sq`-generated certificate advertises `SEIPDv2`, and
+    so every `sq encrypt` to one emits a **v6** PKESK -- while `oct decrypt` only ever
+    considers **v3** PKESKs (`openpgp-card-tools` 0.11.13's `commands/decrypt.rs`, still
+    true on upstream `main`). `--profile rfc4880` does not override this; recipient
+    preferences win. `sqop` and `rsop` emit v6 for the same reason. `gpg` is the one
+    pinned-able tool that emits v3/SEIPDv1 here, so DEC's round-trip proof -- the only
+    place cryptid encrypts *to* a card -- uses it, and nothing else does.
+
+    `--recipient-file` (not `--import` then `--recipient`) keeps this stateless: no
+    keyring is written, and no trust model has to be relaxed. The homedir is still
+    explicit and ephemeral, for the reason `invocation`'s own docstring gives.
+    """
+    return ["gpg", "--homedir", str(home), "--batch", "--yes", "--quiet", *args]
+
+
+def gpg(home: Path, *args: str) -> str:
+    return run(gpg_invocation(home, *args))
+
+
 def run(argv: list[str]) -> str:
     """Run one built invocation, and hand back what it printed."""
     try:

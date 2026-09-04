@@ -476,7 +476,14 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
         with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
             work = Path(scratch) / "sq-home"
             work.mkdir()
-            fingerprint = scope.inspect(work, public.path / CERT)["fingerprint"]
+            # The *landed key's* fingerprint, not the certificate's own --
+            # `import_command` names it to `--dec-fp`/`--sig-fp`/`--aut-fp`, which is
+            # `oct`'s way of saying which key out of the file to upload, and for a
+            # subkey credential that is never the primary
+            # (`scope.purpose_fingerprint`'s own note).
+            fingerprint = scope.purpose_fingerprint(
+                work, public.path / CERT, scoped["purpose"]
+            )
 
         return {
             "shape": "import",
@@ -1054,14 +1061,23 @@ def landing_proof(
         # scoped["purpose"] == "encryption"
         encrypted = scratch_path / "sample.enc"
 
+        gnupg = scratch_path / "gnupg"
+        gnupg.mkdir(mode=0o700)
+
         try:
+            # `gpg`, not `sq`, and only here: `sq encrypt` emits a v6 PKESK to any
+            # `sq`-generated certificate, which `oct decrypt` cannot read at all --
+            # `tool.gpg_invocation`'s own docstring has the whole finding. Armored
+            # output (`--armor`) so this stays the text `run` hands back.
             encrypted.write_text(
-                tool.sq(
-                    work,
-                    "encrypt",
-                    "--for-file",
+                tool.gpg(
+                    gnupg,
+                    "--armor",
+                    "--recipient-file",
                     str(pubkey_path),
-                    "--without-signature",
+                    "--encrypt",
+                    "--output",
+                    "-",
                     str(sample),
                 )
             )

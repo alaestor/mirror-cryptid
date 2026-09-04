@@ -8,7 +8,15 @@ from typing import Any
 from .. import selftest
 from ..home import Home
 from . import tool
-from .constants import CIPHER_SUITES, EXPOSURE, FIELDS, PURPOSE, SUBKEY_PURPOSES, USERID
+from .constants import (
+    CIPHER_SUITES,
+    EXPOSURE,
+    FIELDS,
+    PURPOSE,
+    PURPOSE_KEY_FLAG,
+    SUBKEY_PURPOSES,
+    USERID,
+)
 from .errors import Refused
 
 # `config.expiry`'s own grammar (ADR-0038: cryptid's business, not core's) -- the same
@@ -120,6 +128,50 @@ def inspect(work: Path, material: Path) -> dict[str, Any]:
     observed["userids"] = USERID.findall(prose)
 
     return observed
+
+
+def purpose_fingerprint(work: Path, material: Path, purpose: str) -> str:
+    """The fingerprint of the *key that serves `purpose`* in one certificate -- the
+    primary for `certification`, and the matching subkey for every other purpose.
+
+    `inspect`'s own `fingerprint` field is the primary's, always: `FIELDS` takes the
+    first `Fingerprint:` line and a certificate's subkeys are printed under `Subkey:`
+    instead. That is right for a lone credential, whose identity *is* its primary, and
+    wrong for a landing, which uploads one specific key into one specific card slot --
+    handing `oct admin import --dec-fp` a primary's fingerprint makes it upload the
+    primary (an EdDSA certification key) into the DEC slot, algorithm attributes and
+    all, which then fails every decryption while `status` still reports a fingerprint
+    the certificate really does contain. Found against the hardware double, where the
+    card's DEC slot read back as `EdDSA (Ed25519)` after an ECDH landing.
+    """
+    prose = tool.sq(work, "inspect", str(material))
+
+    if purpose == "certification":
+        match = FIELDS["fingerprint"].search(prose)
+
+        if match is None:
+            raise Refused(f"sq inspect reported no fingerprint for {material}")
+
+        return match.group(1)
+
+    if purpose not in PURPOSE_KEY_FLAG:
+        raise Refused(f"no key in {material} could serve an unknown purpose '{purpose}'")
+
+    # Blocks after the first: `inspect` prints the primary first, then one section per
+    # subkey, each opening with its own `Subkey:` line. Splitting on the header keeps
+    # each subkey's own `Key flags:` with it rather than matching some other key's.
+    for block in prose.split("Subkey:")[1:]:
+        flags = FIELDS["flags"].search(block)
+
+        if flags is not None and PURPOSE_KEY_FLAG[purpose] in flags.group(1):
+            # The header's own value: splitting on `Subkey:` leaves the fingerprint as
+            # the block's first word.
+            words = block.split()
+
+            if words:
+                return words[0]
+
+    raise Refused(f"{material} carries no {purpose} subkey to land")
 
 
 def gate(work: Path) -> None:
