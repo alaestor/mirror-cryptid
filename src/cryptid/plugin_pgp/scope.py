@@ -155,7 +155,9 @@ def purpose_fingerprint(work: Path, material: Path, purpose: str) -> str:
         return match.group(1)
 
     if purpose not in PURPOSE_KEY_FLAG:
-        raise Refused(f"no key in {material} could serve an unknown purpose '{purpose}'")
+        raise Refused(
+            f"no key in {material} could serve an unknown purpose '{purpose}'"
+        )
 
     # Blocks after the first: `inspect` prints the primary first, then one section per
     # subkey, each opening with its own `Subkey:` line. Splitting on the header keeps
