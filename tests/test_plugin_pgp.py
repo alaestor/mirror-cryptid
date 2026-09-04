@@ -1871,6 +1871,27 @@ class LandingProof(LandingFixtures, Plugin):
         self.assertEqual(run_fd_paths.call_count, 2)  # `oct pubkey`, `oct sign`
         self.assertIn("verify", sq.call_args.args)
 
+    def test_signing_subkey_signs_and_verifies(self):
+        self.declare_copy_to_card()
+        self.schema["credentials"]["alice/card-auth"]["purpose"] = "signing"
+        self.manifest = manifest.Manifest(self.schema)
+        fingerprint = "SIG0000000000000000000000000000000000CC"
+        self.seed_credential("alice/card-auth", fingerprint)
+        with (
+            self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}),
+            self.mock_sq(fingerprint) as sq,
+            patch.object(
+                plugin_pgp.tool, "run_fd_paths", return_value=""
+            ) as run_fd_paths,
+        ):
+            proved = self.run_verb(
+                "proof", "alice/card-auth/yubikey-primary", self.user_secrets()
+            )
+        self.assertEqual(proved["result"], "proved")
+        self.assertIn("a real signature verified", proved["reason"])
+        self.assertEqual(run_fd_paths.call_count, 1)  # `oct sign`
+        self.assertIn("verify", sq.call_args.args)
+
     def test_encryption_encrypts_and_decrypts(self):
         fingerprint = "DEC0000000000000000000000000000000000BB"
 

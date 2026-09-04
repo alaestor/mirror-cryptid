@@ -1029,7 +1029,7 @@ def landing_proof(
         if user_pin is None:
             user_pin = _pin(request, scoped["device"], "user")
 
-        if scoped["purpose"] == "certification":
+        if scoped["purpose"] in ("certification", "signing"):
             signature = scratch_path / "sample.sig"
 
             try:
