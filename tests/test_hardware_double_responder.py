@@ -19,14 +19,17 @@ from pathlib import Path
 
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.x25519 import (
+    X25519PrivateKey,
+    X25519PublicKey,
+)
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware-double"))
 
 from responder import CommandAPDU, OpenPGPApplet, PIVApplet  # noqa: E402
-from responder.apdu import decode_tlv  # noqa: E402
+from responder.apdu import decode_tlv, tlv  # noqa: E402
 from responder.des import (  # noqa: E402
     triple_des_ecb_decrypt,
     triple_des_ecb_encrypt,
@@ -312,11 +315,18 @@ class OpenPGPKeyImport(unittest.TestCase):
         self.assertEqual(applet.private_keys["sig"].private_bytes_raw(), scalar)
 
     def test_imports_a_decryption_key_as_x25519_into_the_dec_slot(self):
+        """The scalar this component carries on the wire is byte-reversed from the
+        native little-endian form `X25519PrivateKey` expects -- `openpgp-card-rpgp`'s
+        own `private.rs` uploads `secret.to_bytes_rev()` for this exact reason ("the sad
+        reversed x25519 wire format in OpenPGP"), confirmed by reading that crate's
+        source rather than assumed. A real `oct admin import` sends the reversed bytes;
+        this test does the same, and asserts the applet un-reverses them back to the
+        original native scalar rather than storing the wire bytes verbatim."""
         applet = OpenPGPApplet()
         applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
         scalar = X25519PrivateKey.generate().private_bytes_raw()
 
-        body = _key_import_body(0xB8, scalar)
+        body = _key_import_body(0xB8, scalar[::-1])
         self.assertEqual(applet.handle(_c(0x00, 0xDB, 0x3F, 0xFF, body)), SW_OK)
 
         self.assertTrue(applet.subkeys["dec"])
@@ -416,6 +426,69 @@ class OpenPGPComputeDigitalSignature(unittest.TestCase):
         applet.handle(_c(0x00, 0x20, 0x00, 0x81, b"123456"))
         self.assertEqual(
             applet.handle(_c(0x00, 0x2A, 0x9E, 0x9A, b"anything"))[-2:], b"\x69\x85"
+        )
+
+
+class OpenPGPDecipher(unittest.TestCase):
+    """PSO: DECIPHER (INS '2A', P1 '80' P2 '86'), section 7.2.11 -- `oct decrypt --card`'s
+    own APDU. Round-trips a real X25519 exchange through the same reversed-scalar import
+    path `copy-to-card` uses (`OpenPGPKeyImport.
+    test_imports_a_decryption_key_as_x25519_into_the_dec_slot`'s own reasoning applies
+    here too), then confirms the shared secret the applet returns for a genuine ephemeral
+    peer key matches what a plain `X25519PrivateKey.exchange()` computes independently --
+    the double's own internal consistency, not a cross-tool (`sq`/`oct`) claim."""
+
+    def _import_dec_key(self, applet: OpenPGPApplet) -> X25519PrivateKey:
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        private_key = X25519PrivateKey.generate()
+        scalar = private_key.private_bytes_raw()
+        body = _key_import_body(0xB8, scalar[::-1])
+        self.assertEqual(applet.handle(_c(0x00, 0xDB, 0x3F, 0xFF, body)), SW_OK)
+        return private_key
+
+    def _cipher_do(self, peer_public_key: X25519PublicKey) -> bytes:
+        # Curve25519Legacy's external public key wears a leading '40' prefix on the
+        # wire (`openpgp-card-rpgp`'s own `private.rs` public-key encoding) which
+        # `oct`'s client strips before sending (`cardslot.rs`'s own
+        # `ECCCurve::Curve25519Legacy => &public_point[1..]`) -- so the applet receives
+        # exactly the 32 raw bytes built here, no prefix.
+        raw = peer_public_key.public_bytes(Encoding.Raw, PublicFormat.Raw)
+        return tlv(0xA6, tlv(0x7F49, tlv(0x86, raw)))
+
+    def test_deciphers_a_real_x25519_exchange(self):
+        applet = OpenPGPApplet()
+        private_key = self._import_dec_key(applet)
+        applet.handle(_c(0x00, 0x20, 0x00, 0x82, b"123456"))
+
+        peer_private_key = X25519PrivateKey.generate()
+        cipher = self._cipher_do(peer_private_key.public_key())
+
+        result = applet.handle(_c(0x00, 0x2A, 0x80, 0x86, cipher))
+        self.assertEqual(result[-2:], SW_OK)
+        shared_secret = result[:-2]
+
+        self.assertEqual(
+            shared_secret, private_key.exchange(peer_private_key.public_key())
+        )
+        self.assertEqual(
+            shared_secret, peer_private_key.exchange(private_key.public_key())
+        )
+
+    def test_requires_user_pin(self):
+        applet = OpenPGPApplet()
+        private_key = self._import_dec_key(applet)
+        cipher = self._cipher_do(X25519PrivateKey.generate().public_key())
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x2A, 0x80, 0x86, cipher))[-2:], b"\x69\x82"
+        )
+        del private_key  # unused past the auth check this test actually makes
+
+    def test_requires_an_imported_dec_key(self):
+        applet = OpenPGPApplet()
+        applet.handle(_c(0x00, 0x20, 0x00, 0x82, b"123456"))
+        cipher = self._cipher_do(X25519PrivateKey.generate().public_key())
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x2A, 0x80, 0x86, cipher))[-2:], b"\x69\x85"
         )
 
 

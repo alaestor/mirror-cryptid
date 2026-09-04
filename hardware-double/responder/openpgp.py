@@ -226,6 +226,17 @@ _TAG_CARDHOLDER_PRIVATE_KEY_TEMPLATE = 0x7F48
 _TAG_CONCATENATED_KEY_DATA = 0x5F48
 _TAG_PRIVATE_SCALAR = 0x92
 
+# Section 7.2.11 PSO: DECIPHER's own ECDH shape -- "the card supports a partial decrypt
+# only": the host sends a Cipher DO ('A6') nesting a Public Key DO ('7F49') nesting the
+# External Public Key ('86', the ephemeral key `sq`/`oct` generated for this one
+# message), and the card answers with the raw X25519 shared secret -- never the message
+# itself, which stays the host's own AESKeyWrap/HKDF job (RFC 6637). Confirmed against
+# `openpgp-card-0.7.0`'s `ocard::mod::decipher`/`Cryptogram::ECDH`, not guessed from the
+# spec's prose alone.
+_TAG_CIPHER = 0xA6
+_TAG_PUBLIC_KEY_DO = 0x7F49
+_TAG_EXTERNAL_PUBLIC_KEY = 0x86
+
 # Section 4.4.3.7: Algorithm Attributes -- a 1-byte algorithm ID followed by a raw
 # (untagged) curve OID for ECC algorithms. `oct admin generate --algo curve25519` splits
 # by slot: EdDSA (id '16') for 'sig'/'aut', ECDH (id '12') for 'dec' -- confirmed against
@@ -580,7 +591,16 @@ class OpenPGPApplet:
                     scalar
                 )
             elif algorithm_id == _ALGO_ID_ECDH:
-                private_key = x25519.X25519PrivateKey.from_private_bytes(scalar)
+                # "The sad reversed x25519 wire format in OpenPGP" -- confirmed against
+                # `openpgp-card-rpgp`'s own `private.rs` comment: the scalar `oct admin
+                # import` uploads for a Curve25519 ECDH key is `secret.to_bytes_rev()`,
+                # byte-reversed from the native little-endian scalar RFC 7748 (and this
+                # `cryptography` library's own `X25519PrivateKey`) expects -- reversed
+                # back here, or every decrypt against an imported (never generated) `dec`
+                # key derives a shared secret from the wrong scalar entirely. EdDSA's
+                # signing scalar carries no such reversal (`private.rs`'s own EdDSA arm,
+                # `m.as_bytes()` untouched), so only this branch reverses.
+                private_key = x25519.X25519PrivateKey.from_private_bytes(scalar[::-1])
             else:
                 # Unreachable while `_put_data`'s algorithm-attributes branch only ever
                 # accepts the two curve25519 shapes -- guarded anyway, same reasoning as
@@ -703,6 +723,8 @@ class OpenPGPApplet:
         return response(tlv(0x7F49, tlv(0x86, public_key)), SW_OK)
 
     def _perform_security_operation(self, apdu: CommandAPDU) -> bytes:
+        if apdu.p1 == 0x80 and apdu.p2 == 0x86:
+            return self._decipher(apdu)
         # PSO: COMPUTE DIGITAL SIGNATURE (INS '2A', P1 'B6'... no -- P1 '9E' P2 '9A'),
         # section 7.2.10 -- the last leg of `oct admin generate --output`'s self-
         # certification: `openpgp-card-rpgp` signs the certificate's to-be-signed data
@@ -722,3 +744,51 @@ class OpenPGPApplet:
         # multi-CDS validity, which `_PW_STATUS_VALIDITY` above does) -- this
         # responder's default claims multi-use, so verification does not drop here.
         return response(private_key.sign(apdu.data), SW_OK)
+
+    def _decipher(self, apdu: CommandAPDU) -> bytes:
+        # PSO: DECIPHER (P1 '80' P2 '86'), section 7.2.11 -- PW1 mode 82, a separate
+        # verified-ness from PSO:CDS's mode 81, but this responder's `_Password` model
+        # (like a real card's, `_P2_TO_PW`'s own comment) does not distinguish the two
+        # once-verified, so the same `self.pw1` this class already tracks answers both.
+        if not self.pw1.verified:
+            return response(b"", SW_SECURITY_NOT_SATISFIED)
+        try:
+            outer = decode_tlv(apdu.data)
+        except ValueError:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        cipher = next((value for tag, value in outer if tag == _TAG_CIPHER), None)
+        if cipher is None:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        try:
+            nested = decode_tlv(cipher)
+        except ValueError:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        public_key_do = next(
+            (value for tag, value in nested if tag == _TAG_PUBLIC_KEY_DO), None
+        )
+        if public_key_do is None:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        try:
+            innermost = decode_tlv(public_key_do)
+        except ValueError:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        external_public_key = next(
+            (value for tag, value in innermost if tag == _TAG_EXTERNAL_PUBLIC_KEY), None
+        )
+        if external_public_key is None:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        private_key = self.private_keys.get("dec")
+        if not isinstance(private_key, x25519.X25519PrivateKey):
+            return response(b"", SW_CONDITIONS_NOT_SATISFIED)
+        try:
+            peer_public_key = x25519.X25519PublicKey.from_public_bytes(
+                external_public_key
+            )
+        except ValueError:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        # The raw shared secret, and nothing more -- "the card supports a partial
+        # decrypt only" (`ocard::mod::decipher`'s own comment): the RFC 6637 KDF and
+        # AESKeyWrap unwrap that turn this into the message key are the host's job, not
+        # this responder's.
+        shared_secret = private_key.exchange(peer_public_key)
+        return response(shared_secret, SW_OK)
