@@ -247,14 +247,14 @@ class Card:
             if _aid_matches(apdu.data, _PIV_AID):
                 self.selected = self.piv
                 return response(b"", SW_OK)
-        if _aid_matches(apdu.data, _OTP_AID):
-            self.selected = self.otp
-            # Unlike OpenPGP/PIV, SELECT's own reply carries session state --
-            # see `OtpApplet.select_response`'s docstring.
-            return response(self.otp.select_response(), SW_OK)
-        if _aid_matches(apdu.data, _CTAP_AID):
-            self.selected = self.ctap
-            return response(self.ctap.select_response(), SW_OK)
+            if _aid_matches(apdu.data, _OTP_AID):
+                self.selected = self.otp
+                # Unlike OpenPGP/PIV, SELECT's own reply carries session state --
+                # see `OtpApplet.select_response`'s docstring.
+                return response(self.otp.select_response(), SW_OK)
+            if _aid_matches(apdu.data, _CTAP_AID):
+                self.selected = self.ctap
+                return response(self.ctap.select_response(), SW_OK)
             self.selected = None
             return response(b"", SW_FILE_NOT_FOUND)
         if self.selected is None:

@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/ssh
   - scope/nix
-status: todo
+status: done
 blocked-by:
   - "[[plan/07-hardware-simulation/17-the-ctap2-applet-answers-get-info]]"
 ---
@@ -20,7 +20,7 @@ through `cryptography`, per ADR-0074.
 - [x] Implement enrollment and assertion signing with stored credential ID,
       relying-party ID, user handle, and public key. Reject malformed requests
       and unknown credentials.
-- [ ] Implement discoverable credential enumeration needed by `ssh-keygen -K`.
+- [x] Implement discoverable credential enumeration needed by `ssh-keygen -K`.
       Keep its scope to the fixture's resident SSH credential.
 - [x] Add unit tests that validate a signature with the enrolled public key and
       prove unknown or wrong-RP assertions cannot use it.

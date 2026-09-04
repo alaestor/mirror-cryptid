@@ -12,10 +12,18 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from hashlib import sha256
+from hmac import compare_digest, digest as hmac_digest
 from secrets import token_bytes
 
 import cbor2
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.asymmetric.ec import (
+    ECDH,
+    SECP256R1,
+    EllipticCurvePublicKey,
+    generate_private_key,
+)
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms as ciphers, modes
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from .apdu import SW_OK, CommandAPDU, response
@@ -23,6 +31,8 @@ from .apdu import SW_OK, CommandAPDU, response
 
 _NFCCTAP_MSG = 0x10
 _CTAP_GET_INFO = 0x04
+_CTAP_CLIENT_PIN = 0x06
+_CTAP_CREDENTIAL_MANAGEMENT = 0x0A
 _CTAP_MAKE_CREDENTIAL = 0x01
 _CTAP_GET_ASSERTION = 0x02
 _CTAP_OK = b"\x00"
@@ -30,7 +40,11 @@ _CTAP_ERR_INVALID_COMMAND = b"\x01"
 _CTAP_ERR_INVALID_PARAMETER = b"\x02"
 _CTAP_ERR_INVALID_CBOR = b"\x12"
 _CTAP_ERR_NO_CREDENTIALS = b"\x2e"
+_CTAP_ERR_PIN_INVALID = b"\x31"
+_CTAP_ERR_PIN_AUTH_INVALID = b"\x33"
+_CTAP_ERR_PIN_REQUIRED = b"\x36"
 _AAGUID = b"\x00" * 16
+_SIMULATED_PIN = b"123456"
 
 
 @dataclass(frozen=True)
@@ -52,6 +66,9 @@ class CTAPApplet:
     def __init__(self) -> None:
         self.credentials: dict[bytes, Credential] = {}
         self.sign_count = 0
+        self._key_agreement = generate_private_key(SECP256R1())
+        self._pin_token = token_bytes(32)
+        self._enumeration: list[object] = []
 
     def deselect(self) -> None:
         """The stage-one applet has no session state to discard."""
@@ -78,6 +95,10 @@ class CTAPApplet:
             return self._make_credential(payload)
         if command == _CTAP_GET_ASSERTION:
             return self._get_assertion(payload)
+        if command == _CTAP_CLIENT_PIN:
+            return self._client_pin(payload)
+        if command == _CTAP_CREDENTIAL_MANAGEMENT:
+            return self._credential_management(payload)
 
         return self._ctap_error(_CTAP_ERR_INVALID_COMMAND)
 
@@ -87,7 +108,8 @@ class CTAPApplet:
                 1: ["FIDO_2_0"],
                 2: ["credProtect"],
                 3: _AAGUID,
-                4: {"rk": True, "up": True},
+                4: {"rk": True, "up": True, "clientPin": True, "credMgmt": True},
+                6: [1],
             },
             canonical=True,
         )
@@ -122,6 +144,15 @@ class CTAPApplet:
         protection = extensions.get("credProtect")
         if protection is not None and protection not in (1, 2, 3):
             return self._ctap_error(_CTAP_ERR_INVALID_PARAMETER)
+        pin_auth = request.get(8)
+        pin_protocol = request.get(9)
+        user_verified = pin_auth is not None or pin_protocol is not None
+        if user_verified and not self._valid_pin_auth(
+            pin_protocol, pin_auth, client_data_hash
+        ):
+            return self._ctap_error(_CTAP_ERR_PIN_AUTH_INVALID)
+        if protection == 3 and not user_verified:
+            return self._ctap_error(_CTAP_ERR_PIN_REQUIRED)
         discoverable = options.get("rk", False) is True
 
         private_key = Ed25519PrivateKey.generate()
@@ -143,7 +174,13 @@ class CTAPApplet:
         cose_key = {1: 1, 3: -8, -1: 6, -2: public_key}
         auth_data = (
             sha256(rp_id.encode()).digest()
-            + bytes([0x41 | (0x80 if protection is not None else 0)])
+            + bytes(
+                [
+                    0x41
+                    | (0x04 if user_verified else 0)
+                    | (0x80 if protection is not None else 0)
+                ]
+            )
             + b"\x00\x00\x00\x00"
             + _AAGUID
             + len(credential_id).to_bytes(2, "big")
@@ -162,6 +199,7 @@ class CTAPApplet:
             rp_id = request[1]
             client_data_hash = request[2]
             allow_list = request.get(3)
+            options = request.get(5, {})
         except (KeyError, TypeError, cbor2.CBORDecodeError):
             return self._ctap_error(_CTAP_ERR_INVALID_CBOR)
 
@@ -169,6 +207,7 @@ class CTAPApplet:
             not isinstance(rp_id, str)
             or not isinstance(client_data_hash, bytes)
             or len(client_data_hash) != 32
+            or not isinstance(options, dict)
         ):
             return self._ctap_error(_CTAP_ERR_INVALID_PARAMETER)
 
@@ -176,10 +215,20 @@ class CTAPApplet:
         if credential is None:
             return self._ctap_error(_CTAP_ERR_NO_CREDENTIALS)
 
+        pin_auth = request.get(6)
+        pin_protocol = request.get(7)
+        user_verified = pin_auth is not None or pin_protocol is not None
+        if user_verified and not self._valid_pin_auth(
+            pin_protocol, pin_auth, client_data_hash
+        ):
+            return self._ctap_error(_CTAP_ERR_PIN_AUTH_INVALID)
+        if credential.protection == 3 and not user_verified:
+            return self._ctap_error(_CTAP_ERR_PIN_REQUIRED)
+
         self.sign_count += 1
         auth_data = (
             sha256(rp_id.encode()).digest()
-            + b"\x01"
+            + bytes([0x01 | (0x04 if user_verified else 0)])
             + self.sign_count.to_bytes(4, "big")
         )
         signature = credential.private_key.sign(auth_data + client_data_hash)
@@ -191,6 +240,139 @@ class CTAPApplet:
         if allow_list is None:
             result[4] = {"id": credential.user_id}
         return self._ctap_ok(cbor2.dumps(result, canonical=True))
+
+    def _client_pin(self, payload: bytes) -> bytes:
+        try:
+            request = cbor2.loads(payload)
+            protocol = request[1]
+            subcommand = request[2]
+        except (KeyError, TypeError, cbor2.CBORDecodeError):
+            return self._ctap_error(_CTAP_ERR_INVALID_CBOR)
+        if protocol != 1:
+            return self._ctap_error(_CTAP_ERR_INVALID_PARAMETER)
+        if subcommand == 2:
+            public = self._key_agreement.public_key().public_numbers()
+            key = {
+                1: 2,
+                3: -25,
+                -1: 1,
+                -2: public.x.to_bytes(32, "big"),
+                -3: public.y.to_bytes(32, "big"),
+            }
+            return self._ctap_ok(cbor2.dumps({1: key}, canonical=True))
+        if subcommand != 5:
+            return self._ctap_error(_CTAP_ERR_INVALID_COMMAND)
+        try:
+            shared = self._shared_secret(request[3])
+            pin_hash = self._crypt(shared, request[6], encrypt=False)
+        except (KeyError, TypeError, ValueError):
+            return self._ctap_error(_CTAP_ERR_INVALID_PARAMETER)
+        if not compare_digest(pin_hash, sha256(_SIMULATED_PIN).digest()[:16]):
+            return self._ctap_error(_CTAP_ERR_PIN_INVALID)
+        token = self._crypt(shared, self._pin_token, encrypt=True)
+        return self._ctap_ok(cbor2.dumps({2: token}, canonical=True))
+
+    def _credential_management(self, payload: bytes) -> bytes:
+        try:
+            request = cbor2.loads(payload)
+            subcommand = request[1]
+            parameters = request.get(2)
+        except (KeyError, TypeError, cbor2.CBORDecodeError):
+            return self._ctap_error(_CTAP_ERR_INVALID_CBOR)
+        if subcommand in (1, 2, 4) and not self._valid_management_auth(request):
+            return self._ctap_error(_CTAP_ERR_PIN_AUTH_INVALID)
+
+        discoverable = [c for c in self.credentials.values() if c.discoverable]
+        if subcommand == 1:
+            result = {1: len(discoverable), 2: max(0, 25 - len(discoverable))}
+        elif subcommand == 2:
+            rp_ids = list(dict.fromkeys(c.rp_id for c in discoverable))
+            self._enumeration = rp_ids[1:]
+            if not rp_ids:
+                return self._ctap_error(_CTAP_ERR_NO_CREDENTIALS)
+            result = self._rp_result(rp_ids[0], len(rp_ids))
+        elif subcommand == 3:
+            if not self._enumeration:
+                return self._ctap_error(_CTAP_ERR_NO_CREDENTIALS)
+            result = self._rp_result(self._enumeration.pop(0))
+        elif subcommand == 4:
+            try:
+                rp_hash = parameters[1]
+            except (KeyError, TypeError):
+                return self._ctap_error(_CTAP_ERR_INVALID_PARAMETER)
+            credentials = [
+                c for c in discoverable if sha256(c.rp_id.encode()).digest() == rp_hash
+            ]
+            self._enumeration = credentials[1:]
+            if not credentials:
+                return self._ctap_error(_CTAP_ERR_NO_CREDENTIALS)
+            result = self._credential_result(credentials[0], len(credentials))
+        elif subcommand == 5:
+            if not self._enumeration:
+                return self._ctap_error(_CTAP_ERR_NO_CREDENTIALS)
+            result = self._credential_result(self._enumeration.pop(0))
+        else:
+            return self._ctap_error(_CTAP_ERR_INVALID_COMMAND)
+        return self._ctap_ok(cbor2.dumps(result, canonical=True))
+
+    def _valid_management_auth(self, request: dict[object, object]) -> bool:
+        protocol = request.get(3)
+        supplied = request.get(4)
+        if protocol != 1 or not isinstance(supplied, bytes):
+            return False
+        data = bytes([request[1]])
+        if request.get(2) is not None:
+            data += cbor2.dumps(request[2], canonical=True)
+        expected = hmac_digest(self._pin_token, data, "sha256")[:16]
+        return compare_digest(supplied, expected)
+
+    def _valid_pin_auth(
+        self, protocol: object, supplied: object, client_data_hash: bytes
+    ) -> bool:
+        if protocol != 1 or not isinstance(supplied, bytes):
+            return False
+        expected = hmac_digest(self._pin_token, client_data_hash, "sha256")[:16]
+        return compare_digest(supplied, expected)
+
+    def _rp_result(self, rp_id: str, count: int | None = None) -> dict[int, object]:
+        result: dict[int, object] = {
+            3: {"id": rp_id},
+            4: sha256(rp_id.encode()).digest(),
+        }
+        if count is not None:
+            result[5] = count
+        return result
+
+    @staticmethod
+    def _credential_result(
+        credential: Credential, count: int | None = None
+    ) -> dict[int, object]:
+        result: dict[int, object] = {
+            6: {"id": credential.user_id},
+            7: {"id": credential.credential_id, "type": "public-key"},
+            8: {1: 1, 3: -8, -1: 6, -2: credential.public_key},
+        }
+        if count is not None:
+            result[9] = count
+        if credential.protection is not None:
+            result[10] = credential.protection
+        return result
+
+    def _shared_secret(self, peer: dict[int, object]) -> bytes:
+        x, y = peer[-2], peer[-3]
+        if not isinstance(x, bytes) or not isinstance(y, bytes):
+            raise ValueError("invalid peer key")
+        encoded = b"\x04" + x + y
+        public = EllipticCurvePublicKey.from_encoded_point(SECP256R1(), encoded)
+        return sha256(self._key_agreement.exchange(ECDH(), public)).digest()
+
+    @staticmethod
+    def _crypt(key: bytes, data: bytes, *, encrypt: bool) -> bytes:
+        if not isinstance(data, bytes) or len(data) % 16:
+            raise ValueError("invalid encrypted value")
+        cipher = Cipher(ciphers.AES(key), modes.CBC(b"\x00" * 16))
+        operation = cipher.encryptor() if encrypt else cipher.decryptor()
+        return operation.update(data) + operation.finalize()
 
     def _find_credential(self, rp_id: str, allow_list: object) -> Credential | None:
         if allow_list is None:

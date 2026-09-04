@@ -12,11 +12,20 @@ PIV applet's GET/PUT DATA, rather than depending on a real certificate.
 """
 
 import sys
+from hashlib import sha256
+from hmac import digest as hmac_digest
 from io import BytesIO
 import unittest
 from pathlib import Path
 
 import cbor2
+from cryptography.hazmat.primitives.asymmetric.ec import (
+    ECDH,
+    SECP256R1,
+    EllipticCurvePublicKey,
+    generate_private_key,
+)
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware-double"))
 
@@ -24,6 +33,12 @@ from reader.client import Card  # noqa: E402
 from responder.apdu import decode_ber_length, encode_ber_length, tlv  # noqa: E402
 
 SW_OK = b"\x90\x00"
+
+
+def _select_openpgp(card):
+    aid = bytes.fromhex("D27600012401")
+    header = bytes([0x00, 0xA4, 0x04, 0x00, len(aid)])
+    assert card.handle(header + aid) == SW_OK
 
 
 def _select_piv(card):
@@ -37,6 +52,41 @@ def _select_ctap(card):
     aid = bytes.fromhex("A0000006472F0001")
     header = bytes([0x00, 0xA4, 0x04, 0x00, len(aid)])
     return card.handle(header + aid)
+
+
+def _ctap(card, command, request):
+    payload = bytes([command]) + cbor2.dumps(request, canonical=True)
+    assert len(payload) < 256
+    return card.handle(bytes([0x80, 0x10, 0x00, 0x00, len(payload)]) + payload)
+
+
+def _pin_token(card):
+    agreement_reply = _ctap(card, 0x06, {1: 1, 2: 2})
+    authenticator_key = cbor2.loads(agreement_reply[1:-2])[1]
+    client_private = generate_private_key(SECP256R1())
+    client_public = client_private.public_key().public_numbers()
+    peer = EllipticCurvePublicKey.from_encoded_point(
+        SECP256R1(),
+        b"\x04" + authenticator_key[-2] + authenticator_key[-3],
+    )
+    shared = sha256(client_private.exchange(ECDH(), peer)).digest()
+    encryptor = Cipher(algorithms.AES(shared), modes.CBC(b"\x00" * 16)).encryptor()
+    pin_hash_enc = encryptor.update(sha256(b"123456").digest()[:16])
+    request = {
+        1: 1,
+        2: 5,
+        3: {
+            1: 2,
+            3: -25,
+            -1: 1,
+            -2: client_public.x.to_bytes(32, "big"),
+            -3: client_public.y.to_bytes(32, "big"),
+        },
+        6: pin_hash_enc,
+    }
+    token_enc = cbor2.loads(_ctap(card, 0x06, request)[1:-2])[2]
+    decryptor = Cipher(algorithms.AES(shared), modes.CBC(b"\x00" * 16)).decryptor()
+    return decryptor.update(token_enc)
 
 
 def _authenticate_management_key(card):
@@ -108,7 +158,13 @@ class CTAPSelection(unittest.TestCase):
                 1: ["FIDO_2_0"],
                 2: ["credProtect"],
                 3: b"\x00" * 16,
-                4: {"rk": True, "up": True},
+                4: {
+                    "rk": True,
+                    "up": True,
+                    "clientPin": True,
+                    "credMgmt": True,
+                },
+                6: [1],
             },
         )
 
@@ -201,6 +257,112 @@ class CTAPSelection(unittest.TestCase):
         decoder.decode()  # COSE public key
         self.assertEqual(decoder.decode(), {"credProtect": 2})
 
+    def test_client_pin_authorizes_resident_credential_enumeration(self):
+        card = Card()
+        _select_ctap(card)
+        token = _pin_token(card)
+        self.assertEqual(len(token), 32)
+
+        make_request = {
+            1: b"\x01" * 32,
+            2: {"id": "ssh:test"},
+            3: {"id": b"alice"},
+            4: [{"alg": -8, "type": "public-key"}],
+            6: {"credProtect": 2},
+            7: {"rk": True},
+        }
+        self.assertEqual(_ctap(card, 0x01, make_request)[0], 0x00)
+
+        rp_command = bytes([2])
+        rp_request = {
+            1: 2,
+            3: 1,
+            4: hmac_digest(token, rp_command, "sha256")[:16],
+        }
+        rp_reply = _ctap(card, 0x0A, rp_request)
+        self.assertEqual(rp_reply[0], 0x00)
+        rp = cbor2.loads(rp_reply[1:-2])
+        self.assertEqual(rp[3], {"id": "ssh:test"})
+        self.assertEqual(rp[5], 1)
+
+        parameters = {1: rp[4]}
+        credential_command = bytes([4]) + cbor2.dumps(parameters, canonical=True)
+        credential_request = {
+            1: 4,
+            2: parameters,
+            3: 1,
+            4: hmac_digest(token, credential_command, "sha256")[:16],
+        }
+        credential_reply = _ctap(card, 0x0A, credential_request)
+        self.assertEqual(credential_reply[0], 0x00)
+        credential = cbor2.loads(credential_reply[1:-2])
+        self.assertEqual(credential[6], {"id": b"alice"})
+        self.assertEqual(credential[7]["type"], "public-key")
+        self.assertEqual(credential[8][3], -8)
+        self.assertEqual(credential[9], 1)
+        self.assertEqual(credential[10], 2)
+
+    def test_credential_enumeration_rejects_invalid_pin_auth(self):
+        card = Card()
+        _select_ctap(card)
+
+        self.assertEqual(
+            _ctap(card, 0x0A, {1: 2, 3: 1, 4: b"\x00" * 16}),
+            b"\x33\x90\x00",
+        )
+
+    def test_verify_required_credential_requires_valid_pin_proofs(self):
+        card = Card()
+        _select_ctap(card)
+        token = _pin_token(card)
+        client_data_hash = b"\x03" * 32
+        base_make_request = {
+            1: client_data_hash,
+            2: {"id": "ssh:verified"},
+            3: {"id": b"alice"},
+            4: [{"alg": -8, "type": "public-key"}],
+            6: {"credProtect": 3},
+            7: {"rk": True},
+        }
+
+        self.assertEqual(_ctap(card, 0x01, base_make_request), b"\x36\x90\x00")
+        invalid_make_request = base_make_request | {8: b"\x00" * 16, 9: 1}
+        self.assertEqual(_ctap(card, 0x01, invalid_make_request), b"\x33\x90\x00")
+        make_request = base_make_request | {
+            8: hmac_digest(token, client_data_hash, "sha256")[:16],
+            9: 1,
+        }
+        make_reply = _ctap(card, 0x01, make_request)
+        self.assertEqual(make_reply[0], 0x00)
+        auth_data = cbor2.loads(make_reply[1:-2])[2]
+        self.assertEqual(auth_data[32] & 0x04, 0x04)
+        credential_id_length = int.from_bytes(auth_data[53:55], "big")
+        credential_id = auth_data[55 : 55 + credential_id_length]
+
+        assertion_hash = b"\x04" * 32
+        base_assertion_request = {
+            1: "ssh:verified",
+            2: assertion_hash,
+            3: [{"id": credential_id, "type": "public-key"}],
+        }
+        self.assertEqual(_ctap(card, 0x02, base_assertion_request), b"\x36\x90\x00")
+        invalid_assertion_request = base_assertion_request | {
+            6: b"\x00" * 16,
+            7: 1,
+        }
+        self.assertEqual(_ctap(card, 0x02, invalid_assertion_request), b"\x33\x90\x00")
+        assertion_request = base_assertion_request | {
+            6: hmac_digest(token, assertion_hash, "sha256")[:16],
+            7: 1,
+        }
+        assertion_reply = _ctap(card, 0x02, assertion_request)
+        self.assertEqual(assertion_reply[0], 0x00)
+        assertion = cbor2.loads(assertion_reply[1:-2])
+        self.assertEqual(assertion[2][32] & 0x04, 0x04)
+        card.ctap.credentials[credential_id].private_key.public_key().verify(
+            assertion[3], assertion[2] + assertion_hash
+        )
+
     def test_unsupported_ctap_command_returns_ctap_error(self):
         card = Card()
         _select_ctap(card)
@@ -208,6 +370,18 @@ class CTAPSelection(unittest.TestCase):
         self.assertEqual(
             card.handle(bytes([0x80, 0x10, 0x00, 0x00, 0x01, 0xFF])), b"\x01\x90\x00"
         )
+
+
+class AppletSelection(unittest.TestCase):
+    def test_openpgp_commands_do_not_fall_through_to_otp_selection(self):
+        card = Card()
+        _select_openpgp(card)
+
+        reply = card.handle(bytes.fromhex("00CA006E00"))
+
+        self.assertEqual(reply[-2:], SW_OK)
+        self.assertEqual(reply[0], 0x6E)
+        self.assertIn(bytes.fromhex("D276000124010304F5F500BC614E0000"), reply)
 
 
 class BerLength(unittest.TestCase):
