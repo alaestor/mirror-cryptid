@@ -104,7 +104,12 @@ def reset_command(applet: str, identifier: str) -> list[str]:
         return tool.oct_invocation("system", "factory-reset", "--card", identifier)
 
     if applet == PIV:
-        return tool.ykman_invocation("--device", identifier, "piv", "reset")
+        # `-f`/`--force`: unlike `oct system factory-reset`, `ykman piv reset` prompts
+        # for an interactive "Proceed? [y/N]" confirmation without it -- something no
+        # PIN-like value this module delivers answers, so an unforced reset would hang
+        # (a real token) or consume the next role's own PIN-like value as a stray answer
+        # instead (the hardware double, confirmed empirically), not skip the prompt.
+        return tool.ykman_invocation("--device", identifier, "piv", "reset", "-f")
 
     raise Refused(f"'{applet}' has no known reset sequence")
 

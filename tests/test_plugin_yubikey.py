@@ -253,7 +253,9 @@ class Provision(unittest.TestCase):
             for step in provision.commands("piv", "device-42", {"pin": "654321"}):
                 step()
 
-        run.assert_called_once_with(["ykman", "--device", "device-42", "piv", "reset"])
+        run.assert_called_once_with(
+            ["ykman", "--device", "device-42", "piv", "reset", "-f"]
+        )
         run_stdin.assert_called_once_with(
             ["ykman", "--device", "device-42", "piv", "access", "change-pin"],
             ["123456", "654321"],
