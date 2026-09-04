@@ -3,7 +3,7 @@ tags:
   - type/plan/task
   - scope/ssh
   - scope/nix
-status: todo
+status: done
 blocked-by: []
 ---
 
@@ -106,16 +106,22 @@ estimate of stage 3's size.
 
 ## Stage 1 -- the spike (timeboxed; two sessions)
 
-- [ ] Stub a `CTAPApplet` that answers **only** `SELECT` of AID `A0 00 00 06 47 2F 00 01` with
+- [x] Stub a `CTAPApplet` that answers **only** `SELECT` of AID `A0 00 00 06 47 2F 00 01` with
       `U2F_V2`/`FIDO_2_0` and `SW_OK`, wire its AID into `reader/client.py`'s existing
       `_aid_matches` dispatch beside `_OPENPGP_AID`/`_PIV_AID`/`_OTP_AID`, and confirm
       `fido2-token -L` inside a live harness now lists a `pcsc://` device where it currently
       lists nothing.
-- [ ] Confirm the same for `ssh-keygen` itself, which is the claim that actually matters:
+- [x] Confirm the same for `ssh-keygen` itself, which is the claim that actually matters:
       `ssh-keygen -t ed25519-sk` should get *past* `device not found` and fail on a missing
       CTAP2 command instead. Check whether `SSH_SK_PROVIDER`/`-w` is needed or whether the
       built-in provider suffices -- the built-in one links the PC/SC-enabled libfido2, so it
       should, but confirm rather than assume.
+
+The spike passed on 2026-09-04. Inside the live harness, `fido2-token -L`
+listed `pcsc://slot0`. Pinned `ssh-keygen -t ed25519-sk` selected that device
+and failed at unimplemented `makeCredential` with `FIDO_ERR_INVALID_ARGUMENT`,
+not `device not found`. The built-in provider worked. No `SSH_SK_PROVIDER` or
+`-w` was needed.
 - [ ] If either answers no: record why, in this file, with the evidence; mark this task
       `dropped`; leave ADR-0052 and plan/09/05's caution standing, strengthened by a second
       independent finding rather than weakened.
@@ -150,7 +156,15 @@ estimate of stage 3's size.
       wrote it that way", not from the Java Card GPIO limit the ADR used, so it survives the
       amendment intact.
 
-## Stage 3 -- the responder (file as its own task(s) once stage 1 reports)
+## Follow-on work
+
+Stage 1 proved the PC/SC path. The responder is split so its protocol,
+credential, PIN, and fixture claims can fail independently.
+
+- [[plan/07-hardware-simulation/17-the-ctap2-applet-answers-get-info]]
+- [[plan/07-hardware-simulation/18-the-ctap2-applet-enrolls-and-uses-resident-credentials]]
+- [[plan/07-hardware-simulation/19-the-ctap2-applet-enforces-user-verification]]
+- [[plan/07-hardware-simulation/20-the-simulated-fido2-landing-closes-the-fixture]]
 
 - [ ] `CTAPApplet` proper: `NFCCTAP_MSG` (`INS '10'`) framing and CBOR request/response
       bodies for `authenticatorMakeCredential` (`0x01`), `authenticatorGetAssertion` (`0x02`),

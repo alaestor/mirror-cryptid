@@ -12,8 +12,11 @@ PIV applet's GET/PUT DATA, rather than depending on a real certificate.
 """
 
 import sys
+from io import BytesIO
 import unittest
 from pathlib import Path
+
+import cbor2
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware-double"))
 
@@ -28,6 +31,12 @@ def _select_piv(card):
     aid = bytes.fromhex("A000000308000010000100")
     header = bytes([0x00, 0xA4, 0x04, 0x00, len(aid)])
     assert card.handle(header + aid) == SW_OK
+
+
+def _select_ctap(card):
+    aid = bytes.fromhex("A0000006472F0001")
+    header = bytes([0x00, 0xA4, 0x04, 0x00, len(aid)])
+    return card.handle(header + aid)
 
 
 def _authenticate_management_key(card):
@@ -77,6 +86,128 @@ def _get_data(card, object_id: bytes) -> bytes:
         # short APDU's own Le) -- pass it straight through as the next GET RESPONSE's Le.
         reply = card.handle(bytes([0x00, 0xC0, 0x00, 0x00, reply[-1]]))
     return data + reply
+
+
+class CTAPSelection(unittest.TestCase):
+    def test_select_advertises_the_ctap2_version(self):
+        card = Card()
+
+        self.assertEqual(_select_ctap(card), b"FIDO_2_0\x90\x00")
+
+    def test_get_info_advertises_supported_capabilities(self):
+        card = Card()
+        _select_ctap(card)
+
+        reply = card.handle(bytes([0x80, 0x10, 0x00, 0x00, 0x01, 0x04]))
+
+        self.assertEqual(reply[0], 0x00)
+        self.assertEqual(reply[-2:], SW_OK)
+        self.assertEqual(
+            cbor2.loads(reply[1:-2]),
+            {
+                1: ["FIDO_2_0"],
+                2: ["credProtect"],
+                3: b"\x00" * 16,
+                4: {"rk": True, "up": True},
+            },
+        )
+
+    def test_make_credential_stores_an_ed25519_credential(self):
+        card = Card()
+        _select_ctap(card)
+        request = cbor2.dumps(
+            {
+                1: b"\x01" * 32,
+                2: {"id": "ssh:"},
+                3: {"id": b"alice"},
+                4: [{"alg": -8, "type": "public-key"}],
+            },
+            canonical=True,
+        )
+
+        reply = card.handle(
+            bytes([0x80, 0x10, 0x00, 0x00, len(request) + 1, 0x01]) + request
+        )
+
+        self.assertEqual(reply[0], 0x00)
+        self.assertEqual(reply[-2:], SW_OK)
+        result = cbor2.loads(reply[1:-2])
+        self.assertEqual(result[1], "none")
+        credential_id_length = int.from_bytes(result[2][53:55], "big")
+        credential_id = result[2][55 : 55 + credential_id_length]
+        self.assertIn(credential_id, card.ctap.credentials)
+
+        client_data_hash = b"\x02" * 32
+        assertion_request = cbor2.dumps(
+            {
+                1: "ssh:",
+                2: client_data_hash,
+                3: [{"id": credential_id, "type": "public-key"}],
+            },
+            canonical=True,
+        )
+        assertion_reply = card.handle(
+            bytes([0x80, 0x10, 0x00, 0x00, len(assertion_request) + 1, 0x02])
+            + assertion_request
+        )
+
+        self.assertEqual(assertion_reply[0], 0x00)
+        assertion = cbor2.loads(assertion_reply[1:-2])
+        card.ctap.credentials[credential_id].private_key.public_key().verify(
+            assertion[3], assertion[2] + client_data_hash
+        )
+
+        for rejected_request in (
+            {1: "ssh:wrong", 2: client_data_hash},
+            {
+                1: "ssh:",
+                2: client_data_hash,
+                3: [{"id": b"unknown", "type": "public-key"}],
+            },
+        ):
+            payload = cbor2.dumps(rejected_request, canonical=True)
+            rejected = card.handle(
+                bytes([0x80, 0x10, 0x00, 0x00, len(payload) + 1, 0x02]) + payload
+            )
+            self.assertEqual(rejected, b"\x2e\x90\x00")
+
+    def test_make_credential_returns_requested_credential_protection(self):
+        card = Card()
+        _select_ctap(card)
+        request = cbor2.dumps(
+            {
+                1: b"\x01" * 32,
+                2: {"id": "ssh:test"},
+                3: {"id": b"alice"},
+                4: [{"alg": -8, "type": "public-key"}],
+                6: {"credProtect": 2},
+                7: {"rk": True},
+            },
+            canonical=True,
+        )
+        reply = card.handle(
+            bytes([0x80, 0x10, 0x00, 0x00, len(request) + 1, 0x01]) + request
+        )
+
+        self.assertEqual(reply[0], 0x00)
+        auth_data = cbor2.loads(reply[1:-2])[2]
+        credential_id_length = int.from_bytes(auth_data[53:55], "big")
+        credential_id = auth_data[55 : 55 + credential_id_length]
+        credential = card.ctap.credentials[credential_id]
+        self.assertTrue(credential.discoverable)
+        self.assertEqual(credential.protection, 2)
+
+        decoder = cbor2.CBORDecoder(BytesIO(auth_data[55 + credential_id_length :]))
+        decoder.decode()  # COSE public key
+        self.assertEqual(decoder.decode(), {"credProtect": 2})
+
+    def test_unsupported_ctap_command_returns_ctap_error(self):
+        card = Card()
+        _select_ctap(card)
+
+        self.assertEqual(
+            card.handle(bytes([0x80, 0x10, 0x00, 0x00, 0x01, 0xFF])), b"\x01\x90\x00"
+        )
 
 
 class BerLength(unittest.TestCase):

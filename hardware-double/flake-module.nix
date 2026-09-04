@@ -15,7 +15,10 @@
       # the one Python interpreter both the responder and the reader run under, so it is
       # where that dependency is added -- `src/cryptid`'s own `dependencies = []` is
       # untouched by this, and this package is never on its import path.
-      responderPython = pkgs.python3.withPackages (ps: [ ps.cryptography ]);
+      responderPython = pkgs.python3.withPackages (ps: [
+        ps.cbor2
+        ps.cryptography
+      ]);
       # Exposed so `checks.unit` (modules/core/checks.nix) can run
       # `tests/test_hardware_double_responder.py` -- which imports `hardware-double/
       # responder` directly, not through this flake-module's own packaging -- under an

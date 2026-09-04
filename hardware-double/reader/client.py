@@ -52,7 +52,7 @@ import sys
 import threading
 import time
 
-from responder import CommandAPDU, OpenPGPApplet, OtpApplet, PIVApplet
+from responder import CTAPApplet, CommandAPDU, OpenPGPApplet, OtpApplet, PIVApplet
 from responder.apdu import SW_INS_NOT_SUPPORTED, response
 
 VPCD_HOST = "127.0.0.1"
@@ -117,6 +117,8 @@ _PIV_AID = bytes.fromhex("A000000308000010000100")
 # `yubikit.core.smartcard.AID.OTP` -- there is no NIST/ISO spec for it, only the
 # vendor's own client.
 _OTP_AID = bytes.fromhex("A0000005272001")
+# FIDO Alliance CTAP2 over ISO 7816-4 / PC/SC application AID.
+_CTAP_AID = bytes.fromhex("A0000006472F0001")
 
 
 def _aid_matches(selected: bytes, registered: bytes) -> bool:
@@ -182,7 +184,8 @@ class Card:
         self.openpgp = OpenPGPApplet()
         self.piv = PIVApplet()
         self.otp = OtpApplet()
-        self.selected: OpenPGPApplet | PIVApplet | OtpApplet | None = None
+        self.ctap = CTAPApplet()
+        self.selected: OpenPGPApplet | PIVApplet | OtpApplet | CTAPApplet | None = None
         self._chain_header: tuple[int, int, int, int] | None = None
         self._chain_data = b""
         self._pending_response = b""
@@ -192,6 +195,7 @@ class Card:
         self.openpgp.deselect()
         self.piv.deselect()
         self.otp.deselect()
+        self.ctap.deselect()
         self.selected = None
         self._chain_header = None
         self._chain_data = b""
@@ -243,11 +247,14 @@ class Card:
             if _aid_matches(apdu.data, _PIV_AID):
                 self.selected = self.piv
                 return response(b"", SW_OK)
-            if _aid_matches(apdu.data, _OTP_AID):
-                self.selected = self.otp
-                # Unlike OpenPGP/PIV, SELECT's own reply carries session state --
-                # see `OtpApplet.select_response`'s docstring.
-                return response(self.otp.select_response(), SW_OK)
+        if _aid_matches(apdu.data, _OTP_AID):
+            self.selected = self.otp
+            # Unlike OpenPGP/PIV, SELECT's own reply carries session state --
+            # see `OtpApplet.select_response`'s docstring.
+            return response(self.otp.select_response(), SW_OK)
+        if _aid_matches(apdu.data, _CTAP_AID):
+            self.selected = self.ctap
+            return response(self.ctap.select_response(), SW_OK)
             self.selected = None
             return response(b"", SW_FILE_NOT_FOUND)
         if self.selected is None:

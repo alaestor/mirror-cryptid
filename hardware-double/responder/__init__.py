@@ -6,8 +6,9 @@ for exactly what was verified against which specification.
 """
 
 from .apdu import CommandAPDU
+from .ctap import CTAPApplet
 from .openpgp import OpenPGPApplet
 from .otp import OtpApplet
 from .piv import PIVApplet
 
-__all__ = ["CommandAPDU", "OpenPGPApplet", "OtpApplet", "PIVApplet"]
+__all__ = ["CTAPApplet", "CommandAPDU", "OpenPGPApplet", "OtpApplet", "PIVApplet"]

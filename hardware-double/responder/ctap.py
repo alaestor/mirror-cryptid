@@ -1,0 +1,223 @@
+"""Stage-one CTAP2 applet double.
+
+The FIDO Alliance's PC/SC transport identifies an authenticator by selecting
+its registered AID.  This stub deliberately implements no CTAP command: it
+only supplies the version advertisement needed to distinguish an unselected
+card from a CTAP-capable one.  ``NFCCTAP_MSG`` belongs to the later responder
+task, after this transport spike proves that libfido2 and ssh-keygen reach the
+applet through PC/SC.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from hashlib import sha256
+from secrets import token_bytes
+
+import cbor2
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+from .apdu import SW_OK, CommandAPDU, response
+
+
+_NFCCTAP_MSG = 0x10
+_CTAP_GET_INFO = 0x04
+_CTAP_MAKE_CREDENTIAL = 0x01
+_CTAP_GET_ASSERTION = 0x02
+_CTAP_OK = b"\x00"
+_CTAP_ERR_INVALID_COMMAND = b"\x01"
+_CTAP_ERR_INVALID_PARAMETER = b"\x02"
+_CTAP_ERR_INVALID_CBOR = b"\x12"
+_CTAP_ERR_NO_CREDENTIALS = b"\x2e"
+_AAGUID = b"\x00" * 16
+
+
+@dataclass(frozen=True)
+class Credential:
+    """One discoverable Ed25519 credential held by the simulated applet."""
+
+    credential_id: bytes
+    rp_id: str
+    user_id: bytes
+    private_key: Ed25519PrivateKey
+    public_key: bytes
+    discoverable: bool
+    protection: int | None
+
+
+class CTAPApplet:
+    """A selected CTAP applet that answers GetInfo and MakeCredential."""
+
+    def __init__(self) -> None:
+        self.credentials: dict[bytes, Credential] = {}
+        self.sign_count = 0
+
+    def deselect(self) -> None:
+        """The stage-one applet has no session state to discard."""
+
+    def select_response(self) -> bytes:
+        """Return the CTAP2 version string advertised by the applet."""
+
+        return b"FIDO_2_0"
+
+    def handle(self, apdu: CommandAPDU) -> bytes:
+        """Answer the CTAP2 requests this stage models."""
+
+        if apdu.cla != 0x80 or apdu.ins != _NFCCTAP_MSG or apdu.p1 or apdu.p2:
+            return self._ctap_error(_CTAP_ERR_INVALID_COMMAND)
+        if not apdu.data:
+            return self._ctap_error(_CTAP_ERR_INVALID_COMMAND)
+
+        command, payload = apdu.data[0], apdu.data[1:]
+        if command == _CTAP_GET_INFO:
+            if payload:
+                return self._ctap_error(_CTAP_ERR_INVALID_PARAMETER)
+            return self._ctap_ok(self._get_info())
+        if command == _CTAP_MAKE_CREDENTIAL:
+            return self._make_credential(payload)
+        if command == _CTAP_GET_ASSERTION:
+            return self._get_assertion(payload)
+
+        return self._ctap_error(_CTAP_ERR_INVALID_COMMAND)
+
+    def _get_info(self) -> bytes:
+        return cbor2.dumps(
+            {
+                1: ["FIDO_2_0"],
+                2: ["credProtect"],
+                3: _AAGUID,
+                4: {"rk": True, "up": True},
+            },
+            canonical=True,
+        )
+
+    def _make_credential(self, payload: bytes) -> bytes:
+        try:
+            request = cbor2.loads(payload)
+            client_data_hash = request[1]
+            rp_id = request[2]["id"]
+            user_id = request[3]["id"]
+            algorithms = request[4]
+            extensions = request.get(6, {})
+            options = request.get(7, {})
+        except (KeyError, TypeError, cbor2.CBORDecodeError):
+            return self._ctap_error(_CTAP_ERR_INVALID_CBOR)
+
+        if (
+            not isinstance(client_data_hash, bytes)
+            or len(client_data_hash) != 32
+            or not isinstance(rp_id, str)
+            or not isinstance(user_id, bytes)
+            or not isinstance(extensions, dict)
+            or not isinstance(options, dict)
+            or not any(
+                parameter.get("alg") == -8
+                for parameter in algorithms
+                if isinstance(parameter, dict)
+            )
+        ):
+            return self._ctap_error(_CTAP_ERR_INVALID_PARAMETER)
+
+        protection = extensions.get("credProtect")
+        if protection is not None and protection not in (1, 2, 3):
+            return self._ctap_error(_CTAP_ERR_INVALID_PARAMETER)
+        discoverable = options.get("rk", False) is True
+
+        private_key = Ed25519PrivateKey.generate()
+        public_key = private_key.public_key().public_bytes(
+            Encoding.Raw, PublicFormat.Raw
+        )
+        credential_id = token_bytes(32)
+        credential = Credential(
+            credential_id,
+            rp_id,
+            user_id,
+            private_key,
+            public_key,
+            discoverable,
+            protection,
+        )
+        self.credentials[credential_id] = credential
+
+        cose_key = {1: 1, 3: -8, -1: 6, -2: public_key}
+        auth_data = (
+            sha256(rp_id.encode()).digest()
+            + bytes([0x41 | (0x80 if protection is not None else 0)])
+            + b"\x00\x00\x00\x00"
+            + _AAGUID
+            + len(credential_id).to_bytes(2, "big")
+            + credential_id
+            + cbor2.dumps(cose_key, canonical=True)
+        )
+        if protection is not None:
+            auth_data += cbor2.dumps({"credProtect": protection}, canonical=True)
+        return self._ctap_ok(
+            cbor2.dumps({1: "none", 2: auth_data, 3: {}}, canonical=True)
+        )
+
+    def _get_assertion(self, payload: bytes) -> bytes:
+        try:
+            request = cbor2.loads(payload)
+            rp_id = request[1]
+            client_data_hash = request[2]
+            allow_list = request.get(3)
+        except (KeyError, TypeError, cbor2.CBORDecodeError):
+            return self._ctap_error(_CTAP_ERR_INVALID_CBOR)
+
+        if (
+            not isinstance(rp_id, str)
+            or not isinstance(client_data_hash, bytes)
+            or len(client_data_hash) != 32
+        ):
+            return self._ctap_error(_CTAP_ERR_INVALID_PARAMETER)
+
+        credential = self._find_credential(rp_id, allow_list)
+        if credential is None:
+            return self._ctap_error(_CTAP_ERR_NO_CREDENTIALS)
+
+        self.sign_count += 1
+        auth_data = (
+            sha256(rp_id.encode()).digest()
+            + b"\x01"
+            + self.sign_count.to_bytes(4, "big")
+        )
+        signature = credential.private_key.sign(auth_data + client_data_hash)
+        result: dict[int, object] = {
+            1: {"id": credential.credential_id, "type": "public-key"},
+            2: auth_data,
+            3: signature,
+        }
+        if allow_list is None:
+            result[4] = {"id": credential.user_id}
+        return self._ctap_ok(cbor2.dumps(result, canonical=True))
+
+    def _find_credential(self, rp_id: str, allow_list: object) -> Credential | None:
+        if allow_list is None:
+            return next(
+                (
+                    credential
+                    for credential in self.credentials.values()
+                    if credential.rp_id == rp_id
+                ),
+                None,
+            )
+        if not isinstance(allow_list, list):
+            return None
+        for descriptor in allow_list:
+            if not isinstance(descriptor, dict) or not isinstance(
+                descriptor.get("id"), bytes
+            ):
+                continue
+            credential = self.credentials.get(descriptor["id"])
+            if credential is not None and credential.rp_id == rp_id:
+                return credential
+        return None
+
+    @staticmethod
+    def _ctap_ok(payload: bytes) -> bytes:
+        return response(_CTAP_OK + payload, SW_OK)
+
+    @staticmethod
+    def _ctap_error(code: bytes) -> bytes:
+        return response(code, SW_OK)
