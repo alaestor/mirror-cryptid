@@ -138,6 +138,7 @@ class AtomicCommit(Store):
         with self.assertRaises(Refused):
             with generations.stage(self.artifact, written="20250714T093000") as staging:
                 staging.number = 1
+        self.assertFalse(staging.path.exists())
 
 
 class MetadataFile(Store):

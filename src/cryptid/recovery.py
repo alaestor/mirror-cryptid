@@ -19,6 +19,9 @@ run — accepted rather than solved, since detecting that would mean detecting t
 no-lock-in exists to permit (threat-model.md).
 """
 
+import os
+import tempfile
+
 from . import plugins
 from .home import Home
 from .manifest import Manifest
@@ -83,4 +86,16 @@ def section(step: Step) -> str:
 
 def write(manifest: Manifest, home: Home, container: Vault) -> None:
     """Put it beside the container it opens, in the clear, where it survives the vault."""
-    home.recovery.write_text(render(manifest, home, container))
+    home.recovery.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(
+        dir=home.recovery.parent, prefix=f".{home.recovery.name}.", suffix=".tmp"
+    )
+    try:
+        with os.fdopen(descriptor, "w") as output:
+            output.write(render(manifest, home, container))
+            output.flush()
+            os.fsync(output.fileno())
+        os.replace(temporary, home.recovery)
+    finally:
+        if os.path.exists(temporary):
+            os.unlink(temporary)

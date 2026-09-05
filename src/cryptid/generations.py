@@ -209,6 +209,8 @@ def stage(
     staging.path.mkdir(parents=True)
     try:
         yield staging
+        if staging.generation is None:
+            staging.commit()
     except BaseException:
         shutil.rmtree(staging.path, ignore_errors=True)
         for ancestor in created_ancestors:
@@ -220,9 +222,6 @@ def stage(
                 # directories this call alone made are its business to remove.
                 break
         raise
-
-    if staging.generation is None:
-        staging.commit()
 
 
 def prunable(

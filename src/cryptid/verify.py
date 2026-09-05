@@ -272,8 +272,8 @@ def no_secret_outside_the_vault(
 
     try:
         public = home.artifact("public", target.type, target.name)
-    except Refused:
-        return []
+    except (Refused, ValueError):
+        created = datetime.strptime(current.written, generations.TIMESTAMP).replace(tzinfo=UTC)
 
     leaked = [
         path
