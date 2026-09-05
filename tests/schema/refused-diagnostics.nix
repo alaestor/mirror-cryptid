@@ -1,0 +1,36 @@
+{
+  age-algorithm-outside-enum = "brainpoolp512";
+  age-encrypt-seals-to-no-openable-recipient = "names no recipient";
+  age-group-incompatible-algorithms = "incompatible algorithms";
+  age-unsupported-purpose = "does not implement";
+  credential-reference-cycle = "is part of a dependency cycle";
+  dangling-plugin-reference = "not declared";
+  devices-empty-provision-block = "empty";
+  devices-stranded-transport = "disables every transport";
+  devices-unselected-pin-producer = "names no producer";
+  group-dangling-member = "names credentials that are not declared";
+  group-exposure-policy = "allows at most";
+  group-incompatible-algorithms = "incompatible algorithms";
+  group-mixed-types = "mix credential types";
+  group-unpublished-recipe = "does not publish";
+  landing-generate-on-card-twice = "but another landing of";
+  landing-undeclared-credential = "not declared";
+  landing-undeclared-device = "not declared";
+  landing-unpublished-recipe = "does not publish";
+  no-algorithm = "config.algorithm";
+  no-rotation-cadence = "rotationCadence";
+  no-schema-version = "schemaVersion";
+  output-cycle = "is part of a dependency cycle";
+  output-dangling-input = "not declared";
+  output-unpublished-mechanism = "no installed plugin publishes";
+  pgp-certified-by-generate-on-card-sign = "co-resident";
+  pgp-sig-slot-collision = "SIG slot";
+  settings-unknown-diagnostic = "does not have";
+  ssh-group-mutually-encryptable = "does not publish";
+  ssh-unsupported-purpose = "does not implement";
+  undeclared-identity = "not declared";
+  undeclared-option = "Did you mean";
+  unknown-type = "is not of type";
+  unknown-vault-provider = "is not of type";
+  unsupported-purpose = "does not implement";
+}
