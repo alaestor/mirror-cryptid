@@ -556,7 +556,7 @@ class Surface(Plugged):
         code, printed = self.invoke("plan", "alice/primary")
 
         self.assertEqual(code, 0)
-        self.assertEqual([call["verb"] for call in self.calls()], ["plan"])
+        self.assertEqual([call["verb"] for call in self.calls()], ["plan", "describe"])
         self.assertIn("mint a new key", printed)
 
     def test_plan_marks_consequential_work_differently_from_routine_work(self):
@@ -570,6 +570,19 @@ class Surface(Plugged):
 
         self.assertTrue(consequential.startswith("! "))
 
+    def test_apply_refuses_an_unknown_plugin_contract_before_mutation(self):
+        self.answers(contract=999, actions=DERIVED)
+        code, _ = self.invoke("apply", "alice/primary")
+        self.assertEqual(code, 1)
+        self.assertNotIn("apply", [call["verb"] for call in self.calls()])
+
+    def test_apply_refuses_a_plan_beyond_its_declared_ceiling(self):
+        self.answers(requires=["vault-unlocked"], actions=DERIVED)
+        with patch.object(plugins, "ceiling", return_value={"plan": ()}):
+            code, _ = self.invoke("apply", "alice/primary")
+        self.assertEqual(code, 1)
+        self.assertNotIn("apply", [call["verb"] for call in self.calls()])
+
     def test_apply_plans_every_target_before_it_applies_any(self):
         self.answers(actions=DERIVED)
 
@@ -578,7 +591,7 @@ class Surface(Plugged):
         self.assertEqual(code, 0)
         # `recover` follows, for the runbook; what this pins is that no target is
         # applied until every target has been planned.
-        called = [call["verb"] for call in self.calls()]
+        called = [call["verb"] for call in self.calls() if call["verb"] != "describe"]
 
         self.assertEqual(called[:4], ["plan", "plan", "apply", "apply"])
 
@@ -844,7 +857,11 @@ class Cascade(Plugged):
         code, printed = self.invoke("plan", "alice/one")
 
         self.assertEqual(code, 0)
-        targets = [call["request"]["target"]["name"] for call in self.calls()]
+        targets = [
+            call["request"]["target"]["name"]
+            for call in self.calls()
+            if call["verb"] == "plan"
+        ]
         self.assertEqual(targets, ["alice/one", "alice/pair"])
         self.assertIn("cascade -> alice/pair", printed)
 
@@ -877,7 +894,11 @@ class Cascade(Plugged):
         code, printed = self.invoke("plan", "alice/pair")
 
         self.assertEqual(code, 0)
-        targets = [call["request"]["target"]["name"] for call in self.calls()]
+        targets = [
+            call["request"]["target"]["name"]
+            for call in self.calls()
+            if call["verb"] == "plan"
+        ]
         self.assertEqual(targets, ["alice/pair"])
         self.assertNotIn("cascade ->", printed)
 

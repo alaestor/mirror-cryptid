@@ -291,13 +291,23 @@ def report(
         )
 
 
+def planned(
+    targets: tuple[Target, ...], manifest: Manifest, home: Home
+) -> list[plugins.Answer]:
+    """Ask and validate every non-mutating plan answer before proceeding."""
+    answers = [plugins.ask("plan", target, manifest, home) for target in targets]
+    for answer in answers:
+        plugins.precheck("plan", answer, answer.target.plugin, home)
+    return answers
+
+
 def run_plan(home: Home, targets: list[str], print_commands: bool = False) -> int:
     manifest = Manifest.read(home)
     start = manifest.resolve_all(targets)
     resolved = ordering.by_applet(cascade.downstream(start, manifest), home)
     print_cascade(start, resolved)
 
-    answers = [plugins.ask("plan", target, manifest, home) for target in resolved]
+    answers = planned(resolved, manifest, home)
 
     report(answers, session.Budget.of(answers), manifest, home, print_commands)
 
@@ -369,7 +379,7 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
 
     # `plan` first, always: it is the verb that cannot mutate, and its answer is where the
     # interaction budget and the refusal that gates everything else come from.
-    answers = [plugins.ask("plan", target, manifest, home) for target in resolved]
+    answers = planned(resolved, manifest, home)
     budget = session.Budget.of(answers)
 
     report(answers, budget, manifest, home)
