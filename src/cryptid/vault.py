@@ -15,6 +15,8 @@ which is the assumption tangled through every path the legacy scripts touched. O
 vault is just a folder path. See docs/state.md, ADR-0014, and ADR-0027.
 """
 
+import hashlib
+import json
 import os
 from abc import ABC, abstractmethod
 from collections.abc import Callable
@@ -31,6 +33,48 @@ class VaultError(Exception):
 
 
 PASSPHRASE_ENV = "CRYPTID_VAULT_PASSPHRASE"
+LINEAGE = ".cryptid-vault-lineage.json"
+
+
+def lineage_path(home: Home) -> Path:
+    return home.private / LINEAGE
+
+
+
+def digest(path: Path) -> str:
+    hashed = hashlib.sha256()
+    with path.open("rb") as source:
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            hashed.update(block)
+    return hashed.hexdigest()
+
+
+def record_lineage(home: Home, container: "Vault") -> None:
+    """Bind the open private tree to the encrypted artifact that produced it."""
+    if not home.vault_is_open:
+        raise VaultError("cannot record lineage while the vault is closed")
+    payload = {"container": container.container.name, "digest": digest(container.container)}
+    destination = lineage_path(home)
+    temporary = destination.with_name(f".{destination.name}.tmp")
+    temporary.write_text(json.dumps(payload, sort_keys=True) + "\n")
+    os.replace(temporary, destination)
+
+
+def validate_lineage(home: Home, container: "Vault") -> None:
+    """Refuse a private tree not known to come from the current vault artifact."""
+    if not home.vault_is_open:
+        raise VaultError("the vault is closed; no private lineage is available")
+    source = lineage_path(home)
+    try:
+        payload = json.loads(source.read_text())
+    except (OSError, json.JSONDecodeError) as error:
+        raise VaultError(f"missing or invalid vault lineage manifest: {source}") from error
+    if not isinstance(payload, dict):
+        raise VaultError("invalid vault lineage manifest")
+    if payload.get("container") != container.container.name:
+        raise VaultError("private vault lineage names a different container")
+    if payload.get("digest") != digest(container.container):
+        raise VaultError("private vault lineage conflicts with the current container")
 
 T = TypeVar("T")
 

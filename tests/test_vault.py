@@ -10,6 +10,7 @@ is the whole reason the interface exists.
 import os
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -348,3 +349,29 @@ class Reporting(Backed):
 
         self.vault.open("hunter2")
         self.assertIn("open at", self.vault.status().describe())
+
+
+class Lineage(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home = Home(Path(directory.name))
+        self.home.create()
+        self.home.private.mkdir()
+        container = self.home.root / "vault.fake"
+        container.write_bytes(b"encrypted")
+        self.container = SimpleNamespace(container=container)
+
+    def test_recorded_lineage_validates_its_source_artifact(self):
+        vault.record_lineage(self.home, self.container)
+        vault.validate_lineage(self.home, self.container)
+
+    def test_changed_source_artifact_refuses_the_private_tree(self):
+        vault.record_lineage(self.home, self.container)
+        self.container.container.write_bytes(b"different encrypted artifact")
+        with self.assertRaises(vault.VaultError):
+            vault.validate_lineage(self.home, self.container)
+
+    def test_missing_lineage_refuses_the_private_tree(self):
+        with self.assertRaises(vault.VaultError):
+            vault.validate_lineage(self.home, self.container)
