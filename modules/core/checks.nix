@@ -100,7 +100,13 @@ top@{ inputs, ... }:
         touch $out
       '';
 
-      checks.format = pkgs.runCommandLocal "check-format" { } ''
+        checks.lint = pkgs.runCommandLocal "check-lint" { } ''
+          cd ${inputs.self}
+          ${lib.getExe pkgs.ruff} check src tests hardware-double
+          touch $out
+        '';
+
+        checks.format = pkgs.runCommandLocal "check-format" { } ''
         cp --recursive --no-preserve=mode ${inputs.self} source
         cd source
         export HOME=$PWD

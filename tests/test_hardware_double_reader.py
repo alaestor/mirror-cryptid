@@ -94,7 +94,7 @@ def _authenticate_management_key(card):
         bytes([0x00, 0x87, 0x03, 0x9B, 0x04]) + b"\x7c\x02\x80\x00"
     )
     # The double's own deterministic witness (piv.py's own comment): bytes(range(1, 9)).
-    from responder.des import triple_des_ecb_decrypt, triple_des_ecb_encrypt
+    from responder.des import triple_des_ecb_decrypt
 
     default_key = bytes.fromhex("010203040506070801020304050607080102030405060708")
     encrypted_witness = witness_request[4:12]

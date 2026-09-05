@@ -1941,7 +1941,7 @@ class LandingProof(LandingFixtures, Plugin):
             ) as sq,
             patch.object(
                 plugin_pgp.tool, "gpg", return_value="encrypted material"
-            ) as gpg,
+            ),
             patch.object(
                 plugin_pgp.tool,
                 "run_fd_paths",

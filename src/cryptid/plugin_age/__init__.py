@@ -65,4 +65,4 @@ call site regardless of which module makes it — the same guarantee a single fi
 free.
 """
 
-from .cli import main
+from .cli import main as main

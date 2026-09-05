@@ -64,4 +64,4 @@ run`), so a test that patches e.g. `plugin_ssh.tool.run` reaches every call site
 of which module makes it.
 """
 
-from .cli import main
+from .cli import main as main

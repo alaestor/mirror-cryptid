@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cryptid import conformance, manifest, plugins
+from cryptid import conformance, plugins
 from cryptid.manifest import Manifest, Target
 
 from fakes import Plugged

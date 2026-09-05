@@ -21,7 +21,6 @@ runnable outside that check and is the same shape by construction.
 import copy
 import json
 import os
-import shlex
 import shutil
 import stat
 import subprocess

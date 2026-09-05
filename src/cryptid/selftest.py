@@ -290,7 +290,7 @@ def check_age_keygen_postquantum(work: Path) -> str:
             f"plugin's `probe` reads the algorithm from: {recipient}"
         )
 
-    return f"generated a post-quantum identity; recipient carries the expected prefix"
+    return "generated a post-quantum identity; recipient carries the expected prefix"
 
 
 def check_age_encrypt_decrypt(work: Path) -> str:

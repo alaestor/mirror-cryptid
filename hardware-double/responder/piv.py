@@ -113,7 +113,7 @@ from .apdu import (
     sw_retries_remaining,
     tlv,
 )
-from .des import triple_des_ecb_decrypt, triple_des_ecb_encrypt
+from .des import triple_des_ecb_encrypt
 
 _DEFAULT_PIN = b"123456\xff\xff"
 _DEFAULT_PUK = b"12345678"

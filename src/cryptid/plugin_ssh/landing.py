@@ -38,7 +38,6 @@ from ..home import Home
 from ..manual import Command, Step
 from . import scope, sign, tool
 from .constants import (
-    APPLET,
     GENERATE_ON_CARD,
     LANDING_RECORD,
     PRIVATE,
