@@ -5,11 +5,18 @@ Path placement is derived from an artifact's class and type rather than declared
 its box, and secret material written while `private/` is not there to hold it.
 """
 
+import multiprocessing
 import tempfile
 import unittest
 from pathlib import Path
 
 from cryptid.home import Home, Refused, artifact_name
+
+
+def hold_mutation_lock(root, ready, release):
+    with Home(root).mutate():
+        ready.set()
+        release.wait()
 
 
 class Layout(unittest.TestCase):
@@ -60,6 +67,20 @@ class Layout(unittest.TestCase):
             with self.assertRaises(Refused):
                 with self.home.mutate():
                     pass
+
+    def test_a_competing_process_is_refused_while_the_lock_is_held(self):
+        ready = multiprocessing.Event()
+        release = multiprocessing.Event()
+        process = multiprocessing.Process(
+            target=hold_mutation_lock, args=(self.root, ready, release)
+        )
+        process.start()
+        self.addCleanup(process.join)
+        self.assertTrue(ready.wait(timeout=5))
+        with self.assertRaises(Refused):
+            with self.home.mutate():
+                pass
+        release.set()
 
 
 class Names(unittest.TestCase):
