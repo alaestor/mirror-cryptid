@@ -7,7 +7,7 @@
       "recipe": "generate-on-card",
       "credential": "alice/primary",
       "device": "double",
-      "serial": "1",
+      "serial": "12345678",
       "config": {
         "touchPolicy": "Off"
       }

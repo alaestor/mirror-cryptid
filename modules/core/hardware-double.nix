@@ -34,7 +34,11 @@
             exit 2
           fi
           export CRYPTID_CONFORMANCE_TIERS=simulated
-          exec "$HARNESS_RUN" -- "$READER_RUN" -- "$CRYPTID_RUN" conformance "$@"
+          status=0
+          for fixture in "$@"; do
+            "$HARNESS_RUN" -- "$READER_RUN" -- "$CRYPTID_RUN" conformance "$fixture" || status=1
+          done
+          exit "$status"
         '';
       };
 

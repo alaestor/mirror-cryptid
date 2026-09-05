@@ -96,7 +96,8 @@ top@{ inputs, ... }:
           ${config.cryptid.schemaEvaluator} > "$CRYPTID_TEST_MANIFEST"
         cd ${inputs.self}
         PYTHONPATH=src ${lib.getExe config.packages.hardware-double-python} -m unittest discover \
-          --start-directory tests --top-level-directory tests 2>&1 | tee $out
+          --start-directory tests --top-level-directory tests
+        touch $out
       '';
 
       checks.format = pkgs.runCommandLocal "check-format" { } ''
