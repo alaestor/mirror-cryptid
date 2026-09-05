@@ -200,7 +200,6 @@ def refresh(home: Home, container: vault.Vault) -> None:
 
 def run_vault(home: Home, verb: str) -> int:
     container = open_vault(home)
-
     match verb:
         case "status":
             print(container.status().describe())
@@ -382,6 +381,7 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     answers = planned(resolved, manifest, home)
     budget = session.Budget.of(answers)
 
+    applied_any = False
     report(answers, budget, manifest, home)
 
     if any(answer.is_generative for answer in answers) and not assume_yes:
@@ -398,7 +398,8 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
         interaction.prepare(budget)
 
         for answer in answers:
-            applied = plugins.ask(
+            try:
+                applied = plugins.ask(
                 "apply",
                 answer.target,
                 manifest,
@@ -406,8 +407,13 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
                 # This target's own declared requirements, never the invocation's whole
                 # keyring: a `pgp` apply has no business seeing the PIN a device secret
                 # elsewhere in the same run resolved.
-                **interaction.for_target(answer.requires),
-            )
+                    **interaction.for_target(answer.requires),
+                )
+            except BaseException:
+                if applied_any:
+                    refresh(home, container)
+                raise
+            applied_any = True
             for action in applied.actions:
                 print(f"{answer.target.name}: {action.summary}")
 

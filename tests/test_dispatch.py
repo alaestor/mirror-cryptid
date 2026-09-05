@@ -595,6 +595,15 @@ class Surface(Plugged):
 
         self.assertEqual(called[:4], ["plan", "plan", "apply", "apply"])
 
+    def test_partial_apply_refreshes_the_runbook_before_propagating_failure(self):
+        self.answers(actions=DERIVED)
+        with patch.dict(os.environ, {"FAKE_FAIL_TARGET": "apply:alice/laptop"}):
+            code, _ = self.invoke("apply", "alice/primary", "alice/laptop")
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            [call["verb"] for call in self.calls()].count("recover"), 2
+        )
+
     def test_generative_work_is_not_applied_without_an_answer(self):
         self.answers(actions=GENERATIVE)
 

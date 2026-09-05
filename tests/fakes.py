@@ -30,7 +30,7 @@ secrets = {
 with open(os.environ["FAKE_LOG"], "a") as log:
     log.write(json.dumps({"verb": verb, "request": request, "secrets": secrets}) + "\\n")
 
-if os.environ.get("FAKE_FAIL") == verb:
+if os.environ.get("FAKE_FAIL") == verb or os.environ.get("FAKE_FAIL_TARGET") == f"{verb}:{request['target']['name']}":
     print("the plugin refused", file=sys.stderr)
     raise SystemExit(1)
 
