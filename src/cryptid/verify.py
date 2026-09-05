@@ -272,8 +272,8 @@ def no_secret_outside_the_vault(
 
     try:
         public = home.artifact("public", target.type, target.name)
-    except (Refused, ValueError):
-        created = datetime.strptime(current.written, generations.TIMESTAMP).replace(tzinfo=UTC)
+    except Refused:
+        return []
 
     leaked = [
         path
@@ -416,8 +416,8 @@ def rotation_overdue(target: Target, home: Home) -> list[Finding]:
         created = datetime.strptime(
             current.metadata().created, generations.TIMESTAMP
         ).replace(tzinfo=UTC)
-    except Refused:
-        return []
+    except (Refused, ValueError):
+        created = datetime.strptime(current.written, generations.TIMESTAMP).replace(tzinfo=UTC)
 
     age = datetime.now(UTC) - created
     cadence_text = target.attributes["rotationCadence"]

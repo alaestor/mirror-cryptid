@@ -371,6 +371,16 @@ class RotationOverdue(unittest.TestCase):
         self.assertEqual(findings[0].level, verify.Level.WARNING)
         self.assertIn("past its 13mo cadence", findings[0].message)
 
+    def test_invalid_hand_edited_metadata_uses_the_generation_timestamp(self):
+        old = (datetime.now(UTC) - timedelta(days=400)).strftime(generations.TIMESTAMP)
+        self.create(old)
+        artifact = self.home.artifact("public", "fake", "alice/primary")
+        (generations.current(artifact).path / generations.METADATA).write_text(
+            "created: not-a-timestamp\n"
+        )
+        findings = verify.rotation_overdue(self.target(cadence="13mo"), self.home)
+        self.assertEqual(findings[0].level, verify.Level.WARNING)
+
     def test_a_non_credentials_target_is_not_this_functions_business(self):
         target = manifest.Target(
             name="alice/token/yubikey-primary",
