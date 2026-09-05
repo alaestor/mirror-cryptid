@@ -101,14 +101,17 @@ def round_trip(private: Path, line: str) -> tuple[bool, str]:
     return True, "signed and verified a fresh random challenge with its own key"
 
 
-def round_trip_members(lines: dict[str, str], home: Home) -> tuple[bool, str]:
+def round_trip_members(
+    lines: dict[str, str], home: Home, producers: dict[str, str] | None = None
+) -> tuple[bool, str]:
     """Prove every member's grant, against the line the merged file itself carries.
 
     Deliberately not one shared operation: see this module's own docstring. Each member
     signs its own fresh challenge, because there is nothing for them to share.
     """
     for member, line in lines.items():
-        secret = generations.current(scope.secret_artifact(home, member))
+        producer = (producers or {}).get(member, member)
+        secret = generations.current(scope.secret_artifact(home, producer))
 
         if secret is None or not (secret.path / PRIVATE).is_file():
             return False, f"member '{member}' has no private key to sign with"

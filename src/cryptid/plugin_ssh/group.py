@@ -11,7 +11,7 @@ owes an answer to; guessing here would answer it in code before anyone decided.
 from pathlib import Path
 from typing import Any
 
-from .. import generations
+from .. import artifact, generations
 from ..home import Home
 from ..manual import Command, Step
 from . import scope, sign
@@ -30,7 +30,9 @@ def member_names(members: list[dict[str, Any]]) -> list[str]:
     return [member["name"] for member in members]
 
 
-def member_lines(home: Home, members: list[str]) -> dict[str, str]:
+def member_lines(
+    home: Home, members: list[str], schema: dict[str, Any] | None = None
+) -> dict[str, str]:
     """Each member's current public line, in declaration order.
 
     Reads only the always-public half of each member, so materializing a group never needs
@@ -46,7 +48,8 @@ def member_lines(home: Home, members: list[str]) -> dict[str, str]:
     lines = {}
 
     for member in members:
-        public = generations.current(scope.public_artifact(home, member))
+        producer = artifact.credential_artifact_name(schema or {}, member, "public")
+        public = generations.current(scope.public_artifact(home, producer))
 
         if public is None:
             raise NotReady(f"group member '{member}' has no public key yet")
@@ -107,7 +110,7 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     members = member_names(attributes["members"])
 
     try:
-        content = merged_text(member_lines(home, members))
+        content = merged_text(member_lines(home, members, request["schema"]))
     except NotReady as error:
         return {
             "requires": [],
@@ -164,7 +167,7 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
     members = member_names(attributes["members"])
 
     try:
-        lines = member_lines(home, members)
+        lines = member_lines(home, members, request["schema"])
     except NotReady as error:
         return {
             "requires": [],
@@ -198,7 +201,13 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
         (staged.path / attributes["output"]).write_text(content)
 
         if gated:
-            proved, reason = sign.round_trip_members(lines, home)
+            producers = {
+                member: artifact.credential_artifact_name(
+                    request["schema"], member, "secret"
+                )
+                for member in members
+            }
+            proved, reason = sign.round_trip_members(lines, home, producers)
             if not proved:
                 raise Refused(f"materialization failed its own proof: {reason}")
 
@@ -250,7 +259,9 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
     if observed["keys"] is not None:
         try:
             expected = list(
-                member_lines(home, member_names(attributes["members"])).values()
+                member_lines(
+                    home, member_names(attributes["members"]), request["schema"]
+                ).values()
             )
         except Refused as error:
             findings.append(
@@ -331,7 +342,13 @@ def group_proof(request: dict[str, Any]) -> dict[str, Any]:
             ),
         }
 
-    proved, reason = sign.round_trip_members(dict(zip(members, written)), home)
+    producers = {
+        member: artifact.credential_artifact_name(request["schema"], member, "secret")
+        for member in members
+    }
+    proved, reason = sign.round_trip_members(
+        dict(zip(members, written)), home, producers
+    )
 
     return {"result": "proved" if proved else "failed", "reason": reason}
 

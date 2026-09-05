@@ -67,7 +67,12 @@ def _incompatible_recipients_diagnosis(output: Path) -> str:
     return "clashing recipients: " + ", ".join(labelled)
 
 
-def round_trip_group(output: Path, home: Home, members: list[str]) -> tuple[bool, str]:
+def round_trip_group(
+    output: Path,
+    home: Home,
+    members: list[str],
+    producers: dict[str, str] | None = None,
+) -> tuple[bool, str]:
     """Encrypt once to the merged file, decrypt with every member's own identity.
 
     Meaningful the same way a lone credential's self round trip is: it asks `age` rather
@@ -86,7 +91,8 @@ def round_trip_group(output: Path, home: Home, members: list[str]) -> tuple[bool
         return False, str(error)
 
     for member in members:
-        secret = generations.current(secret_artifact(home, member))
+        producer = (producers or {}).get(member, member)
+        secret = generations.current(secret_artifact(home, producer))
 
         if secret is None or not (secret.path / IDENTITY).is_file():
             return False, f"member '{member}' has no identity to decrypt with"

@@ -625,6 +625,24 @@ class Group(Plugin):
     def merged(self):
         return generations.current(self.home.artifact("public", "age", "recipients"))
 
+    def move_member_artifacts_to_landing(self, member: str, landing: str) -> None:
+        self.schema["credentials"][member]["exposure"] = "hardware"
+        self.schema.setdefault("landings", {})[landing] = {
+            "credential": member,
+            "artifacts": {"public": ["recipient.txt"], "secret": ["identity.txt"]},
+        }
+        self.manifest = manifest.Manifest(self.schema)
+
+        for side in ("public", "secret"):
+            source = self.home.artifact(side, "age", member)
+            current = generations.current(source)
+            assert current is not None
+            with generations.stage(self.home.artifact(side, "age", landing)) as staging:
+                for owned in current.files():
+                    shutil.copy2(owned, staging.path / owned.name)
+                staging.commit()
+            shutil.rmtree(source)
+
     def test_plan_never_requires_the_vault(self):
         # Merging reads only public recipients, so unlike minting it never has to declare
         # the vault, closed or not.
@@ -737,6 +755,17 @@ class Group(Plugin):
         answered = self.run_verb("proof", "recipients")
 
         self.assertEqual(answered["result"], "proved")
+
+    def test_apply_and_proof_use_a_hardware_members_landing_artifacts(self):
+        self.move_member_artifacts_to_landing(GROUP_MEMBERS[0], "hardware/group-one")
+
+        self.run_verb("apply", "recipients")
+
+        self.assertIn(
+            f"# {GROUP_MEMBERS[0]}",
+            (self.merged().path / "recipients.txt").read_text(),
+        )
+        self.assertEqual(self.run_verb("proof", "recipients")["result"], "proved")
 
     def test_core_resolves_and_dispatches_a_group(self):
         # The whole loop: core's own `resolve`, its dispatcher, a real executable.

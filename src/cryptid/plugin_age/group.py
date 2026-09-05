@@ -5,7 +5,7 @@ credential."""
 from pathlib import Path
 from typing import Any
 
-from .. import generations
+from .. import artifact, generations
 from ..home import Home
 from ..manual import Command, Step
 from . import roundtrip, scope
@@ -24,7 +24,9 @@ def member_names(members: list[dict[str, Any]]) -> list[str]:
     return [member["name"] for member in members]
 
 
-def group_recipients(home: Home, members: list[str]) -> list[str]:
+def group_recipients(
+    home: Home, members: list[str], schema: dict[str, Any] | None = None
+) -> list[str]:
     """Each member's current recipient, in declaration order.
 
     Reads only the always-public `recipient.txt` half of each member (the file an age
@@ -40,7 +42,8 @@ def group_recipients(home: Home, members: list[str]) -> list[str]:
     recipients = []
 
     for member in members:
-        public = generations.current(scope.public_artifact(home, member))
+        producer = artifact.credential_artifact_name(schema or {}, member, "public")
+        public = generations.current(scope.public_artifact(home, producer))
 
         if public is None:
             raise NotReady(f"group member '{member}' has no recipient to merge yet")
@@ -97,7 +100,7 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     members = member_names(attributes["members"])
 
     try:
-        recipients = group_recipients(home, members)
+        recipients = group_recipients(home, members, request["schema"])
     except NotReady as error:
         return {
             "requires": [],
@@ -152,7 +155,7 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
     members = member_names(attributes["members"])
 
     try:
-        recipients = group_recipients(home, members)
+        recipients = group_recipients(home, members, request["schema"])
     except NotReady as error:
         return {
             "requires": [],
@@ -187,7 +190,15 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
         output.write_text(content)
 
         if gated:
-            proved, reason = roundtrip.round_trip_group(output, home, members)
+            producers = {
+                member: artifact.credential_artifact_name(
+                    request["schema"], member, "secret"
+                )
+                for member in members
+            }
+            proved, reason = roundtrip.round_trip_group(
+                output, home, members, producers
+            )
             if not proved:
                 raise Refused(f"materialization failed its own proof: {reason}")
 
@@ -239,7 +250,9 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
 
     if observed["recipients"] is not None:
         try:
-            expected = group_recipients(home, member_names(attributes["members"]))
+            expected = group_recipients(
+                home, member_names(attributes["members"]), request["schema"]
+            )
         except Refused as error:
             findings.append(
                 {
@@ -301,9 +314,12 @@ def group_proof(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     output = current.path / attributes["output"]
-    proved, reason = roundtrip.round_trip_group(
-        output, home, member_names(attributes["members"])
-    )
+    members = member_names(attributes["members"])
+    producers = {
+        member: artifact.credential_artifact_name(request["schema"], member, "secret")
+        for member in members
+    }
+    proved, reason = roundtrip.round_trip_group(output, home, members, producers)
 
     return {"result": "proved" if proved else "failed", "reason": reason}
 
