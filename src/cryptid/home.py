@@ -13,6 +13,9 @@ backend's business and nothing above it can tell. Writing secret material with t
 material on the ISO's disk, so it is refused here rather than caught later.
 """
 
+import fcntl
+import os
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -119,3 +122,20 @@ class Home:
     def recovery(self) -> Path:
         """The generated runbook, in the clear, beside the container it opens."""
         return self.root / "RECOVERY.md"
+
+    @property
+    def mutation_lock(self) -> Path:
+        return self.root / ".mutation.lock"
+
+    @contextmanager
+    def mutate(self):
+        """Serialize state changes without constraining read-only commands."""
+        descriptor = os.open(self.mutation_lock, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError as error:
+                raise Refused("another cryptid mutation is already running for this home") from error
+            yield
+        finally:
+            os.close(descriptor)

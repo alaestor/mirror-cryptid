@@ -524,11 +524,15 @@ def main(argv: list[str] | None = None) -> int:
             case "conformance":
                 return conformance.main([str(arguments.fixture)])
             case "vault":
-                return run_vault(home, arguments.verb)
+                if arguments.verb == "status":
+                    return run_vault(home, arguments.verb)
+                with home.mutate():
+                    return run_vault(home, arguments.verb)
             case "plan":
                 return run_plan(home, arguments.targets, arguments.print_commands)
             case "apply":
-                return run_apply(home, arguments.targets, arguments.yes)
+                with home.mutate():
+                    return run_apply(home, arguments.targets, arguments.yes)
             case "verify":
                 return run_verify(home, arguments.targets, arguments.werror)
             case "proof":

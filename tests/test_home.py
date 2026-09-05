@@ -55,6 +55,12 @@ class Layout(unittest.TestCase):
         with self.assertRaises(Refused):
             self.home.tree("private")
 
+    def test_a_second_mutation_is_refused_while_one_holds_the_lock(self):
+        with self.home.mutate():
+            with self.assertRaises(Refused):
+                with self.home.mutate():
+                    pass
+
 
 class Names(unittest.TestCase):
     def test_slashes_are_nesting_and_nothing_more(self):
