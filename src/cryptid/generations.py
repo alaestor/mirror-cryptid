@@ -148,6 +148,31 @@ def next_number(artifact: Path) -> int:
     return max((generation.number for generation in generations), default=0) + 1
 
 
+def orphaned(secret: Path, public: Path) -> Generation | None:
+    """The secret half's current generation, if a split-artifact `apply` committed it but
+    never committed its matching public half -- the window between two `Staging.commit()`
+    calls in one `with` block that a crash (not an ordinary exception; `stage()` itself
+    cleans up any staging an exception leaves mid-flight) can still land in. `None` when
+    the pair is whole, or when neither half exists yet and a caller's normal generative
+    path applies.
+
+    Matched by `written`, the timestamp both halves of one `apply` stage under -- not by
+    number, which each half counts independently.
+    """
+    secret_generation = current(secret)
+    if secret_generation is None:
+        return None
+
+    public_generation = current(public)
+    if (
+        public_generation is not None
+        and public_generation.written == secret_generation.written
+    ):
+        return None
+
+    return secret_generation
+
+
 @dataclass
 class Staging:
     """A generation being built. It becomes real, or it leaves nothing behind."""

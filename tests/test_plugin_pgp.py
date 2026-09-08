@@ -484,6 +484,52 @@ class Apply(Plugin):
 
 
 @unittest.skipUnless(have_sq(), "sq is not on PATH")
+class Reconciliation(Plugin):
+    """The gap a crash between `apply`'s two `commit()` calls leaves: a secret generation
+    with no matching public one (T17). Simulated by deleting the public generation a first
+    `apply` published, since nothing else can leave that half missing while the secret
+    half stays -- the same state a real crash there would. `_recover_certificate` is
+    shared by the primary and subkey paths, so exercising it once here covers both."""
+
+    def setUp(self):
+        super().setUp()
+        self.open_vault()
+
+    def secret(self):
+        return generations.current(self.home.artifact("secret", "pgp", TARGET))
+
+    def public(self):
+        return generations.current(self.home.artifact("public", "pgp", TARGET))
+
+    def orphan(self) -> None:
+        self.run_verb("apply")
+        shutil.rmtree(self.public().path)
+
+    def test_a_missing_certificate_is_extracted_without_reminting_the_key(self):
+        self.orphan()
+        minted = self.secret().name
+
+        applied = self.run_verb("apply")
+
+        self.assertEqual([action["kind"] for action in applied["actions"]], ["derived"])
+        self.assertIn("without reminting", applied["actions"][0]["summary"])
+        # The secret generation is untouched -- reconciliation only ever adds the
+        # certificate back, never a second key.
+        self.assertEqual(self.secret().name, minted)
+
+        key = (self.secret().path / "key.pgp").read_bytes()
+        certificate = (self.public().path / "cert.pgp").read_bytes()
+        self.assertNotEqual(key, certificate)
+        self.assertNotIn(b"PRIVATE KEY", certificate)
+
+    def test_reconciliation_leaves_apply_idempotent_again(self):
+        self.orphan()
+        self.run_verb("apply")
+
+        self.assertEqual(self.run_verb("apply")["actions"], [])
+
+
+@unittest.skipUnless(have_sq(), "sq is not on PATH")
 class Subkey(Plugin):
     """ADR-0070's second half: an `offline` subkey minted under a vault-resident primary."""
 

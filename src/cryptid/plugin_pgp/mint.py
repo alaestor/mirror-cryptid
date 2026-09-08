@@ -17,6 +17,21 @@ from .constants import (
 from .errors import Refused
 
 
+def strip_secret(tool_home: Path, key: Path, certificate: Path) -> list[str]:
+    """`key delete` -- how `sq` 1.4 strips secret material: it removes the secret halves
+    of whatever `--cert-file` names and writes what remains, which is the certificate.
+    Depends only on a key already on disk, primary or subkey alike, so this is also the
+    whole of what a split-artifact `apply` reruns to recover a public half that never
+    committed, without minting anything new (T17/`generations.orphaned`)."""
+    return tool.invocation(
+        tool_home,
+        "key",
+        "delete",
+        f"--cert-file={key}",
+        f"--output={certificate}",
+    )
+
+
 def mint(
     tool_home: Path,
     key: Path,
@@ -65,15 +80,7 @@ def mint(
 
     return [
         tool.invocation(tool_home, *generate),
-        # `key delete` is how `sq` 1.4 strips secret material: it removes the secret halves
-        # and writes what remains, which is the certificate.
-        tool.invocation(
-            tool_home,
-            "key",
-            "delete",
-            f"--cert-file={key}",
-            f"--output={certificate}",
-        ),
+        strip_secret(tool_home, key, certificate),
     ]
 
 
@@ -109,19 +116,7 @@ def mint_subkey(
     if attributes.get("expiry") is not None:
         add += ["--expiration", attributes["expiry"]]
 
-    return [
-        tool.invocation(tool_home, *add),
-        # Same idiom `mint` closes with: `key delete` strips the secret halves, of the
-        # primary and the new subkey alike, leaving a certificate this credential's public
-        # box can hold in plaintext.
-        tool.invocation(
-            tool_home,
-            "key",
-            "delete",
-            f"--cert-file={key}",
-            f"--output={certificate}",
-        ),
-    ]
+    return [tool.invocation(tool_home, *add), strip_secret(tool_home, key, certificate)]
 
 
 def primary_key(home: Home, name: str, certified_by: str) -> Path:

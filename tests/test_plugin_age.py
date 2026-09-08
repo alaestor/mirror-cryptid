@@ -412,6 +412,45 @@ class Apply(Plugin):
 
 
 @unittest.skipUnless(have_age(), "age is not on PATH")
+class Reconciliation(Plugin):
+    """The gap a crash between `apply`'s two `commit()` calls leaves: a secret generation
+    with no matching public one (T17). Simulated by deleting the public generation a first
+    `apply` published, since nothing else can leave that half missing while the secret
+    half stays -- the same state a real crash there would."""
+
+    def setUp(self):
+        super().setUp()
+        self.open_vault()
+
+    def orphan(self) -> None:
+        self.run_verb("apply")
+        shutil.rmtree(self.public().path)
+
+    def test_a_missing_recipient_is_derived_without_reminting_the_identity(self):
+        self.orphan()
+        minted = self.secret().name
+
+        applied = self.run_verb("apply")
+
+        self.assertEqual([action["kind"] for action in applied["actions"]], ["derived"])
+        self.assertIn("without reminting", applied["actions"][0]["summary"])
+        # The secret generation is untouched -- reconciliation only ever adds the public
+        # half back, never a second identity.
+        self.assertEqual(self.secret().name, minted)
+
+        identity = self.secret().path / "identity.txt"
+        recipient = (self.public().path / "recipient.txt").read_text().strip()
+        proved, reason = plugin_age.roundtrip.round_trip(identity, recipient)
+        self.assertTrue(proved, reason)
+
+    def test_reconciliation_leaves_apply_idempotent_again(self):
+        self.orphan()
+        self.run_verb("apply")
+
+        self.assertEqual(self.run_verb("apply")["actions"], [])
+
+
+@unittest.skipUnless(have_age(), "age is not on PATH")
 class Probe(Plugin):
     def setUp(self):
         super().setUp()

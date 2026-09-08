@@ -234,3 +234,41 @@ class Retention(Store):
 
         with self.assertRaises(Refused):
             generations.prunable(self.artifact, "public", keep=0)
+
+
+class Orphaned(unittest.TestCase):
+    """`generations.orphaned` -- the gap a crash between a split-artifact `apply`'s two
+    `commit()` calls can leave: a secret generation with no matching public one (T17)."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.secret = Path(directory.name) / "secret/age/alice"
+        self.public = Path(directory.name) / "public/age/alice"
+
+    def stage(self, artifact: Path, written: str) -> generations.Generation:
+        with generations.stage(artifact, written=written) as staging:
+            (staging.path / "material").write_text("x")
+        return staging.generation
+
+    def test_neither_half_existing_is_not_orphaned(self):
+        self.assertIsNone(generations.orphaned(self.secret, self.public))
+
+    def test_a_whole_pair_is_not_orphaned(self):
+        self.stage(self.secret, "20250101T000000")
+        self.stage(self.public, "20250101T000000")
+
+        self.assertIsNone(generations.orphaned(self.secret, self.public))
+
+    def test_a_secret_with_no_public_generation_at_all_is_orphaned(self):
+        minted = self.stage(self.secret, "20250101T000000")
+
+        self.assertEqual(generations.orphaned(self.secret, self.public), minted)
+
+    def test_a_public_generation_from_an_earlier_minting_still_orphans_the_secret(self):
+        # A previous, complete pair does not excuse a later secret whose own public half
+        # never committed -- only a matching `written` counts as whole.
+        self.stage(self.public, "20241231T000000")
+        minted = self.stage(self.secret, "20250101T000000")
+
+        self.assertEqual(generations.orphaned(self.secret, self.public), minted)

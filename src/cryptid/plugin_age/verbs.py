@@ -184,13 +184,54 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _recover_recipient(
+    orphan: generations.Generation, public: Path, attributes: dict[str, Any]
+) -> dict[str, Any]:
+    """`apply`'s repair path: `orphan` minted and proved once already; only its recipient
+    never got committed. Re-derive that recipient from the still-vault-resident identity
+    and re-prove the pair, but never run `age-keygen`'s own generate step again -- the
+    identity this derives from is not new."""
+    identity = orphan.path / IDENTITY
+
+    with tempfile.TemporaryDirectory(prefix="cryptid-age.") as scratch:
+        scope.gate(Path(scratch))
+
+        with generations.stage(public, written=orphan.written) as staged_public:
+            recipient_file = staged_public.path / RECIPIENT
+            tool.run(mint.mint(identity, recipient_file, attributes["algorithm"])[1])
+
+            recipient = recipient_file.read_text().strip()
+
+            proved, reason = roundtrip.round_trip(identity, recipient)
+            if not proved:
+                raise Refused(f"recovered recipient failed its own proof: {reason}")
+
+            published = staged_public.commit()
+
+    return {
+        "requires": [],
+        "actions": [
+            {
+                "kind": "derived",
+                "summary": (
+                    f"{orphan.name} was minted but its recipient never committed; "
+                    f"derived it now as {published.name}, without reminting"
+                ),
+            }
+        ],
+        "observed": {"recipient": recipient, "algorithm": attributes["algorithm"]},
+    }
+
+
 def apply(request: dict[str, Any]) -> dict[str, Any]:
     """Mint the keypair, prove it works, then commit — or report there is nothing to mint.
 
     The secret generation and the public one stage together and commit together, and proof
     runs inside that same staging window: a keypair that fails its own round trip is a
     keypair `apply` never lets exist (ADR-0044). Failure at any point leaves neither half
-    behind (ADR-0011).
+    behind (ADR-0011) -- except a crash between the two `commit()` calls themselves
+    (T17/`generations.orphaned`), which this checks for and repairs by deriving the
+    missing recipient from the identity already minted, never by minting a second one.
     """
     target = request["target"]
 
@@ -221,6 +262,9 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 
     secret = scope.secret_artifact(home, target["name"])
     public = scope.public_artifact(home, target["name"])
+
+    if (orphan := generations.orphaned(secret, public)) is not None:
+        return _recover_recipient(orphan, public, attributes)
 
     if (existing := generations.current(secret)) is not None:
         return {

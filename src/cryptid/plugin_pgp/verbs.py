@@ -274,6 +274,47 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     return _apply_subkey(home, target, attributes)
 
 
+def _recover_certificate(
+    orphan: generations.Generation, public: Path
+) -> dict[str, Any]:
+    """`apply`'s repair path for both primary and subkey: `orphan` was minted and stripped
+    to a certificate once already; only that certificate never committed. Rerun `key
+    delete` against the key still on disk in `orphan` and commit only the certificate --
+    never `key generate`/`key subkey add` again, which would mint a second key."""
+    key = orphan.path / KEY
+
+    with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
+        work = Path(scratch)
+        scope.gate(work)
+
+        tool_home = work / "sq-home"
+        tool_home.mkdir()
+
+        with generations.stage(public, written=orphan.written) as staged_public:
+            certificate = staged_public.path / CERT
+            tool.run(mint.strip_secret(tool_home, key, certificate))
+
+            if certificate.read_bytes() == key.read_bytes():
+                raise Refused("the extracted certificate still carries the secret key")
+
+            observed = scope.inspect(tool_home, certificate)
+            published = staged_public.commit()
+
+    return {
+        "requires": [],
+        "actions": [
+            {
+                "kind": "derived",
+                "summary": (
+                    f"{orphan.name} was minted but its certificate never committed; "
+                    f"extracted it now as {published.name}, without reminting"
+                ),
+            }
+        ],
+        "observed": observed,
+    }
+
+
 def _apply_primary(
     home: Home, target: dict[str, Any], attributes: dict[str, Any]
 ) -> dict[str, Any]:
@@ -294,6 +335,9 @@ def _apply_primary(
 
     secret = scope.secret_artifact(home, target["name"])
     public = scope.public_artifact(home, target["name"])
+
+    if (orphan := generations.orphaned(secret, public)) is not None:
+        return _recover_certificate(orphan, public)
 
     if (existing := generations.current(secret)) is not None:
         return {
@@ -375,6 +419,9 @@ def _apply_subkey(
     certified_by = attributes["certifiedBy"]
     secret = scope.secret_artifact(home, target["name"])
     public = scope.public_artifact(home, target["name"])
+
+    if (orphan := generations.orphaned(secret, public)) is not None:
+        return _recover_certificate(orphan, public)
 
     if (existing := generations.current(secret)) is not None:
         return {
