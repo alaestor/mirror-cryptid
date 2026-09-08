@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from . import vault
 from .home import Home
 
 # The environment variable the package's wrapper sets. Not a default path: an unwrapped
@@ -157,6 +158,16 @@ class Manifest:
     @property
     def provider(self) -> str:
         return self.data["vault"]["provider"]
+
+    @property
+    def retain(self) -> int:
+        """How many past vault generations `publish` keeps (`vault.retain`).
+
+        `.get` rather than a bare index: `modules/lib/_schema/schema.nix` gives it a
+        default, so a real evaluator always emits it, but a fixture built as a bare dict
+        (this module's own tests) predates the option and never writes it.
+        """
+        return self.data["vault"].get("retain", vault.DEFAULT_RETAIN)
 
     @property
     def settings(self) -> dict[str, Any]:

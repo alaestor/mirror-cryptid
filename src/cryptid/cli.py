@@ -173,14 +173,22 @@ def parser() -> argparse.ArgumentParser:
     )
 
     container = commands.add_parser("vault", help="the vault's own lifecycle")
-    container.add_argument("verb", choices=("init", "open", "close", "status", "rekey"))
+    container.add_argument(
+        "verb", choices=("init", "open", "close", "status", "rekey", "adopt")
+    )
+    container.add_argument(
+        "--yes",
+        action="store_true",
+        help="do not ask before adopting the open private tree",
+    )
 
     return cryptid
 
 
 def open_vault(home: Home) -> vault.Vault:
     """The backend the schema names. Which one is a property of this deployment."""
-    return vault.backend(Manifest.read(home).provider, home)
+    manifest = Manifest.read(home)
+    return vault.backend(manifest.provider, home, retain=manifest.retain)
 
 
 def refresh(home: Home, container: vault.Vault) -> None:
@@ -198,10 +206,12 @@ def refresh(home: Home, container: vault.Vault) -> None:
         )
 
 
-def run_vault(home: Home, verb: str) -> int:
+def run_vault(home: Home, verb: str, assume_yes: bool = False) -> int:
     container = open_vault(home)
     match verb:
         case "status":
+            if home.vault_is_open:
+                vault.validate_lineage(home, container)
             print(container.status().describe())
         case "init":
             container.init(
@@ -212,10 +222,13 @@ def run_vault(home: Home, verb: str) -> int:
             vault.with_vault_passphrase(
                 container.open,
                 getpass.getpass,
-                f"passphrase for {container.container}: ",
+                f"passphrase for {container.filename}: ",
             )
+            vault.record_lineage(home, container)
             print(container.status().describe())
         case "close":
+            if home.vault_is_open:
+                vault.validate_lineage(home, container)
             container.close()
             print(container.status().describe())
         case "rekey":
@@ -226,6 +239,19 @@ def run_vault(home: Home, verb: str) -> int:
                 "current passphrase: ",
             )
             print(f"rekeyed {container.container}")
+        case "adopt":
+            if not home.vault_is_open:
+                raise vault.VaultError(
+                    "cannot adopt a private tree while the vault is closed"
+                )
+            if not assume_yes and input(
+                "this makes the open private tree authoritative, overriding any lineage "
+                "it currently claims; proceed? [y/N] "
+            ) not in ("y", "Y"):
+                print("nothing was adopted", file=sys.stderr)
+                return 1
+            vault.record_lineage(home, container)
+            print(f"adopted {home.private}")
 
     if verb in REGENERATES:
         refresh(home, container)
@@ -393,20 +419,32 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
             return 1
 
     container = open_vault(home)
+    was_open = home.vault_is_open
 
     with session.Session(home, container, manifest) as interaction:
         interaction.prepare(budget)
 
+        # `prepare` is what may have just opened the vault; either way, whatever
+        # `private/` now holds has to be this vault generation's own, not a stale one
+        # left over from before or a hand-edited tree. A fresh open has nothing to
+        # disagree with yet, so it is recorded rather than checked (`vault open`'s own
+        # CLI verb does the same, ADR-0028's symmetry).
+        if home.vault_is_open:
+            if was_open:
+                vault.validate_lineage(home, container)
+            else:
+                vault.record_lineage(home, container)
+
         for answer in answers:
             try:
                 applied = plugins.ask(
-                "apply",
-                answer.target,
-                manifest,
-                home,
-                # This target's own declared requirements, never the invocation's whole
-                # keyring: a `pgp` apply has no business seeing the PIN a device secret
-                # elsewhere in the same run resolved.
+                    "apply",
+                    answer.target,
+                    manifest,
+                    home,
+                    # This target's own declared requirements, never the invocation's whole
+                    # keyring: a `pgp` apply has no business seeing the PIN a device secret
+                    # elsewhere in the same run resolved.
                     **interaction.for_target(answer.requires),
                 )
             except BaseException:
@@ -527,7 +565,7 @@ def main(argv: list[str] | None = None) -> int:
                 if arguments.verb == "status":
                     return run_vault(home, arguments.verb)
                 with home.mutate():
-                    return run_vault(home, arguments.verb)
+                    return run_vault(home, arguments.verb, arguments.yes)
             case "plan":
                 return run_plan(home, arguments.targets, arguments.print_commands)
             case "apply":

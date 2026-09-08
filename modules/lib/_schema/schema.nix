@@ -374,6 +374,16 @@ in
       '';
     };
 
+    vault.retain = lib.mkOption {
+      type = lib.types.ints.positive;
+      default = 5;
+      description = ''
+        How many past vault generations `init`/`close`/`rekey` keep before pruning the
+        oldest, never the current one. Enough history to recover from a bad close without
+        asking the operator to plan ahead.
+      '';
+    };
+
     devices = lib.mkOption {
       default = { };
       description = "Hardware tokens credentials may name. Nothing is inferred from a device's name.";
