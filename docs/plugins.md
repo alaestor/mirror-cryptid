@@ -12,4 +12,4 @@ Cryptid ships these plugins:
 
 Credential plugins declare their own algorithms, purposes, recipes, and validation. The YubiKey plugin owns device-wide facts and applet provisioning. A credential landing uses both: the credential plugin controls the credential, while the device plugin controls the applet's provisioning.
 
-Third-party plugins are Nix packages that install an executable named `cryptid-plugin-<name>` and `share/cryptid/<name>/plugin.nix`. The package supplies the schema module and the executable together. Cryptid discovers the executable on `PATH` and uses the plugin contract described in [ADR-0047](adr/0047-the-plugin-contract-is-small-and-versioned-by-an-integer.md).
+Third-party plugins are Nix packages that install an executable named `cryptid-plugin-<name>` and `share/cryptid/<name>/plugin.nix`. The package supplies the schema module and the executable together. Cryptid discovers the executable on `PATH` and uses the plugin contract described in [ADR-0002](adr/0002-plugin-boundary.md).
