@@ -8,6 +8,7 @@ is the whole reason the interface exists.
 """
 
 import os
+import shutil
 import subprocess
 import tempfile
 from types import SimpleNamespace
@@ -15,7 +16,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from cryptid import luks, vault
+from cryptid import generations, luks, vault
 from cryptid.home import Home
 
 
@@ -86,8 +87,11 @@ class Backed(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def existing_container(self) -> None:
-        self.vault.container.write_bytes(b"LUKS")
+    def existing_container(self, data: bytes = b"LUKS") -> Path:
+        """A published generation, hand-built rather than through `init`."""
+        with generations.stage(self.home.vault_directory) as staging:
+            (staging.path / self.vault.filename).write_bytes(data)
+        return self.vault.container
 
 
 class Interface(unittest.TestCase):
@@ -176,6 +180,7 @@ class Passphrases(Backed):
     def test_a_passphrase_never_reaches_argv(self):
         self.vault.init("hunter2")
         self.vault.open("hunter2")
+        self.vault.close()
         self.vault.rekey("hunter2", "correct horse")
 
         for argv, _ in self.machine.calls:
@@ -237,7 +242,7 @@ class Lifecycle(Backed):
             with self.assertRaises(vault.VaultError):
                 self.vault.init("hunter2")
 
-        self.assertFalse(self.vault.container.exists())
+        self.assertIsNone(self.vault.generation)
         self.assertFalse(self.vault.device.exists())
 
     def test_open_makes_private_available(self):
@@ -297,7 +302,7 @@ class Lifecycle(Backed):
 
     def test_close_tears_down_a_vault_left_attached_but_unmounted(self):
         self.existing_container()
-        self.vault.attach("hunter2")
+        self.vault.attach(self.vault.working, "hunter2")
 
         self.vault.close()
 
@@ -307,6 +312,25 @@ class Lifecycle(Backed):
         self.vault.close()
 
         self.assertEqual(self.machine.calls, [])
+
+    def test_a_retry_still_publishes_a_working_copy_left_from_a_crashed_close(self):
+        """A close that tore down the kernel state but crashed before publishing leaves
+        only `working` behind -- a retry has to reach `publish` on it rather than no-op
+        because nothing is mounted or attached any more (the early-return guard used to
+        check only the kernel state, not `working`)."""
+        self.existing_container()
+        self.vault.open("hunter2")
+        before = len(self.vault.generations)
+
+        # As if an earlier `close` got this far and then the process died.
+        self.machine.mounts.write_text("")
+        (self.machine.mapper_dir / self.vault.mapper).unlink()
+        self.home.private.rmdir()
+
+        self.vault.close()
+
+        self.assertEqual(len(self.vault.generations), before + 1)
+        self.assertFalse(self.vault.working.exists())
 
     def test_a_vault_opened_by_one_instance_closes_from_another(self):
         """LUKS needs no remembered secret, so this was never broken — pinned so the age
@@ -319,6 +343,18 @@ class Lifecycle(Backed):
 
         self.assertFalse(self.vault.device.exists())
         self.assertFalse(self.home.vault_is_open)
+
+
+class Retention(Backed):
+    def test_collect_prunes_past_retain_keeping_the_current_generation(self):
+        self.vault.retain = 2
+        self.vault.init("hunter2")
+        self.vault.rekey("hunter2", "second")
+        self.vault.rekey("second", "third")
+
+        kept = self.vault.generations
+        self.assertEqual([generation.number for generation in kept], [2, 3])
+        self.assertEqual(self.vault.generation.number, 3)
 
 
 class Root(Backed):
@@ -358,9 +394,17 @@ class Lineage(unittest.TestCase):
         self.home = Home(Path(directory.name))
         self.home.create()
         self.home.private.mkdir()
-        container = self.home.root / "vault.fake"
-        container.write_bytes(b"encrypted")
-        self.container = SimpleNamespace(container=container)
+
+        with generations.stage(self.home.vault_directory) as staging:
+            (staging.path / "vault.fake").write_bytes(b"encrypted")
+
+        published = generations.current(self.home.vault_directory)
+        self.container = SimpleNamespace(
+            filename="vault.fake",
+            generation=published,
+            generations=generations.read(self.home.vault_directory),
+            container=published.path / "vault.fake",
+        )
 
     def test_recorded_lineage_validates_its_source_artifact(self):
         vault.record_lineage(self.home, self.container)
@@ -375,3 +419,50 @@ class Lineage(unittest.TestCase):
     def test_missing_lineage_refuses_the_private_tree(self):
         with self.assertRaises(vault.VaultError):
             vault.validate_lineage(self.home, self.container)
+
+    def publish(self, data: bytes = b"a later encrypted artifact") -> None:
+        """A second (or third) generation, with `self.container` following it as
+        `current()` would -- what a real backend looks like after another `close`."""
+        with generations.stage(self.home.vault_directory) as staging:
+            (staging.path / "vault.fake").write_bytes(data)
+
+        self.container.generation = generations.current(self.home.vault_directory)
+        self.container.generations = generations.read(self.home.vault_directory)
+        self.container.container = self.container.generation.path / "vault.fake"
+
+    def test_a_hand_edited_manifest_refuses_the_private_tree(self):
+        # Users may edit the manifest themselves; garbled JSON is a distinct refusal
+        # from a missing file (OSError) or a well-formed but wrong claim (digest/name).
+        vault.record_lineage(self.home, self.container)
+        vault.lineage_path(self.home).write_text("not json")
+
+        with self.assertRaises(vault.VaultError):
+            vault.validate_lineage(self.home, self.container)
+
+    def test_stale_lineage_refuses_the_private_tree(self):
+        # `private/` was opened against generation 1, and the vault has moved on since --
+        # exactly the staleness `close` must never seal over.
+        vault.record_lineage(self.home, self.container)
+        self.publish()
+
+        with self.assertRaises(vault.VaultError):
+            vault.validate_lineage(self.home, self.container)
+
+    def test_a_pruned_source_generation_refuses_the_private_tree(self):
+        vault.record_lineage(self.home, self.container)
+        pruned = self.container.generation
+        self.publish()
+        shutil.rmtree(pruned.path)
+        # A real `Vault.generations` reads the filesystem on every access; this fake's
+        # is a snapshot, so it is refreshed by hand to match what collection just did.
+        self.container.generations = generations.read(self.home.vault_directory)
+
+        with self.assertRaises(vault.VaultError):
+            vault.validate_lineage(self.home, self.container)
+
+    def test_adopt_makes_a_divergent_tree_authoritative(self):
+        # `vault adopt` is `record_lineage` called again, over whatever the tree
+        # currently claims -- unmarked, stale, or hand-edited alike.
+        self.publish()
+        vault.record_lineage(self.home, self.container)
+        vault.validate_lineage(self.home, self.container)

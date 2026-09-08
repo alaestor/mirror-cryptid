@@ -180,6 +180,15 @@ class Runbook(Plugin):
         self.run_verb("apply")
         self.on_path()
         self.container = AgeTarball(self.home)
+
+        # `open_vault` only fakes `private/` being present (test_plugin_pgp.Plugin), so
+        # a real generation is hand-built here rather than through `init` -- recovery()
+        # needs one to exist, and its exact bytes are not the point of this fixture.
+        with generations.stage(self.home.vault_directory) as staging:
+            (staging.path / self.container.filename).write_bytes(
+                b"age-encryption-fixture"
+            )
+
         self.document = recovery.render(self.manifest, self.home, self.container)
 
     def commands(self, text: str) -> list[str]:

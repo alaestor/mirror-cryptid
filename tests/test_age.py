@@ -14,7 +14,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from cryptid import age, vault
+from cryptid import age, generations, vault
 from cryptid.home import Home
 
 PASSPHRASE = "morning tide, seven crows"
@@ -43,6 +43,12 @@ class Backed(unittest.TestCase):
 
         return secret
 
+    def existing_container(self, data: bytes = b"age") -> Path:
+        """A published generation, hand-built rather than through `init`."""
+        with generations.stage(self.home.vault_directory) as staging:
+            (staging.path / self.vault.filename).write_bytes(data)
+        return self.vault.container
+
 
 class Registration(Backed):
     def test_the_provider_name_selects_the_backend(self):
@@ -61,7 +67,7 @@ class Lifecycle(Backed):
         self.assertFalse(self.vault.status().is_open)
 
     def test_init_never_overwrites_an_existing_container(self):
-        self.vault.container.write_bytes(b"age")
+        self.existing_container(b"age")
 
         with self.assertRaises(vault.VaultError):
             self.vault.init(PASSPHRASE)
@@ -133,7 +139,7 @@ class Passphrases(Backed):
             self.vault.init("two\nlines")
 
     def test_a_corrupt_container_says_so_rather_than_extracting(self):
-        self.vault.container.write_bytes(b"not an age file")
+        self.existing_container(b"not an age file")
 
         with self.assertRaises(vault.VaultError):
             self.vault.open(PASSPHRASE)
@@ -165,6 +171,18 @@ class Rekey(Backed):
             self.vault.rekey(PASSPHRASE, REPLACEMENT)
 
 
+class Retention(Backed):
+    def test_collect_prunes_past_retain_keeping_the_current_generation(self):
+        self.vault.retain = 2
+        self.vault.init(PASSPHRASE)
+        self.vault.rekey(PASSPHRASE, "second")
+        self.vault.rekey("second", "third")
+
+        kept = self.vault.generations
+        self.assertEqual([generation.number for generation in kept], [2, 3])
+        self.assertEqual(self.vault.generation.number, 3)
+
+
 class Interruption(Backed):
     def test_an_interrupted_close_leaves_the_previous_container_intact(self):
         self.with_material()
@@ -188,7 +206,7 @@ class Interruption(Backed):
 
         self.assertEqual(
             sorted(path.name for path in self.home.root.iterdir()),
-            ["private", "public", "schema", "vault.age"],
+            ["private", "public", "schema", "vault"],
         )
 
     def test_a_close_the_process_did_not_open_prompts_rather_than_refusing(self):

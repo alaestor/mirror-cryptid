@@ -98,6 +98,7 @@ class Container(Vault):
     """A vault that is exactly as open as the test says it is."""
 
     provider = "fake"
+    filename = "vault.fake"
 
     def __init__(self, home, is_open=False):
         super().__init__(home)
@@ -600,9 +601,7 @@ class Surface(Plugged):
         with patch.dict(os.environ, {"FAKE_FAIL_TARGET": "apply:alice/laptop"}):
             code, _ = self.invoke("apply", "alice/primary", "alice/laptop")
         self.assertEqual(code, 1)
-        self.assertEqual(
-            [call["verb"] for call in self.calls()].count("recover"), 2
-        )
+        self.assertEqual([call["verb"] for call in self.calls()].count("recover"), 2)
 
     def test_generative_work_is_not_applied_without_an_answer(self):
         self.answers(actions=GENERATIVE)
