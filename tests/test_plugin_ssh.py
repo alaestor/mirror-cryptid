@@ -711,6 +711,23 @@ class Group(Plugin):
         self.assertIn(GROUP_MEMBERS[1], applied["actions"][0]["summary"])
         self.assertIsNone(self.merged())
 
+    def test_plan_reports_the_merge_when_every_missing_member_is_promised(self):
+        request = self.request("plan", "builders")
+        request["promised"] = list(GROUP_MEMBERS)
+
+        planned = plugin_ssh.verbs.plan(request)
+
+        self.assertIn("merge 2 member key(s)", planned["actions"][0]["summary"])
+        self.assertNotIn("deferring", planned["actions"][0]["summary"])
+
+    def test_plan_still_defers_when_an_unpromised_member_is_missing(self):
+        request = self.request("plan", "builders")
+        request["promised"] = [GROUP_MEMBERS[0]]
+
+        planned = plugin_ssh.verbs.plan(request)
+
+        self.assertIn("deferring", planned["actions"][0]["summary"])
+
     def test_probe_reports_a_fresh_merge_as_matching(self):
         self.mint_members()
         self.run_verb("apply", "builders")

@@ -290,11 +290,9 @@
             # shellcheck disable=SC2086,SC2016
               exec "$HARNESS_RUN" -- "$READER_RUN" -- bash -c '
                 set -e
-                for name in "$@"; do
-                ${lib.getExe pkgs.expect} ${../../hardware-double/reader/schema-apply.exp} \
-                  "$CRYPTID_RUN" "$name" "123456"
-                done
-              ' bash $names
+          ${lib.getExe pkgs.expect} ${../../hardware-double/reader/schema-apply.exp} \
+            "$CRYPTID_RUN" "$@" "123456"
+        ' bash $names
         '';
       };
 

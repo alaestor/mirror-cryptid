@@ -218,6 +218,7 @@ def request(
     manifest: Manifest,
     home: Home,
     secrets: dict[str, int],
+    promised: tuple[str, ...] = (),
 ) -> bytes:
     """The message a plugin is handed. Paths, never file contents; fds, never secrets.
 
@@ -243,6 +244,7 @@ def request(
                 "public": str(home.public),
                 "private": str(home.private) if home.vault_is_open else None,
             },
+            "promised": list(promised),
             "secrets": secrets,
         }
     ).encode()
@@ -273,6 +275,7 @@ def call(
     manifest: Manifest,
     home: Home,
     secrets: dict[str, bytes] | None = None,
+    promised: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Invoke one plugin verb for one target, and hand back what it said."""
     if verb not in VERBS and verb != CARD_PRESENT:
@@ -284,7 +287,7 @@ def call(
     try:
         completed = subprocess.run(
             [executable, verb],
-            input=request(verb, target, manifest, home, named),
+            input=request(verb, target, manifest, home, named, promised),
             capture_output=True,
             pass_fds=descriptors,
         )
@@ -399,10 +402,16 @@ def steps(target: Target, manifest: Manifest, home: Home) -> tuple[Step, ...]:
 
 
 def ask(
-    verb: str, target: Target, manifest: Manifest, home: Home, **secrets: bytes
+    verb: str,
+    target: Target,
+    manifest: Manifest,
+    home: Home,
+    *,
+    promised: tuple[str, ...] = (),
+    **secrets: bytes,
 ) -> Answer:
     """Call a verb and read the parts of the answer core acts on."""
-    answered = call(verb, target, manifest, home, secrets or None)
+    answered = call(verb, target, manifest, home, secrets or None, promised)
 
     return Answer(
         target=target,

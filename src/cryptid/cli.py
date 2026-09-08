@@ -320,7 +320,17 @@ def planned(
     targets: tuple[Target, ...], manifest: Manifest, home: Home
 ) -> list[plugins.Answer]:
     """Ask and validate every non-mutating plan answer before proceeding."""
-    answers = [plugins.ask("plan", target, manifest, home) for target in targets]
+    answers: list[plugins.Answer] = []
+    promised: set[str] = set()
+    for target in targets:
+        answer = plugins.ask(
+            "plan", target, manifest, home, promised=tuple(sorted(promised))
+        )
+        answers.append(answer)
+        if answer.actions:
+            promised.add(target.name)
+            if target.kind == "landings":
+                promised.add(target.attributes["credential"])
     for answer in answers:
         plugins.precheck("plan", answer, answer.target.plugin, home)
     return answers
@@ -329,7 +339,9 @@ def planned(
 def run_plan(home: Home, targets: list[str], print_commands: bool = False) -> int:
     manifest = Manifest.read(home)
     start = manifest.resolve_all(targets)
-    resolved = ordering.by_applet(cascade.downstream(start, manifest), home)
+    resolved = cascade.scheduled(
+        ordering.by_applet(cascade.downstream(start, manifest), home), manifest
+    )
     print_cascade(start, resolved)
 
     answers = planned(resolved, manifest, home)
@@ -399,7 +411,9 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     manifest = Manifest.read(home)
     print_scope(manifest, targets)
     start = manifest.resolve_all(targets)
-    resolved = ordering.by_applet(cascade.downstream(start, manifest), home)
+    resolved = cascade.scheduled(
+        ordering.by_applet(cascade.downstream(start, manifest), home), manifest
+    )
     print_cascade(start, resolved)
 
     # `plan` first, always: it is the verb that cannot mutate, and its answer is where the

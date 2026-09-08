@@ -1,21 +1,21 @@
 #!/usr/bin/env expect
 
-# Drive one schema-simulated apply through a pty. Cryptid's prompted device
+# Drive one schema-simulated batch through a pty. Cryptid's prompted device
 # secrets and age-plugin-yubikey's PIN UI both insist on a terminal, so piping
 # canned input cannot cover the complete fixture.
 
 set timeout 120
 
-if {$argc != 3} {
-    puts stderr "usage: schema-apply.exp <cryptid> <target> <answer>"
+if {$argc < 3} {
+  puts stderr "usage: schema-apply.exp <cryptid> <target>... <answer>"
     exit 2
 }
 
 set cryptid [lindex $argv 0]
-set target [lindex $argv 1]
-set answer [lindex $argv 2]
+set targets [lrange $argv 1 end-1]
+set answer [lindex $argv end]
 
-spawn -noecho $cryptid apply --yes $target
+spawn -noecho $cryptid apply --yes {*}$targets
 
 expect {
     -nocase -re {pin for YubiKey[^\r\n]* $} {

@@ -682,8 +682,15 @@ an ordinary `$PATH` lookup — derived from the type the schema already commits 
 plugin that composes into the `type` enum is a plugin core knows how to call. The verb is
 `argv[1]`, where it is legible in `ps` and is not a secret. Everything else is one JSON
 object on stdin: the resolved target and its attributes, **the whole evaluated manifest**,
-the app home's paths, and `private/` as `null` rather than a path when the vault is closed.
-The answer is one JSON object on stdout.
+the app home's paths, `private/` as `null` rather than a path when the vault is closed, and
+`promised`, a list of artifact names that preceding targets in the same batch plan to
+produce. The answer is one JSON object on stdout.
+
+`plan` treats a promised artifact as available even when it is not on disk yet. The name is
+an availability assertion, not invented content: the plugin must conservatively report the
+action and exact requirements without reading bytes that do not exist. If it cannot do that
+without guessing about destruction, it refuses the batch. `apply` receives no promises and
+reads the committed output normally.
 
 The manifest travels in full rather than the target's own attributes alone, because a
 plugin's work routinely reaches past its own credential: `certifiedBy` names another

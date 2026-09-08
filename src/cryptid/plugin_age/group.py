@@ -102,6 +102,22 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     try:
         recipients = group_recipients(home, members, request["schema"])
     except NotReady as error:
+        missing = []
+        for member in members:
+            try:
+                group_recipients(home, [member], request["schema"])
+            except NotReady:
+                missing.append(member)
+        if missing and set(missing) <= set(request.get("promised", [])):
+            return {
+                "requires": [],
+                "actions": [
+                    {
+                        "kind": "derived",
+                        "summary": f"merge {len(members)} member recipient(s) into {attributes['output']}",
+                    }
+                ],
+            }
         return {
             "requires": [],
             "actions": [

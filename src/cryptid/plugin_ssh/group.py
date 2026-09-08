@@ -112,6 +112,22 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     try:
         content = merged_text(member_lines(home, members, request["schema"]))
     except NotReady as error:
+        missing = []
+        for member in members:
+            try:
+                member_lines(home, [member], request["schema"])
+            except NotReady:
+                missing.append(member)
+        if missing and set(missing) <= set(request.get("promised", [])):
+            return {
+                "requires": [],
+                "actions": [
+                    {
+                        "kind": "derived",
+                        "summary": f"merge {len(members)} member key(s) into {attributes['output']}",
+                    }
+                ],
+            }
         return {
             "requires": [],
             "actions": [

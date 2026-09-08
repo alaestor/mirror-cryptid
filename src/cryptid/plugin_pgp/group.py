@@ -116,6 +116,7 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     same cascaded `apply` was minting alongside it (ADR-0045).
     """
     target = request["target"]
+    attributes = target["attributes"]
     home = Home(Path(request["home"]["root"]))
 
     try:
@@ -123,6 +124,23 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
             home, member_names(target["attributes"]["members"])
         )
     except NotReady as error:
+        members = member_names(attributes["members"])
+        missing = []
+        for member in members:
+            try:
+                group_certificates(home, [member])
+            except NotReady:
+                missing.append(member)
+        if missing and set(missing) <= set(request.get("promised", [])):
+            return {
+                "requires": [],
+                "actions": [
+                    {
+                        "kind": "derived",
+                        "summary": f"merge {len(members)} member certificate(s) into {attributes['output']}",
+                    }
+                ],
+            }
         return {
             "requires": [],
             "actions": [

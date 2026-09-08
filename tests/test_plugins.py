@@ -100,6 +100,17 @@ class Invocation(Plugged):
             self.calls()[1]["request"]["home"]["private"], str(self.home.private)
         )
 
+    def test_plan_receives_preceding_promised_outputs(self):
+        self.answers()
+
+        plugins.ask(
+            "plan", target(), SCHEMA, self.home, promised=("alice/root", "recipients")
+        )
+
+        self.assertEqual(
+            self.calls()[0]["request"]["promised"], ["alice/root", "recipients"]
+        )
+
     def test_a_secret_reaches_the_plugin_as_a_descriptor_and_nowhere_else(self):
         self.answers()
 
