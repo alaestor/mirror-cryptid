@@ -449,19 +449,25 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         if observed is None:
             raise Refused(
                 f"ykman ran, but slot {scoped['slot']} of {scoped['serial']} still "
-                "reports no identity; nothing was recorded"
+                "reports no identity; nothing was recorded. The slot's key and "
+                "certificate were already regenerated on the device -- this cannot be "
+                "undone by cryptid, only by re-provisioning the slot"
             )
 
         if observed["identity"] != stub:
             raise Refused(
                 f"derived stub {stub} does not match what age-plugin-yubikey reports "
-                f"({observed['identity']}); refusing to record a mismatch"
+                f"({observed['identity']}); refusing to record a mismatch. The slot's "
+                "key and certificate were already regenerated on the device -- this "
+                "cannot be undone by cryptid, only by re-provisioning the slot"
             )
 
         if observed["recipient"] != recipient:
             raise Refused(
                 f"derived recipient {recipient} does not match what age-plugin-yubikey "
-                f"reports ({observed['recipient']}); refusing to record a mismatch"
+                f"reports ({observed['recipient']}); refusing to record a mismatch. The "
+                "slot's key and certificate were already regenerated on the device -- "
+                "this cannot be undone by cryptid, only by re-provisioning the slot"
             )
 
         (staged_secret.path / STUB).write_text(stub + "\n")
