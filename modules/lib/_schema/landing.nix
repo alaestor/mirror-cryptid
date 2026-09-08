@@ -1,8 +1,4 @@
 # One credential's residence on one device: `recipe`, core's own field, and a
-# plugin-owned `config` layered inside it exactly the way a credential's already is
-# (ADR-0037, ADR-0064). The shape here is fixed regardless of which recipe is selected
-# (ADR-0065's rejected alternative was branching `config` on an `origin` field) -- so
-# unlike a group's ingredient, `config`'s module never varies with `recipe`.
 {
   lib,
   pluginLanding,

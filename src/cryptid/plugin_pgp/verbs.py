@@ -28,22 +28,7 @@ from .errors import Refused
 
 
 def describe(_request: dict[str, Any]) -> dict[str, Any]:
-    """What this plugin can do — the answer core can trust without running anything.
-
-    `requires` is a per-verb ceiling (ADR-0049): the most that verb could ever need, over
-    any target. `plan` and `apply` can mint, so both may need the vault. `proof` answers
-    `not-applicable` for a lone credential or a group (ADR-0043, ADR-0030) but for a
-    landing spends the User PIN to read the card's own live certificate back and, for
-    SIG/DEC, run a real function check (`landing.landing_proof`) — so it needs the vault
-    too, the same ceiling `plan`/`apply` already declare. `describe`, `probe`, `export`,
-    and `recover` are all touchless.
-
-    `applet` names where a landing of this plugin's material lands (ADR-0055): a card
-    subkey lives on the OpenPGP applet, so `plugins.applet` — and the reset annotation
-    `endangered.py` builds from it — has something to read. Missing this key would make a
-    landed SIG/DEC/AUT subkey invisible to a PIV or FIDO2 applet reset's blast radius, the
-    exact silent gap ADR-0055 exists to close.
-    """
+    """What this plugin can do — the answer core can trust without running anything."""
     return {
         "purposes": [PURPOSE, *SUBKEY_PURPOSES],
         "exposures": [EXPOSURE, "hardware", "host-resident"],
@@ -64,19 +49,6 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
             "public": [CERT],
         },
         # `plan`/`apply`/`proof` share one ceiling across both `credentials` and
-        # `landings` targets (ADR-0049: the most a verb could ever need, over any target),
-        # rather than a ceiling per target kind — a lone credential's `plan`/`apply` never
-        # exceeds `vault-unlocked`, but a landing's does: `oct admin generate`/`import`
-        # spend both the Admin and User PIN, and `landing.landing_proof` spends the User
-        # PIN to read the card back. The `pin` entry covers any role or device
-        # (`Requirement.kind` alone is what a ceiling check compares against, never its
-        # detail), so it names the requirement kind once rather than enumerating every
-        # `{device}.{applet}.{role}` a schema could ever produce.
-        # `probe` is touchless for a lone credential (reads only what a shut vault already
-        # exposes), but `landing.landing_probe` always calls `oct status` for real -- a
-        # landing's own reality has no other source (module docstring, "PIN-less, like the
-        # credential plugin's own `probe`"). `card-present` names that: no PIN, no touch,
-        # but a real reader has to answer, which a fake-tier run has none of.
         "requires": {
             "plan": ["vault-unlocked", {"pin": True}],
             "apply": ["vault-unlocked", {"pin": True}],
@@ -88,15 +60,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
 
 
 def proof(request: dict[str, Any]) -> dict[str, Any]:
-    """A landing dispatches to `landing.landing_proof` (ADR-0030), an `outputs` target to
-    `mechanism.mechanism_proof` (ADR-0080); everything else this plugin can be handed
-    answers `not-applicable`.
-
-    A lone certify-only primary has no subkey pairing to check, and a group here is a merge
-    of certificates rather than a joint operation to re-verify -- card subkeys and
-    `pgp-revoke` outputs are the two shapes with a real proof to run, so they are the ones
-    this dispatches rather than answering the same way as everything else.
-    """
+    """A landing dispatches to `landing.landing_proof`, an `outputs` target to."""
     target = request["target"]
 
     if target["kind"] == "landings":
@@ -116,20 +80,7 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def plan(request: dict[str, Any]) -> dict[str, Any]:
-    """What `apply` would do. Never mutates, and never opens the vault to find out.
-
-    With the vault closed there is no honest way to tell whether the key already exists, so
-    this reports the generative case and declares the unlock: `plan` may overstate the work
-    and never understate it
-    (docs/plugins.md#what-plan-may-say-and-in-which-direction-it-may-be-wrong). `apply`
-    re-checks with the vault open and does nothing if the key is already there, which is why
-    guessing high here costs a prompt rather than a key. Core says once, in its own voice,
-    that the plan was computed with the vault shut.
-
-    A `hardware`-exposure primary (ADR-0070) has nothing for this to mint at all: its
-    material comes only from a landing's `oct admin generate`, so this reports no action
-    rather than reaching for `sq` at a card it has no way to touch.
-    """
+    """What `apply` would do. Never mutates, and never opens the vault to find out."""
     target = request["target"]
 
     if target["kind"] == "groups":
@@ -198,15 +149,7 @@ def _plan_primary(
 def _plan_subkey(
     home: Home, target: dict[str, Any], attributes: dict[str, Any]
 ) -> dict[str, Any]:
-    """The `offline` half of ADR-0070: minting a sign/encrypt/authenticate subkey under a
-    named, already-vault-resident `certifiedBy` primary. Unlike a primary, the commands
-    themselves depend on that primary's current key, which the vault holds — so with the
-    vault shut this can still overstate honestly (`plan` may), but it cannot print the
-    words `apply` will run, only say what it will do once it can read them.
-
-    A `hardware`-exposure subkey (ADR-0070) is landed straight onto a token by
-    `landing.py`'s own `generate-on-card`/`copy-to-card` origins; there is nothing for this
-    to mint, mirroring `_plan_primary`'s own hardware branch above."""
+    """The `offline` half of : minting a sign/encrypt/authenticate subkey under a."""
     if attributes["exposure"] == "hardware":
         return {"requires": [], "actions": []}
 
@@ -351,7 +294,6 @@ def _apply_primary(
         scope.gate(work)
 
         # An ephemeral home per invocation, inside a directory that is removed on the way
-        # out. `sq` writes nothing outside it, so there is no cert store to leak into.
         tool_home = work / "sq-home"
         tool_home.mkdir()
 
@@ -530,9 +472,6 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
 
     if home.vault_is_open and known["exists"] and not observed["key"]:
         # The certificate exists but the vault is open and `key.pgp` is not there. Whose
-        # judgment this is follows from scope (ADR-0038): the fact came from this plugin's
-        # own box, so the plugin forms the opinion rather than handing the fact to core
-        # and letting it go unread (artifact-model.md#known-gaps-and-a-future-rework-of-verify).
         findings.append(
             {
                 "level": "problem",
@@ -558,15 +497,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
 def sole_certifier(
     target: dict[str, Any], schema: dict[str, Any]
 ) -> list[dict[str, str]]:
-    """A `hardware`-exposure certification primary (ADR-0070) landed on one token only.
-
-    Not a refusal (`pgp.nix`'s SIG-collision assertion already refuses the one shape that
-    is genuinely unrepresentable): a single landing is a legitimate, if fragile, choice --
-    the only copy of the primary lives on whichever token holds it, and losing that token
-    loses certification. `verify` says so; the operator decides whether that is the
-    deployment they meant (ADR-0073's whole point), rather than cryptid refusing a
-    declaration that is not wrong, only exposed.
-    """
+    """A `hardware`-exposure certification primary landed on one token only."""
     if target["attributes"].get("exposure") != "hardware":
         return []
 
@@ -593,14 +524,7 @@ def sole_certifier(
 
 
 def facts(observed: dict[str, Any]) -> dict[str, Any]:
-    """This plugin's own detail, reduced to the fields it judges its own `Finding`s from.
-
-    `verify` is a three-way diff and it has to work for every plugin, so `probe` answers
-    twice: `observed` is this plugin's own detail, and this is the intermediate shape
-    `probe` uses to build `findings` and the one shared fact — `exists` — core still reads
-    directly (ADR-0038; `algorithm` and `expiry` are this plugin's own to judge, not
-    core's).
-    """
+    """This plugin's own detail, reduced to the fields it judges its own `Finding`s from."""
     certificate = observed.get("certificate")
 
     if certificate is None:
@@ -609,7 +533,6 @@ def facts(observed: dict[str, Any]) -> dict[str, Any]:
     return {
         "exists": True,
         # `sq inspect` names the algorithm family; the schema names the curve. They are the
-        # same claim in two vocabularies, so this reports the one the schema uses.
         "algorithm": ALGORITHMS.get(certificate["algorithm"]),
         "expires": expires(certificate["expires"]),
         "fingerprint": certificate["fingerprint"],
@@ -623,12 +546,7 @@ def now() -> datetime:
 def algorithm_agrees(
     declared: str | None, observed: str | None
 ) -> list[dict[str, str]]:
-    """Declared versus observed, which is the disagreement that is only ever reported.
-
-    This plugin compares these for equality and never interprets them (schema.md): the
-    strings are its own vocabulary, and an algorithm this plugin thought it understood
-    would be an algorithm it could be wrong about.
-    """
+    """Declared versus observed, which is the disagreement that is only ever reported."""
     if observed is None:
         return [
             {
@@ -740,17 +658,7 @@ def export(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def recover(request: dict[str, Any]) -> dict[str, Any]:
-    """How to use this key with cryptid gone: where it is, and what `sq` and `gpg` do.
-
-    Core cannot write this, because the tools are this plugin's and so is the meaning of
-    the files in its box (ADR-0032). Nothing here names cryptid or any of its verbs — the
-    audience is a person with a shell, the container already open, and no reason to know
-    what produced any of it.
-
-    The secret half is named exactly when the vault is open, and described by its directory
-    when it is not. In practice it is exact: `RECOVERY.md` regenerates after `apply`, and
-    minting a key needs the vault open anyway.
-    """
+    """How to use this key with cryptid gone: where it is, and what `sq` and `gpg` do."""
     target = request["target"]
 
     if target["kind"] == "groups":

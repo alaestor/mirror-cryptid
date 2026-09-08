@@ -10,25 +10,7 @@ from .constants import KEYGEN_FLAGS, PRIVATE, PUBLIC
 
 
 def mint(private: Path, algorithm: str, comment: str) -> list[list[str]]:
-    """The invocations that mint a keypair. Written once, here.
-
-    `apply` runs these and `plan` prints them, from this one function, so the two spellings
-    of the same sequence cannot drift (ADR-0003/ADR-0031). Two things about this sequence
-    are not like `age`'s, and both are `ssh-keygen`'s doing rather than choices:
-
-    - `ssh-keygen` writes `<f>` *and* `<f>.pub`, in one directory, with no flag to separate
-      them. This plugin's two halves live in two trees, so the public sibling lands inside
-      the vault and has to be removed there — the third command below, which `plan` prints
-      because it is real work and an operator reading the plan should see it happen.
-    - `-y` prints the public line on stdout and has no `-o`, unlike `age-keygen -y`, so the
-      second command carries a declared output disposition (ADR-0051) rather than a `-o`
-      flag of its own; `apply` writes what it captures, and `plan`/`explain` render the same
-      disposition as the redirect a person would type.
-
-    `-N ""` is deliberate: the vault is this material's confidentiality boundary
-    (threat-model.md), and a passphrase on the key file would be a second secret nothing
-    manages, prompts for, or could recover.
-    """
+    """The invocations that mint a keypair. Written once, here."""
     return [
         [
             "ssh-keygen",
@@ -78,8 +60,6 @@ def mint_commands(
             "argv": derive,
             "summary": "derive its public line",
             # `ssh-keygen -y` has no `-o`; it prints the line to stdout, so the redirect
-            # that lands it at the real path is a declared disposition rather than
-            # something `apply` does invisibly (ADR-0051).
             "capture": str(public / PUBLIC),
         },
         {

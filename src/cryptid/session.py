@@ -1,26 +1,4 @@
-"""One invocation's interaction budget: computed up front, checked before anything moves.
-
-This is the differentiating feature, and it is arithmetic rather than cleverness. Every
-plugin verb declares totals in its `requires:`; core unions those totals across the whole
-resolved target list, refuses the invocation if something is missing, prompts once for
-what is missing but obtainable, holds it for the invocation, and discards it at the end.
-Twenty scattered prompts nobody can anticipate become one unlock and a known number of
-touches. See plugins.md.
-
-The refusal has to happen before *any* mutation, which is why the union is computed from
-`plan` — the verb that cannot mutate — and `apply` never runs without it.
-
-> Touch budgeting is counted here and not yet announced: nothing in this segment requires a
-> touch, so the drumbeat would be untested by construction. The count is the seam it lands
-> in when the device plugin arrives.
-
-A PIN is the second thing core satisfies, and it is satisfied here for the same reason the
-passphrase is: the drumbeat is core's, so `{ prompt = true; }` cannot be a plugin's private
-business without core losing the ability to announce it (ADR-0059). Resolution runs in the
-order that costs the operator least — everything that can fail without asking them anything
-fails first, and prompts come last, so nobody types three PINs and is then told the fourth
-producer is not on `$PATH`.
-"""
+"""One invocation's interaction budget: computed up front, checked before anything moves."""
 
 import getpass
 import subprocess
@@ -35,29 +13,17 @@ from .plugins import Answer, Requirement
 from .vault import Vault, VaultError, with_vault_passphrase
 
 # What core knows how to satisfy today. A requirement outside this set is not ignored: it
-# fails the precheck, because "fail before any mutation" means failing on the requirement
-# core cannot check, not only on the one it can.
 UNLOCKED = "vault-unlocked"
 TOUCH = "touch"
 
-# The serial assertion (ADR-0068/ADR-0069): `card-present: <device>` names a `devices.
 # <name>` record, and is checked here, in the precheck, before anything moves. Its value
-# is a device name, not a secret to hold, so it is resolved beside the pins but never
-# lands in `self.secrets`.
 CARD_PRESENT = "card-present"
 
 # "There is exactly one device plugin" (the schema evaluator's own words,
 # `deviceSecrets`' `type`) — `card-present` is always asked of it, the same way core never
-# invents a per-applet plugin type for a `devices.<name>` record that has none of its own.
 DEVICE_PLUGIN_TYPE = "yubikey"
 
 # Two PIN-like kinds, because a value has two things a plugin can want of it and no way to
-# tell them apart from the outside. `pin` is the value in force — what `pgp` needs to move
-# a subkey onto a card, and what a rotation authenticates itself with. `new-pin` is a fresh
-# value from the declared producer — what provisioning writes, and what a rotation changes
-# *to*. Which one is wanted cannot be inferred from whether an artifact happens to exist:
-# re-provisioning a drifted applet mints over a secret that is sitting right there
-# (ADR-0056), and a rotation needs both at once.
 PIN = "pin"
 NEW_PIN = "new-pin"
 PINS = (PIN, NEW_PIN)
@@ -65,7 +31,6 @@ PINS = (PIN, NEW_PIN)
 KNOWN = (UNLOCKED, TOUCH, CARD_PRESENT, *PINS)
 
 # The kind that holds a device secret's producers, keyed `<device>.<applet>` and derived by
-# the evaluator (ADR-0057). A `pin:` value names one of those, plus the role inside it.
 DEVICE_SECRETS = "deviceSecrets"
 
 
@@ -132,12 +97,7 @@ class Budget:
 
 @dataclass
 class Session:
-    """What this invocation was told, for exactly as long as it runs.
-
-    No agent, no daemon, no file: a long-lived thing holding secrets outlives the operation
-    it was needed for, which is the state state.md's "derived and disposable" invariant
-    rules out.
-    """
+    """What this invocation was told, for exactly as long as it runs."""
 
     home: Home
     vault: Vault
@@ -157,8 +117,6 @@ class Session:
             named = ", ".join(requirement.describe() for requirement in unsupported)
             raise Refused(f"cryptid cannot yet satisfy: {named}")
 
-        # Cheapest and touchless first (ADR-0068): a wrong token refuses before anything
-        # else is even asked for, let alone opened or typed.
         self.confirm_present(
             requirement
             for requirement in budget.requirements
@@ -171,10 +129,7 @@ class Session:
         self.resolve(budget.pins)
 
     def confirm_present(self, requirements: Iterable[Requirement]) -> None:
-        """Refuse the invocation if a `card-present:` requirement's device is not the one
-        in the reader (ADR-0069). Never asks the operator anything: it either passes
-        silently or refuses by name.
-        """
+        """Refuse the invocation if a `card-present:` requirement's device is not the one."""
         for requirement in requirements:
             device = str(requirement.value)
             serial = self.manifest.data.get("devices", {}).get(device, {}).get("serial")
@@ -209,7 +164,6 @@ class Session:
 
             if secret is None:
                 # An applet cryptid does not provision has no producer to declare and no
-                # artifact to read: there is nothing to do but ask (plugins.md#pin-delivery).
                 deferred.append((requirement, f"{role} for {requirement.value}"))
                 continue
 
@@ -262,12 +216,7 @@ class Session:
         return self.manifest.data.get(DEVICE_SECRETS, {}).get(name), role
 
     def stored(self, secret: dict[str, Any], role: str) -> str | None:
-        """The role's current value, if this applet has ever been provisioned.
-
-        Read here rather than by whoever needs it, because the plugin that needs a PIN is
-        usually not the plugin that minted it, and a plugin reading another plugin's
-        artifacts is the coupling ADR-0050 rules out. See roles.py for the payload.
-        """
+        """The role's current value, if this applet has ever been provisioned."""
         try:
             artifact = self.home.artifact(
                 secret["class"],
@@ -281,11 +230,7 @@ class Session:
         return None if values is None else values.get(role)
 
     def run(self, requirement: Requirement, command: list[str]) -> str:
-        """A `command` producer, run once. Argv, so there is no shell (ADR-0059).
-
-        Once, and held: entropy spent twice is two different PINs, so this cannot be
-        re-run later to check what it said the first time.
-        """
+        """A `command` producer, run once. Argv, so there is no shell."""
         try:
             completed = subprocess.run(command, capture_output=True)
         except OSError as error:
@@ -305,8 +250,6 @@ class Session:
             ) from error
 
         # The line terminator is this transport's, not the value's; anything else the
-        # producer emitted is the value, and whether it is *acceptable* is the applet's
-        # to say and the plugin's to check against its own published constraint.
         return produced.rstrip("\r\n")
 
     def hold(self, requirement: Requirement, value: str) -> None:
@@ -316,12 +259,7 @@ class Session:
         self.secrets[requirement.name] = value.encode()
 
     def for_target(self, requirements: Iterable[Requirement]) -> dict[str, bytes]:
-        """Only what this target's own `plan` asked for.
-
-        The session holds every secret the invocation needs; a plugin has no business
-        seeing the ones another target declared, and `requires:` already says exactly which
-        are its own (ADR-0049).
-        """
+        """Only what this target's own `plan` asked for."""
         held = {}
 
         for requirement in requirements:
@@ -343,7 +281,6 @@ class Session:
             raise Refused(str(error)) from error
 
         # The vault stays open afterwards: opening and closing it are the operator's own
-        # verbs, and nothing here ever calls `close` (ADR-0028).
 
     def discard(self) -> None:
         """Forget everything held for this invocation."""

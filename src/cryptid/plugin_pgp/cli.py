@@ -1,4 +1,4 @@
-"""The JSON-on-stdio entry point (ADR-0021): read one verb name, one request, dispatch."""
+"""The JSON-on-stdio entry point: read one verb name, one request, dispatch."""
 
 import json
 import sys

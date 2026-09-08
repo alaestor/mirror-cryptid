@@ -1,16 +1,4 @@
-"""`age-encrypt` (ADR-0071/ADR-0078): sealing arbitrary private material to an age
-recipient set. `verbs.py` dispatches every `outputs`-kind target that names this mechanism
-here rather than through a lone credential's own path -- an output has no `algorithm` for
-`scope.check_scope` to read, and its shape (`config.material`/`config.recipients`) is
-nothing `mint.py` or `group.py` already know.
-
-`material` and `recipients` are declared references (ADR-0040), resolved generically off
-the manifest rather than by asking another plugin what its own files mean: `age-encrypt`
-reads bytes, never structure (the "the plugin never asks another plugin's `export`" note
-ADR-0071 states for recipients, generalized here to material too -- both are addressed by
-whichever single file the referenced box's current generation holds, and a box holding
-anything else is not one this mechanism can seal or address).
-"""
+"""`age-encrypt`: sealing arbitrary private material to an age."""
 
 import hashlib
 import json
@@ -26,12 +14,7 @@ from .errors import Refused
 
 
 def _resolve(schema: dict[str, Any], name: str) -> tuple[str, str]:
-    """The `(class, artifact-type)` an arbitrary declared name resolves to.
-
-    Read straight off the manifest: a credential, a group, and an output each already
-    carry `class` and the type their own box is filed under (`type` for a credential or
-    an output -- ADR-0023 -- `materializedBy` for a group -- ADR-0042).
-    """
+    """The `(class, artifact-type)` an arbitrary declared name resolves to."""
     credentials = schema.get("credentials", {})
     if name in credentials:
         return credentials[name]["class"], credentials[name]["type"]
@@ -55,12 +38,7 @@ def _prospective(home: Home, schema: dict[str, Any], name: str) -> Path:
 
 
 def _current_file(home: Home, schema: dict[str, Any], name: str) -> tuple[Path, str]:
-    """The one file `name`'s current generation holds, and the generation's own name.
-
-    Requires the vault open only when `name` resolves to `secret`-class material --
-    `home.artifact`'s own gate (ADR-0011), reached through the same resolution `_prospective`
-    uses so the two never disagree about where the box is.
-    """
+    """The one file `name`'s current generation holds, and the generation's own name."""
     artifact_class, artifact_type = _resolve(schema, name)
     box = home.artifact(artifact_class, artifact_type, name)
     current = generations.current(box)
@@ -109,9 +87,7 @@ def _current_inputs(
 
 
 def mechanism_plan(request: dict[str, Any]) -> dict[str, Any]:
-    """What sealing would do. Never destructive (ADR-0071): sealing overwrites nothing,
-    it only adds a generation when its inputs have moved on from the one already sealed.
-    """
+    """What sealing would do. Never destructive: sealing overwrites nothing."""
     target = request["target"]
     attributes = target["attributes"]
     config = attributes["config"]
@@ -140,14 +116,7 @@ def mechanism_plan(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def mechanism_apply(request: dict[str, Any]) -> dict[str, Any]:
-    """Seal `material` to `recipients`, prove the blob opens as claimed, then commit.
-
-    The proof runs inside the same staging window the blob is written in (ADR-0044): a
-    seal that fails its own decrypt-and-compare is one `apply` never lets exist. Currency
-    is judged by the input generations recorded alongside the blob, never by its bytes --
-    `age`'s ciphertext is randomised, so byte comparison would mint a new generation on
-    every run for no real change (ADR-0071).
-    """
+    """Seal `material` to `recipients`, prove the blob opens as claimed, then commit."""
     target = request["target"]
     attributes = target["attributes"]
     config = attributes["config"]
@@ -203,12 +172,7 @@ def mechanism_apply(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def mechanism_probe(request: dict[str, Any]) -> dict[str, Any]:
-    """Observed reality: whether the sealed blob still records the current inputs.
-
-    Compares recorded input generations, never bytes (ADR-0071) -- requires nothing, no
-    crypto, no vault, since every fact this reads is a generation *name*, not the
-    material or ciphertext underneath it.
-    """
+    """Observed reality: whether the sealed blob still records the current inputs."""
     target = request["target"]
     attributes = target["attributes"]
     config = attributes["config"]
@@ -268,9 +232,7 @@ def mechanism_probe(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def _candidates(schema: dict[str, Any], recipients_name: str) -> list[str]:
-    """The age-typed names among `recipients`' members, in declaration order -- the only
-    ones `proof` can ever decrypt with (`age-encrypt` reads no other plugin's identity
-    file convention, the same coupling ADR-0071 already rules out on the encrypt side)."""
+    """The age-typed names among `recipients`' members, in declaration order -- the only."""
     credentials = schema.get("credentials", {})
     groups = schema.get("groups", {})
 
@@ -401,9 +363,7 @@ def mechanism_export(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def mechanism_recover(request: dict[str, Any]) -> dict[str, Any]:
-    """How to open this blob with cryptid gone. Nothing here names cryptid or any verb
-    (ADR-0032); the audience already has the container open and a shell.
-    """
+    """How to open this blob with cryptid gone. Nothing here names cryptid or any verb."""
     target = request["target"]
     attributes = target["attributes"]
     config = attributes["config"]

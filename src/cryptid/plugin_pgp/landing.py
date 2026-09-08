@@ -1,45 +1,4 @@
-"""Landing an on-card keyset (SIG/DEC/AUT) on the OpenPGP applet: `plan`/`apply`/`probe`
-for a `landings`-kind target, and both recipes those answer for (ADR-0064, ADR-0065):
-`generate-on-card`, which mints, and `copy-to-card`, which stages a copy of an already
-vault-resident secret (`oct admin import`) without disturbing it.
-
-**The model, per ADR-0075/ADR-0076.** `oct admin generate` mints one certificate per
-invocation, unconditionally -- confirmed against `openpgp-card`'s own source
-(`generate_key` sends `GENERATE ASYMMETRIC KEY PAIR`, `P1=0x80`, with no "already exists"
-check anywhere in the card's own command surface or the tool wrapping it) and against
-`gpg --check-sigs` on a real invocation's output (three good signatures: a primary
-self-sig, and both subkey bindings). The SIG slot holds that certificate's *primary* --
-minted as a certification key bearing `--userid` -- and DEC/AUT are its subkeys, bound by
-the card's own PSO: COMPUTE DIGITAL SIGNATURE step. So this plugin's `certification`-
-purpose, `hardware`-exposure credential is that primary, with an ordinary landing of its
-own, and it is the *only* landing that may call `generate` -- `--userid` is the primary's
-field alone, and `--no-dec`/`--no-aut` follow from which `encryption`/`authentication`
-subkey credentials name this one through `certifiedBy` and land on the same device
-(ADR-0075's co-residency rule is what makes that edge meaningful here: both secrets met
-inside the card, at the moment `generate` ran). A subkey's own landing calls `generate`
-never; it only ever observes the slot the primary's `generate` populated and commits its
-own generation record. This is also why a `signing`-purpose credential's own
-`generate-on-card` landing is refused outright (ADR-0070's SIG-collision refusal, and
-ADR-0076's reason underneath it): the SIG slot is the keyset's primary, not a subkey, and
-never-off-token signing under a declared identity wants `copy-to-card` under an offline
-primary of its own token instead.
-
-That is what removes the hazard the previous design confirmed rather than avoided: under
-the earlier userids-correlated joint-generate scheme, any subkey's `apply` could remint
-SIG as a side effect, reported `destructive` (ADR-0062) and gated on confirmation. Here no
-subkey landing ever calls `generate`, so there is no step at which that could happen.
-
-**The token is shared, and cryptid is a guest on it (ADR-0076).** A slot populated with no
-record here is not a defect -- a token may carry keys from before cryptid, from another
-tool, or for a purpose cryptid was never told about. A declared landing's populated slot
-is *adopted*: committed as that landing's own generation without touching the card, the
-same idiom every other `apply` in this plugin uses for its own credential. Material in a
-slot nobody declared is reported, not touched: `verify` emits `undeclared-on-card-key`
-(default `info`, ADR-0073). If the primary's own `generate` would write a slot that is
-already populated and unrecorded, `apply` refuses rather than overwriting it -- the
-remedy is reprovisioning the applet, a declared wipe (ADR-0056), because cryptid does not
-overwrite what it did not make.
-"""
+"""Landing an on-card keyset (SIG/DEC/AUT) on the OpenPGP applet: `plan`/`apply`/`probe`."""
 
 import json
 import os
@@ -112,11 +71,7 @@ def status(identifier: str) -> dict[str, Any]:
 def check_landing_scope(
     target: dict[str, Any], schema: dict[str, Any]
 ) -> dict[str, Any]:
-    """Refuse what this module does not implement, and fold the landing's own attributes
-    together with the credential's -- the way `scope.check_scope` does for a lone
-    credential, because a landing's `purpose`/`algorithm`/`userids` are the *credential's*,
-    carried by reference (`landings.<credential>.<device>` names it, ADR-0064) rather than
-    declared twice."""
+    """Refuse what this module does not implement, and fold the landing's own attributes."""
     attributes = target["attributes"]
     recipe = attributes["recipe"]
 
@@ -150,10 +105,7 @@ def check_landing_scope(
         )
 
     # `generate-on-card` mints on the token itself, so its credential wears no vault
-    # artifact of its own (ADR-0064's own corollary) and must declare `hardware` exposure.
     # `copy-to-card` stages a copy of material that already exists, so its credential must
-    # be `offline` -- there has to be a vault-resident secret to copy from (ADR-0075's
-    # residency vocabulary; this plugin's own module docstring).
     required_exposure = "hardware" if recipe == GENERATE_ON_CARD else "offline"
 
     if credential["exposure"] != required_exposure:
@@ -190,11 +142,7 @@ def check_landing_scope(
 
 
 def keyset_members(schema: dict[str, Any], primary: str, device: str) -> dict[str, str]:
-    """The `encryption`/`authentication` subkey credentials this keyset's `primary` mints
-    jointly with itself: landed on the same `device` by `generate-on-card`, and naming
-    `primary` through `certifiedBy` -- the declared edge ADR-0076 replaces the old
-    userids-matching heuristic with (ADR-0009 forbids inferring composition). Keyed by
-    purpose, valued by credential name."""
+    """The `encryption`/`authentication` subkey credentials this keyset's `primary` mints."""
     found = {}
 
     for landing in schema.get("landings", {}).values():
@@ -222,10 +170,7 @@ def keyset_members(schema: dict[str, Any], primary: str, device: str) -> dict[st
 
 
 def declared_purposes(schema: dict[str, Any], device: str) -> set[str]:
-    """Every `pgp` purpose this schema declares a `generate-on-card` landing for on
-    `device`, regardless of which credential -- what `undeclared-on-card-key` (ADR-0076)
-    checks an occupied slot against, so a purpose with its own declared landing is left to
-    that landing's own `pgp-landing-*` findings rather than reported twice."""
+    """Every `pgp` purpose this schema declares a `generate-on-card` landing for on."""
     found = set()
 
     for landing in schema.get("landings", {}).values():
@@ -252,14 +197,7 @@ def generate_command(
     include_dec: bool,
     include_aut: bool,
 ) -> list[str]:
-    """The `oct admin generate` argv. Built rather than run, so `plan` prints exactly what
-    `apply` runs (ADR-0031). PIN placeholders match `tool.run_fd_paths`'s tokens -- `oct`
-    takes the Admin PIN on `admin` itself and the User PIN on `generate`, two flags in two
-    different places, confirmed against a live invocation rather than `--help`'s
-    genuinely-ambiguous placement of them. `algorithm` is `generate`'s own trailing
-    positional, not a `--algo` flag -- there is no such flag; confirmed against `oct admin
-    generate --help` and by running the built argv against the hardware double, where
-    `--algo` is rejected outright as an unknown argument."""
+    """The `oct admin generate` argv. Built rather than run, so `plan` prints exactly what."""
     argv = [
         "oct",
         "admin",
@@ -359,12 +297,7 @@ def decrypt_command(identifier: str, data: Path) -> list[str]:
 
 
 def touch_command(identifier: str, slot: str, policy: str) -> list[str]:
-    """`oct admin touch`, scoped to the one slot this landing owns -- a sibling purpose's
-    slot is not this landing's business to set (ADR-0066: touch policy belongs to the
-    landing, not the applet). `--admin-pin` is `oct admin`'s own flag, same placement as
-    `generate_command`'s/`import_command`'s -- `oct admin touch` needs it too, confirmed
-    against a live invocation against the hardware double, where its absence fails with no
-    controlling TTY to fall back to prompting on."""
+    """`oct admin touch`, scoped to the one slot this landing owns -- a sibling purpose's."""
     return [
         "oct",
         "admin",
@@ -439,8 +372,6 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
     if fingerprint is not None and recorded is not None:
         # Drifted: the card no longer carries the key this landing's own record names.
         # Not this function's problem to fix -- `probe` reports it, `apply` refuses,
-        # exactly the "stale landing" case schema.md already describes (a credential
-        # rotated while one of several tokens was in a drawer).
         return {
             "shape": "drifted",
             "scoped": scoped,
@@ -450,10 +381,6 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     # The slot is empty. `copy-to-card` stages the credential's own vault-resident secret
-    # rather than minting anything -- a single import, never joint with a sibling subkey
-    # the way `generate-on-card`'s primary is (that joint shape is co-residency's own
-    # mechanism, ADR-0075/ADR-0076; `copy-to-card` is the other residency this plugin
-    # publishes, and each landing of it stands alone).
     if scoped["recipe"] == COPY_TO_CARD:
         secret = generations.current(scope.secret_artifact(home, scoped["credential"]))
 
@@ -479,8 +406,6 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
             # The *landed key's* fingerprint, not the certificate's own --
             # `import_command` names it to `--dec-fp`/`--sig-fp`/`--aut-fp`, which is
             # `oct`'s way of saying which key out of the file to upload, and for a
-            # subkey credential that is never the primary
-            # (`scope.purpose_fingerprint`'s own note).
             fingerprint = scope.purpose_fingerprint(
                 work, public.path / CERT, scoped["purpose"]
             )
@@ -496,8 +421,6 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     # The slot is empty. Only the keyset's primary (`certification` purpose) may mint --
-    # a subkey's own landing never calls `generate` (this module's docstring, ADR-0076), so
-    # for anything else there is nothing this landing can do but wait on its primary.
     if scoped["purpose"] != "certification":
         raise Refused(
             f"'{target['name']}' is not on {identifier} yet, and this landing never "
@@ -549,9 +472,7 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
-    """What `apply` would do, from the same read-only decision `apply` makes -- `oct
-    status` is PIN-less, so unlike a lone credential's `plan`, this never has to guess at
-    the generative case (docs/plugins.md#what-plan-may-say)."""
+    """What `apply` would do, from the same read-only decision `apply` makes -- `oct."""
     decision = _decide(request)
     scoped = decision["scoped"]
 
@@ -564,11 +485,6 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     if decision["shape"] == "adopt":
         return {
             # A standalone `cryptid proof` on an adopted landing still runs
-            # `landing_proof` (ADR-0030) -- and, per ADR-0044, `run_proof`'s own PIN
-            # delivery is driven by `plan`'s `requires`, not a step core schedules on
-            # `proof`'s behalf, so this has to declare proof's touch even though nothing
-            # here is generative. `landing_apply` gates on the same call before it commits
-            # the adoption (below).
             "requires": proof_requires,
             "actions": [
                 {
@@ -599,7 +515,6 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     if decision["shape"] == "import":
         return {
             # The User PIN here is `landing_apply`'s own proof gate's, not `import`'s own
-            # (`import_command` needs only the Admin PIN) -- ADR-0044's rule again.
             "requires": [
                 "vault-unlocked",
                 {"pin": f"{device}.{APPLET}.admin"},
@@ -653,8 +568,7 @@ def _pin(request: dict[str, Any], device: str, role: str) -> str:
 
 
 def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
-    """Land the subkey, or adopt/no-op per `_decide` -- never generative and destructive
-    at once without `destructive` said out loud (ADR-0062)."""
+    """Land the subkey, or adopt/no-op per `_decide` -- never generative and destructive."""
     decision = _decide(request)
     scoped = decision["scoped"]
     target = request["target"]
@@ -685,12 +599,6 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         slot = decision["slot"]
         written = generations.now()
         with generations.stage(decision["box"], written=written) as staged:
-            # ADR-0044's gate, extended to adoption: material this landing did not mint
-            # itself is still material this landing is about to start vouching for, and
-            # ADR-0030 exists precisely to catch a subkey that looks fine but is bound to
-            # the wrong primary -- adopting it unproved would record trust cryptid never
-            # checked. `landing_proof` re-derives everything it needs itself; nothing from
-            # `decision` is passed in.
             proved = landing_proof(request)
 
             if proved["result"] != "proved":
@@ -748,11 +656,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                     "undone by cryptid, only by re-provisioning the slot"
                 )
 
-            # ADR-0011/ADR-0044's "generate, prove, then commit" gate: proved before
             # `staged.commit()`, inside the same stage the import itself ran in, so a
-            # failure discards this landing's own record (the import to the card cannot
-            # be undone, and ADR-0044 does not ask it to be -- only the record of trust
-            # this plugin is about to make is still reversible at this point).
             proved = landing_proof(request)
 
             if proved["result"] != "proved":
@@ -798,7 +702,6 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             "observed": {"fingerprint": slot.get("fingerprint")},
         }
 
-    # decision["shape"] == "generate"
     device = scoped["device"]
     admin_pin = _pin(request, device, "admin")
     user_pin = _pin(request, device, "user")
@@ -828,25 +731,11 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 "cryptid, only by re-provisioning the slot"
             )
 
-        # `export` (ADR-0049's ceiling, `describe`'s own docstring: "touchless") has no
         # PIN to spend reconstructing a certificate live the way `landing_proof`'s own
         # `oct pubkey` readback does below -- so this landing's box needs its own
-        # persisted `cert.pgp`, the same artifact a lone credential's `mint` already
-        # leaves behind, or `verbs.export` has nothing to read for as long as this
-        # landing exists (age's own `landing_apply` had the identical gap for
-        # `recipient.txt`, fixed the same way: `8ba0930`). `output` is exactly that
-        # certificate -- `oct admin generate --output`'s own armored, self-certified
-        # `cert.save(true, ...)`, confirmed against `openpgp-card-tools`' `commands/
-        # admin.rs::generate_command` -- so it is renamed into place rather than
-        # discarded.
         output.rename(staged.path / CERT)
 
         # Same gate as the `import` shape above -- proved before this landing's own
-        # record commits, reusing `landing_proof`'s live `oct pubkey` readback rather
-        # than the persisted `cert.pgp` just written above (a fresh card readback catches
-        # drift a stale file could not, see `pubkey_command`'s own docstring). `user_pin`
-        # was already read above for `oct admin generate` itself -- its fd is one-shot,
-        # so it's handed through rather than asked for again.
         proved = landing_proof(request, user_pin=user_pin)
 
         if proved["result"] != "proved":
@@ -891,40 +780,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 def landing_proof(
     request: dict[str, Any], *, user_pin: str | None = None
 ) -> dict[str, Any]:
-    """Prove a landing per ADR-0030: certification binding, plus a per-purpose function
-    check that spends one touch (`oct sign`/`oct decrypt`). AUT gets binding only, per
-    ADR-0077 -- `constants.AUT_PROOF_UNSUPPORTED` names the skipped functional half
-    explicitly rather than a silent pass or a crash.
-
-    Binding is checked two different ways, chosen by `recipe` rather than `purpose`,
-    because that is what determines whether the certification primary is co-resident
-    (ADR-0075/ADR-0076):
-
-    - `generate-on-card`: the primary's secret is on the same card (jointly minted, or
-      the primary's own landing), so the card can always reconstruct a fresh, live,
-      individually-valid certificate itself -- read via `oct pubkey` (this module's own
-      note on why nothing is persisted for this instead).
-    - `copy-to-card`: the primary is `offline` (ADR-0075's residency vocabulary) --
-      never on this card, sometimes on no card at all -- so `oct pubkey` cannot
-      reconstruct a self-signature there is no primary secret present to make. Nothing
-      is lost by that: the binding this landing vouches for was already made for real,
-      once, by `mint_subkey` (`sq key subkey add`, run with the primary's actual secret
-      key) or by `mint` for a copied primary, and persists as the credential's own
-      vault-resident certificate for as long as the credential does -- so this reads
-      *that* certificate instead of asking the card to reconstruct one, and treats a
-      match between its subkey packet and the card's own reported fingerprint as the
-      binding proof.
-
-    Called both from `verbs.proof` directly, and from `landing_apply`'s own generative/
-    import shapes before they commit (ADR-0011/ADR-0044's "generate, prove, then commit"
-    gate) -- so this never itself commits or stages anything, only reads and spends PIN
-    touches, the same shape core expects any `proof` verb to have.
-
-    `user_pin` lets a caller that already read the User PIN's own delivered fd (the
-    `generate` shape reads it once for `oct admin generate` itself) hand the value
-    through instead of asking `_pin` to read the same one-shot fd a second time -- each
-    `pin:` secret is a pipe, readable exactly once (`plugins.deliver`'s own docstring).
-    """
+    """Prove a landing per : certification binding, plus a per-purpose function."""
     target = request["target"]
     schema = request["schema"]
     scoped = check_landing_scope(target, schema)
@@ -945,10 +801,6 @@ def landing_proof(
 
     if live_reconstruction:
         # `oct pubkey --userid` writes into the *primary's* UID packet, regardless of
-        # which slot is being proved -- a subkey's own credential legitimately declares
-        # no userids of its own (only a `certification`-purpose credential is required
-        # to, per `scope.check_scope`), so a subkey landing's proof has to borrow its
-        # certifying primary's userids instead of its own.
         if scoped["purpose"] == "certification":
             userids = scoped["userids"]
         else:
@@ -1066,7 +918,6 @@ def landing_proof(
                 "reason": f"{binding}; a real signature verified",
             }
 
-        # scoped["purpose"] == "encryption"
         encrypted = scratch_path / "sample.enc"
 
         gnupg = scratch_path / "gnupg"
@@ -1076,7 +927,6 @@ def landing_proof(
             # `gpg`, not `sq`, and only here: `sq encrypt` emits a v6 PKESK to any
             # `sq`-generated certificate, which `oct decrypt` cannot read at all --
             # `tool.gpg_invocation`'s own docstring has the whole finding. Armored
-            # output (`--armor`) so this stays the text `run` hands back.
             encrypted.write_text(
                 tool.gpg(
                     gnupg,
@@ -1110,19 +960,7 @@ def landing_proof(
 
 
 def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
-    """How to reach a landed slot with cryptid gone: what `oct` (and, for AUT, `gpg`) do
-    with no PIN plumbing behind them (ADR-0032/task 06). Unlike a lone credential's
-    `recover`, a landing wears **no stub of its own** -- `hardware` exposure means the
-    OpenPGP applet's slot is the only copy there ever was, so this reads `oct status`'s
-    fingerprint back live rather than naming a vault artifact.
-
-    A signing-purpose credential is never landed here (`check_landing_scope` refuses it),
-    so this never has to answer for that; what it does answer for is the certification
-    primary itself. If it names no `meta.recovery` pair, losing the card loses it for
-    real -- `protocol.md`'s backup rule (a lost signing key is replaced, not restored)
-    applies to a certification primary the same way, and this says so as a positive
-    instruction (task 06's own `[!IMPORTANT]`) rather than staying silent.
-    """
+    """How to reach a landed slot with cryptid gone: what `oct` (and, for AUT, `gpg`) do."""
     target = request["target"]
     schema = request["schema"]
     scoped = check_landing_scope(target, schema)
@@ -1210,7 +1048,6 @@ def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
             ),
         )
     else:
-        # scoped["purpose"] == "authentication"
         use = Step(
             title=f"{name}: use it",
             body=(
@@ -1343,10 +1180,7 @@ def undeclared_on_card_keys(
     identifier: str,
     observed_status: dict[str, Any],
 ) -> list[dict[str, str]]:
-    """DEC/AUT slots this device's `oct status` reports material in, that no landing on
-    `device` declares (ADR-0076) -- checked once, from the keyset primary's own `probe`,
-    so a purpose that *does* have a declared landing is left entirely to that landing's own
-    `pgp-landing-*` findings instead of being reported twice."""
+    """DEC/AUT slots this device's `oct status` reports material in, that no landing on."""
     declared = declared_purposes(schema, device)
     findings = []
 

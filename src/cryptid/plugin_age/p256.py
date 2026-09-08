@@ -1,11 +1,4 @@
-"""Compressing a P-256 point read off `ykman`, and the identity stub
-`age-plugin-yubikey` derives from it. `ykman piv keys generate -a eccp256 ... -` prints
-an uncompressed SEC-1 point (`0x04 || X || Y`, 65 bytes) inside a PEM SPKI -- compressing
-it needs no elliptic-curve arithmetic at all, only the parity of `Y`'s last byte
-(confirmed against `p256.rs::Recipient::to_encoded` in `nixpkgs#age-plugin-yubikey.src`,
-which asks `p256::PublicKey::to_encoded_point(true)` for exactly this), so this module has
-no dependency on `cryptography` (ADR-0020) beyond stdlib's own `base64`.
-"""
+"""Compressing a P-256 point read off `ykman`, and the identity stub."""
 
 import base64
 import hashlib
@@ -17,7 +10,6 @@ from .errors import Refused
 # -- fixed, because the algorithm and curve are always the same here (`-a eccp256`).
 # Confirmed against a live `openssl ec ... -pubout -conv_form uncompressed` invocation
 # (`SEQUENCE { SEQUENCE { OID ecPublicKey, OID prime256v1 } BIT STRING <point> }`), not
-# assumed from ASN.1 prose.
 _SPKI_PREFIX_LEN = 26
 
 TAG_BYTES = 4

@@ -10,18 +10,10 @@ from .constants import IDENTITY, KEYGEN_FLAG, RECIPIENT
 
 
 def mint(identity: Path, recipient: Path, algorithm: str) -> list[list[str]]:
-    """The invocations that mint a keypair. Written once, here.
-
-    `apply` runs these and `plan` prints them, from this one function, so the two spellings
-    of the same sequence cannot drift (ADR-0003/ADR-0031). Unlike `sq`, `age-keygen` carries
-    no implicit state to isolate with a scratch home: it reads nothing and writes exactly
-    the file it is told to.
-    """
+    """The invocations that mint a keypair. Written once, here."""
     return [
         ["age-keygen", *KEYGEN_FLAG[algorithm], "-o", str(identity)],
         # A second, explicit derivation rather than parsing the first command's stderr
-        # prose: the public half becomes a real file the same way `sq key delete` makes
-        # `pgp`'s certificate a real file instead of a remembered string.
         ["age-keygen", "-y", "-o", str(recipient), str(identity)],
     ]
 

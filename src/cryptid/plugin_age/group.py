@@ -14,13 +14,7 @@ from .errors import NotReady, Refused
 
 
 def member_names(members: list[dict[str, Any]]) -> list[str]:
-    """Ingredient entries (ADR-0048) to the bare names this plugin's own work still uses.
-
-    `age`'s one recipe, `mutually-encryptable`, qualifies nothing -- there is no per-member
-    argument for an age recipient -- so every ingredient this plugin ever sees carries just
-    the `name` a bare-name entry always did, and unwrapping it here is the whole of the
-    work recipes ask of this file.
-    """
+    """Ingredient entries to the bare names this plugin's own work still uses."""
     return [member["name"] for member in members]
 
 
@@ -81,19 +75,7 @@ def group_box(home: Home, target: dict[str, Any]) -> Path:
 
 
 def group_plan(request: dict[str, Any]) -> dict[str, Any]:
-    """What materializing this group would do.
-
-    Unlike a credential's `plan`, this never has to declare the vault or guess at the
-    generative case: merging reads only public recipients, so whether they exist is always
-    readable from here, and the answer is always the same shape (ADR-0045 -- a group
-    re-derives, it never mints). Byte-identical re-derivation is idempotent (state.md), so
-    a merge that would change nothing reports no work rather than a merge it never runs.
-
-    A member still waiting on its own first generation (`NotReady`) reports the same
-    "nothing to do yet" shape rather than refusing: a group is a DAG built up a member at a
-    time, and the merge is meant to wait for the rest, not block whichever member this same
-    cascaded `apply` was minting alongside it (ADR-0045).
-    """
+    """What materializing this group would do."""
     target = request["target"]
     attributes = target["attributes"]
     home = Home(Path(request["home"]["root"]))
@@ -156,15 +138,7 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def group_apply(request: dict[str, Any]) -> dict[str, Any]:
-    """Materialize the group: merge every member's current recipient into one file.
-
-    Never generative -- nothing here is minted, so it never spends a touch and never
-    strictly needs the vault; `home.artifact()` still gates a `secret`-class group's own box
-    on the vault being open, the same way it would for anything else written there. A
-    `mutually-encryptable` group commits only if its own joint proof passes, inside the same
-    `generations.stage()` window the merge runs in (ADR-0044 widened by ADR-0046) -- a
-    failed proof leaves the previous generation exactly as it was.
-    """
+    """Materialize the group: merge every member's current recipient into one file."""
     target = request["target"]
     attributes = target["attributes"]
     home = Home(Path(request["home"]["root"]))
@@ -236,13 +210,7 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def group_probe(request: dict[str, Any]) -> dict[str, Any]:
-    """Observed reality of a group's materialization: does the file on disk still name
-    exactly the members' current recipients.
-
-    Reads only public halves -- the merged file and every member's recipient -- so this
-    stays touchless the same way a credential's `probe` does. Core never parses the file
-    itself; this is the plugin's `probe` doing that on core's behalf (plugins.md).
-    """
+    """Observed reality of a group's materialization: does the file on disk still name."""
     target = request["target"]
     attributes = target["attributes"]
     home = Home(Path(request["home"]["root"]))
@@ -309,13 +277,7 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def group_proof(request: dict[str, Any]) -> dict[str, Any]:
-    """Prove a group's materialization: one shared ciphertext, every member's identity.
-
-    Applicable to every group this plugin materializes, `mutually-encryptable` or not --
-    the policy only decides whether `apply` gates on this same check, not whether the
-    question is meaningful to ask (ADR-0043 asks applicability of the target, not the
-    policy).
-    """
+    """Prove a group's materialization: one shared ciphertext, every member's identity."""
     target = request["target"]
     attributes = target["attributes"]
     home = Home(Path(request["home"]["root"]))
@@ -341,11 +303,7 @@ def group_proof(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def group_recover(request: dict[str, Any]) -> dict[str, Any]:
-    """How to use this group's file with cryptid gone: what it is, and how to read it.
-
-    Core cannot write this, because the meaning of the file is this plugin's the same way
-    a credential's is (ADR-0032). Nothing here names cryptid or any of its verbs.
-    """
+    """How to use this group's file with cryptid gone: what it is, and how to read it."""
     target = request["target"]
     attributes = target["attributes"]
     name = target["name"]

@@ -1,21 +1,4 @@
-"""The LUKS file-container backend: the default, for its maturity.
-
-A file, not a partition. `cryptsetup` attaches the loop device itself, so opening is
-`luksOpen` plus a mount and closing is the reverse, which is exactly what the legacy
-scripts did with VeraCrypt and exactly what needs root here as it did there.
-
-Passphrases reach `cryptsetup` on stdin and never in argv, where every process on the
-machine could read them. `--key-file -` is the flag that does it, and it is a passphrase
-path rather than a keyfile path: cryptsetup takes the bytes as typed, so the passphrase is
-written with **no trailing newline** or the key material silently differs from what an
-operator types at the interactive prompt. That equivalence is what keeps RECOVERY.md's
-`cryptsetup open vault.img` instruction honest, and it is verified against the pinned
-version rather than trusted. See docs/tooling.md.
-
-> RISK, accepted not solved: the LUKS header is small, critical, and its loss is
-> unrecoverable. Passphrase-plus-app-home does not cover it. Nothing here mitigates that;
-> the failure is at least legible when it happens, since `cryptsetup` says so plainly.
-"""
+"""The LUKS file-container backend: the default, for its maturity."""
 
 import os
 import shutil
@@ -29,16 +12,13 @@ from .vault import Recovery, Status, Vault, VaultError
 CONTAINER = "vault.img"
 
 # What `cryptsetup open` calls the decrypted device. RECOVERY.md names this, so it is
-# fixed and boring rather than computed.
 MAPPER = "cryptid-vault"
 
 # Where the kernel puts the decrypted device and what it says about mounts. Named here so
-# a test can point them somewhere harmless without root.
 MAPPER_DIR = Path("/dev/mapper")
 MOUNTS = Path("/proc/self/mounts")
 
 # The vault holds hundreds of kilobytes; the ISO leaves roughly 400 MB. This is slack, not
-# a sizing decision anything depends on.
 SIZE = 128 * 1024 * 1024
 
 
@@ -122,7 +102,6 @@ class Luks(Vault):
             finally:
                 # A half-formatted header attached with nowhere mounted is not a mistake
                 # `generations.stage` can see -- it is this call's own to tear down before
-                # the staging directory it lives in is either committed or discarded.
                 self.detach()
 
         self.publish(seal)
@@ -235,8 +214,6 @@ class Luks(Vault):
         def seal(destination: Path) -> None:
             shutil.copyfile(current.path / self.filename, destination)
             # Batch mode reads the current passphrase up to the newline, then the
-            # replacement to end of input. Same equivalence as everywhere else: no
-            # trailing newline.
             self.run(
                 ["cryptsetup", "luksChangeKey", "--batch-mode", str(destination)],
                 f"{passphrase}\n{replacement}",

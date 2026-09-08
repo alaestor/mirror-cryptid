@@ -11,19 +11,7 @@ from .errors import Refused
 
 
 def check_scope(target: dict[str, Any]) -> dict[str, Any]:
-    """Refuse the credentials this segment does not implement, before anything happens.
-
-    `algorithm` is this plugin's own, declared under the credential's `config` block
-    (ADR-0037) rather than at its root, so it is folded back onto the attributes this
-    function returns — the rest of this plugin reads it by name and has no reason to know
-    it arrived nested.
-
-    `hardware`-exposure is a credential this module never mints itself (`landing.py`'s
-    `generate-on-card` does, onto the PIV applet, via `age-plugin-yubikey`) -- it is
-    accepted here the same way `plugin_pgp.scope.check_scope`/`plugin_ssh.scope.check_scope`
-    accept their own hardware exposure, so `verbs.plan`/`apply` can report "nothing to
-    mint here" rather than refusing a credential a landing already handles.
-    """
+    """Refuse the credentials this segment does not implement, before anything happens."""
     attributes = {**target["attributes"], **target["attributes"].get("config", {})}
 
     if attributes["purpose"] != PURPOSE:
@@ -66,11 +54,7 @@ def algorithm_of(recipient: str) -> str | None:
 
 
 def gate(work: Path) -> None:
-    """ADR-0018's gate: generative work does not proceed on an unproven toolchain.
-
-    Only the `age.` checks, because `age` and `age-keygen` are the whole of this plugin's
-    toolchain and a YubiKey's absence has nothing to say about minting a software keypair.
-    """
+    """'s gate: generative work does not proceed on an unproven toolchain."""
     scratch = work / "selftest"
     scratch.mkdir()
 

@@ -1,11 +1,6 @@
 # The ssh credential plugin's schema module: what it can do, and what it adds to the
-# declaration language. A file rather than an inline attrset for the same reason pgp.nix
-# and age.nix are: the runtime schema evaluator names composed plugins by path (see
-# modules/core/package.nix).
 {
   # An SSH key authenticates. It signs to do it, but `signing` in cryptid's vocabulary is
-  # signing *documents* -- and this plugin will not mint a key for that, because a key
-  # whose signatures a host accepts as a login is not one to hand arbitrary payloads to.
   purposes = [ "authentication" ];
 
   credential =
@@ -28,19 +23,7 @@
     };
 
   # No `references`: an SSH key names no other credential. A certificate would -- it names
-  # the CA that signed it -- which is one of the things certificates would change here, and
-  # is why they are not implemented yet.
 
-  # `grant-usable` (ADR-0048): a group that selects it materializes an `authorized_keys`
-  # file whose every grant is one its member can actually use, proved by each member's own
-  # signature round trip rather than a joint operation. Deliberately not named
-  # `mutually-encryptable` -- an SSH authentication key has no encryption mode at all, so
-  # that question is unanswerable here rather than false, and naming a different recipe is
-  # what makes `recipe = "mutually-encryptable"` refused at evaluation time for this
-  # plugin: `mutually-encryptable` simply is not on this menu. Takes its members
-  # unqualified -- there is nothing to qualify a grant with yet (the `authorized_keys`
-  # option vocabulary -- `command=`, `restrict`, `from=` -- is its own task, per
-  # ADR-0048's caveat) -- so the module is empty.
   recipes.grant-usable = { };
 
   # FIDO2 cannot import (there is no "write this exact private key" operation `ssh-keygen
@@ -48,14 +31,6 @@
   landingRecipes = [ "generate-on-card" ];
 
   # `ssh-keygen -sk`'s own flag vocabulary: `-O resident`, `-O application=`, `-O
-  # verify-required`. No live tool to verify these against (FIDO2 applet state is
-  # uncoverable even in the tier-two rig, per ADR-0052 and this task's own caution above),
-  # but the flag *names* are standard, documented `ssh-keygen` behavior, safe to encode
-  # without hardware. Unlike `pgp`/`age`, this plugin has no applet-native touch-policy
-  # vocabulary to borrow (there is no `Off`/`On`/`Fixed`/`Cached` or
-  # `always`/`cached`/`never` here) -- `-O verify-required` and touch are both plain
-  # on/off, so `lib.types.bool` is the honest type rather than inventing an enum with no
-  # real intermediate values.
   landing =
     { lib, ... }:
     {

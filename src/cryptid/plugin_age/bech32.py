@@ -1,13 +1,4 @@
-"""A stdlib-only Bech32 encoder (BIP-0173's original variant, not Bech32m) -- the format
-`age-plugin-yubikey`'s own `Stub`/`Recipient` (`nixpkgs#age-plugin-yubikey.src`, `key.rs`/
-`p256.rs`, `bech32::Variant::Bech32`) and `age` itself both encode with. No `bech32`
-package is available (ADR-0020), so this is the reference algorithm from BIP-0173's own
-"Bech32" section, transcribed rather than approximated -- verified against that
-specification's own test vectors in `tests/test_plugin_age.py`.
-
-Only encoding is implemented: this plugin derives a stub from a public key, it never
-parses one back off an operator's paste.
-"""
+"""A stdlib-only Bech32 encoder (BIP-0173's original variant, not Bech32m) -- the format."""
 
 CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 

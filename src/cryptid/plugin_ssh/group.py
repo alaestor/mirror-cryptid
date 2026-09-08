@@ -1,12 +1,4 @@
-"""Materializing a group: merging members' current public lines into one `authorized_keys`
-file, and the `plan`/`apply`/`probe`/`proof`/`recover` a group answers for itself.
-
-The file this produces is the first artifact cryptid makes whose *consumer* is somewhere
-else — an `authorized_keys` file exists to be installed on a host, not to be read back by
-cryptid. This plugin stops at producing it. Whether getting it onto a host is cryptid's
-work at all is a question `plan/06-ssh-and-the-plugin-contract/04-grilling-what-ssh-breaks`
-owes an answer to; guessing here would answer it in code before anyone decided.
-"""
+"""Materializing a group: merging members' current public lines into one `authorized_keys`."""
 
 from pathlib import Path
 from typing import Any
@@ -20,13 +12,7 @@ from .errors import NotReady, Refused
 
 
 def member_names(members: list[dict[str, Any]]) -> list[str]:
-    """Ingredient entries (ADR-0048) to the bare names this plugin's own work still uses.
-
-    `ssh`'s one recipe, `grant-usable`, qualifies nothing yet -- the `authorized_keys`
-    option vocabulary (`command=`, `restrict`, `from=`) is its own task, not this one's --
-    so every ingredient this plugin ever sees carries just the `name` a bare-name entry
-    always did, and unwrapping it here is the whole of the work recipes ask of this file.
-    """
+    """Ingredient entries to the bare names this plugin's own work still uses."""
     return [member["name"] for member in members]
 
 
@@ -92,18 +78,7 @@ def group_box(home: Home, target: dict[str, Any]) -> Path:
 
 
 def group_plan(request: dict[str, Any]) -> dict[str, Any]:
-    """What materializing this group would do.
-
-    Merging reads only public halves, so whether they exist is always readable from here
-    and the answer is always the same shape (ADR-0045 — a group re-derives, never mints).
-    Byte-identical re-derivation is idempotent (state.md), so a merge that would change
-    nothing reports no work rather than a merge it never runs.
-
-    A member still waiting on its own first generation (`NotReady`) reports the same
-    "nothing to do yet" shape rather than refusing: a group is a DAG built up a member at a
-    time, and the merge is meant to wait for the rest, not block whichever member this same
-    cascaded `apply` was minting alongside it (ADR-0045).
-    """
+    """What materializing this group would do."""
     target = request["target"]
     attributes = target["attributes"]
     home = Home(Path(request["home"]["root"]))
@@ -169,14 +144,7 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def group_apply(request: dict[str, Any]) -> dict[str, Any]:
-    """Materialize the group: merge every member's current public line into one file.
-
-    Never generative — nothing here is minted, so it spends no touch and needs no vault. A
-    `grant-usable` group commits only if every member's own signature round trip passes,
-    inside the same `generations.stage()` window the merge runs in (ADR-0044, ADR-0048) —
-    a failed proof leaves the previous generation exactly as it was. Ungated, this still
-    commits without proving anything first, the same way it always has.
-    """
+    """Materialize the group: merge every member's current public line into one file."""
     target = request["target"]
     attributes = target["attributes"]
     home = Home(Path(request["home"]["root"]))
@@ -319,15 +287,7 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def group_proof(request: dict[str, Any]) -> dict[str, Any]:
-    """Prove a group's materialization: every grant in the file is one a member can use.
-
-    Not a joint operation, because SSH has none to run (see `sign`'s docstring). The
-    private halves are read, so unlike this group's `plan`, `apply`, and `probe` this needs
-    the vault open — and `round_trip_members` reaches each member's secret through
-    `scope.secret_artifact`, which raises `Refused` on its own if the vault is shut
-    (ADR-0049): that is this verb being called without its own declared `vault-unlocked`
-    requirement met, not a fact about the target to answer `not-applicable` over.
-    """
+    """Prove a group's materialization: every grant in the file is one a member can use."""
     target = request["target"]
     attributes = target["attributes"]
     home = Home(Path(request["home"]["root"]))
@@ -370,11 +330,7 @@ def group_proof(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def group_recover(request: dict[str, Any]) -> dict[str, Any]:
-    """How to use this group's file with cryptid gone: what it is, and where it goes.
-
-    Core cannot write this, because the meaning of the file is this plugin's (ADR-0032).
-    Nothing here names cryptid or any of its verbs.
-    """
+    """How to use this group's file with cryptid gone: what it is, and where it goes."""
     target = request["target"]
     attributes = target["attributes"]
     name = target["name"]

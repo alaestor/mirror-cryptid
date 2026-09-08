@@ -1,33 +1,4 @@
-"""Landing a resident credential on the FIDO2 applet: `plan`/`apply`/`probe`/`proof` for a
-`landings`-kind target, and the `generate-on-card` recipe that is the only one this
-plugin's schema module publishes (FIDO2 has no import operation `ssh-keygen -sk` exposes).
-
-**Unlike `plugin_pgp.landing`/`plugin_age.landing`, there is no PIN-less read of the
-authenticator.** `oct status` and `age-plugin-yubikey --identity` both answer without a
-PIN; nothing in `ssh-keygen` does the equivalent for a FIDO2 credential -- `-K` downloads
-resident credentials, but doing so is itself generative (it writes files) and needs the
-FIDO2 PIN when `verify-required` is set. So this module never adopts a credential it did
-not itself mint, and `probe` can only ever check what was recorded here against itself; it
-cannot ask the token to confirm the credential still exists, and reports that as `exists:
-null` rather than blocking on a prompt to find out (task 05's own note).
-
-**The FIDO2 PIN and touch are never delivered by this module.** `ykman`/`oct` take a PIN
-as a stdin line or an fd path because both tools special-case a non-interactive stdin
-(docs/tooling.md). `ssh-keygen -sk`'s libfido2 backend does not: it opens `/dev/tty`
-directly for both, the same way a passphrase prompt would. `tool.run` never redirects the
-child's stdin unless a caller passes bytes for it (`subprocess.run(..., input=None)`
-leaves it inherited), so this module simply never passes any -- the operator sitting at
-the terminal `apply` runs in answers the prompt directly, off this module's own I/O
-entirely. That is also why this landing declares no `{pin: ...}` entry in `requires`,
-unlike `plugin_age.landing`/`plugin_pgp.landing`: there is no secret for core to deliver.
-
-**Not generative-then-destructive the way a PIV/OpenPGP landing is.** A retired PIV slot
-or an OpenPGP SIG/DEC/AUT slot is a fixed, named unit a landing owns outright, so
-regenerating it always destroys whatever was there. A FIDO2 resident credential has no
-such slot: two credentials with different `application` strings coexist, and generating a
-second never overwrites the first. So this landing is never `destructive` (ADR-0062) --
-only ever a fresh mint, refused as a no-op if this landing's own record already exists.
-"""
+"""Landing a resident credential on the FIDO2 applet: `plan`/`apply`/`probe`/`proof` for a."""
 
 import json
 from pathlib import Path
@@ -108,10 +79,7 @@ def generate_command(
     verify_required: bool,
     touch_required: bool,
 ) -> list[str]:
-    """The `ssh-keygen -t *-sk` argv. Built rather than run, so `plan` prints exactly what
-    `apply` runs (ADR-0031) -- including the flags a person reading the plan would need to
-    type themselves, since neither the FIDO2 PIN nor the touch this invocation may ask for
-    travels through this module at all (see the module docstring)."""
+    """The `ssh-keygen -t *-sk` argv. Built rather than run, so `plan` prints exactly what."""
     argv = [
         "ssh-keygen",
         *SK_KEYGEN_FLAGS[algorithm],
@@ -265,22 +233,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
-    """How to reach a landed resident credential with cryptid gone (ADR-0032/task 06).
-
-    Unlike `plugin_pgp.landing`/`plugin_age.landing`, this module's own `[!CAUTION]`
-    about the FIDO2 PIN applies here too: there is no PIN-less way to ask the
-    authenticator whether a credential still exists, so this reads only what was
-    recorded here, the same box `landing_apply` wrote.
-
-    **`discoverable`** is the fork task 06's own checklist asks this to say plainly:
-    a discoverable credential's private half lives resident on the authenticator itself,
-    so `ssh-keygen -K` can download it fresh from any host that authenticator is plugged
-    into, even with this box gone. A non-discoverable one has no such fallback --
-    `{PRIVATE}` is not a key at all but a wrapped *handle* the authenticator needs back
-    to reconstruct the actual private operation (`ssh-keygen -sk`'s own `-O resident`
-    documentation), so this box is the only copy of it that will ever exist, and losing
-    it is terminal for this credential even though the authenticator itself survives.
-    """
+    """How to reach a landed resident credential with cryptid gone."""
     target = request["target"]
     schema = request["schema"]
     scoped = check_landing_scope(target, schema)

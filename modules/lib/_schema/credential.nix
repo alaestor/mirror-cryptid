@@ -1,6 +1,5 @@
 # The shared credential base: the fields true of every credential regardless of type.
 # Anything one plugin needs and another would carry meaninglessly belongs in that plugin's
-# own module instead (ADR-0012).
 {
   lib,
   credentialTypes,

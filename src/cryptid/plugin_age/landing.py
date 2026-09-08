@@ -1,28 +1,4 @@
-"""Landing an age identity on the PIV applet: `plan`/`apply`/`probe` for a `landings`-kind
-target, and the `generate-on-card` recipe that is the only one this plugin's schema module
-publishes (PIV cannot import). `plan/09-hardware-credentials/04-age-on-the-piv-applet.md`
-carries the decision this module implements in full -- read it first; this docstring is
-the summary a reader of code needs, not a replacement for it.
-
-**`apply` never calls `age-plugin-yubikey --generate`.** It provisions the slot with
-`ykman` (`piv keys generate`, then `piv certificates generate`, a cryptid-owned subject so
-the certificate is *foreign* to the plugin's own "is this ours" check -- the task file's
-own `[!CAUTION]`) and derives the identity stub from the public key `ykman` returns,
-cross-checked against `age-plugin-yubikey --identity --serial S --slot N`. `bech32.py` and
-`p256.py` carry the two pieces of real derivation work (Bech32 encoding, SEC-1 point
-compression); this module is what sequences them against the tools.
-
-**Not yet validated end-to-end against the hardware double.** `hardware-double/responder/
-piv.py`'s GENERATE returns an empty `7F 49 00` with no PUT DATA (the gap
-`plan/07-hardware-simulation/06`'s own entry names), so `apply`'s generative path has no
-double to run against yet -- only real hardware. The PIN-then-management-key -- no,
-management-key-then-PIN -- prompt order `keys_command`/`certificates_command` rely on was
-confirmed empirically against the double regardless (feeding a malformed value on each
-line in turn and reading which error `ykman` reports first), which is independent of
-GENERATE actually working; see this module's own test file. `probe`'s read path needs no
-generation at all and is unit-tested with mocked `tool.ykman`/`tool.age_plugin_yubikey`
-calls.
-"""
+"""Landing an age identity on the PIV applet: `plan`/`apply`/`probe` for a `landings`-kind."""
 
 import json
 import os
@@ -45,8 +21,6 @@ from .constants import (
 from .errors import Refused
 
 # `age-plugin-yubikey`'s own printed metadata block (`yubikey-metadata`/`yubikey-identity`
-# in `i18n/en-US/age_plugin_yubikey.ftl`) -- confirmed against that source, not `--help`,
-# which prints nothing about the shape of `--identity`'s own output.
 _RECIPIENT = re.compile(r"^\s*#\s*Recipient:\s*(\S+)\s*$", re.MULTILINE)
 _PIN_POLICY = re.compile(r"^\s*#\s*PIN policy:\s*(\S+)", re.MULTILINE)
 _TOUCH_POLICY = re.compile(r"^\s*#\s*Touch policy:\s*(\S+)", re.MULTILINE)
@@ -114,12 +88,7 @@ def check_landing_scope(
 def keys_command(
     identifier: str, slot: str, pin_policy: str, touch_policy: str
 ) -> list[str]:
-    """The `ykman piv keys generate` argv. Built rather than run, so `plan` prints exactly
-    what `apply` runs (ADR-0031). `-` prints the generated public key to stdout rather
-    than a file, which `tool.run_stdin` already hands back. No `-m`/`-P`: the management
-    key and PIN travel on stdin instead (docs/tooling.md), management key first --
-    confirmed empirically against the hardware double (this module's own docstring), not
-    assumed from flag order in `--help`."""
+    """The `ykman piv keys generate` argv. Built rather than run, so `plan` prints exactly."""
     return tool.ykman_invocation(
         "--device",
         identifier,
@@ -173,11 +142,7 @@ def subject_for(name: str) -> str:
 
 
 def _record(public_box: Path) -> dict[str, Any] | None:
-    """The plugin's own bookkeeping about this landing, read back from the box itself
-    (ADR-0081) -- not from a generation. `recipient.txt` is what `path` resolves the
-    `.public` side to (`Manifest.resolve`'s own `class` lookup requires the box hold
-    exactly one file per generation), so this record cannot live alongside it there; it is
-    written once per apply, beside the generations rather than inside one."""
+    """The plugin's own bookkeeping about this landing, read back from the box itself."""
     path = public_box / LANDING_RECORD
 
     if not path.is_file():
@@ -224,9 +189,6 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
     observed = observe(scoped["serial"], scoped["slot"])
 
     # `prospective`, not `artifact`: `plan` and `probe` share this path and must stay
-    # answerable with the vault shut (docs/plugins.md#what-plan-may-say). Only `apply`'s
-    # generate/adopt paths actually write the secret box, and re-derive the path through
-    # `artifact` right before doing so, which is where the vault-open refusal belongs.
     secret_box = home.prospective("secret", "age", target["name"])
     public_box = home.artifact("public", "age", target["name"])
     recorded_generation = generations.current(public_box)
@@ -273,9 +235,7 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
-    """What `apply` would do, from the same read-only decision `apply` makes -- like
-    `plugin_pgp.landing`'s own version, this never has to guess at the generative case
-    (docs/plugins.md#what-plan-may-say)."""
+    """What `apply` would do, from the same read-only decision `apply` makes -- like."""
     decision = _decide(request)
     scoped = decision["scoped"]
 
@@ -285,7 +245,6 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     if decision["shape"] == "adopt":
         return {
             # Unlike pgp's own "adopt" (a wholly public landing record), this one still
-            # writes a secret-class stub, so it needs the vault open too.
             "requires": ["vault-unlocked"],
             "actions": [
                 {
@@ -320,11 +279,6 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
                     f"{device} (serial {scoped['serial']})"
                 ),
                 # `_decide` only reaches this shape when `observed is None` -- the slot is
-                # empty, so there is nothing here to destroy (unlike `plugin_pgp.landing`'s
-                # own "occupied" refusal, this recipe has no path that would generate over
-                # populated material); ADR-0062 makes overstating destruction a conformance
-                # violation, not a free caution, so this carries no `destructive` key, same
-                # as `plugin_pgp.landing.landing_plan`'s own empty-slot "generate" action.
             }
         ],
     }
@@ -342,9 +296,7 @@ def _secret(request: dict[str, Any], device: str, role: str) -> str:
 
 
 def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
-    """Land the identity, or adopt/no-op per `_decide`. Every write is `destructive`
-    (ADR-0062): a landing always owns and overwrites one whole retired slot, with no
-    narrower unit to reason about."""
+    """Land the identity, or adopt/no-op per `_decide`. Every write is `destructive`."""
     decision = _decide(request)
     scoped = decision["scoped"]
     target = request["target"]
@@ -352,8 +304,6 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
     if decision["shape"] in ("adopt", "generate"):
         # `_decide` only derives `secret_box`'s path (`prospective`, vault-agnostic).
         # Escalate to `artifact` here, right before writing, where the vault-open
-        # refusal belongs -- `apply`'s own `requires` already demands `vault-unlocked`
-        # for the "generate" shape; "adopt" writes too, so it needs the same check.
         home = Home(Path(request["home"]["root"]))
         decision["secret_box"] = home.artifact("secret", "age", target["name"])
 
@@ -383,9 +333,6 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             staged_secret.commit()
             committed = staged_public.commit()
 
-        # Beside the generations, not inside one (ADR-0081, this module's own `_record`
-        # docstring) -- `recipient.txt` is what `path` resolves the `.public` side to, and
-        # a box holding two files there would refuse it.
         (decision["public_box"] / LANDING_RECORD).write_text(
             json.dumps(
                 {
@@ -410,7 +357,6 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             ],
         }
 
-    # decision["shape"] == "generate"
     device = scoped["device"]
     management_key = _secret(request, device, "management-key")
     pin = _secret(request, device, "pin")
@@ -506,15 +452,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
-    """How to reach a landed identity with cryptid gone (ADR-0032/task 06).
-
-    Unlike `plugin_pgp.landing`'s primary, this credential's own recorded stub *is*
-    derivable in place of a persisted secret -- `age-plugin-yubikey --identity` scans the
-    retired slots and reconstructs the same `AGE-PLUGIN-YUBIKEY-1...` line straight off
-    the PIV certificate, without a PIN. So the recorded generation's copy of the stub is
-    a convenience, not the only path: this reads it back live instead, exactly the way
-    task 06's own checklist calls for.
-    """
+    """How to reach a landed identity with cryptid gone."""
     target = request["target"]
     schema = request["schema"]
     scoped = check_landing_scope(target, schema)

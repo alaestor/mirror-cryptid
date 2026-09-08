@@ -1,27 +1,4 @@
-"""`path`: cryptid answers a query, and does not export (ADR-0079, ADR-0080).
-
-Given one declared target, this resolves through the same target grammar `plan` and
-`proof` already use (`Manifest.resolve`, ADR-0042) -- a second resolver would eventually
-disagree with the first, and disagreement would surface as `proof` finding a target `path`
-cannot. It picks the newest generation unless one is named, and joins the target's one
-file onto it.
-
-A declared name's `class` (`secret` or `public`) is what used to leave several files in
-one box ambiguous; now that a `pgp` box is down to one file per class (ADR-0080), `class`
-is also what picks *which* box -- a credential's plugin still writes both a secret half
-and a public half, and `class` says which one the target itself is declared as
-(docs/schema.md, "Credentials"). A landing's own artifacts are split across both sides by
-design, so `Manifest.resolve` reads its `class` off one of two names, `.secret`/`.public`,
-rather than off the landing's own recipe-bearing name (ADR-0081) -- this module never has
-to know that split exists at all; it only ever reads `attributes["class"]`, the same as
-for anything else.
-
-Nothing here mutates or creates -- no `home.artifact`, no `generations.stage`. A refusal
-here is the operator's answer, not a crash: the target may be declared but never applied,
-the named generation may not exist, or the artifact may be `secret`-class with the vault
-shut. The vault is the confidentiality boundary, not this query (ADR-0079) -- so "vault
-closed" is an ordinary refusal like the other two, not a policy this module enforces.
-"""
+"""`path`: cryptid answers a query, and does not export."""
 
 from dataclasses import dataclass
 from pathlib import Path

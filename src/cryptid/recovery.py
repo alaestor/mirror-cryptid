@@ -1,23 +1,4 @@
-"""`RECOVERY.md`: assembled from what the backend and the plugins say, never authored.
-
-ADR-0004's rule is that this file is derived, and derived means it has no prose of its own
-worth drifting. What is here is the frame — a title, the ordering, the sentence that says
-what the document is — and everything load-bearing comes from the vault backend's
-`recovery()` and each plugin's `recover`, which are written where the tools are known.
-
-> **INVARIANT: this file never mentions cryptid.**
-
-Not the command names, not the app, not the schema language. A person reading it has a
-shell, a passphrase, and the directory; whether the thing that produced any of it still
-exists is not their problem, and the moment the document assumes otherwise it has stopped
-being a recovery document (ADR-0017, tooling.md). The one place this bites is that the
-frame cannot say "run `cryptid apply` to regenerate", however helpful that would be.
-
-It is regenerated on every state-mutating invocation, which is what keeps it honest without
-anyone remembering to. Hand edits made outside cryptid leave it stale until the next such
-run — accepted rather than solved, since detecting that would mean detecting the edits
-no-lock-in exists to permit (threat-model.md).
-"""
+"""`RECOVERY.md`: assembled from what the backend and the plugins say, never authored."""
 
 import os
 import tempfile
@@ -57,7 +38,6 @@ def render(manifest: Manifest, home: Home, container: Vault) -> str:
 
     # `closing` is deliberately last: a plugin above may still need the container open
     # (e.g. importing a secret key out of `private/`), so the backend's own teardown
-    # cannot be rendered as part of `## The container` ahead of that.
     sections.append("## Put the container away\n")
     sections += [section(step) for step in plan.closing]
 

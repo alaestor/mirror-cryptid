@@ -1,18 +1,4 @@
-"""`explain`: the rule, its inputs, its outputs, and the literal commands it would run.
-
-This is the payoff for ADR-0003. Because a rule resolves rather than decides, the plan for
-the state cryptid is looking at collapses to exactly one command sequence, so this never
-has to show alternatives or say "depending on". If it ever wants to, a rule has grown a
-policy branch and the rule is the bug.
-
-The commands are the plugin's own (ADR-0031). Core asks `plan` for them and renders them;
-it does not assemble a command for a tool it knows nothing about, which is the same posture
-it takes everywhere else about a plugin's vocabulary.
-
-Touchless, like `verify`, and for the same reason: `explain` is a thing to read, and a
-question about what would happen must never be a way of making it happen. It calls
-`describe` and `plan`, both of which are defined not to mutate.
-"""
+"""`explain`: the rule, its inputs, its outputs, and the literal commands it would run."""
 
 from . import plugins
 from .home import Home
@@ -81,9 +67,6 @@ def declaration(target: Target) -> str:
     buries the four fields the operator actually wrote in a wall of `None`, and `explain`
     exists to be read.
     """
-    # The plugin's own fields arrive nested under `config` (ADR-0037); flattened back in
-    # here so the operator reads them beside the shared base rather than as one opaque
-    # blob.
     flat = {**target.attributes, **target.attributes.get("config", {})}
 
     attributes = ", ".join(

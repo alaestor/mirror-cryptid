@@ -57,12 +57,7 @@ def sign(private: Path, payload: bytes) -> bytes:
 
 
 def verify(line: str, payload: bytes, signature: bytes) -> None:
-    """Check `signature` over `payload` against one public key line. Raises if it fails.
-
-    Both of the paths `ssh-keygen -Y verify` demands are pipes under `/dev/fd`
-    (`tool.as_paths`), so a proof leaves nothing on any filesystem, which is what
-    docs/plugins.md asks of one.
-    """
+    """Check `signature` over `payload` against one public key line. Raises if it fails."""
     with tool.as_paths(allowed_signers(line), signature) as (paths, fds):
         allowed, sig = paths
         tool.run(
@@ -85,12 +80,7 @@ def verify(line: str, payload: bytes, signature: bytes) -> None:
 
 
 def round_trip(private: Path, line: str) -> tuple[bool, str]:
-    """Sign fresh random bytes with the private half, verify them against the public one.
-
-    The payload is drawn here, held in memory, and never written anywhere: a constant
-    payload would make a passing proof forgeable by a stale signature lying around
-    (docs/plugins.md#where-the-plaintext-goes).
-    """
+    """Sign fresh random bytes with the private half, verify them against the public one."""
     payload = _secrets.token_bytes(PAYLOAD_SIZE)
 
     try:

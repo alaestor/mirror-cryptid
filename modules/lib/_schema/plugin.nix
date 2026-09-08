@@ -1,6 +1,4 @@
 # The contract a credential plugin's schema module answers to. A plugin declares what it
-# can do and what it adds to the declaration language; core never grows a special case
-# per plugin (ADR-0012).
 { lib }:
 {
   options = {

@@ -1,29 +1,4 @@
-"""`pgp-revoke` (ADR-0080): pre-generating a certification primary's revocation
-certificate as its own recipe-published output, `age-encrypt`'s shape one plugin over
-(ADR-0071/ADR-0078). `verbs.py` dispatches every `outputs`-kind target that names this
-mechanism here rather than through a lone credential's own path -- an output has no
-`purpose`/`exposure` for `scope.check_scope` to read, and its shape (`config.material`) is
-nothing `mint.py` already knows.
-
-Unlike `age-encrypt`'s `material`/`recipients` -- generic references that may resolve to a
-credential, a group, or another output -- `config.material` here always names a `pgp`
-credential directly (ADR-0080: "a reference to the certification credential"). This reads
-both of that credential's own halves through `scope.secret_artifact`/`scope.public_artifact`
-the same way `verbs.py`'s own credential-facing code does, rather than through a generic
-by-name resolver a group or another output could also satisfy.
-
-A revocation certificate cannot be produced from `material`'s public certificate alone:
-`sq key revoke` needs the secret key, so `apply` reads `material`'s `secret`-class box the
-same way a lone credential's own mint does, and needs the vault open to do it. That secret
-key stays vault-resident forever (unlike the `sq` scratch copy `mint.py`'s own `key delete`
-strips), so this can revoke on demand at any later `apply` rather than only at mint time --
-the fact ADR-0080 turns on. Currency is judged by the input generation it was revoked from,
-never by the certificate's own bytes: `sq key revoke` stamps its own signature with the
-current time on every invocation, so byte comparison would mint a new generation on every
-`apply` for no real change (`age-encrypt`'s own reasoning, ADR-0071, carried over
-unmodified). `proof` and `export`, by contrast, read only `material`'s public certificate,
-so both stay touchless.
-"""
+"""`pgp-revoke`: pre-generating a certification primary's revocation."""
 
 import json
 import tempfile
@@ -89,10 +64,7 @@ def _prospective_revoked(home: Home, target: dict[str, Any]) -> Path:
 
 
 def _current_wanted(home: Home, config: dict[str, Any]) -> dict[str, str] | None:
-    """The input generation revoking right now would record, or `None` if the credential
-    has not been minted yet. `home.prospective` rather than `scope.secret_artifact`
-    (`home.artifact`'s gate, ADR-0011): `plan`/`probe` read this with the vault shut, the
-    same way `age-encrypt`'s own `_prospective` does."""
+    """The input generation revoking right now would record, or `None` if the credential."""
     material = generations.current(
         home.prospective("secret", "pgp", config["material"])
     )
@@ -133,15 +105,7 @@ def mechanism_plan(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def mechanism_apply(request: dict[str, Any]) -> dict[str, Any]:
-    """Revoke `material`'s current secret key, prove the certificate names it, then commit.
-
-    The proof runs inside the same staging window the certificate is written in
-    (ADR-0044): a revocation certificate that fails its own inspection is one `apply` never
-    lets exist. Currency is judged by the input generation recorded alongside the
-    certificate, never by its bytes -- `sq key revoke` stamps its own signature with the
-    current time, so byte comparison would mint a new generation on every run for no real
-    change (ADR-0071's reasoning, carried over unmodified).
-    """
+    """Revoke `material`'s current secret key, prove the certificate names it, then commit."""
     target = request["target"]
     attributes = target["attributes"]
     config = attributes["config"]
@@ -205,12 +169,7 @@ def mechanism_apply(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def mechanism_probe(request: dict[str, Any]) -> dict[str, Any]:
-    """Observed reality: whether the revocation certificate still names the current input.
-
-    Compares recorded input generations, never bytes (ADR-0071's reasoning) -- requires
-    nothing, no crypto, no vault, since every fact this reads is a generation *name*, not
-    the secret key underneath it.
-    """
+    """Observed reality: whether the revocation certificate still names the current input."""
     target = request["target"]
     config = target["attributes"]["config"]
     home = Home(Path(request["home"]["root"]))
@@ -342,9 +301,7 @@ def mechanism_export(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def mechanism_recover(request: dict[str, Any]) -> dict[str, Any]:
-    """How to use this certificate with cryptid gone. Nothing here names cryptid or any
-    verb (ADR-0032); the audience already has the container open and a shell.
-    """
+    """How to use this certificate with cryptid gone. Nothing here names cryptid or any."""
     target = request["target"]
     config = target["attributes"]["config"]
     home = Home(Path(request["home"]["root"]))

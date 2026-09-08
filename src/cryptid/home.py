@@ -1,17 +1,4 @@
-"""The app home directory: the one place cryptid keeps state.
-
-Cryptid owns the top two path levels and nothing below them. A `class` of `secret` or
-`public` picks `private/` or `public/`, and a credential's `type` picks the plugin
-subdirectory beneath that. Inside its own box a plugin owns whatever filenames it
-produces; cryptid enforces the box and the versioning layered over those names, and never
-templates or guesses a plugin's internal structure. See docs/state.md.
-
-`private/` is where an open vault's contents are reachable and exists only while the vault
-is open, which is what makes "is the vault open?" answerable by looking at the directory
-rather than by asking a backend. Whether it got there by a mount or by an extraction is the
-backend's business and nothing above it can tell. Writing secret material with the vault closed would put plaintext key
-material on the ISO's disk, so it is refused here rather than caught later.
-"""
+"""The app home directory: the one place cryptid keeps state."""
 
 import fcntl
 import os
@@ -20,7 +7,6 @@ from dataclasses import dataclass
 from pathlib import Path
 
 # A class picks the tree. These two names are cryptid's alone to decide, which is why the
-# schema derives paths instead of declaring them (ADR-0023).
 TREES = {
     "secret": "private",
     "public": "public",
@@ -69,13 +55,7 @@ class Home:
 
     @property
     def vault_directory(self) -> Path:
-        """Immutable vault generations, kept apart from `public/`'s ordinary outputs.
-
-        A generation here is the vault container itself -- not its contents, which is
-        `private/`'s business -- so this is neither `secret` nor `public` in the `class`
-        sense, and holds its own tree the way those two do (ADR-0026's shape, applied to
-        the container rather than to what it holds).
-        """
+        """Immutable vault generations, kept apart from `public/`'s ordinary outputs."""
         return self.root / "vault"
 
     @property

@@ -1,28 +1,4 @@
-"""The conformance harness: point it at any plugin executable, and passing is what
-conformant means (plan/06/10, ADR-0047).
-
-What this asserts is settled by ADR-0047: the wire *shape* of an answer, never the
-vocabulary inside it. It never learns what `export`'s keys mean, what `observed` says, or
-what a `describe`'d `purpose` or `algorithm` is for — those are convention, free to differ
-plugin to plugin, and a harness with an opinion about them would be re-inventing the ABI
-[docs/plugins.md](../../docs/plugins.md)'s YAGNI warning spent three plugins avoiding.
-
-Three tiers exist (docs/plugins.md, this task's own file): a fake core asserting wire
-shape only, simulated hardware, and real hardware. Only the fake tier is implemented here
-— [[plan/07-hardware-simulation]] builds the doubles the other two need, and this module
-owes it only the selection mechanism, `eligible_tier`. A verb whose `describe` ceiling asks
-for anything beyond `vault-unlocked` is a hardware verb, and its default eligible tier is
-`simulated`, never `real` — a suite that defaulted to real hardware would be consuming
-token state on every run. Until a simulated-tier provider is registered, those verbs are
-reported `SKIPPED`, which does not count against a plugin's aggregate verdict; only
-`NONCONFORMANT` does.
-
-Per-verb results aggregate to one verdict per plugin: `CONFORMANT` unless some check came
-back `NONCONFORMANT`. A plugin that declines a verb — `not-applicable` on every target it
-is handed — is conformant, per ADR-0043; this harness only ever calls one target, so that
-per-target breadth is a caller's concern (a third-party author driving several fixtures
-through this same module), not this module's.
-"""
+"""The conformance harness: point it at any plugin executable, and passing is what."""
 
 import json
 import os
@@ -44,12 +20,6 @@ REAL = "real"
 TIERS = (FAKE, SIMULATED, REAL)
 
 # `fake` needs no registration -- this module invents its own throwaway home for it and
-# owes no hardware anything. Every other tier is opt-in only: a bare `cryptid conformance`
-# run must never reach for real or simulated hardware on its own. `--tier` (repeatable) is
-# the CLI's own way to register one; `CRYPTID_CONFORMANCE_TIERS` (comma-separated) is what
-# a wrapper that cannot pass argv of its own -- the Nix app that runs a fixture inside
-# hardware-double-harness -- sets instead. Either registers a tier for this run; neither is
-# read by `run()` itself, which only ever sees the resolved `enabled_tiers` set.
 TIER_ENV = "CRYPTID_CONFORMANCE_TIERS"
 
 
@@ -61,7 +31,6 @@ def tiers_from_env(env: dict[str, str] | None = None) -> frozenset[str]:
 
 
 # The one requirement kind that implies nothing about physical hardware. Anything else a
-# verb's ceiling names — a PIN, a touch, a retry — only a device can satisfy.
 VAULT_ONLY = frozenset({"vault-unlocked"})
 
 
@@ -134,9 +103,6 @@ def _requires_actions(
         named = ", ".join(requirement.describe() for requirement in exceeded)
         raise Nonconformant(f"requires beyond its own describe ceiling: {named}")
 
-    # plan's own shape of "never understate, never overstate destruction" (docs/
-    # plugins.md, ADR-0062): with the vault shut, an action may still be reported —
-    # overstating is free — but never one that claims to destroy something.
     if (
         verb == "plan"
         and not vault_open
@@ -158,9 +124,6 @@ def _probe(
     if exists is not True and exists is not False and exists is not None:
         raise Nonconformant(f"'exists' is {exists!r}, which is not the tri-state")
 
-    # probe's own shape of the same discipline: a target with no public half has nothing
-    # to read with the vault shut, and reports `null` rather than guessing `false`
-    # (docs/plugins.md, "What probe answers").
     needs_vault = any(requirement.kind == "vault-unlocked" for requirement in ceiling)
     if needs_vault and not vault_open and exists is not None:
         raise Nonconformant(
@@ -227,22 +190,9 @@ def _scratch_home(root: Path, *, vault_open: bool) -> Home:
     return home
 
 
-# plan and probe are the two verbs the contract itself gives a shut-vault opinion about
-# (docs/plugins.md, "What plan may say" / "What probe answers"), so they alone are worth
-# exercising against both a pristine, never-opened home and an opened one. Every other
-# verb is a call core would only ever make once `plan`'s own requirements are satisfied —
-# `apply` with the vault shut is not a call core makes, so a refusal there is not evidence
-# about the wire — so they run once, against one shared home whose vault state matches
-# what their own `describe` ceiling actually asks for, and in `plugins.VERBS` order so
-# `apply` has already run by the time `probe`, `export`, `recover`, and `proof` are asked
-# about the same target.
 SHUT_VAULT_OPINIONATED = frozenset({"plan", "probe"})
 
 # `probe` is deliberately not here: a vault-only target's shut-vault opinion is its own,
-# exercised above, and an open-vault probe of nothing applied is exactly the "reports
-# absence honestly" case the contract already wants proven, not a call this harness should
-# suppress. `export`, `recover`, and `proof` have no such opinion of their own to prove --
-# they only ever describe what `apply` minted.
 DEPENDS_ON_APPLY = frozenset({"export", "recover", "proof"})
 
 
@@ -261,10 +211,6 @@ def _check_one(
         answered = plugins.call(verb, target, manifest, home, secrets)
     except plugins.PluginError as error:
         if verb == "plan" and not home.vault_is_open:
-            # ADR-0062: a plugin that cannot classify a step's destructiveness with the
-            # vault shut is allowed to refuse `plan` outright rather than guess. A generic
-            # harness has no vocabulary to tell that refusal apart from a broken plugin,
-            # so it is reported rather than failed.
             return Check(
                 verb,
                 label,
@@ -328,10 +274,6 @@ def run(
     secrets = secrets or {}
 
     # `export`, `recover`, and `proof` inspect what `apply` minted (the comment below);
-    # if `apply` itself never ran -- its own tier unregistered, not merely a verb this one
-    # happens to share a home with -- there is nothing for them to inspect either, and
-    # running them anyway would report a "no generation to export" refusal as this
-    # harness's failure rather than the un-registered tier's.
     apply_skipped = False
 
     for verb in plugins.VERBS:
@@ -374,8 +316,6 @@ def run(
 
         # Everything else runs once, against the one home `apply` also runs against, in
         # `plugins.VERBS` order -- `export`, `recover`, and `proof` may be touchless
-        # themselves, but what they answer about is what `apply` minted, not a pristine
-        # fixture the harness invented separately.
         checks.append(
             _check_one(
                 verb, "vault-open", target, manifest, opened, requirements, secrets
@@ -386,19 +326,7 @@ def run(
 
 
 def load_fixture(path: Path) -> tuple[str, Target, Manifest, dict[str, bytes]]:
-    """A fixture is the one thing this harness cannot invent: a target the plugin under
-    test would actually recognise, in the shape `describe`'s own `attributes` promises.
-    Third-party vocabulary is exactly what ADR-0047 keeps this module ignorant of, so a
-    caller supplies it: `{"target": {"name", "kind", "type", "attributes"}, "schema": {},
-    "secrets": {}}`.
-
-    `secrets` is optional and empty for every fixture that never exceeds `vault-unlocked`
-    -- only a hardware-tier fixture registered for a real run needs one, keyed the same way
-    `landing._pin` reads it (`f"pin:{device}.{applet}.{role}"`), valued by the plaintext a
-    real double or token would actually accept. A fixture committed to this repository
-    names only the double's own well-known factory defaults (never a real secret) --
-    `run()` never persists what it is handed.
-    """
+    """A fixture is the one thing this harness cannot invent: a target the plugin under."""
     data = json.loads(path.read_text())
     raw = data.get("target")
 

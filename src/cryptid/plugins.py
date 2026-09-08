@@ -1,27 +1,4 @@
-"""Talking to a plugin: one executable per plugin, JSON on stdio.
-
-A plugin is a subprocess speaking JSON on stdin and stdout (ADR-0021), found on `$PATH`
-by a name derived from the credential type the schema already committed to. The verb goes
-in argv, where it is not a secret and is legible in `ps`; everything else goes in the JSON,
-where structure survives.
-
-Secret material reaches a plugin over a file descriptor and never as a path, not even on
-tmpfs (plugins.md). Core's obligation ends at delivery: what the plugin does with the
-descriptor is its own business, and cryptid runs no agent that would outlive the operation.
-
-> The message *shapes* below are provisional on purpose. ADR-0021 settled the encoding and
-> deliberately parked the shapes until real plugins could teach them. The first real plugin
-> taught one thing already: a plugin owning a top-level schema block needs to see it, so the
-> whole manifest rides along in the request. `requires`/`actions` survived PGP unchanged and
-> are still v0; the transport and the fd delivery are meant to hold still.
->
-> The verb set has grown twice, deliberately. First `recover` (ADR-0032): a plugin's tools
-> are the only thing that knows how its material is used without cryptid, and there was no
-> existing verb that could be asked for it without making that verb answer two questions.
-> Second `proof` (ADR-0043): applicability is a target's property, not a plugin's, and an
-> exit code cannot tell core a plugin declined from a plugin broken — so every plugin
-> answers `proof` for every target it is handed, tri-state, with a reason.
-"""
+"""Talking to a plugin: one executable per plugin, JSON on stdio."""
 
 import functools
 import json
@@ -35,44 +12,26 @@ from .manifest import Manifest, Target
 from .manual import Command, Step
 
 # The executable a credential type resolves to. Derived from the type rather than declared
-# anywhere, so a plugin that composes into the enum is a plugin core knows how to call.
 EXECUTABLE = "cryptid-plugin-{type}"
 
 # What core may ask of a plugin. `probe` is mandatory, since `verify` depends on it; so is
-# `recover` (ADR-0032), for the no-lock-in floor; and so is `proof` (ADR-0043) — a plugin
-# declines by answering, never by omission.
 VERBS = ("describe", "plan", "apply", "probe", "export", "recover", "proof")
 
-# `card-present` (ADR-0069) is dispatched through `call` like any other verb, but it is
-# not one of `VERBS`: it is targetless and tri-state rather than per-target and
-# `Answer`-shaped, so the conformance harness — which walks `VERBS` to check every verb's
-# answer against one resolved target — has nothing to check it against and must not try.
 CARD_PRESENT = "card-present"
 
-# `card-present`'s tri-state (ADR-0069): whether the token holding a given serial is the
-# one in the reader. `unable-to-look` is a fact distinct from `absent` — the check itself
-# failed, rather than confirming the token is not there — the same distinction ADR-0068
-# draws for `probe`'s `exists: null`.
 PRESENT = "present"
 ABSENT = "absent"
 UNABLE_TO_LOOK = "unable-to-look"
 PRESENCE_STATES = (PRESENT, ABSENT, UNABLE_TO_LOOK)
 
-# The contract's own version (ADR-0047): one monotonic integer, in `describe`'s answer.
 # `KNOWN` is every version this core can still speak; an answer outside it is refused
-# loudly, naming both numbers, rather than negotiated.
 CONTRACT_VERSION = 1
 KNOWN_CONTRACTS = (1,)
 
 # Work a plan may contain. The split is what `plan` output exists to surface: routine
-# regeneration reads differently from minting something irreplaceable. Destructiveness is a
-# separate axis and deliberately not a third value here: a reset is both generative and
-# destructive, and one field cannot carry both without losing whichever it does not say.
 DERIVED = "derived"
 GENERATIVE = "generative"
 
-# `proof`'s tri-state (ADR-0043). Applicability is the target's to say, so `not-applicable`
-# is a real, expected answer and never a failure; only `failed` is.
 PROVED = "proved"
 FAILED = "failed"
 NOT_APPLICABLE = "not-applicable"
@@ -120,18 +79,7 @@ class Requirement:
 
 @dataclass(frozen=True)
 class Action:
-    """One thing a plugin would do, or did, and the commands that do it.
-
-    The commands come from the plugin because the plugin is what runs them, which is the
-    only arrangement in which the printed sequence cannot drift from the performed one
-    (ADR-0031). Core renders them and never composes them.
-
-    `destructive` is the plugin's own answer to "does this step destroy something that was
-    already there", reported rather than inferred: the plugin is the only thing that knows,
-    and core re-deriving it would be a second source free to disagree. Absent means not
-    destructive — there is no contract version separating "no" from "never asked", because
-    at 0.0.0 there is no deployed plugin to have missed the question.
-    """
+    """One thing a plugin would do, or did, and the commands that do it."""
 
     kind: str
     summary: str
@@ -184,11 +132,7 @@ class Answer:
 
 @dataclass(frozen=True)
 class Proof:
-    """What a plugin said about proving one target: tri-state, always with a reason.
-
-    `not-applicable` is not a failure — it is the answer PGP gives for every target it is
-    ever handed (ADR-0043) — so only `failed` is worth a caller checking for.
-    """
+    """What a plugin said about proving one target: tri-state, always with a reason."""
 
     target: Target
     result: str
@@ -340,11 +284,7 @@ def described(target_type: str, home: Home) -> dict[str, Any]:
 
 
 def present(target_type: str, serial: str, home: Home) -> str:
-    """Ask one device plugin whether the token holding `serial` is the one in the reader
-    (ADR-0069): a **targetless** verb, asked the way `describe` is, with no schema and a
-    bare synthetic target carrying only the serial to check. Answers tri-state; core's own
-    precheck (`session.py`) is what turns a non-`present` answer into a refusal.
-    """
+    """Ask one device plugin whether the token holding `serial` is the one in the reader."""
     target = Target(
         name="", kind="devices", type=target_type, attributes={"serial": serial}
     )
@@ -361,13 +301,7 @@ def present(target_type: str, serial: str, home: Home) -> str:
 
 
 def ceiling(target_type: str, home: Home) -> dict[str, tuple[Requirement, ...]]:
-    """`describe`'s per-verb requirement ceiling (ADR-0049): the most a verb could ever
-    need, over any target. It is a *bound*, not a precondition — core prechecks capability
-    against it before it has resolved a target, and the conformance harness reads it to
-    decide which tier a verb is eligible for, but a verb is not refused for being called
-    with the ceiling unmet. `plan` in particular is called with the vault shut as a matter
-    of course, and answers pessimistically rather than opening it.
-    """
+    """`describe`'s per-verb requirement ceiling: the most a verb could ever."""
     return {
         verb: tuple(Requirement.parse(entry) for entry in entries)
         for verb, entries in described(target_type, home).get("requires", {}).items()
@@ -375,13 +309,7 @@ def ceiling(target_type: str, home: Home) -> dict[str, tuple[Requirement, ...]]:
 
 
 def applet(target_type: str, home: Home) -> str | None:
-    """Which applet this credential type lands on, as the plugin itself reports it.
-
-    The one fact core needs to narrow a reset's blast radius from a device to an applet
-    (ADR-0055): `credentials.<name>.device` names the token, and this names the applet, so
-    core can join the two without either plugin learning about the other. A plugin that
-    lands nothing on hardware answers nothing, and is never endangered by a reset.
-    """
+    """Which applet this credential type lands on, as the plugin itself reports it."""
     landing = described(target_type, home).get("applet")
 
     return str(landing) if landing else None
@@ -423,19 +351,7 @@ def ask(
 
 
 def precheck(verb: str, answer: Answer, target_type: str, home: Home) -> None:
-    """Confirm a verb's answer stayed within its own declared ceiling (ADR-0049).
-
-    `describe`'s per-verb `requires:` is the most that verb could ever need, over any
-    target; `plan`'s is binding, computed against the resolved target. If `plan` names a
-    requirement kind `describe` never claimed for it, the plugin under-declared its own
-    ceiling — a protocol violation core did not cause and cannot proceed past guessing.
-
-    Deliberately not called from `ask` itself: `ask` is the hot path, run once per
-    resolved target, and `describe` needs no target at all — a caller that already knows
-    it wants this precheck fetches the ceiling once per plugin `type` actually touched
-    (`ceiling` is cached for exactly that reason) rather than this function adding a
-    `describe` round trip to every single `ask`.
-    """
+    """Confirm a verb's answer stayed within its own declared ceiling."""
     allowed = {
         requirement.kind for requirement in ceiling(target_type, home).get(verb, ())
     }

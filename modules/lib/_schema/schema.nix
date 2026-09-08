@@ -1,11 +1,4 @@
 # The top level of the declaration language, and the checks that need to see more than one
-# credential at a time. Plugins layer their own top-level blocks onto this.
-#
-# The module system refuses an attribute no module declares, and that is kept on purpose:
-# the `extension.<name>` escape hatch parked in docs/unplanned-feature-ideas.md is refused
-# rather than merely unbuilt. An undeclared attribute is a typo far more often than it is
-# an extension, and a schema that silently carries attributes core ignores is a schema that
-# lies about what cryptid will do.
 {
   lib,
   config,
@@ -20,13 +13,6 @@
   ...
 }:
 let
-  # Every name `settings.diagnostics.<name>` may level, core's own and closed (ADR-0073):
-  # not derived from the composed plugin set (unlike `vaultProviders` above), since a
-  # per-name level is a judgment about *cryptid's own* findings, and letting the enum grow
-  # with whatever plugins happen to be composed would make it a moving target no operator
-  # schema could reason about across a rebuild. Mirrored by hand in `src/cryptid/verify.py`'s
-  # `NAMES` -- see the comment there for why this is duplicated rather than threaded through
-  # `specialArgs` the way `vaultProviders` is.
   diagnosticNames = [
     "metadata-healed"
     "landing-not-observable"
@@ -82,18 +68,11 @@ let
     host-resident = 2;
   };
 
-  # A YubiKey's own transports (tooling.md); disabling both is what "stranded" means for
-  # an applet declared under `provision` -- there is nothing left to reach it through.
   knownTransports = [
     "nfc"
     "usb"
   ];
 
-  # `provision.<applet>` is declared by presence (ADR-0054): an empty block asks for
-  # provisioning without saying what to provision. The module system fills in every
-  # option's default before this module ever sees `config`, which is exactly the
-  # information an "was this written empty" check needs, so this reads the *raw*
-  # declaration passed down from eval.nix rather than the evaluated submodule.
   deviceAssertions = lib.concatLists (
     lib.mapAttrsToList (
       device: declaration:
@@ -114,9 +93,7 @@ let
     ) config.devices
   );
 
-  # ADR-0059: exactly one of `prompt`/`command`, no default. Checked post-default, unlike
   # `deviceAssertions` above, because "unselected" is `prompt == false && command == null`
-  # regardless of whether that came from an explicit write or from the defaults.
   pinProducerAssertions = lib.concatLists (
     lib.mapAttrsToList (
       device: declaration:
@@ -135,8 +112,6 @@ let
   memberTypes = group: lib.unique (map (member: credentials.${member.name}.type) group.members);
 
   # The one type a group's declared members agree on, or `null` when they are undeclared
-  # or ambiguous -- the same condition `materializedBy` (ADR-0042) itself relies on not
-  # holding for a schema that already fails another assertion.
   ownerType =
     group:
     let
@@ -146,12 +121,6 @@ let
     if declared == [ ] || lib.length types != 1 then null else lib.head types;
 
   # A recipe's name, searched across every plugin's own menu rather than one type's,
-  # because at the point an ingredient's qualifying schema is built the group's members
-  # are not resolved yet (that happens in `credentials`, evaluated once, before this
-  # module even runs -- but a *group's* member type is only known by reading `credentials`
-  # back, which this lookup does not need to do: it only has to find the recipe's own
-  # module to build the ingredient shape, and `ownerType`'s assertion below is what
-  # actually enforces that the name belongs to the right plugin).
   recipeModule =
     name:
     if name == null then
@@ -160,11 +129,6 @@ let
       lib.concatMap (menu: lib.optional (menu ? ${name}) menu.${name}) (lib.attrValues recipes);
 
   # The mechanism entries (`{ config; references; }`, plugin.nix) naming `name`, searched
-  # flatly across every plugin's own menu the same way `recipeModule` is and for the same
-  # reason: at the point an output's `config` submodule is built, there is no owner type
-  # to key the lookup by (ADR-0078). `outputAssertions` below is what actually enforces
-  # the name belongs to *some* plugin's menu; this only finds the module to build the
-  # ingredient shape.
   mechanismEntries =
     name: lib.concatMap (menu: lib.optional (menu ? ${name}) menu.${name}) (lib.attrValues mechanisms);
 
@@ -175,11 +139,7 @@ let
   # The one plugin type whose menu publishes `name`, or `null` when none does (the
   # `outputAssertions` refusal below is what actually enforces that a name resolves).
   # This is the fact `manifest.Target.plugin` (core) dispatches an `outputs` target by --
-  # every mechanism is owned by exactly one plugin (ADR-0078's naming rule: `<plugin>-
   # <mechanism>` for a mechanism a format plugin publishes, a bare name for one that is
-  # its own plugin, e.g. `qrencode`) -- so the executable to run is never derived from
-  # the mechanism string itself, only looked up here, the same way `ownerType` resolves a
-  # group's recipe to a plugin rather than guessing from `group.recipe`'s spelling.
   mechanismOwner =
     name:
     let
@@ -188,10 +148,6 @@ let
     if owners == [ ] then null else lib.head owners;
 
   # A reference's value shape decides its cardinality -- a credential-reference option can
-  # be `null`, a bare string, or a list/attrset of them, and nothing is declared about
-  # which (ADR-0040). Duplicated from `eval.nix`'s copy of the same function rather than
-  # threaded through `specialArgs`, for the reason `diagnosticNames` above already gives:
-  # this one is a small, stable fact worth not adding another plumbing seam for.
   referenceNames =
     value:
     if value == null then
@@ -208,8 +164,6 @@ let
   declared = name: credentials ? ${name} || config.groups ? ${name} || config.outputs ? ${name};
 
   # An output's edges are its declared inputs; a credential's are whatever its plugin's
-  # `references` resolved to (ADR-0040). Nothing else in the graph has outgoing edges, so
-  # everything else is a leaf the walk stops at.
   edgesOf =
     name:
     if config.outputs ? ${name} then
@@ -239,8 +193,6 @@ let
         }";
       }
       {
-        # `materializedBy` (ADR-0042) is derived from the one type the members share, so
-        # the members must agree on a type or there is nothing unambiguous to derive.
         assertion =
           !(lib.all (member: credentials ? ${member.name}) group.members)
           || lib.length (memberTypes group) <= 1;
@@ -257,9 +209,6 @@ let
         message = "group '${name}' allows at most '${toString group.policy.max-exposure}' exposure, but a member exceeds it";
       }
       {
-        # The eval-time refusal ADR-0048 is for: naming a recipe no plugin publishes, or
-        # one published by a plugin other than the one this group's members resolve to, is
-        # unrepresentable in exactly the way an undeclared `type` already is.
         assertion =
           group.recipe == null || lib.elem group.recipe (lib.attrNames (recipes.${ownerType group} or { }));
         message = "group '${name}' selects recipe '${toString group.recipe}', which ${
@@ -275,8 +224,6 @@ let
   outputAssertions = lib.concatLists (
     lib.mapAttrsToList (name: output: [
       {
-        # ADR-0078: a mechanism no installed plugin publishes is unrepresentable rather
-        # than checked, the same argument ADR-0048 makes for a group's `recipe`.
         assertion = mechanismOwner output.mechanism != null;
         message = "output '${name}' selects mechanism '${output.mechanism}', which no installed plugin publishes";
       }
@@ -294,10 +241,6 @@ let
   );
 
   # Two refusals belong here rather than in `landing.nix` itself, for the same reason a
-  # group's `recipe` is checked here and not in the group submodule: both need to see
-  # sibling declarations `landing.nix`'s own submodule never learns about -- every other
-  # landing of the same credential, for the `generate-on-card` count, and the credential's
-  # own `type`, to pick the right plugin's menu (ADR-0064, ADR-0065).
   landingAssertions = lib.concatLists (
     lib.mapAttrsToList (
       credentialName: perDevice:
@@ -328,9 +271,6 @@ let
             }";
           }
           {
-            # ADR-0065: generating on-card twice mints two different keys wearing one
-            # name, breaking generations, the fingerprint comparison `probe` performs,
-            # and every merged public file. The refusal names its remedy.
             assertion = landing.recipe != "generate-on-card" || generateOnCardCount <= 1;
             message = "landing '${credentialName}'.'${deviceName}' selects `generate-on-card`, but another landing of '${credentialName}' already does; material cannot leave a token it was generated on, so it cannot be on two -- use `copy-to-card` instead, and note that a vault copy makes '${credentialName}' `offline` rather than `hardware`";
           }
@@ -340,7 +280,6 @@ let
   );
 
   # Folded into the same graph `outputAssertions` walks, so a cycle through a credential
-  # reference is refused exactly like a cycle through outputs (ADR-0040).
   referenceAssertions = lib.concatLists (
     lib.mapAttrsToList (name: edges: [
       {
@@ -411,9 +350,7 @@ in
               type = lib.types.attrsOf (
                 lib.types.submodule {
                   # The applet's own policy fields (touch policy, retry counters, ...) are
-                  # not cryptid's vocabulary to validate (ADR-0056/tooling.md) -- only
                   # `pins` and `transports`, cryptid's own escape hatches onto that policy,
-                  # get typed options; anything else the applet understands passes through.
                   freeformType = lib.types.attrsOf lib.types.anything;
 
                   options = {

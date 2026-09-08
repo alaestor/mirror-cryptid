@@ -1,15 +1,4 @@
-"""Generations: the directory is the record.
-
-A generation is a directory named `<write-timestamp>@<N>`, holding the plugin's files and
-one metadata file. Both identifiers travel with it and answer different questions: `@N` is
-the stable operator-facing number, assigned once and never reused, and the timestamp is
-the physical detail of when the files were written. Timestamp first means `ls` sorts
-chronologically and the newest one *is* current, with no pointer file to get wrong.
-
-Nothing here is an index. Every fact lives in the path or in a file `cat` explains, so a
-generation built by hand with `mkdir` and a text editor reads back exactly as one cryptid
-wrote. See docs/state.md and ADR-0026.
-"""
+"""Generations: the directory is the record."""
 
 import re
 import shutil
@@ -22,7 +11,6 @@ from pathlib import Path
 from .home import Refused
 
 # The legacy scripts' shape. UTC, so that listing and sorting stays chronological across
-# machines and timezones rather than only usually.
 TIMESTAMP = "%Y%m%dT%H%M%S"
 
 GENERATION = re.compile(r"\A(?P<written>\d{8}T\d{6})@(?P<number>\d+)\Z")
@@ -30,8 +18,6 @@ GENERATION = re.compile(r"\A(?P<written>\d{8}T\d{6})@(?P<number>\d+)\Z")
 METADATA = "metadata"
 
 # A half-built generation is named so it cannot be mistaken for a finished one, by cryptid
-# or by a person reading the directory. It is removed on failure; one surviving a crash is
-# visibly not a generation.
 STAGING = ".staging"
 
 # Enough history to cover a rotation window, and the operator's to change.
@@ -191,7 +177,6 @@ class Staging:
             raise Refused(f"{destination.name} already exists; nothing was overwritten")
 
         # A rename within one directory is the atomic step: until it runs, the app home
-        # holds no generation at all (ADR-0011).
         self.path.rename(destination)
 
         self.generation = Generation(
@@ -223,8 +208,6 @@ def stage(
 
     # `mkdir(parents=True)` may create ancestors that did not exist before this call —
     # `artifact` itself, on a plugin's first-ever generation. Failure has to leave exactly
-    # what existed before it ran (ADR-0011's "zero trace"), so the ones it is about to
-    # create are recorded here, deepest first, and unwound in that order if it fails.
     created_ancestors: list[Path] = []
     ancestor = staging.path.parent
     while not ancestor.exists():
@@ -243,8 +226,6 @@ def stage(
                 ancestor.rmdir()
             except OSError:
                 # Not empty — something else landed there during the attempt, or a
-                # sibling staging directory is mid-flight. Leave it; only the
-                # directories this call alone made are its business to remove.
                 break
         raise
 

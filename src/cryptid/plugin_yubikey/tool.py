@@ -1,20 +1,4 @@
-"""Running `ykman` and `oct`, and nothing else. Every other module reaches them through
-here, by attribute (`tool.ykman(...)`, `tool.oct(...)`, never `from .tool import ykman`),
-so a test that patches `plugin_yubikey.tool.ykman`/`.oct`/`.run` reaches every call site
-regardless of which module happens to make it -- the same convention `plugin_pgp/tool.py`
-uses, for the same reason.
-
-docs/tooling.md draws the boundary this module enforces nothing about (that is
-`constants.GENERIC_TOOL`'s and `scope.py`'s job): `oct` administers any conformant
-OpenPGP card; `ykman` is Yubico-only -- retry counters, transport configuration,
-PIV/FIDO reset, serial, attestation. Neither takes secret material the same way, and
-neither takes it by environment variable (docs/tooling.md#pin-puk-and-management-key-
-handling, verified against the pinned binaries, not assumed from either tool's prose):
-`oct` takes a file path per secret value (`run_fd_paths` below hands it
-`/proc/self/fd/<n>`), `ykman` takes it as a line on stdin when the corresponding flag is
-omitted (`run_stdin` below). Neither tool gets an explicit, ephemeral home the way `sq`
-does: both are smart-card tools with no local keyring state to isolate from.
-"""
+"""Running `ykman` and `oct`, and nothing else. Every other module reaches them through."""
 
 import os
 import shlex
@@ -24,8 +8,7 @@ from .errors import Refused
 
 
 def ykman_invocation(*args: str) -> list[str]:
-    """One `ykman` argv. Built rather than run, because `plan` prints these and `apply`
-    executes them, and they have to be the same words (ADR-0031)."""
+    """One `ykman` argv. Built rather than run, because `plan` prints these and `apply`."""
     return ["ykman", *args]
 
 
@@ -54,11 +37,7 @@ def run(argv: list[str]) -> str:
 
 
 def run_stdin(argv: list[str], lines: list[str]) -> str:
-    """Run one invocation, feeding `lines` to it as successive lines on stdin -- `ykman`'s
-    own off-argv, off-disk mechanism when the corresponding flag is omitted
-    (docs/tooling.md#pin-puk-and-management-key-handling): its prompt helper reads exactly
-    one line per prompt from a non-interactive stdin, in prompt order, so `lines` must
-    already be in that order."""
+    """Run one invocation, feeding `lines` to it as successive lines on stdin -- `ykman`'s."""
     payload = "".join(f"{line}\n" for line in lines).encode()
 
     try:

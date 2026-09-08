@@ -23,7 +23,6 @@ from enum import StrEnum
 from pathlib import Path
 
 # The `oct` JSON output version cryptid's parsing is written against. `oct` negotiates
-# this explicitly, so a version it no longer offers is a break worth failing on.
 OCT_OUTPUT_VERSION = "0.11.0"
 
 FINGERPRINT = re.compile(r"\bFingerprint:\s*([0-9A-F]{40})\b")
@@ -320,7 +319,6 @@ def check_age_passphrase_exclusive(work: Path) -> str:
     recipient = run(["age-keygen", "-y", str(identity)]).stdout.decode().strip()
 
     # Empty stdin, not the terminal's: a regression here must fail rather than sit at a
-    # passphrase prompt nobody is watching.
     combined = subprocess.run(
         [
             "age",

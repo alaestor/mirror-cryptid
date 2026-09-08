@@ -1,6 +1,4 @@
 # The PGP credential plugin's schema module: what it can do, and what it adds to the
-# declaration language. A file rather than an inline attrset because the runtime schema
-# evaluator names composed plugins by path (see modules/core/package.nix).
 {
   # An OpenPGP key can carry any of the four capabilities as key flags.
   purposes = [
@@ -58,21 +56,11 @@
       };
     };
 
-  # ADR-0070: PGP's motivating case for a typed reference edge -- a subkey's
   # `certifiedBy` names the primary that certifies it. `null` on a primary contributes no
-  # edge; a string on a subkey does.
   references = [ [ "certifiedBy" ] ];
 
-  # `mutually-encryptable` (ADR-0048, retiring ADR-0046's boolean policy): a group that
-  # selects it materializes a keyring every member can be a recipient of. Takes its members
-  # unqualified -- there is nothing to qualify a pgp certificate with -- so the module is
-  # empty.
   recipes.mutually-encryptable = { };
 
-  # ADR-0078: the paper-backup mechanism `paperkey` implements, published under `pgp`'s
-  # own name (ADR-0071's `<plugin>-<mechanism>` rule) since paper backup is PGP's format
-  # to own. `config.material` is the one thing it transforms; no other arguments exist
-  # yet, since the mechanism itself is unbuilt (plan/12-sealing-host-material).
   mechanisms.pgp-paperkey = {
     config =
       { lib, ... }:
@@ -85,11 +73,6 @@
     references = [ [ "material" ] ];
   };
 
-  # ADR-0080: revocation moves out of the certification primary's own public box and
-  # into its own recipe-published output, `age-encrypt`'s shape (ADR-0071/ADR-0078) one
-  # plugin over. `config.material` is the certification primary the certificate revokes
-  # -- the one thing this mechanism transforms, the same single-reference shape
-  # `pgp-paperkey` already has.
   mechanisms.pgp-revoke = {
     config =
       { lib, ... }:
@@ -102,23 +85,14 @@
     references = [ [ "material" ] ];
   };
 
-  # `oct` both generates on-card and imports (ADR-0065), so `pgp` is the only plugin in
-  # this segment publishing both origins -- `copy-to-card` never disturbs the vault copy
-  # it stages from, and is how one subkey lands on a second token without a second
-  # `generate-on-card` (refused: at most one landing of a credential may mint on-card).
   landingRecipes = [
     "generate-on-card"
     "copy-to-card"
   ];
 
-  # ADR-0081: `oct` keeps no keyring of its own, so a `pgp` landing's stub never exists
   # (`constants.LANDING_RECORD`'s own comment: "never a secret-class stub"). The one file
-  # a landing writes here, `landing.json`, is wholly `public`-class.
   landingHasSecret = false;
 
-  # No `slot` here (ADR-0064/schema.md#landing): OpenPGP's SIG/DEC/AUT slots follow
-  # one-to-one from the credential's own `purpose`, so a field here would only let an
-  # operator declare a contradiction with what `purpose` already says.
   landing =
     { lib, ... }:
     {
@@ -147,12 +121,6 @@
       ...
     }:
     let
-      # ADR-0070: the SIG slot holds one key. A hardware-exposure certification
-      # primary's own landing and a signing-purpose subkey's landing name the same
-      # device only when `oct admin generate` would remint one to write the other --
-      # an evaluation-time refusal, not a `destructive` report, because there is no
-      # step here an operator should be *offered* (landing.py's own docstring names
-      # the same fact for the joint-generate case this mirrors at the schema level).
       pgpCredentialNames = lib.filter (name: (credentials.${name}.type or null) == "pgp") (
         lib.attrNames credentials
       );
@@ -175,17 +143,6 @@
         ) (landedOn primary)
       ) primaries;
 
-      # ADR-0075: `certifiedBy` is a co-residency claim -- a specific primary's secret met
-      # this key's own secret in one place at one moment, and there are exactly two such
-      # places, the vault or a card. A `generate-on-card` landing names the card as that
-      # place, so `certifiedBy` is meaningful there only when it names a primary landed on
-      # that *same* device by the same recipe (`oct admin generate` mints the whole keyset
-      # in one invocation, ADR-0076); naming a primary anywhere else -- offline, or landed
-      # on a different device -- is an offline primary reaching across into a token it was
-      # never inside, unrepresentable and knowable from the declaration alone. The refusal
-      # is scoped to `purpose == "signing"` only (ADR-0075, corrected in place): encrypt and
-      # authenticate subkeys need no embedded backsig and bind cleanly under an offline
-      # primary, so only a resident signing subkey is what `sq` cannot build this way.
       generateOnCardCollisions = lib.concatMap (
         name:
         let
@@ -223,9 +180,6 @@
             in
             [
               {
-                # `algorithm` is this plugin's own vocabulary (ADR-0038), so this only has
-                # an opinion once every member is both declared and this plugin's; a
-                # mixed-type group is core's own refusal to make, not this one's.
                 assertion =
                   members != group.members
                   || !pgpMembers

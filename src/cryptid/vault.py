@@ -50,7 +50,6 @@ PASSPHRASE_ENV = "CRYPTID_VAULT_PASSPHRASE"
 LINEAGE = ".cryptid-vault-lineage.json"
 
 # Enough history to recover from a bad close without asking the operator to plan ahead, and
-# the schema's `vault.retain` to override (`manifest.retain`).
 DEFAULT_RETAIN = generations.DEFAULT_KEEP
 
 
@@ -219,7 +218,6 @@ class Vault(ABC):
 
     # How many generations `publish` keeps. `backend()` sets this from the schema's
     # `vault.retain` (`manifest.retain`); the class default only matters for a backend
-    # built directly, as every test here does.
     retain: int = DEFAULT_RETAIN
 
     def __init__(self, home: Home):

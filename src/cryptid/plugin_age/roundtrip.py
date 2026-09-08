@@ -14,12 +14,7 @@ from .scope import secret_artifact
 
 
 def round_trip(identity: Path, recipient: str) -> tuple[bool, str]:
-    """Encrypt fresh random bytes to `recipient`, decrypt with `identity`, compare.
-
-    The payload is drawn here, held in memory, and never written anywhere: a constant
-    payload would make a passing proof forgeable by stale ciphertext lying around
-    (docs/plugins.md#where-the-plaintext-goes).
-    """
+    """Encrypt fresh random bytes to `recipient`, decrypt with `identity`, compare."""
     payload = _secrets.token_bytes(PAYLOAD_SIZE)
 
     try:
@@ -44,16 +39,7 @@ def _stanza_label(recipient: str) -> str:
 
 
 def _incompatible_recipients_diagnosis(output: Path) -> str:
-    """Name what `age`'s own "incompatible recipients" error leaves opaque: which members
-    clash and which stanza label each carries.
-
-    `age -R` refuses outright rather than encrypting a stanza half of a pairing could never
-    read (ADR-0046's rule, enforced by the tool, not derived here) -- but its message names
-    no recipient, so a mismatched pair surfacing after schema-time drift would otherwise be
-    undiagnosable from `proof` alone. The merged file already carries a `# member` comment
-    above each recipient (`merged_text`), so this rereads `output` rather than the
-    credentials' boxes a second time.
-    """
+    """Name what `age`'s own "incompatible recipients" error leaves opaque: which members."""
     labelled: list[str] = []
     lines = output.read_text().splitlines()
     name = None
@@ -73,14 +59,7 @@ def round_trip_group(
     members: list[str],
     producers: dict[str, str] | None = None,
 ) -> tuple[bool, str]:
-    """Encrypt once to the merged file, decrypt with every member's own identity.
-
-    Meaningful the same way a lone credential's self round trip is: it asks `age` rather
-    than re-implementing its stanza-label rules (ADR-0046), and a mismatched pair fails
-    here rather than encrypting silently to material half of it cannot read. The payload
-    is drawn once and reused for every member's decryption, so this proves one shared
-    ciphertext is readable by all of them rather than proving each in isolation.
-    """
+    """Encrypt once to the merged file, decrypt with every member's own identity."""
     payload = _secrets.token_bytes(PAYLOAD_SIZE)
 
     try:

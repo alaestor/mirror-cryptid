@@ -1,20 +1,4 @@
-"""A secret artifact whose payload is a map of role names to values.
-
-A device secret holds several values at once — an OpenPGP applet's `user` and `admin`
-PINs, PIV's `pin`, `puk`, and management key — and the plugin that *mints* them is not the
-only plugin that *needs* them: `pgp` moving a subkey to a card wants the admin PIN it
-never wrote. Core is the only thing standing between those two, since a plugin reading
-another plugin's files is the coupling ADR-0050 rules out, so the payload's shape has to
-be core's convention rather than the minting plugin's private business.
-
-The convention is the smallest one that works: `role=value`, one per line. Roles are
-opaque strings here — `admin` and `management-key` mean nothing to core, and the applet
-vocabulary they come from stays the device plugin's (ADR-0038's precedent). Core's whole
-interest is pulling one named value out and handing it to whoever declared `pin:` for it.
-
-This is not the operator-facing file. ADR-0058's per-device materialization is rendered
-*from* these by the plugin that owns them, and cryptid never reads that one back.
-"""
+"""A secret artifact whose payload is a map of role names to values."""
 
 from pathlib import Path
 
@@ -22,8 +6,6 @@ from . import generations
 from .home import Refused
 
 # The payload's filename inside a generation directory. Core reads it, so core names it:
-# a device secret written under a name only the device plugin knew would be a secret only
-# the device plugin could resolve.
 FILE = "secrets.env"
 
 SEPARATOR = "="

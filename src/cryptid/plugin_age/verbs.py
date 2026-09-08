@@ -23,19 +23,7 @@ from .errors import Refused
 
 
 def describe(_request: dict[str, Any]) -> dict[str, Any]:
-    """What this plugin can do — the answer core can trust without running anything.
-
-    `requires` is a per-verb ceiling (ADR-0049): the most that verb could ever need, over
-    any target. `plan` and `apply` can mint, so both may need the vault; `proof` reads a
-    secret identity for both a lone credential's own round trip and a group's joint one,
-    so it needs the vault too. `describe`, `probe`, `export`, and `recover` are all
-    touchless and read only what a closed vault already exposes.
-
-    `applet` names where a landing of this plugin's material lands (ADR-0055), the same
-    reason `plugin_pgp.verbs.describe` carries one: an identity landed on the PIV applet
-    has to be visible to a PIV or FIDO2 applet reset's blast radius, or `endangered.py`
-    would have no way to know it exists.
-    """
+    """What this plugin can do — the answer core can trust without running anything."""
     return {
         "contract": plugins.CONTRACT_VERSION,
         "purposes": [PURPOSE],
@@ -49,18 +37,6 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
             "public": [RECIPIENT],
         },
         # See plugin_pgp.verbs.describe's identical note: one ceiling per verb, over both
-        # `credentials` and `landings` targets (ADR-0049) — a landing's `plan`/`apply`
-        # spends the management key and the PIV PIN (`landing.landing_plan`/
-        # `landing_apply`), and `proof` spends the PIN too, so `pin` has to be in the
-        # ceiling alongside `vault-unlocked`, not just the lone-credential case.
-        # `probe` is touchless for a lone credential, but `landing.landing_probe` always
-        # calls `age-plugin-yubikey --identity` for real -- the same "card-present" note
-        # `plugin_pgp.verbs.describe` carries for its own landing probe.
-        # `export` gains its own entry alongside the three that already needed one:
-        # `age-encrypt`'s `export` (ADR-0071/ADR-0078) fingerprints `material`, which is
-        # always `secret`-class, so it needs the vault open where a lone credential's own
-        # `export` -- the public recipient -- never did. Over-declaring the ceiling for
-        # the targets that do not need it is exactly what ADR-0049 allows.
         "requires": {
             "plan": ["vault-unlocked", {"pin": True}],
             "apply": ["vault-unlocked", {"pin": True}],
@@ -73,12 +49,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
 
 
 def proof(request: dict[str, Any]) -> dict[str, Any]:
-    """Prove a lone credential by a self round trip; a group's joint proof is `group_proof`.
-
-    Applicability is a property of the target, not of this plugin (ADR-0043): a group's
-    *joint* proof — the merged file, decrypted by every member — is dispatched to
-    `group_proof` below rather than answered `not-applicable`.
-    """
+    """Prove a lone credential by a self round trip; a group's joint proof is `group_proof`."""
     target = request["target"]
 
     if target["kind"] == "groups":
@@ -118,18 +89,7 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def plan(request: dict[str, Any]) -> dict[str, Any]:
-    """What `apply` would do. Never mutates, and never opens the vault to find out.
-
-    With the vault closed there is no honest way to tell whether the key already exists, so
-    this reports the generative case and declares the unlock: `plan` may overstate the work
-    and never understate it (docs/plugins.md#what-plan-may-say-and-in-which-direction-it-may-be-wrong).
-    `apply` re-checks with the vault open and does nothing if the key is already there, and
-    core says once, in its own voice, that the plan was computed with the vault shut.
-
-    `apply`'s round-trip proof spends nothing beyond what minting already needed — it is
-    software only, so it costs no touch and needs no requirement of its own here; ADR-0044
-    still puts the obligation to account for it on this function, not on core.
-    """
+    """What `apply` would do. Never mutates, and never opens the vault to find out."""
     target = request["target"]
 
     if target["kind"] == "groups":
@@ -145,9 +105,6 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     home = Home(Path(request["home"]["root"]))
 
     # A `hardware`-exposure credential has nothing for this to mint at all: its material
-    # comes only from a landing's `age-plugin-yubikey`, so this reports no action rather
-    # than reaching for a software `age-keygen` it has no business running (mirrors
-    # `plugin_pgp.verbs._plan_primary`'s own hardware branch).
     if attributes["exposure"] == "hardware":
         return {"requires": [], "actions": []}
 
@@ -224,15 +181,7 @@ def _recover_recipient(
 
 
 def apply(request: dict[str, Any]) -> dict[str, Any]:
-    """Mint the keypair, prove it works, then commit — or report there is nothing to mint.
-
-    The secret generation and the public one stage together and commit together, and proof
-    runs inside that same staging window: a keypair that fails its own round trip is a
-    keypair `apply` never lets exist (ADR-0044). Failure at any point leaves neither half
-    behind (ADR-0011) -- except a crash between the two `commit()` calls themselves
-    (T17/`generations.orphaned`), which this checks for and repairs by deriving the
-    missing recipient from the identity already minted, never by minting a second one.
-    """
+    """Mint the keypair, prove it works, then commit — or report there is nothing to mint."""
     target = request["target"]
 
     if target["kind"] == "groups":
@@ -363,8 +312,6 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
 
     if home.vault_is_open and exists and not observed["identity"]:
         # The recipient exists but the vault is open and `identity.txt` is not. Whose
-        # judgment this is follows from scope (ADR-0038): the fact came from this plugin's
-        # own box, so the plugin forms the opinion.
         findings.append(
             {
                 "level": "problem",
@@ -388,12 +335,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
 def algorithm_agrees(
     declared: str | None, observed: str | None
 ) -> list[dict[str, str]]:
-    """Declared versus observed, which is the disagreement that is only ever reported.
-
-    Compared for equality and never interpreted (schema.md): the values are age's own
-    vocabulary, and an algorithm this plugin thought it understood would be an algorithm it
-    could be wrong about.
-    """
+    """Declared versus observed, which is the disagreement that is only ever reported."""
     if observed is None:
         return [
             {
@@ -458,13 +400,7 @@ def export(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def recover(request: dict[str, Any]) -> dict[str, Any]:
-    """How to use this key with cryptid gone: where it is, and what `age` does.
-
-    Core cannot write this, because the tools are this plugin's and so is the meaning of
-    the files in its box (ADR-0032). Nothing here names cryptid or any of its verbs — the
-    audience is a person with a shell, the container already open, and no reason to know
-    what produced any of it.
-    """
+    """How to use this key with cryptid gone: where it is, and what `age` does."""
     target = request["target"]
 
     if target["kind"] == "groups":

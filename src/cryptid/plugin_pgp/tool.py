@@ -1,12 +1,4 @@
-"""Running `sq`, and, since card subkeys, `oct` alongside it -- both reached the same way,
-by attribute (`tool.sq(...)`, `tool.oct(...)`, never `from .tool import sq`), so a test
-that patches `plugin_pgp.tool.sq`/`.oct`/`.run` reaches every call site regardless of which
-module happens to make it (see `NoExpect`/`ThroughCore` in `test_plugin_pgp.py`). `oct`
-takes secret material off-argv by file-descriptor path, the same mechanism
-`plugin_yubikey.tool.run_fd_paths` uses and for the same reason
-(docs/tooling.md#pin-puk-and-management-key-handling) -- duplicated here rather than
-imported, the same way this plugin's own `oct` wrapper is: no plugin reaches into
-another's box."""
+"""Running `sq`, and, since card subkeys, `oct` alongside it -- both reached the same way."""
 
 import os
 import shlex
@@ -17,15 +9,7 @@ from .errors import Refused
 
 
 def invocation(home: Path, *args: str) -> list[str]:
-    """One `sq` argv, with an explicit, ephemeral home — never the implicit default state.
-
-    The danger is not the live ISO, where tool state vanishes at reboot anyway. It is code
-    that quietly comes to depend on a cert store during one session and then behaves
-    differently on a machine where that store is empty.
-
-    Built rather than run, because `plan` prints these and `apply` executes them, and they
-    have to be the same words (ADR-0031).
-    """
+    """One `sq` argv, with an explicit, ephemeral home — never the implicit default state."""
     return ["sq", "--home", str(home), *args]
 
 
@@ -34,8 +18,7 @@ def sq(home: Path, *args: str) -> str:
 
 
 def oct_invocation(*args: str) -> list[str]:
-    """One `oct` argv. Built rather than run, because `plan` prints these and `apply`
-    executes them, and they have to be the same words (ADR-0031)."""
+    """One `oct` argv. Built rather than run, because `plan` prints these and `apply`."""
     return ["oct", *args]
 
 
@@ -44,24 +27,7 @@ def oct(*args: str) -> str:
 
 
 def gpg_invocation(home: Path, *args: str) -> list[str]:
-    """One `gpg` argv, with an explicit, ephemeral homedir, for the one job `sq` cannot
-    do: producing a message a card can actually decrypt.
-
-    `sq` is this plugin's OpenPGP tool everywhere else (docs/tooling.md#replacing-gnupg),
-    and this is not a walk-back of that. It is a single, narrow interop fact, found
-    empirically against the double: `sq encrypt` picks its container from the recipient's
-    own `Features` subpacket, every `sq`-generated certificate advertises `SEIPDv2`, and
-    so every `sq encrypt` to one emits a **v6** PKESK -- while `oct decrypt` only ever
-    considers **v3** PKESKs (`openpgp-card-tools` 0.11.13's `commands/decrypt.rs`, still
-    true on upstream `main`). `--profile rfc4880` does not override this; recipient
-    preferences win. `sqop` and `rsop` emit v6 for the same reason. `gpg` is the one
-    pinned-able tool that emits v3/SEIPDv1 here, so DEC's round-trip proof -- the only
-    place cryptid encrypts *to* a card -- uses it, and nothing else does.
-
-    `--recipient-file` (not `--import` then `--recipient`) keeps this stateless: no
-    keyring is written, and no trust model has to be relaxed. The homedir is still
-    explicit and ephemeral, for the reason `invocation`'s own docstring gives.
-    """
+    """One `gpg` argv, with an explicit, ephemeral homedir, for the one job `sq` cannot."""
     return ["gpg", "--homedir", str(home), "--batch", "--yes", "--quiet", *args]
 
 

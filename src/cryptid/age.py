@@ -1,38 +1,4 @@
-"""The age-encrypted-tarball backend: no root, and recovery is one pipeline.
-
-`age -d vault.age | tar x` is the whole recovery story, which is the reason this backend
-exists alongside LUKS: no loop device, no device-mapper, no privilege, nothing to attach
-and forget to detach. Open extracts the tarball into `private/`; close tars it back up,
-encrypts it, and renames the result over `vault.age`. Once open, a vault is just a folder
-path, exactly as it is for LUKS.
-
-Passphrases reach `age` through a pty and never in argv. `age -p` has no non-interactive
-passphrase path at all — it reads from stdin only when stdin is a terminal, and otherwise
-falls back to `/dev/tty` — so cryptid allocates a pty and types at it, the way an operator
-would. That prompt is a line-buffered tty read, so the passphrase is written **with a
-trailing newline**, which the tty driver strips before `age` ever sees it. That is the
-opposite rule from luks.py's `--key-file -`, where a trailing newline would become part of
-the key material; both spellings mean the same passphrase, and the difference is in who
-delimits it. Encrypting prompts twice (age asks for confirmation), decrypting once.
-
-Passphrase mode is exclusive by construction: `age -p` refuses to combine an scrypt
-recipient with any `-r` recipient, which is the passphrase-only invariant enforced by the
-tool rather than by cryptid's discipline. `selftest` asserts that refusal against the
-pinned version rather than trusting it.
-
-> RISK, accepted not solved: this backend puts real plaintext on disk. `private/` holds
-> extracted files for as long as the vault is open, and sealing writes a plaintext tarball
-> into a temporary directory beside the container before encrypting it. There is no
-> dm-crypt-style opacity to lose here — `age -d | tar x` *is* plaintext on disk, and that
-> is the trade the recovery story buys. See docs/threat-model.md on plaintext exposure
-> during operation.
-
-> RISK, accepted not solved: close needs the unlock passphrase, because sealing is
-> encryption. It is remembered from `open` for exactly the process that opened the vault;
-> a process that did not open the vault asks for it instead, the way `open` itself does
-> (ADR-0028), so a vault left open across invocations is still closable by the operator who
-> left it that way — just at the cost of typing the passphrase again.
-"""
+"""The age-encrypted-tarball backend: no root, and recovery is one pipeline."""
 
 import getpass
 import os
@@ -50,7 +16,6 @@ from .vault import Recovery, Status, Vault, VaultError, vault_passphrase
 CONTAINER = "vault.age"
 
 # How many times each `age` mode asks for the passphrase. Encryption asks twice because it
-# wants the typo caught before the material is unreachable.
 PROMPTS = {"encrypt": 2, "decrypt": 1}
 
 
@@ -102,7 +67,6 @@ class AgeTarball(Vault):
 
         try:
             # Canonical mode queues these whether or not `age` has reached its prompt yet,
-            # so there is nothing to synchronize against.
             os.write(controlling, (f"{passphrase}\n" * prompts).encode())
             _, stderr = process.communicate()
         finally:
@@ -130,7 +94,6 @@ class AgeTarball(Vault):
             )
 
             # `destination` is beside `vault/`'s other generations, on the same
-            # filesystem, so this is a rename rather than a copy.
             os.replace(sealed, destination)
 
     def unseal(self, source: Path, contents: Path, passphrase: str) -> None:
@@ -145,7 +108,6 @@ class AgeTarball(Vault):
                 PROMPTS["decrypt"],
             )
             # `-p` because the archive's modes are the point: an unprivileged extract would
-            # otherwise put the umask's opinion on material that was written 0600.
             self.run(["tar", "-xpf", str(tarball), "-C", str(contents)])
 
     def init(self, passphrase: str) -> None:
@@ -185,8 +147,6 @@ class AgeTarball(Vault):
         passphrase = self._passphrase
         if passphrase is None:
             # This process did not open the vault, so nothing is remembered — asking is
-            # symmetric with `open`, and is what keeps a manually opened vault closable by
-            # the operator who opened it, across invocations (ADR-0028).
             passphrase = vault_passphrase(
                 self.prompt, f"passphrase for {self.filename}: "
             )
@@ -196,13 +156,11 @@ class AgeTarball(Vault):
         )
 
         # Only once the material is committed to a published generation is deleting it
-        # safe.
         shutil.rmtree(self.home.private)
         self._passphrase = None
 
     def status(self) -> Status:
         # `private/` arrives with the vault and leaves with it, so the directory is the
-        # observation rather than anything this object remembers.
         is_open = self.home.vault_is_open
         current = self.generation
 
@@ -221,7 +179,6 @@ class AgeTarball(Vault):
             )
 
         # Rekeying an open vault would leave `close` holding the passphrase it was opened
-        # with, and seal the contents back under a key the operator has already replaced.
         if self.status().is_open:
             raise VaultError("close the vault before changing its passphrase")
 

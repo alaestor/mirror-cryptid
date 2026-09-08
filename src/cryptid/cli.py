@@ -1,19 +1,4 @@
-"""The command surface, and the dispatch behind it.
-
-`plan` and `apply` take one or more exact declared names — no glob, no property filter, no
-declared workflow concept. That is cryptid's whole answer to what the legacy scripts called
-a batch operation: unlock once, run one operation across a named set, batch the
-interaction. Anything resembling a query belongs in a script that hands cryptid the names
-it resolved (plugins.md).
-
-`apply` never runs without the `plan` that precedes it in the same invocation, because the
-interaction budget is computed from `plan` and the refusal it feeds has to land before
-anything mutates.
-
-The app home is `--home`, else `$CRYPTID_HOME`, else `$XDG_STATE_HOME/cryptid`. The ISO
-sets one; running anywhere else is a matter of pointing at a different root, which is what
-makes "runnable anywhere" true rather than aspirational (state.md).
-"""
+"""The command surface, and the dispatch behind it."""
 
 import argparse
 import getpass
@@ -53,13 +38,9 @@ FAILURES = (
 
 
 # What `explain` explains when nobody says. The operation that brings a credential into
-# existence is the one an operator is asking about when they have not thought about which.
 DEFAULT_OPERATION = "apply"
 
 # The verbs after which `RECOVERY.md` is rewritten. `close` is deliberately not among them:
-# it changes no declaration and no material, and regenerating with the vault shut would
-# replace exact paths to the secret half with the directory they sit in — a strictly worse
-# document, written at the moment the operator is least able to fix it.
 REGENERATES = ("init", "open", "rekey")
 
 
@@ -108,9 +89,6 @@ def parser() -> argparse.ArgumentParser:
 
         if name == "verify":
             # `store_const` rather than two `store_true` flags on the same dest: the
-            # third state, "neither given", has to survive to `run_verify` as `None` so
-            # it can fall back to `settings.warnings-as-errors` rather than silently
-            # picking one direction (ADR-0036/ADR-0073).
             werror = command.add_mutually_exclusive_group()
             werror.add_argument(
                 "--werror",
@@ -130,7 +108,6 @@ def parser() -> argparse.ArgumentParser:
             )
 
     # One target and one operation, because the answer is prose about a rule rather than a
-    # list of work: explaining several at once would bury the thing that was asked about.
     told = commands.add_parser(
         "explain", help="print a rule, its inputs and outputs, and the commands it runs"
     )
@@ -140,8 +117,6 @@ def parser() -> argparse.ArgumentParser:
     )
 
     # One target, like `explain` -- but this asks about an artifact instance and its
-    # generation, called from scripts, and its plain output is a stability commitment
-    # rather than prose for a human (ADR-0079).
     located = commands.add_parser(
         "path", help="print where a declared target's current generation lives"
     )
@@ -192,12 +167,7 @@ def open_vault(home: Home) -> vault.Vault:
 
 
 def refresh(home: Home, container: vault.Vault) -> None:
-    """Rewrite `RECOVERY.md`, because something that it describes has just changed.
-
-    A failure here is reported and does not fail the operation. The material was written;
-    saying so and leaving the operator with a stale runbook beats claiming an apply failed
-    after it succeeded, and the staleness is the risk ADR-0004 already accepts.
-    """
+    """Rewrite `RECOVERY.md`, because something that it describes has just changed."""
     try:
         recovery.write(Manifest.read(home), home, container)
     except (*FAILURES, OSError) as failure:
@@ -308,8 +278,6 @@ def report(
 
     if not home.vault_is_open:
         # Said once, in core's voice: the vault is shut for every target in the run or for
-        # none of them, and a plan computed without it may overstate the work — never
-        # understate it (docs/plugins.md, "What `plan` may say").
         print(
             "planned with the vault closed; what apply does depends on what it finds "
             "once the vault opens"
@@ -352,13 +320,7 @@ def run_plan(home: Home, targets: list[str], print_commands: bool = False) -> in
 
 
 def print_scope(manifest: Manifest, targets: list[str]) -> None:
-    """An identity's fan-out, printed before anything else runs.
-
-    `plan`'s report already names every target it acted on, but a target with no actions
-    prints nothing there, and reading the expansion off `plan`'s output was never the
-    point: the operator should see what `apply alice` means before `plan` even runs, not
-    infer it after the fact (ADR-0039).
-    """
+    """An identity's fan-out, printed before anything else runs."""
     for name in targets:
         expanded = manifest.expand(name)
 
@@ -367,11 +329,7 @@ def print_scope(manifest: Manifest, targets: list[str]) -> None:
 
 
 def print_cascade(start: tuple[Target, ...], resolved: tuple[Target, ...]) -> None:
-    """The downstream closure's addition, printed before anything runs (ADR-0045).
-
-    Compared against `start` — the already-expanded targets — rather than the operator's
-    raw typed names, so an identity's own fan-out is never mistaken for a cascade.
-    """
+    """The downstream closure's addition, printed before anything runs."""
     named = {target.name for target in start}
     added = [target.name for target in resolved if target.name not in named]
 
@@ -417,7 +375,6 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     print_cascade(start, resolved)
 
     # `plan` first, always: it is the verb that cannot mutate, and its answer is where the
-    # interaction budget and the refusal that gates everything else come from.
     answers = planned(resolved, manifest, home)
     budget = session.Budget.of(answers)
 
@@ -440,9 +397,6 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
 
         # `prepare` is what may have just opened the vault; either way, whatever
         # `private/` now holds has to be this vault generation's own, not a stale one
-        # left over from before or a hand-edited tree. A fresh open has nothing to
-        # disagree with yet, so it is recorded rather than checked (`vault open`'s own
-        # CLI verb does the same, ADR-0028's symmetry).
         if home.vault_is_open:
             if was_open:
                 vault.validate_lineage(home, container)
@@ -457,8 +411,6 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
                     manifest,
                     home,
                     # This target's own declared requirements, never the invocation's whole
-                    # keyring: a `pgp` apply has no business seeing the PIN a device secret
-                    # elsewhere in the same run resolved.
                     **interaction.for_target(answer.requires),
                 )
             except BaseException:
@@ -470,7 +422,6 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
                 print(f"{answer.target.name}: {action.summary}")
 
         # Inside the session, while the vault is still open: that is what lets the runbook
-        # name the secret material exactly rather than describe where to look for it.
         refresh(home, container)
 
     return 0
@@ -493,12 +444,7 @@ def run_path(
     generations: bool,
     as_json: bool,
 ) -> int:
-    """Where one target's current generation lives. Touchless, like `explain`/`verify`.
-
-    Plain output is one absolute path on stdout, newline-terminated, and nothing else
-    (ADR-0079) -- a compatibility surface from the first script that reads it, so nothing
-    else is printed alongside it here.
-    """
+    """Where one target's current generation lives. Touchless, like `explain`/`verify`."""
     manifest = Manifest.read(home)
 
     if generations:

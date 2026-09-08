@@ -19,14 +19,6 @@ from .constants import (
 )
 from .errors import Refused
 
-# `config.expiry`'s own grammar (ADR-0038: cryptid's business, not core's) -- the same
-# `y`/`mo`/`w`/`d`/`never` `rotationCadence` uses (ADR-0033, `verify.py`'s `CADENCE`),
-# reused on purpose: ADR-0038's own "an operator can bind them by setting an expiry to
-# match the cadence" only works if both fields read the same words. `sq --expiration`
-# (`sq key generate --help`/`sq key subkey add --help`) reads `N[ymwds]` and the literal
-# keyword `never` -- the same units, `never` included, one spelling apart: its `m` is
-# cryptid's `mo` with the `o` dropped, everything else is identical. No day-count
-# approximation needed; this is a spelling change, not a unit conversion.
 EXPIRY = re.compile(r"\A(?P<count>\d+)(?P<unit>y|mo|w|d)\Z")
 EXPIRY_SQ_UNIT = {"y": "y", "mo": "m", "w": "w", "d": "d"}
 
@@ -49,23 +41,7 @@ def sq_expiration(value: str) -> str:
 
 
 def check_scope(target: dict[str, Any]) -> dict[str, Any]:
-    """Refuse the credentials this segment does not implement, before anything happens.
-
-    `algorithm` and `expiry` are this plugin's own, declared under the credential's
-    `config` block (ADR-0037) rather than at its root, so they are folded back onto the
-    attributes this function returns — the rest of this plugin reads them by name and has
-    no reason to know they arrived nested. `expiry` is translated to `sq`'s own grammar
-    here too, so `mint.py` never needs to know cryptid's duration words exist.
-
-    ADR-0070 widens this from a single shape to two: a certification primary (`offline`,
-    minted here, or `hardware`, minted only through a landing — this module's `plan`/
-    `apply` have nothing to do for one of those, and say so rather than reaching for `sq`),
-    and a sign/encrypt/authenticate subkey, which this module mints for either of two
-    exposures that both leave the vault to be minted at all — `offline`, staying there, or
-    `host-resident`, which plan/12-sealing-host-material's `age-encrypt` mechanism later
-    seals for delivery elsewhere — and never mints for the third, `hardware`, which is
-    `landing.py`'s to land instead.
-    """
+    """Refuse the credentials this segment does not implement, before anything happens."""
     attributes = {**target["attributes"], **target["attributes"].get("config", {})}
     purpose = attributes["purpose"]
 
@@ -160,14 +136,11 @@ def purpose_fingerprint(work: Path, material: Path, purpose: str) -> str:
         )
 
     # Blocks after the first: `inspect` prints the primary first, then one section per
-    # subkey, each opening with its own `Subkey:` line. Splitting on the header keeps
-    # each subkey's own `Key flags:` with it rather than matching some other key's.
     for block in prose.split("Subkey:")[1:]:
         flags = FIELDS["flags"].search(block)
 
         if flags is not None and PURPOSE_KEY_FLAG[purpose] in flags.group(1):
             # The header's own value: splitting on `Subkey:` leaves the fingerprint as
-            # the block's first word.
             words = block.split()
 
             if words:
@@ -177,13 +150,8 @@ def purpose_fingerprint(work: Path, material: Path, purpose: str) -> str:
 
 
 def gate(work: Path) -> None:
-    """ADR-0018's gate: generative work does not proceed on an unproven toolchain.
-
-    Only the `sq` checks, because `sq` is the whole of this plugin's toolchain and a
-    YubiKey's absence has nothing to say about minting an offline key.
-    """
+    """'s gate: generative work does not proceed on an unproven toolchain."""
     # `selftest` builds its own tool home under whatever directory it is given, so it gets
-    # one of its own: sharing would collide with this plugin's.
     scratch = work / "selftest"
     scratch.mkdir()
 
