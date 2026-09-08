@@ -743,7 +743,9 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             if slot.get("fingerprint") is None:
                 raise Refused(
                     f"oct admin import ran, but {decision['identifier']} still reports "
-                    f"no {scoped['purpose']} key; nothing was recorded"
+                    f"no {scoped['purpose']} key; nothing was recorded. The slot's key "
+                    "material was already imported onto the device -- this cannot be "
+                    "undone by cryptid, only by re-provisioning the slot"
                 )
 
             # ADR-0011/ADR-0044's "generate, prove, then commit" gate: proved before
@@ -756,7 +758,9 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             if proved["result"] != "proved":
                 raise Refused(
                     f"'{target['name']}' was imported onto {decision['identifier']} but "
-                    f"failed proof, so nothing was recorded: {proved['reason']}"
+                    f"failed proof, so nothing was recorded: {proved['reason']}. The "
+                    "slot's key material was already imported onto the device -- this "
+                    "cannot be undone by cryptid, only by re-provisioning the slot"
                 )
 
             (staged.path / LANDING_RECORD).write_text(
@@ -819,7 +823,9 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         if slot.get("fingerprint") is None:
             raise Refused(
                 f"oct admin generate ran, but {decision['identifier']} still reports no "
-                f"{scoped['purpose']} key; nothing was recorded"
+                f"{scoped['purpose']} key; nothing was recorded. The slot's key material "
+                "was already generated on the device -- this cannot be undone by "
+                "cryptid, only by re-provisioning the slot"
             )
 
         # `export` (ADR-0049's ceiling, `describe`'s own docstring: "touchless") has no
@@ -846,7 +852,9 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         if proved["result"] != "proved":
             raise Refused(
                 f"'{target['name']}' was generated on {decision['identifier']} but failed "
-                f"proof, so nothing was recorded: {proved['reason']}"
+                f"proof, so nothing was recorded: {proved['reason']}. The slot's key "
+                "material was already generated on the device -- this cannot be undone "
+                "by cryptid, only by re-provisioning the slot"
             )
 
         (staged.path / LANDING_RECORD).write_text(

@@ -1520,6 +1520,26 @@ class Landing(LandingFixtures, Plugin):
         self.assertTrue(certificate.is_file())
         self.assertEqual(certificate.read_text(), "certificate material")
 
+    def test_apply_warns_the_slot_already_mutated_when_generate_leaves_no_key(self):
+        # `oct admin generate` is a real hardware mutation that cannot be undone by a
+        # retry -- if the card still reports nothing afterwards, the `Refused` has to say
+        # so, not just "nothing was recorded" (T17).
+        secrets, _ = plugins.deliver(
+            {
+                f"pin:{LANDING_DEVICE}.openpgp.admin": b"12345678",
+                f"pin:{LANDING_DEVICE}.openpgp.user": b"123456",
+            }
+        )
+
+        with (
+            self.mock_oct({0: {}, 1: {}}),
+            patch.object(plugin_pgp.tool, "run_fd_paths", return_value=""),
+        ):
+            with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
+                self.run_verb("apply", "alice/primary/yubikey-primary", secrets)
+
+        self.assertIn("cannot be undone by cryptid", str(refusal.exception))
+
     def test_a_slot_already_recorded_and_matching_is_a_noop(self):
         fingerprint = "SIG0000000000000000000000000000000000AA"
         self.seed_record("alice/primary/yubikey-primary", fingerprint)
