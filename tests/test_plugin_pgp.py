@@ -1939,9 +1939,7 @@ class LandingProof(LandingFixtures, Plugin):
                 "sq",
                 side_effect=[f"Fingerprint: {fingerprint}\n"],  # the vault cert
             ) as sq,
-            patch.object(
-                plugin_pgp.tool, "gpg", return_value="encrypted material"
-            ),
+            patch.object(plugin_pgp.tool, "gpg", return_value="encrypted material"),
             patch.object(
                 plugin_pgp.tool,
                 "run_fd_paths",

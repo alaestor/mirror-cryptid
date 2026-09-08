@@ -417,7 +417,9 @@ def rotation_overdue(target: Target, home: Home) -> list[Finding]:
             current.metadata().created, generations.TIMESTAMP
         ).replace(tzinfo=UTC)
     except (Refused, ValueError):
-        created = datetime.strptime(current.written, generations.TIMESTAMP).replace(tzinfo=UTC)
+        created = datetime.strptime(current.written, generations.TIMESTAMP).replace(
+            tzinfo=UTC
+        )
 
     age = datetime.now(UTC) - created
     cadence_text = target.attributes["rotationCadence"]
