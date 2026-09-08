@@ -75,6 +75,78 @@ top@{ inputs, ... }:
           printf '%s\n' ${lib.escapeShellArg corpus} > $out
         '';
 
+      # `checks.schema` above only proves each `refused/` fixture fails *some* way --
+      # `builtins.tryEval` cannot recover a `throw`'s message, so a fixture failing on an
+      # unrelated syntax error or regression would still pass it. This check re-evaluates
+      # every fixture in `tests/schema/refused-diagnostics.nix` as its own nix-instantiate
+      # process, the only way to read the actual diagnostic, and requires it contain the
+      # expected substring. The generated evaluator mirrors `package.nix`'s real one, with
+      # `tests/schema/test-plugins.nix` layered on so `checks.schema`'s corpus and this
+      # check exercise identically-composed plugins.
+      checks.schema-diagnostics =
+        let
+          diagnostics = import ../../tests/schema/refused-diagnostics.nix;
+
+          refusedNames = lib.attrNames (builtins.readDir ../../tests/schema/refused);
+          undiagnosed = lib.subtractLists (lib.attrNames diagnostics) (
+            map (lib.removeSuffix ".nix") refusedNames
+          );
+          undeclared = lib.subtractLists (map (lib.removeSuffix ".nix") refusedNames) (
+            lib.attrNames diagnostics
+          );
+
+          nixpkgsLib = pkgs.runCommandLocal "nixpkgs-lib" { } "cp --recursive ${pkgs.path}/lib $out";
+
+          evaluator = pkgs.writeText "cryptid-schema-diagnostics.nix" ''
+            { file }:
+            (import ${../lib/_schema}/eval.nix {
+              lib = import ${nixpkgsLib};
+              plugins = import ${../../tests/schema/test-plugins.nix} {
+                lib = import ${nixpkgsLib};
+                plugins = {
+                  ${lib.concatStringsSep "\n              " (
+                    lib.mapAttrsToList (
+                      name: path: "${lib.strings.escapeNixIdentifier name} = ${path};"
+                    ) top.config.cryptid.plugins
+                  )}
+                };
+              };
+              backends = builtins.listToAttrs (
+                map (name: { inherit name; value = { }; }) [
+                  ${lib.concatMapStringsSep " " (name: "\"${name}\"") (
+                    lib.attrNames top.config.flake.modules.cryptidBackend
+                  )}
+                ]
+              );
+            }) { file = /. + file; }
+          '';
+        in
+        assert lib.assertMsg (
+          undiagnosed == [ ]
+        ) "refused/ fixtures missing from refused-diagnostics.nix: ${toString undiagnosed}";
+        assert lib.assertMsg (
+          undeclared == [ ]
+        ) "refused-diagnostics.nix entries with no matching refused/ fixture: ${toString undeclared}";
+        pkgs.runCommandLocal "check-schema-diagnostics" { } ''
+          export HOME=$TMPDIR
+          export NIX_STATE_DIR=$TMPDIR/nix-state
+          status=0
+          ${lib.concatStrings (
+            lib.mapAttrsToList (name: expected: ''
+              if message=$(${lib.getExe' pkgs.nix "nix-instantiate"} --eval --strict --argstr file ${../../tests/schema/refused}/${name}.nix ${evaluator} 2>&1 >/dev/null); then
+                echo "refused/${name}.nix evaluated instead of being refused" >&2
+                status=1
+              elif ! grep -qF ${lib.escapeShellArg expected} <<<"$message"; then
+                echo "refused/${name}.nix: expected a diagnostic containing ${lib.escapeShellArg expected}, got:" >&2
+                echo "$message" >&2
+                status=1
+              fi
+            '') diagnostics
+          )}
+          (( status == 0 )) || exit 1
+          touch $out
+        '';
+
       # The pinned toolchain is on PATH because the age-tarball backend's tests drive the
       # real `age` and `tar` rather than a fake: it needs no privilege, so there is nothing
       # to pretend about. Without this they would skip, silently, forever.
@@ -100,13 +172,13 @@ top@{ inputs, ... }:
         touch $out
       '';
 
-        checks.lint = pkgs.runCommandLocal "check-lint" { } ''
-          cd ${inputs.self}
-          ${lib.getExe pkgs.ruff} check src tests hardware-double
-          touch $out
-        '';
+      checks.lint = pkgs.runCommandLocal "check-lint" { } ''
+        cd ${inputs.self}
+        ${lib.getExe pkgs.ruff} check src tests hardware-double
+        touch $out
+      '';
 
-        checks.format = pkgs.runCommandLocal "check-format" { } ''
+      checks.format = pkgs.runCommandLocal "check-format" { } ''
         cp --recursive --no-preserve=mode ${inputs.self} source
         cd source
         export HOME=$PWD
