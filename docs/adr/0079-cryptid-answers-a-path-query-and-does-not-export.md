@@ -9,21 +9,21 @@ answer it is uniquely able to give.
 
 A declared layout has to answer drift, collision, permissions, ownership, and re-run
 semantics: every invariant [ADR-0013](0013-app-home-schema-is-cryptids-sole-operating-source-of-truth.md)
-and [ADR-0015](0015-app-home-directory-is-a-private-artifact-store-not-the-nix-store.md)
+and [ADR-0015](../.old/adr/0015-app-home-directory-is-a-private-artifact-store-not-the-nix-store.md)
 gave cryptid inside the app home, re-litigated outside it where cryptid has no authority to
 enforce them and no way to observe a violation. The query answers none of those because it
 promises none of them. What the operator actually lacked was never the copying -- `cp` is
 not the hard part -- it was knowing where a thing is, since
-[ADR-0023](0023-artifact-paths-are-derived-not-declared.md) made the path derived precisely
+[ADR-0023](../.old/adr/0023-artifact-paths-are-derived-not-declared.md) made the path derived precisely
 so nobody has to write it down. A query hands back the derivation instead of making the
 operator re-implement it.
 
 **A `secret`-class artifact is answerable, when the vault is open.** This is the crux, and
-[ADR-0071](0071-host-material-sealing-is-a-mechanism-the-age-plugin-publishes.md) does not
+[ADR-0071](../.old/adr/0071-host-material-sealing-is-a-mechanism-the-age-plugin-publishes.md) does not
 settle it: that ADR refused an *external sealer* because it would need vault access or raw
 private material handed to it. A path query hands out neither. It hands back a locator to a
 file the caller can already `ls`, because `vault open` makes `private/` an ordinary
-directory that outlives the invocation ([state.md](../state.md#the-vault-is-cryptids-responsibility)). The
+directory that outlives the invocation ([state.md](../.old/state.md#the-vault-is-cryptids-responsibility)). The
 confidentiality boundary is the **vault**, not cryptid's process: once the operator opened
 it, refusing to name the path buys no confidentiality and costs them a hand-written path
 that rots silently when the derivation changes. With the vault shut the query cannot answer
@@ -48,7 +48,7 @@ The second question is `plan`'s and `explain`'s already.
 **It is its own verb, and its plain output is stable.** Not `explain`, which is prose for a
 human about a *rule* and whose signature is `<target> <operation>`; this asks about an
 artifact instance and its generation, and is called from scripts. Its target grammar is the
-existing one ([ADR-0042](0042-any-declared-artifact-is-a-verb-target.md)) unchanged -- a
+existing one ([ADR-0042](../.old/adr/0042-any-declared-artifact-is-a-verb-target.md)) unchanged -- a
 second resolver would eventually disagree with the first, and surface as `proof` finding a
 target `path` cannot. One absolute path on stdout is a compatibility surface from the first
 script that consumes it, so it is declared stable and everything else grows in `--json`,

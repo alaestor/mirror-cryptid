@@ -16,7 +16,7 @@ both without losing whichever it does not say — core's irrecoverability prompt
 `generative` and would stop seeing it.
 
 The plugin reports it because the plugin is the only thing that knows. This is the same
-argument [ADR-0031](0031-a-plugin-supplies-the-commands-core-prints.md) makes about printed
+argument [ADR-0031](../.old/adr/0031-printed-commands-come-from-the-plugin-not-from-core.md) makes about printed
 commands: a fact derived in two places is a fact that can disagree in two places, and the
 copy in core would be the one nobody notices going stale.
 

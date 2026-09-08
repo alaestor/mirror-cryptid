@@ -3,7 +3,7 @@
 Today a plugin contributes two things by two different routes: an executable found on
 `$PATH` ([ADR-0021](0021-plugin-wire-format-is-json-on-stdio.md)), and a schema module
 registered by `path` directly in this flake
-([ADR-0022](0022-composed-plugin-set-derives-the-type-enum.md)). Only the first route is
+([ADR-0022](../.old/adr/0022-composed-plugin-set-derives-the-type-enum.md)). Only the first route is
 open to a third party — a stranger can put an executable on `$PATH`, but cannot put a
 `path` into `modules/core/package.nix`'s generated evaluator, because `deferredModule`
 coercion (and any other module-system value) can't cross out of this flake the way a
@@ -83,17 +83,17 @@ package as `cryptid` itself) — its `pname` would be `cryptid`, not `cryptid-pl
 which the name convention above requires. `pgp` becomes its own package output, built
 with `mkCryptidPlugin` like any third-party plugin would be, sharing the source tree and
 language (ADR-0020 binds those, not the derivation) but not the derivation itself. This is
-the concrete shape [ADR-0020](0020-core-and-first-party-plugins-are-python.md)'s amendment
+the concrete shape [ADR-0020](../.old/adr/0020-core-and-first-party-plugins-are-python.md)'s amendment
 already anticipated: "packaging that composes first-party plugins the way a third-party
 one composes is consistent with this decision, not a departure from it."
 
 This does not extend to vault backends. A backend has no version of the asymmetry this
-ADR fixes: per [ADR-0027](0027-a-vault-backend-runs-inside-core-not-as-a-subprocess.md) a
+ADR fixes: per [ADR-0027](../.old/adr/0027-a-vault-backend-runs-inside-core-not-as-a-subprocess.md) a
 backend is Python running inside core, registered as an ordinary in-tree flake module
 (`modules/backends/luks.nix`) that already lives in the same derivation as the thing that
 reads it. There is no `$PATH`-external boundary to cross, so nothing here generalizes to
 `vault.provider`, which stays exactly as
-[ADR-0016](0016-vault-provider-enum-derived-from-build-composition.md) already settled it.
+[ADR-0016](../.old/adr/0016-vault-provider-enum-derived-from-build-composition.md) already settled it.
 
 **Amendment (yubikey device plugin, plan/08):** this ADR's "the name is load-bearing
 twice over" holds for a *credential* plugin, whose name is genuinely both the `$PATH`
@@ -101,7 +101,7 @@ executable and a `type` enum entry. A device plugin
 ([plugins.md](../plugins.md#device-plugins-the-token-itself)) is found on `$PATH` the
 same way, by `cryptid-plugin-<name>`, but is never a `type` — `devices`, `deviceSecrets`,
 and `materializations` are schema core already owns
-([ADR-0022](0022-composed-plugin-set-derives-the-type-enum.md) governs the credential
+([ADR-0022](../.old/adr/0022-composed-plugin-set-derives-the-type-enum.md) governs the credential
 `type` enum specifically, not every plugin package cryptid ever runs). Composing it
 through `official-plugins`/`thirdparty-plugins` would force it into that enum anyway,
 since that same list is also the schema evaluator's `plugins` argument. `cryptid-plugin-

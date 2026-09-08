@@ -1,7 +1,7 @@
 # The schema is evaluated at runtime; a build settles the plugin set, not the schema
 
 [ADR-0013](0013-app-home-schema-is-cryptids-sole-operating-source-of-truth.md) puts the
-schema in the app home, and [schema.md](../schema.md) has core reading a frozen manifest.
+schema in the app home, and [schema.md](../.old/schema.md) has core reading a frozen manifest.
 Both are true at once only if something evaluates the one into the other, and the choice of
 *when* decides what an operator has to do after editing a declaration.
 
@@ -13,8 +13,8 @@ package generates a Nix expression into the store with the composed plugin and b
 baked into it, and core hands that file to `nix-instantiate` along with the schema's path.
 
 What a build settles is the plugin set — which is exactly what
-[ADR-0022](0022-composed-plugin-set-derives-the-type-enum.md) and
-[ADR-0016](0016-vault-provider-enum-derived-from-build-composition.md) already say a build
+[ADR-0022](../.old/adr/0022-composed-plugin-set-derives-the-type-enum.md) and
+[ADR-0016](../.old/adr/0016-vault-provider-enum-derived-from-build-composition.md) already say a build
 settles. Adding or removing a plugin is a rebuild. Editing a schema is not.
 
 Two consequences are worth stating. Nix is now a runtime dependency and joins the pinned

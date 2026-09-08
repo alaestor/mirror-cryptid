@@ -21,7 +21,7 @@ holds no secrets for.
 
 Omission is the signal, so there is no `false` to write. This matches how the rest of the
 schema behaves — an undeclared SSH key is not an SSH key declared off — and it keeps
-[ADR-0005](0005-no-protocol-level-defaults.md) intact, since the settings *inside* the
+[ADR-0005](../.old/adr/0005-no-protocol-level-defaults.md) intact, since the settings *inside* the
 declaration still carry no defaults and must be stated. `provision.<applet>` rather than
 `applets.<applet>` because the word whose omission is load-bearing should be the word that
 reads as an instruction: nobody declares `provision.piv` "for completeness", whereas
@@ -45,7 +45,7 @@ unprovisioned applet, every PIN is an operator interaction, obtained interactive
 delivered onward by descriptor exactly as a vault-resolved one is. Provenance changes
 nothing about handling after the moment of acquisition: cached in memory for the duration of
 one invocation, keyed by device, applet, and PIN role, discarded at exit. No agent, no
-persistence, no reuse across invocations, per [state.md](../state.md)'s disposable-state
+persistence, no reuse across invocations, per [state.md](../.old/state.md)'s disposable-state
 rule.
 
 ## Landing a credential is orthogonal to provisioning the applet

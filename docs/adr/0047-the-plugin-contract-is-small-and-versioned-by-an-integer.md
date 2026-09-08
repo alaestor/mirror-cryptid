@@ -21,7 +21,7 @@ The consequence worth stating plainly, because a future reader will otherwise tr
 it: the conformance harness asserts that a plugin *answered in the contract's shape*, never
 that it used a particular vocabulary inside its own answer. A plugin whose `export` returns
 a key core has never heard of is conformant. This is the same posture
-[ADR-0038](0038-judgment-follows-scope.md) already takes about the schema — core judges
+[ADR-0038](../.old/adr/0038-judgment-follows-scope.md) already takes about the schema — core judges
 only what core declared — applied to the wire.
 
 **The contract carries a version, and the version is a single monotonic integer** in
@@ -32,7 +32,7 @@ ecosystem that does not exist, and its failure mode — a match that silently fa
 — is less legible than a refusal naming two numbers.
 
 **Considered:** a declared feature or capability set instead of a version. Rejected for the
-reason [ADR-0043](0043-proof-is-mandatory-and-answers-per-target.md) already rejected a verb
+reason [ADR-0043](../.old/adr/0043-proof-is-mandatory-and-answers-per-target.md) already rejected a verb
 list on `describe`: it makes a plugin state its capability twice, once as a declaration and
 once by behaving accordingly, and the declaration is the copy that can be wrong.
 
@@ -41,4 +41,4 @@ sample size the YAGNI warning asked for. Rejected — the warning asks for three
 before extracting *the contract*, and the evidence three plugins produced is that this
 particular surface has no shared shape to extract. Extracting one anyway would mean core
 holding a vocabulary it never reads, which is precisely the second implementation
-[ADR-0031](0031-printed-commands-come-from-the-plugin-not-from-core.md) refuses elsewhere.
+[ADR-0031](../.old/adr/0031-printed-commands-come-from-the-plugin-not-from-core.md) refuses elsewhere.

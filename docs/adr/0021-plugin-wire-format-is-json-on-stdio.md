@@ -8,7 +8,7 @@ The warning was right about the *shape* of the messages — what `plan` returns,
 `requires:` manifest is encoded, what `probe` reports as observed reality. Those are
 genuinely better discovered against three real plugins than designed for zero. It was
 over-cautious about the *encoding*, which is a separate question with one obvious answer.
-Since [ADR-0020](0020-core-and-first-party-plugins-are-python.md) makes plugin language a
+Since [ADR-0020](../.old/adr/0020-core-and-first-party-plugins-are-python.md) makes plugin language a
 free choice, the encoding has to be the boring universal one or that freedom is a fiction:
 JSON is a one-liner from shell (`jq`), Python (standard library), C++ (any of a dozen
 headers), and Nix (`fromJSON`/`toJSON`) simultaneously. `oct` already offers JSON output,

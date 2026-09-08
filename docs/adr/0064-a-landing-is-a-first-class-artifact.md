@@ -24,7 +24,7 @@ landings."alice/encrypt"."yubikey-backup" = {
 Keyed by the pair rather than by an operator-chosen name, so uniqueness is structural,
 there is nothing to invent, and nothing can drift from what it describes. It is core's
 vocabulary with a plugin-owned `config` inside it, the same layering a credential already
-has ([schema.md](../schema.md#schema-of-schemas-a-shared-core-plugin-owned-extensions)):
+has ([schema.md](../.old/schema.md#schema-of-schemas-a-shared-core-plugin-owned-extensions)):
 `recipe` and the key are core's; `slot`, `touchPolicy`, `application`, and `discoverable`
 are the plugin's, in the applet's own words.
 
@@ -59,12 +59,12 @@ and it must not read as healthy merely because both halves are internally consis
 ## It is the verb target for anything hardware
 
 Because it is a declared artifact it is a verb target
-([ADR-0042](0042-any-declared-artifact-is-a-verb-target.md)), and for hardware it is *the*
+([ADR-0042](../.old/adr/0042-any-declared-artifact-is-a-verb-target.md)), and for hardware it is *the*
 target worth having. Proving the credential without proving the landing is exactly the
-silent failure [ADR-0030](0030-pgps-proof-is-subkey-certification-not-a-break-glass-pairing.md)
+silent failure [ADR-0030](../.old/adr/0030-pgps-proof-is-subkey-certification-not-a-break-glass-pairing.md)
 describes: a subkey structurally present, correctly declared, and certified by the wrong
 primary or written to the wrong slot. So `proof` runs against the landing, and
-[ADR-0044](0044-a-plugin-proof-gates-its-own-irreversible-apply.md)'s gate applies at that
+[ADR-0044](../.old/adr/0044-a-plugin-proof-gates-its-own-irreversible-apply.md)'s gate applies at that
 granularity — a landing's `apply` commits only if the landing's proof succeeds.
 
 It also gives [ADR-0055](0055-cryptid-touches-only-the-applets-it-was-told-to-touch.md)'s
@@ -77,7 +77,7 @@ PIV retired slot `82` destroys whatever was in slot 82 — and reports itself so
 
 ## At most one landing may generate on the token
 
-`generate-on-card` ([ADR-0065](0065-origin-is-a-recipe-and-discoverability-is-a-parameter.md))
+`generate-on-card` ([ADR-0065](../.old/adr/0065-origin-is-a-recipe-and-discoverability-is-a-parameter.md))
 run twice does not deploy one credential to two tokens; it mints two different keys wearing
 one name. That is representable in this schema, so it is refused at evaluation rather than
 discovered on hardware, and the refusal carries its remedy: material that cannot leave a

@@ -6,7 +6,7 @@ cannot be written honestly. Which fields are freely changeable is a vendor-and-f
 table nobody can hold accurately — on PIV a key's touch policy cannot change after
 generation, and `ykman openpgp access set-retries` is reported to reset the PINs to
 defaults as a side effect on some firmware. A table like that inside cryptid is also the
-policy branching [ADR-0003](0003-rules-forbid-policy-branching.md) forbids.
+policy branching [ADR-0003](../.old/adr/0003-rules-forbid-policy-branching.md) forbids.
 
 So **provisioning is a wipe**. `apply` on a declared applet resets it and configures it from
 stock; there is no in-place fixup path for a policy field, ever. The provisioning unit is
