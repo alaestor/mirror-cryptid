@@ -174,7 +174,7 @@ top@{ inputs, ... }:
 
       checks.lint = pkgs.runCommandLocal "check-lint" { } ''
         cd ${inputs.self}
-        ${lib.getExe pkgs.ruff} check src tests hardware-double
+        ${lib.getExe pkgs.ruff} check --no-cache src tests hardware-double
         touch $out
       '';
 
