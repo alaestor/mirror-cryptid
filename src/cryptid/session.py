@@ -337,7 +337,7 @@ class Session:
 
         try:
             with_vault_passphrase(
-                self.vault.open, self.prompt, f"passphrase for {self.vault.container}: "
+                self.vault.open, self.prompt, f"passphrase for {self.vault.filename}: "
             )
         except VaultError as error:
             raise Refused(str(error)) from error

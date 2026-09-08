@@ -18,6 +18,7 @@ version rather than trusted. See docs/tooling.md.
 """
 
 import os
+import shutil
 import subprocess
 from pathlib import Path
 
@@ -44,17 +45,27 @@ SIZE = 128 * 1024 * 1024
 class Luks(Vault):
     provider = "luks"
 
+    filename = CONTAINER
+
     def __init__(self, home: Home, mapper: str = MAPPER):
         super().__init__(home)
         self.mapper = mapper
 
     @property
-    def container(self) -> Path:
-        return self.home.root / CONTAINER
-
-    @property
     def device(self) -> Path:
         return MAPPER_DIR / self.mapper
+
+    @property
+    def working(self) -> Path:
+        """A mutable copy of the current generation, attached and mounted while open.
+
+        LUKS mutates its container in place — the filesystem inside it is written to
+        directly through the mapped device — so `self.container` (the immutable current
+        generation) can never be attached to directly. `open` copies it here first; `close`
+        publishes whatever this file has become as the next generation and removes it, so
+        no generation directory under `vault/` is ever live-written.
+        """
+        return self.home.root / ".vault-work" / self.filename
 
     def run(
         self, argv: list[str], passphrase: str | None = None
@@ -82,45 +93,43 @@ class Luks(Vault):
             )
 
     def init(self, passphrase: str) -> None:
-        if self.container.exists():
-            raise VaultError(
-                f"{self.container} already exists; nothing was overwritten"
-            )
+        if self.generation is not None:
+            raise VaultError("a vault already exists; nothing was overwritten")
 
         self.needs_root("initialize a vault")
 
-        # Allocate first: luksFormat writes a header into a file that has to be there.
-        with self.container.open("wb") as container:
-            container.truncate(SIZE)
+        def seal(destination: Path) -> None:
+            # Allocate first: luksFormat writes a header into a file that has to be there.
+            with destination.open("wb") as container:
+                container.truncate(SIZE)
 
-        try:
-            self.run(
-                [
-                    "cryptsetup",
-                    "luksFormat",
-                    "--type",
-                    "luks2",
-                    "--batch-mode",
-                    "--key-file",
-                    "-",
-                    str(self.container),
-                ],
-                passphrase,
-            )
-            self.attach(passphrase)
-            self.run(["mkfs.ext4", "-q", str(self.device)])
-        except BaseException:
-            # A half-made vault is worse than none: an operator cannot tell it from a real
-            # one, and it holds nothing.
-            self.detach()
-            self.container.unlink(missing_ok=True)
-            raise
+            try:
+                self.run(
+                    [
+                        "cryptsetup",
+                        "luksFormat",
+                        "--type",
+                        "luks2",
+                        "--batch-mode",
+                        "--key-file",
+                        "-",
+                        str(destination),
+                    ],
+                    passphrase,
+                )
+                self.attach(destination, passphrase)
+                self.run(["mkfs.ext4", "-q", str(self.device)])
+            finally:
+                # A half-formatted header attached with nowhere mounted is not a mistake
+                # `generations.stage` can see -- it is this call's own to tear down before
+                # the staging directory it lives in is either committed or discarded.
+                self.detach()
 
-        self.detach()
+        self.publish(seal)
 
-    def attach(self, passphrase: str) -> None:
+    def attach(self, path: Path, passphrase: str) -> None:
         self.run(
-            ["cryptsetup", "open", "--key-file", "-", str(self.container), self.mapper],
+            ["cryptsetup", "open", "--key-file", "-", str(path), self.mapper],
             passphrase,
         )
 
@@ -129,30 +138,43 @@ class Luks(Vault):
             self.run(["cryptsetup", "close", self.mapper])
 
     def open(self, passphrase: str) -> None:
-        if not self.container.exists():
-            raise VaultError(
-                f"{self.container} does not exist; there is no vault to open"
-            )
+        current = self.generation
+        if current is None:
+            raise VaultError("no vault has been initialized; there is no vault to open")
 
         if self.status().is_open:
             raise VaultError("the vault is already open")
 
         self.needs_root("open a vault")
-        self.attach(passphrase)
+
+        # A mutable copy of the current generation, never the generation itself -- see
+        # `self.working`.
+        self.working.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(current.path / self.filename, self.working)
 
         try:
+            self.attach(self.working, passphrase)
             self.home.private.mkdir(mode=0o700, exist_ok=True)
             self.run(["mount", str(self.device), str(self.home.private)])
         except BaseException:
             self.detach()
+            self.working.unlink(missing_ok=True)
             raise
 
     def close(self) -> None:
-        """Tear down whatever is actually there, including a half-open vault."""
+        """Tear down whatever is actually there, including a half-open vault.
+
+        A working copy still on disk with nothing mounted or attached is a `close` that
+        published nothing before something failed, or was interrupted -- the copy holds
+        whatever mutations happened while the vault was open, so a retry has to reach
+        `publish` again rather than returning early because there is nothing left to tear
+        down at the kernel level.
+        """
         mounted = self.is_mounted()
         attached = self.device.exists()
+        pending = self.working.exists()
 
-        if not (mounted or attached or self.home.private.is_dir()):
+        if not (mounted or attached or self.home.private.is_dir() or pending):
             return
 
         self.needs_root("close a vault")
@@ -169,13 +191,18 @@ class Luks(Vault):
         if self.is_mounted() or self.device.exists():
             raise VaultError("the vault is still open after being closed")
 
+        if self.working.exists():
+            self.publish(lambda destination: shutil.copyfile(self.working, destination))
+            self.working.unlink()
+
     def status(self) -> Status:
         mounted = self.device.exists() and self.is_mounted()
+        current = self.generation
 
         return Status(
             provider=self.provider,
             is_open=mounted,
-            container=self.container,
+            container=current.path / self.filename if current is not None else None,
             private=self.home.private if mounted else None,
         )
 
@@ -196,40 +223,69 @@ class Luks(Vault):
         if "\n" in passphrase or "\n" in replacement:
             raise VaultError("a passphrase may not contain a newline")
 
-        # Batch mode reads the current passphrase up to the newline, then the replacement
-        # to end of input. Same equivalence as everywhere else: no trailing newline.
-        self.run(
-            [
-                "cryptsetup",
-                "luksChangeKey",
-                "--batch-mode",
-                str(self.container),
-            ],
-            f"{passphrase}\n{replacement}",
-        )
+        current = self.generation
+        if current is None:
+            raise VaultError(
+                "no vault has been initialized; there is no vault to rekey"
+            )
+
+        if self.status().is_open:
+            raise VaultError("close the vault before changing its passphrase")
+
+        def seal(destination: Path) -> None:
+            shutil.copyfile(current.path / self.filename, destination)
+            # Batch mode reads the current passphrase up to the newline, then the
+            # replacement to end of input. Same equivalence as everywhere else: no
+            # trailing newline.
+            self.run(
+                ["cryptsetup", "luksChangeKey", "--batch-mode", str(destination)],
+                f"{passphrase}\n{replacement}",
+            )
+
+        self.publish(seal)
 
     def recovery(self) -> Recovery:
         """`cryptsetup open`, a mount, and the reverse. The same thing cryptid does."""
+        if self.generation is None:
+            return Recovery(
+                opening=[
+                    Step(
+                        title="Nothing has been created yet",
+                        body=(
+                            "No vault has ever been initialized, so there is no "
+                            "container to open and nothing here to recover."
+                        ),
+                    )
+                ],
+                closing=[],
+            )
+
         return Recovery(
             opening=[
                 Step(
-                    title="Open the encrypted container",
+                    title="Copy the container and open it",
                     body=(
-                        f"{self.container} is a LUKS2 container in a plain file. "
-                        "Attaching it and mounting it needs root, and asks for the vault "
-                        "passphrase at the prompt; nothing else unlocks it, and there is "
-                        "no key file to find."
+                        f"{self.container} is a LUKS2 container in a plain file, "
+                        "attached and mounted directly by nothing else -- copying it "
+                        "first is what keeps it exactly as it was if this attempt is "
+                        "abandoned partway. Attaching and mounting the copy needs root, "
+                        "and asks for the vault passphrase at the prompt; nothing else "
+                        "unlocks it, and there is no key file to find."
                     ),
                     commands=(
+                        Command(
+                            ("cp", str(self.container), str(self.working)),
+                            "a copy to attach, never the container itself",
+                        ),
                         Command(
                             (
                                 "sudo",
                                 "cryptsetup",
                                 "open",
-                                str(self.container),
+                                str(self.working),
                                 self.mapper,
                             ),
-                            "attach it, typing the passphrase when asked",
+                            "attach the copy, typing the passphrase when asked",
                         ),
                         Command(
                             ("sudo", "mkdir", "-p", str(self.home.private)),
@@ -253,7 +309,9 @@ class Luks(Vault):
                     body=(
                         "Unmount before detaching, or the filesystem is torn out from "
                         "under itself. Neither step asks for the passphrase. Do this only "
-                        "once whatever is inside no longer needs the container open."
+                        "once whatever is inside no longer needs the container open, and "
+                        "keep the copy afterwards -- it is the new container, to be filed "
+                        "away as the next generation under vault/ by hand."
                     ),
                     commands=(
                         Command(("sudo", "umount", str(self.home.private))),

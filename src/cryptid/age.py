@@ -57,16 +57,14 @@ PROMPTS = {"encrypt": 2, "decrypt": 1}
 class AgeTarball(Vault):
     provider = "age-tarball"
 
+    filename = CONTAINER
+
     def __init__(self, home: Home, prompt: Callable[[str], str] = getpass.getpass):
         super().__init__(home)
         # Only ever set between this process's own `open` and `close`. See the docstring.
         self._passphrase: str | None = None
         # A process that did not open the vault asks for the passphrase itself, at close.
         self.prompt = prompt
-
-    @property
-    def container(self) -> Path:
-        return self.home.root / CONTAINER
 
     def run(self, argv: list[str]) -> subprocess.CompletedProcess:
         """Invoke a pinned tool that has no passphrase to be told."""
@@ -118,8 +116,8 @@ class AgeTarball(Vault):
         """Scratch beside the container, so the commit at the end is a rename."""
         return tempfile.TemporaryDirectory(dir=self.home.root, prefix=".vault-work.")
 
-    def seal(self, contents: Path, passphrase: str) -> None:
-        """Tar `contents`, encrypt it, and commit it over the container atomically."""
+    def seal(self, contents: Path, passphrase: str, destination: Path) -> None:
+        """Tar `contents`, encrypt it, and write the result to `destination`."""
         with self.work() as directory:
             work = Path(directory)
             tarball, sealed = work / "vault.tar", work / "vault.age"
@@ -131,18 +129,18 @@ class AgeTarball(Vault):
                 PROMPTS["encrypt"],
             )
 
-            # Everything above can fail without the previous vault noticing. This is the
-            # only step that touches it, and it either happened or it did not.
-            os.replace(sealed, self.container)
+            # `destination` is beside `vault/`'s other generations, on the same
+            # filesystem, so this is a rename rather than a copy.
+            os.replace(sealed, destination)
 
-    def unseal(self, contents: Path, passphrase: str) -> None:
-        """Decrypt the container and extract it into `contents`, which must exist."""
+    def unseal(self, source: Path, contents: Path, passphrase: str) -> None:
+        """Decrypt `source` and extract it into `contents`, which must exist."""
         with self.work() as directory:
             work = Path(directory)
             tarball = work / "vault.tar"
 
             self.age(
-                ["age", "--decrypt", "-o", str(tarball), str(self.container)],
+                ["age", "--decrypt", "-o", str(tarball), str(source)],
                 passphrase,
                 PROMPTS["decrypt"],
             )
@@ -151,20 +149,19 @@ class AgeTarball(Vault):
             self.run(["tar", "-xpf", str(tarball), "-C", str(contents)])
 
     def init(self, passphrase: str) -> None:
-        if self.container.exists():
-            raise VaultError(
-                f"{self.container} already exists; nothing was overwritten"
-            )
+        if self.generation is not None:
+            raise VaultError("a vault already exists; nothing was overwritten")
 
         # An empty vault is an empty tarball, so there is no format-specific empty case.
         with self.work() as empty:
-            self.seal(Path(empty), passphrase)
+            self.publish(
+                lambda destination: self.seal(Path(empty), passphrase, destination)
+            )
 
     def open(self, passphrase: str) -> None:
-        if not self.container.exists():
-            raise VaultError(
-                f"{self.container} does not exist; there is no vault to open"
-            )
+        current = self.generation
+        if current is None:
+            raise VaultError("no vault has been initialized; there is no vault to open")
 
         if self.status().is_open:
             raise VaultError("the vault is already open")
@@ -172,7 +169,7 @@ class AgeTarball(Vault):
         self.home.private.mkdir(mode=0o700)
 
         try:
-            self.unseal(self.home.private, passphrase)
+            self.unseal(current.path / self.filename, self.home.private, passphrase)
         except BaseException:
             # A wrong passphrase must not leave a `private/` behind that every later
             # `vault_is_open` check would read as an open vault.
@@ -191,12 +188,15 @@ class AgeTarball(Vault):
             # symmetric with `open`, and is what keeps a manually opened vault closable by
             # the operator who opened it, across invocations (ADR-0028).
             passphrase = vault_passphrase(
-                self.prompt, f"passphrase for {self.container}: "
+                self.prompt, f"passphrase for {self.filename}: "
             )
 
-        self.seal(self.home.private, passphrase)
+        self.publish(
+            lambda destination: self.seal(self.home.private, passphrase, destination)
+        )
 
-        # Only once the material is committed to the container is deleting it safe.
+        # Only once the material is committed to a published generation is deleting it
+        # safe.
         shutil.rmtree(self.home.private)
         self._passphrase = None
 
@@ -204,18 +204,20 @@ class AgeTarball(Vault):
         # `private/` arrives with the vault and leaves with it, so the directory is the
         # observation rather than anything this object remembers.
         is_open = self.home.vault_is_open
+        current = self.generation
 
         return Status(
             provider=self.provider,
             is_open=is_open,
-            container=self.container,
+            container=current.path / self.filename if current is not None else None,
             private=self.home.private if is_open else None,
         )
 
     def rekey(self, passphrase: str, replacement: str) -> None:
-        if not self.container.exists():
+        current = self.generation
+        if current is None:
             raise VaultError(
-                f"{self.container} does not exist; there is no vault to rekey"
+                "no vault has been initialized; there is no vault to rekey"
             )
 
         # Rekeying an open vault would leave `close` holding the passphrase it was opened
@@ -225,11 +227,27 @@ class AgeTarball(Vault):
 
         with self.work() as directory:
             contents = Path(directory)
-            self.unseal(contents, passphrase)
-            self.seal(contents, replacement)
+            self.unseal(current.path / self.filename, contents, passphrase)
+            self.publish(
+                lambda destination: self.seal(contents, replacement, destination)
+            )
 
     def recovery(self) -> Recovery:
         """Decrypt, extract, and the reverse. No root, no loop device, no mapper."""
+        if self.generation is None:
+            return Recovery(
+                opening=[
+                    Step(
+                        title="Nothing has been created yet",
+                        body=(
+                            "No vault has ever been initialized, so there is no "
+                            "container to open and nothing here to recover."
+                        ),
+                    )
+                ],
+                closing=[],
+            )
+
         tarball = self.home.root / "vault.tar"
 
         return Recovery(

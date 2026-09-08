@@ -68,6 +68,17 @@ class Home:
         return self.root / "private"
 
     @property
+    def vault_directory(self) -> Path:
+        """Immutable vault generations, kept apart from `public/`'s ordinary outputs.
+
+        A generation here is the vault container itself -- not its contents, which is
+        `private/`'s business -- so this is neither `secret` nor `public` in the `class`
+        sense, and holds its own tree the way those two do (ADR-0026's shape, applied to
+        the container rather than to what it holds).
+        """
+        return self.root / "vault"
+
+    @property
     def vault_is_open(self) -> bool:
         return self.private.is_dir()
 
@@ -135,7 +146,9 @@ class Home:
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError as error:
-                raise Refused("another cryptid mutation is already running for this home") from error
+                raise Refused(
+                    "another cryptid mutation is already running for this home"
+                ) from error
             yield
         finally:
             os.close(descriptor)

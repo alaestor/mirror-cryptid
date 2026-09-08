@@ -4,7 +4,16 @@ The vault is part of cryptid's state, not an external precondition, so cryptid m
 lifecycle the way the legacy `vault-init`/`vault-open`/`vault-close` scripts did. Every
 backend implements exactly `init`, `open`, `close`, `status`, and `rekey` — variation lives
 underneath the verbs, never in which verbs exist. `destroy` is deliberately absent:
-deleting `vault.img` is an operation on a file, not on the vault abstraction.
+deleting a vault generation is an operation on a file, not on the vault abstraction.
+
+Every successful publication (`init`, `close`, `rekey`) is a fresh, immutable generation
+under `Home.vault_directory`, reusing the same `<written>@<N>` shape and atomic-rename
+commit `generations.py` gives credential artifacts — never an overwrite of the previous
+container. `Vault.container` always names the *current* generation's file; a backend whose
+verb needs a mutable working copy (LUKS's mount target, an in-flight `age` reseal) makes
+one of its own and only ever publishes the finished result. Retention (`Vault.collect`)
+only ever runs after a publish commits, so a failed `close` leaves every existing
+generation untouched (see each backend's own module for how it gets there).
 
 `recovery` is required of every backend too, and is not a sixth verb: it performs nothing
 and changes nothing, it says how a person opens the container without any of this code.
@@ -12,20 +21,25 @@ Requiring it here is what stops a backend shipping without an answer (ADR-0017).
 
 Defining the interface at all is what stops the rest of cryptid from assuming a mountpoint,
 which is the assumption tangled through every path the legacy scripts touched. Once open, a
-vault is just a folder path. See docs/state.md, ADR-0014, and ADR-0027.
+vault is just a folder path. See docs/state.md, ADR-0014, ADR-0026, and ADR-0027.
 """
 
 import hashlib
 import json
 import os
+import shutil
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
 from typing import TypeVar
 from pathlib import Path
 
+from . import generations
+from .generations import Generation
 from .home import Home
 from .manual import Step
+
+T = TypeVar("T")
 
 
 class VaultError(Exception):
@@ -35,10 +49,13 @@ class VaultError(Exception):
 PASSPHRASE_ENV = "CRYPTID_VAULT_PASSPHRASE"
 LINEAGE = ".cryptid-vault-lineage.json"
 
+# Enough history to recover from a bad close without asking the operator to plan ahead, and
+# the schema's `vault.retain` to override (`manifest.retain`).
+DEFAULT_RETAIN = generations.DEFAULT_KEEP
+
 
 def lineage_path(home: Home) -> Path:
     return home.private / LINEAGE
-
 
 
 def digest(path: Path) -> str:
@@ -50,10 +67,20 @@ def digest(path: Path) -> str:
 
 
 def record_lineage(home: Home, container: "Vault") -> None:
-    """Bind the open private tree to the encrypted artifact that produced it."""
+    """Bind the open private tree to the vault generation that produced it.
+
+    Also what `vault adopt` calls (cli.py) to make an unmarked or divergent `private/`
+    authoritative: adoption is not a distinct write, only a distinct reason to make one —
+    the manifest never records anything about `private/`'s own contents, only which
+    generation it claims to belong to.
+    """
     if not home.vault_is_open:
         raise VaultError("cannot record lineage while the vault is closed")
-    payload = {"container": container.container.name, "digest": digest(container.container)}
+    generation = container.generation
+    if generation is None:
+        raise VaultError("no vault generation exists to record lineage from")
+
+    payload = {"generation": generation.name, "digest": digest(container.container)}
     destination = lineage_path(home)
     temporary = destination.with_name(f".{destination.name}.tmp")
     temporary.write_text(json.dumps(payload, sort_keys=True) + "\n")
@@ -61,22 +88,46 @@ def record_lineage(home: Home, container: "Vault") -> None:
 
 
 def validate_lineage(home: Home, container: "Vault") -> None:
-    """Refuse a private tree not known to come from the current vault artifact."""
+    """Refuse a private tree whose lineage does not name the current vault generation.
+
+    Three distinct refusals, named in words rather than merged into one: a missing or
+    unreadable manifest (`private/` was never marked, or was hand-emptied), a manifest
+    naming a generation retention already collected (a missing source artifact), and a
+    manifest naming a generation that is not the current one (the vault moved on since
+    `private/` was last opened or adopted — the staleness `close` must never seal over).
+    """
     if not home.vault_is_open:
         raise VaultError("the vault is closed; no private lineage is available")
+
     source = lineage_path(home)
     try:
         payload = json.loads(source.read_text())
     except (OSError, json.JSONDecodeError) as error:
-        raise VaultError(f"missing or invalid vault lineage manifest: {source}") from error
-    if not isinstance(payload, dict):
-        raise VaultError("invalid vault lineage manifest")
-    if payload.get("container") != container.container.name:
-        raise VaultError("private vault lineage names a different container")
-    if payload.get("digest") != digest(container.container):
-        raise VaultError("private vault lineage conflicts with the current container")
+        raise VaultError(
+            f"missing or invalid vault lineage manifest: {source}"
+        ) from error
+    if not isinstance(payload, dict) or "generation" not in payload:
+        raise VaultError(f"invalid vault lineage manifest: {source}")
 
-T = TypeVar("T")
+    named = payload["generation"]
+    known = {generation.name: generation for generation in container.generations}
+    if named not in known:
+        raise VaultError(
+            f"private vault lineage names generation '{named}', which no longer exists"
+        )
+
+    source_artifact = known[named].path / container.filename
+    if payload.get("digest") != digest(source_artifact):
+        raise VaultError(
+            "private vault lineage conflicts with the vault generation it names"
+        )
+
+    current = container.generation
+    if current is None or named != current.name:
+        raise VaultError(
+            f"private vault lineage names generation '{named}', which is not the current "
+            "vault generation"
+        )
 
 
 def vault_passphrase(prompt: Callable[[str], str], text: str) -> str:
@@ -122,12 +173,14 @@ class Status:
 
     provider: str
     is_open: bool
-    container: Path
+    container: Path | None
     private: Path | None = None
 
     def describe(self) -> str:
         if self.is_open:
             return f"{self.provider}: open at {self.private}"
+        if self.container is None:
+            return f"{self.provider}: no vault has been initialized"
         return f"{self.provider}: closed ({self.container})"
 
 
@@ -160,17 +213,69 @@ class Vault(ABC):
 
     provider: str
 
+    # The one file a generation directory holds. Backend-fixed, not operator-facing —
+    # `vault/<written>@<N>/<filename>` is the whole shape (ADR-0026).
+    filename: str
+
+    # How many generations `publish` keeps. `backend()` sets this from the schema's
+    # `vault.retain` (`manifest.retain`); the class default only matters for a backend
+    # built directly, as every test here does.
+    retain: int = DEFAULT_RETAIN
+
     def __init__(self, home: Home):
         self.home = home
 
     @property
+    def generations(self) -> list[Generation]:
+        """Every published generation, oldest first. Never empty after a successful `init`."""
+        return generations.read(self.home.vault_directory)
+
+    @property
+    def generation(self) -> Generation | None:
+        """The current generation, or `None` before the first `init`."""
+        return generations.current(self.home.vault_directory)
+
+    @property
     def container(self) -> Path:
-        """The file the material lives in. Its name is the backend's business."""
-        raise NotImplementedError
+        """The current generation's file.
+
+        Raises before the first `init` — a caller that has to tell "no vault yet" apart
+        from "there is one, closed" reads `.generation` first, the way `status` does.
+        """
+        current = self.generation
+        if current is None:
+            raise VaultError("no vault has been initialized")
+        return current.path / self.filename
+
+    def publish(self, seal: Callable[[Path], None]) -> Generation:
+        """Seal into a fresh, immutable generation and make it current.
+
+        `seal` writes the finished container to the path it is given, inside a staging
+        directory beside the rest of `vault/`. Nothing about the previous current
+        generation is touched until the rename that commits the new one succeeds
+        (`generations.stage`, ADR-0011's zero-trace shape), so a `seal` failure leaves
+        whatever was current before this call exactly as it was. Retention (`self.retain`)
+        only ever runs after that commit, and never removes the generation it just made
+        current.
+        """
+        with generations.stage(self.home.vault_directory) as staging:
+            seal(staging.path / self.filename)
+
+        assert staging.generation is not None
+        self.collect()
+        return staging.generation
+
+    def collect(self) -> None:
+        """Remove every generation past `self.retain`, oldest first. Never the current one."""
+        if self.retain < 1:
+            raise VaultError("vault retention keeps at least the current generation")
+
+        for stale in self.generations[: -self.retain]:
+            shutil.rmtree(stale.path)
 
     @abstractmethod
     def init(self, passphrase: str) -> None:
-        """Create a new container. Refuses to touch an existing one."""
+        """Create a new container. Refuses if one already exists."""
 
     @abstractmethod
     def open(self, passphrase: str) -> None:
@@ -201,13 +306,15 @@ class Vault(ABC):
         """
 
 
-def backend(provider: str, home: Home) -> Vault:
+def backend(provider: str, home: Home, retain: int = DEFAULT_RETAIN) -> Vault:
     """The backend a schema's `vault.provider` names.
 
     Which providers a build admits is settled in Nix, where the composed backend set
     derives the enum (ADR-0016). By the time a name reaches here it has already survived
     that enum, so an unknown one is a build that shipped a backend module without an
-    implementation rather than an operator's typo.
+    implementation rather than an operator's typo. `retain` is the schema's own
+    `vault.retain` (`manifest.retain`); a caller with no manifest in hand — a test,
+    typically — gets the same default `publish` would fall back to on a bare backend.
     """
     from . import age, luks
 
@@ -219,4 +326,6 @@ def backend(provider: str, home: Home) -> Vault:
     if provider not in backends:
         raise VaultError(f"no implementation for vault provider '{provider}'")
 
-    return backends[provider](home)
+    instance = backends[provider](home)
+    instance.retain = retain
+    return instance
