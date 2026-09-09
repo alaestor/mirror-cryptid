@@ -1,4 +1,8 @@
 # Every block the language has, including an output taking another output as its input.
+#
+# Evaluation-only: it names the `qrencode` mechanism, which the schema publishes and no
+# plugin implements yet (plan/12-sealing-host-material), so `plan` refuses before anything
+# can be applied.
 {
   schemaVersion = 1;
 

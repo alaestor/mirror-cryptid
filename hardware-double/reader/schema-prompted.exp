@@ -22,7 +22,7 @@ expect {
         send -- "$answer\r"
         exp_continue
     }
-    -nocase -re {(management-key|pin|puk|user) for [^:\r\n]+: $} {
+    -nocase -re {[a-z-]+ for [^:\r\n]+: $} {
         send -- "$answer\r"
         exp_continue
     }

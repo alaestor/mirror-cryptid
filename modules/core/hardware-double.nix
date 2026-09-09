@@ -161,12 +161,23 @@
             "$CRYPTID_RUN" verify
 
             # ADR-0017: the runbook stands alone or it is not one. A file that exists
-            # but says almost nothing would pass an `-f` test and fail an operator.
+            # but says almost nothing would pass an `-f` test and fail an operator. A
+            # line count would only measure how large the schema happened to be, so the
+            # gate asks after structure instead: every section, and every credential the
+            # rehearsal just applied.
             echo "== recover"
-            lines=$(wc -l < "$CRYPTID_HOME/RECOVERY.md")
-            echo "RECOVERY.md: $lines lines"
-            if [ "$lines" -lt 50 ]; then
-              echo "schema-simulated: RECOVERY.md is too short to recover from" >&2
+            runbook="$CRYPTID_HOME/RECOVERY.md"
+            echo "RECOVERY.md: $(wc -l < "$runbook") lines"
+            missing=
+            for heading in "# Recovery" "## The container" "## What is inside" \
+              "## Put the container away"; do
+              grep -qxF "$heading" "$runbook" || missing="$missing section [$heading]"
+            done
+            for name in "$@"; do
+              grep -qF "$name" "$runbook" || missing="$missing credential [$name]"
+            done
+            if [ -n "$missing" ]; then
+              echo "schema-simulated: RECOVERY.md is missing:$missing" >&2
               exit 1
             fi
           ' bash $names

@@ -169,6 +169,18 @@ def keyset_members(schema: dict[str, Any], primary: str, device: str) -> dict[st
     return found
 
 
+def mints_on(schema: dict[str, Any], primary: str, device: str) -> bool:
+    """Whether `primary` has a `generate-on-card` landing on `device` -- the only landing
+    that mints, and so the only one a subkey's slot can be filled by (ADR-0076)."""
+    return any(
+        landing["type"] == "pgp"
+        and landing["device"] == device
+        and landing["recipe"] == GENERATE_ON_CARD
+        and landing["credential"] == primary
+        for landing in schema.get("landings", {}).values()
+    )
+
+
 def declared_purposes(schema: dict[str, Any], device: str) -> set[str]:
     """Every `pgp` purpose this schema declares a `generate-on-card` landing for on."""
     found = set()
@@ -497,6 +509,33 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
                     "summary": (
                         f"copy '{credential}' to the {scoped['purpose']} slot on "
                         f"{scoped['device']}, once it has been minted"
+                    ),
+                }
+            ],
+        }
+
+    # The same correction for the other recipe: `oct admin generate` mints the whole
+    # keyset in one invocation (ADR-0076), so a subkey's own `generate-on-card` landing
+    # never calls it. `_decide` is right to refuse that on an empty slot, and wrong when
+    # the primary's landing is in this very batch and about to fill it.
+    if (
+        scoped["recipe"] == GENERATE_ON_CARD
+        and scoped["purpose"] != "certification"
+        and scoped["certified_by"] in request.get("promised", [])
+        and mints_on(request["schema"], scoped["certified_by"], scoped["device"])
+    ):
+        return {
+            "requires": [
+                "vault-unlocked",
+                {"pin": f"{scoped['device']}.{APPLET}.admin"},
+                {"pin": f"{scoped['device']}.{APPLET}.user"},
+            ],
+            "actions": [
+                {
+                    "kind": "derived",
+                    "summary": (
+                        f"land the {scoped['purpose']} slot on {scoped['device']}, minted "
+                        f"jointly with '{scoped['certified_by']}'"
                     ),
                 }
             ],
