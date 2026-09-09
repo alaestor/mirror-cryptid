@@ -611,6 +611,24 @@ class Proof(Plugin):
         self.assertEqual(answered["result"], "failed")
         self.assertIn("has not been minted", answered["reason"])
 
+    def test_a_hardware_exposure_credential_declines_rather_than_fails(self):
+        # Unlike the case above, this one was never going to be minted here: the landing
+        # holds the identity and proves it. `failed` would make a bare `cryptid proof`
+        # permanently red on any schema that lands an identity on a token.
+        answered = plugin_age.verbs.proof(
+            {
+                "target": {
+                    "kind": "credentials",
+                    "name": "alice/laptop-age",
+                    "attributes": {"class": "secret", "exposure": "hardware"},
+                },
+                "home": {"root": str(self.root)},
+            }
+        )
+
+        self.assertEqual(answered["result"], "not-applicable")
+        self.assertIn("its landing", answered["reason"])
+
 
 @unittest.skipUnless(have_age(), "age is not on PATH")
 class ProofRoundTrip(Plugin):

@@ -125,16 +125,50 @@
             exit 0
           fi
 
-          # One `apply` given every name: a batch is what `cascade.scheduled` and the
-          # `promised` contract exist to serve. Under expect, because cryptid's prompted device secrets and
-          # age-plugin-yubikey's PIN UI both insist on a terminal.
+          # The ceremony in the order an operator performs it: read the plan, apply it,
+          # then ask the two touchless verbs whether it took, then read the runbook as
+          # if cryptid were gone. Only `apply` and `proof` hold secrets, and only they
+          # need a pty -- cryptid's prompted device secrets and age-plugin-yubikey's PIN
+          # UI both insist on one.
           # shellcheck disable=SC2086,SC2016
           exec "$HARNESS_RUN" -- "$READER_RUN" -- bash -c '
             set -e
+            prompted() {
+              ${lib.getExe pkgs.expect} ${../../hardware-double/reader/schema-prompted.exp} \
+                123456 "$CRYPTID_RUN" "$@"
+            }
+
             "$CRYPTID_RUN" vault init >/dev/null
+
+            # `adopt` regenerates `RECOVERY.md`, which asks the card what it holds. Its
+            # stderr is deliberately not swallowed: a warning here means the runbook
+            # could not be written, which is a finding rather than noise.
+            echo "== vault adopt"
             "$CRYPTID_RUN" vault adopt --yes >/dev/null
-            ${lib.getExe pkgs.expect} ${../../hardware-double/reader/schema-apply.exp} \
-              "$CRYPTID_RUN" "$@" "123456"
+
+            echo "== plan"
+            "$CRYPTID_RUN" plan "$@"
+
+            echo "== apply"
+            prompted apply --yes "$@"
+
+            # Bare, because the point is that the whole schema is clean rather than the
+            # targets the rehearsal happens to remember to name.
+            echo "== proof"
+            prompted proof
+
+            echo "== verify"
+            "$CRYPTID_RUN" verify
+
+            # ADR-0017: the runbook stands alone or it is not one. A file that exists
+            # but says almost nothing would pass an `-f` test and fail an operator.
+            echo "== recover"
+            lines=$(wc -l < "$CRYPTID_HOME/RECOVERY.md")
+            echo "RECOVERY.md: $lines lines"
+            if [ "$lines" -lt 50 ]; then
+              echo "schema-simulated: RECOVERY.md is too short to recover from" >&2
+              exit 1
+            fi
           ' bash $names
         '';
       };

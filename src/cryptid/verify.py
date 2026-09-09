@@ -130,6 +130,19 @@ def heal(target: Target, home: Home) -> list[Finding]:
 
 def declared_exists(target: Target, facts: dict, home: Home) -> list[Finding]:
     """Every declared artifact exists, and the secret half is reported rather than assumed."""
+    if target.attributes.get("exposure") == "hardware":
+        # The material was never meant to be here: its landing produces both halves
+        # (artifact.py), and that landing is verified in its own right. Probing the
+        # credential can only ever report an absence, which is not a finding.
+        return [
+            Finding(
+                Level.OK,
+                target.name,
+                "hardware-exposure, so its landing is what holds the material",
+                "declared-exists",
+            )
+        ]
+
     exists = facts.get("exists")
 
     if exists is None:

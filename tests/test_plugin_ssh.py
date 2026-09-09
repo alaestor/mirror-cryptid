@@ -568,6 +568,24 @@ class Proof(Plugin):
 
         self.assertEqual(self.run_verb("proof")["result"], "failed")
 
+    def test_a_hardware_exposure_credential_declines_rather_than_fails(self):
+        # Unlike the case above, this one was never going to be minted here: the landing
+        # holds the key and proves it. `failed` would make a bare `cryptid proof`
+        # permanently red on any schema that lands a key on a token.
+        answer = plugin_ssh.verbs.proof(
+            {
+                "target": {
+                    "kind": "credentials",
+                    "name": "alice/card-login",
+                    "attributes": {"class": "secret", "exposure": "hardware"},
+                },
+                "home": {"root": str(self.root)},
+            }
+        )
+
+        self.assertEqual(answer["result"], "not-applicable")
+        self.assertIn("its landing", answer["reason"])
+
     def test_a_closed_vault_raises_rather_than_answers(self):
         # An SSH key proves itself by signing, which needs the private half. With the vault
         # shut, `proof` was called without its own declared `vault-unlocked` requirement

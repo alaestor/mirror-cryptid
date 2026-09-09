@@ -69,6 +69,18 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
     home = Home(Path(request["home"]["root"]))
     name = target["name"]
 
+    # Nothing was minted here and nothing was meant to be: the landing holds the key and
+    # answers for it. Reading the absence as a failure is what a bare `proof` over a
+    # provisioned schema would otherwise report.
+    if (
+        target["kind"] == "credentials"
+        and target["attributes"]["exposure"] == "hardware"
+    ):
+        return {
+            "result": "not-applicable",
+            "reason": f"{name} is hardware-exposure; its landing holds the key and proves it",
+        }
+
     line = public_line(home, name)
 
     if line is None:

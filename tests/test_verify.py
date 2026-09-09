@@ -186,6 +186,22 @@ class DeclaredExistsTriState(unittest.TestCase):
 
         self.assertEqual(findings[0].level, verify.Level.WARNING)
 
+    def test_a_hardware_exposure_credential_is_observed_at_its_landing(self):
+        # Its material was never meant to be here, so `probe` can only ever report an
+        # absence. Reading that as PROBLEM makes a clean `verify` unreachable for every
+        # protocol that lands a key on a token.
+        credential = manifest.Target(
+            name="alice/card-login",
+            kind="credentials",
+            type="fake",
+            attributes={"class": "secret", "exposure": "hardware"},
+        )
+
+        findings = verify.declared_exists(credential, {"exists": False}, self.home)
+
+        self.assertEqual([finding.level for finding in findings], [verify.Level.OK])
+        self.assertIn("its landing", findings[0].message)
+
     def test_a_landings_exists_none_does_not_blame_the_vault(self):
         # ADR-0068: a landing's `exists: null` has nothing to do with the vault -- the
         # token may simply not be present, or its applet may need a PIN cryptid does not

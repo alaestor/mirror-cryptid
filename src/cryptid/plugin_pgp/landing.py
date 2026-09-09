@@ -509,7 +509,10 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     proof_requires = ["vault-unlocked", {"pin": f"{device}.{APPLET}.user"}]
 
     if decision["shape"] == "noop":
-        return {"requires": [], "actions": []}
+        # No action, but not free: a standalone `cryptid proof` over an already-landed
+        # keyset still authenticates to the card, and it spends this plan's budget to do
+        # it. Declaring nothing here is what made `proof` after `apply` refuse itself.
+        return {"requires": proof_requires, "actions": []}
 
     if decision["shape"] == "adopt":
         return {

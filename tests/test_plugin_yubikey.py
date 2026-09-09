@@ -106,14 +106,18 @@ class Verbs(unittest.TestCase):
 
         self.assertEqual(answer["result"], "not-applicable")
 
-    def test_proof_for_a_device_secret_answers_honestly_that_it_is_unimplemented(self):
-        # Not `not-applicable`: a device secret is squarely this plugin's scope, and
-        # ADR-0043 exists so a plugin never claims a target is out of scope when it isn't.
+    def test_proof_for_a_device_secret_answers_that_there_is_no_proof_to_run(self):
+        # `not-applicable`, as the neighbouring materialization branch already answers for
+        # a target it equally owns: the tri-state's middle value is "nothing here can be
+        # proved", not "not my target". `failed` would mean a check ran and the token
+        # disagreed, and would make a clean `cryptid proof` unreachable on any provisioned
+        # schema -- the one output the ceremony is supposed to be gated on.
         answer = verbs.proof(
             {"target": {"kind": "deviceSecrets", "name": "yubikey-primary.openpgp"}}
         )
 
-        self.assertEqual(answer["result"], "failed")
+        self.assertEqual(answer["result"], "not-applicable")
+        self.assertIn("no non-destructive PIN check exists", answer["reason"])
 
 
 class CardPresent(unittest.TestCase):

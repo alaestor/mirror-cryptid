@@ -46,11 +46,14 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
             ),
         }
 
+    # Not `failed`: nothing was tried and found wanting. A permanent `failed` on every
+    # provisioned applet makes a clean `cryptid proof` unreachable, which teaches an
+    # operator to read past the one output that is supposed to gate the ceremony.
     return {
-        "result": "failed",
-        "reason": "not implemented: neither the pinned oct nor ykman exposes a PIN check "
-        "that does not also change or spend something on the token (verified against "
-        "both CLIs' full command trees, see this function's docstring)",
+        "result": "not-applicable",
+        "reason": "no non-destructive PIN check exists: neither the pinned oct nor ykman "
+        "exposes one that does not also change or spend something on the token (verified "
+        "against both CLIs' full command trees, see this function's docstring)",
     }
 
 
