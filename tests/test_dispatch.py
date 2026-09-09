@@ -462,6 +462,36 @@ class Pins(unittest.TestCase):
             interaction.secrets["pin:yubikey-primary.openpgp.user"], b"typed"
         )
 
+    def test_a_non_interactive_run_refuses_the_prompt_it_would_hang_on(self):
+        interaction = self.session()
+        interaction.interactive = False
+
+        with self.assertRaises(session.Refused) as refusal:
+            interaction.prepare(
+                session.Budget.of(
+                    [answer("a", [{"pin": "yubikey-primary.openpgp.user"}])]
+                )
+            )
+
+        message = str(refusal.exception)
+        self.assertIn("pin: yubikey-primary.openpgp.user", message)
+        self.assertIn("stdin is not a terminal", message)
+        self.assertIn("declare a producer", message)
+        self.assertEqual(self.prompts, [])
+
+    def test_a_non_interactive_run_still_resolves_every_producer_it_can(self):
+        """The refusal is about the prompt, not about the run being unattended."""
+        interaction = self.session()
+        interaction.interactive = False
+
+        interaction.prepare(
+            session.Budget.of([answer("a", [{"pin": "yubikey-primary.openpgp.admin"}])])
+        )
+
+        self.assertEqual(
+            interaction.secrets["pin:yubikey-primary.openpgp.admin"], b"87654321"
+        )
+
     def test_an_applet_cryptid_does_not_provision_is_asked_for(self):
         interaction = self.prepare({"pin": "yubikey-spare.piv.pin"})
 
@@ -855,7 +885,7 @@ class Prove(Plugged):
 
         real_session = session.Session
 
-        def prompted(home, vault, manifest):
+        def prompted(home, vault, manifest, **rest):
             return real_session(home, vault, manifest, prompt=lambda _: "hunter2")
 
         with patch("cryptid.session.Session", prompted):

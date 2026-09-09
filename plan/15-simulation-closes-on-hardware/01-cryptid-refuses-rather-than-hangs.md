@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/core
-status: todo
+status: done
 blocked-by: []
 ---
 
@@ -25,10 +25,10 @@ intervention a provisioning ceremony must not have.
 > to supply and where to supply it.
 
 # Tasks
-- [ ] Detect a non-interactive stdin before the first prompt, not at it
-- [ ] Refuse with the requirement's own name, the way `Refused` already reads elsewhere
-- [ ] Point the refusal at the producer, not just at the terminal (see the decision below)
-- [ ] A test that asserts the refusal, since a regression here reappears as a hang and a
+- [x] Detect a non-interactive stdin before the first prompt, not at it
+- [x] Refuse with the requirement's own name, the way `Refused` already reads elsewhere
+- [x] Point the refusal at the producer, not just at the terminal (see the decision below)
+- [x] A test that asserts the refusal, since a regression here reappears as a hang and a
       hanging test is indistinguishable from a slow one
 
 # Decided: refusing is the whole answer

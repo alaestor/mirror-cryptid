@@ -392,7 +392,9 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     container = open_vault(home)
     was_open = home.vault_is_open
 
-    with session.Session(home, container, manifest) as interaction:
+    with session.Session(
+        home, container, manifest, interactive=sys.stdin.isatty()
+    ) as interaction:
         interaction.prepare(budget)
 
         # `prepare` is what may have just opened the vault; either way, whatever
@@ -492,7 +494,9 @@ def run_proof(home: Home, targets: list[str]) -> int:
 
     container = open_vault(home)
 
-    with session.Session(home, container, manifest) as interaction:
+    with session.Session(
+        home, container, manifest, interactive=sys.stdin.isatty()
+    ) as interaction:
         interaction.prepare(budget)
 
         proved = [

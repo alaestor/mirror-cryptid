@@ -10,7 +10,7 @@ from . import plugins, roles
 from .home import Home, Refused as HomeRefused
 from .manifest import Manifest
 from .plugins import Answer, Requirement
-from .vault import Vault, VaultError, with_vault_passphrase
+from .vault import PASSPHRASE_ENV, Vault, VaultError, with_vault_passphrase
 
 # What core knows how to satisfy today. A requirement outside this set is not ignored: it
 UNLOCKED = "vault-unlocked"
@@ -36,6 +36,15 @@ DEVICE_SECRETS = "deviceSecrets"
 
 class Refused(Exception):
     """The invocation cannot proceed, and nothing has been touched."""
+
+
+def unpromptable(wanted: str, remedy: str) -> Refused:
+    """A refusal for a value only a person could have supplied, and there is no person.
+
+    Named rather than diagnosed: an operator who is told only that stdin is not a terminal
+    has a dead end instead of a hang, which is no better.
+    """
+    return Refused(f"cannot prompt for {wanted} (stdin is not a terminal); {remedy}")
 
 
 @dataclass(frozen=True)
@@ -103,6 +112,7 @@ class Session:
     vault: Vault
     manifest: Manifest
     prompt: Callable[[str], str] = getpass.getpass
+    interactive: bool = True
     secrets: dict[str, bytes] = field(default_factory=dict)
 
     def prepare(self, budget: Budget) -> None:
@@ -207,6 +217,12 @@ class Session:
 
             deferred.append((requirement, f"{role} for {requirement.value}"))
 
+        if deferred and not self.interactive:
+            raise unpromptable(
+                ", ".join(requirement.describe() for requirement, _ in deferred),
+                "declare a producer for the applet, or run interactively",
+            )
+
         for requirement, text in deferred:
             self.hold(requirement, self.prompt(f"{text}: "))
 
@@ -289,12 +305,21 @@ class Session:
 
         try:
             with_vault_passphrase(
-                self.vault.open, self.prompt, f"passphrase for {self.vault.filename}: "
+                self.vault.open, self.ask, f"passphrase for {self.vault.filename}: "
             )
         except VaultError as error:
             raise Refused(str(error)) from error
 
         # The vault stays open afterwards: opening and closing it are the operator's own
+
+    def ask(self, text: str) -> str:
+        """The prompt, or a refusal if there is nobody to answer it."""
+        if not self.interactive:
+            raise unpromptable(
+                f"the {text.removesuffix(': ')}", f"set ${PASSPHRASE_ENV}"
+            )
+
+        return self.prompt(text)
 
     def discard(self) -> None:
         """Forget everything held for this invocation."""
