@@ -13,7 +13,7 @@ plugin package exactly as `pgp` is
 
 Write it as concretely as `plugin_pgp.py` was written. Two plugins is not three, and
 `docs/plugins.md`'s YAGNI warning puts contract extraction at
-[[plan/06-ssh-and-the-plugin-contract]]. Duplication between the two is the evidence that
+[[plan/00-archive/06-ssh-and-the-plugin-contract]]. Duplication between the two is the evidence that
 segment is meant to argue from, so leave it standing and do not reach for a shared helper.
 
 ## What age is, mechanically
@@ -27,11 +27,11 @@ Pinned `age` is 1.3.1, so native post-quantum and `age-inspect` are both availab
   from a public file with the vault shut, where `pgp` had to read `sq`'s prose.
 - `config.algorithm` is `types.enum [ "x25519" "mlkem768x25519" ]` rather than the free
   string `pgp` uses. The values belong to the age format, not to us. Hardware recipients
-  (`p256tag`, `age1yubikey1…`) join the enum in [[plan/09-hardware-credentials]].
+  (`p256tag`, `age1yubikey1…`) join the enum in [[plan/00-archive/09-hardware-credentials]].
 
 > [!CAUTION]
 > A `hardware`-exposure age credential is refused loudly, naming `age-plugin-yubikey` and
-> [[plan/09-hardware-credentials]], the way `plugin_pgp.check_scope()` refuses what it
+> [[plan/00-archive/09-hardware-credentials]], the way `plugin_pgp.check_scope()` refuses what it
 > cannot do. Do not half-implement PIV.
 
 `proof` for a lone age credential is a self round trip: encrypt fresh random bytes to its

@@ -19,9 +19,9 @@ expressiveness. `tests/schema/default.nix` scans only `valid/` and `refused/`, s
 nothing until it graduates.
 
 Known gaps at filing, each owned elsewhere:
-- `settings.diagnostics.<name>` -- [[plan/09-hardware-credentials/12-the-settings-block-and-named-diagnostics]]
-- `hardware` primaries and vault-resident subkeys -- [[plan/09-hardware-credentials/10-pgp-hardware-exposure-and-vault-subkeys]]
-- a dispatchable `outputs` and the `age-encrypt` mechanism -- [[plan/09-hardware-credentials/11-outputs-become-dispatchable]], [[plan/12-sealing-host-material]]
+- `settings.diagnostics.<name>` -- [[plan/00-archive/09-hardware-credentials/12-the-settings-block-and-named-diagnostics]]
+- `hardware` primaries and vault-resident subkeys -- [[plan/00-archive/09-hardware-credentials/10-pgp-hardware-exposure-and-vault-subkeys]]
+- a dispatchable `outputs` and the `age-encrypt` mechanism -- [[plan/00-archive/09-hardware-credentials/11-outputs-become-dispatchable]], [[plan/00-archive/12-sealing-host-material]]
 
 All three were closed before this task's first real evaluation pass, and the fixture still
 does not evaluate. Two live failures surfaced, neither a leftover from the list above:
@@ -29,7 +29,7 @@ does not evaluate. Two live failures surfaced, neither a leftover from the list 
 - `settings.diagnostics.rotation-overdue` names a diagnostic that does not exist.
   `rotationCadence` (ADR-0033) is mandatory on every credential and its own ADR promises
   "`verify` reports on it and stops there," but no core-scope rotation finding was ever
-  built -- filed as [[plan/09-hardware-credentials/13-rotation-cadence-gets-a-diagnostic]].
+  built -- filed as [[plan/00-archive/09-hardware-credentials/13-rotation-cadence-gets-a-diagnostic]].
 - `alice/card-sign` and `alice/card-encrypt` both named `certifiedBy = "alice/primary"`
   (vault-resident, offline) while `generate-on-card`, which
   [ADR-0075](../../docs/adr/0075-certifiedby-is-a-co-residency-claim.md) refused outright
@@ -39,11 +39,11 @@ does not evaluate. Two live failures surfaced, neither a leftover from the list 
   (`modules/plugins/_schema/pgp.nix`) has not been updated to match the corrected ADR yet,
   and `alice/card-sign` (purpose `signing`) needs an operator decision on how to land it
   since the corrected ADR still refuses that one. Both folded into
-  [[plan/09-hardware-credentials/13-rotation-cadence-gets-a-diagnostic]] rather than a
+  [[plan/00-archive/09-hardware-credentials/13-rotation-cadence-gets-a-diagnostic]] rather than a
   second task, since both block the same fixture and the rotation diagnostic has to land
   first to see whether anything else is hiding behind it.
 
-[[plan/09-hardware-credentials/13-rotation-cadence-gets-a-diagnostic]] is done: the
+[[plan/00-archive/09-hardware-credentials/13-rotation-cadence-gets-a-diagnostic]] is done: the
 `rotation-overdue` diagnostic exists (`src/cryptid/verify.py`, `modules/lib/_schema/schema.nix`),
 `generateOnCardCollisions` in `modules/plugins/_schema/pgp.nix` now gates on `purpose ==
 "signing"` to match the corrected ADR-0075, and `alice/card-sign` lands via `copy-to-card`
@@ -77,14 +77,14 @@ list above because `evalSchema` alone can't reach them:
   `tests/test_plugin_pgp.py`'s own `alice/card-auth`/`alice/card-decrypt` fixtures already
   used for the same recipe.
 
-With both fixed, `schema-simulated` gets past every target's scope/landing checks. One
-remaining refusal is not a fixture bug: `alice/card-encrypt`'s `copy-to-card` plan reads the
-vault to compare the card's slot against the credential's own vault-resident secret
-(`plugin_pgp/landing.py`'s `_decide`, shared by `plan` and `apply`), so it needs the vault
-open -- but `schema-simulated` deliberately never opens one (`packages.schema-simulated`'s
-own comment: "`plan` only: non-mutating, so it needs no vault"). `devices-provisioned.nix`
-hits the identical class of refusal (`cryptid-plugin-yubikey`: "the vault is shut, so what
-is already provisioned cannot be read"), for the same underlying reason: a `deviceSecrets`
-plan also has to read existing vault state to tell a rotation from a reset. This is a
-structural scope limit of `schema-simulated` as designed, not a defect in either fixture --
-recorded here rather than reopening this task's `status`.
+With both fixed, `schema-simulated` gets past every target's scope/landing checks. It then
+stopped short of applying anything, and this task recorded that as a structural limit of
+the tool ("`plan` only: non-mutating, so it needs no vault"). That reading was wrong. The
+tool had grown an apply path; what blocked it was that its `private/` carried no vault
+lineage marker, so `run_apply` refused before any plugin ran -- for every fixture, not
+only these. Three plan-time refusals sat behind it, each a target reading the vault for
+material the same batch was about to mint.
+
+All four are fixed. `schema-simulated` now applies `protocol-v0.1.0.nix` end to end
+against the double, YubiKey provisioning included. See
+[[plan/15-simulation-closes-on-hardware]] for what the corpus still does not cover.

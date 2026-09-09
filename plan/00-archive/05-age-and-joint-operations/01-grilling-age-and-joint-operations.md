@@ -59,8 +59,8 @@ derived artifact anywhere in the tree yet -- every artifact `pgp` produces is ge
 
 ## Not in scope
 
-Hardware. `age-plugin-yubikey` is PIV, and PIV is [[plan/07-hardware-simulation]] and
-[[plan/09-hardware-credentials]]. A `hardware`-tier age credential is refused loudly here.
+Hardware. `age-plugin-yubikey` is PIV, and PIV is [[plan/00-archive/07-hardware-simulation]] and
+[[plan/00-archive/09-hardware-credentials]]. A `hardware`-tier age credential is refused loudly here.
 
 Contract extraction. Two plugins is not three.
 

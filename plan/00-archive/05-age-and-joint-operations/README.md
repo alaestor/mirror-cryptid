@@ -23,12 +23,12 @@ half the artifact model is still unexercised. `age` is where that half arrives:
   policy at apply time.
 
 No contract extraction here. [`docs/plugins.md`](../../docs/plugins.md)'s YAGNI warning
-puts that at the third plugin, and [[plan/06-ssh-and-the-plugin-contract]] is where SSH
+puts that at the third plugin, and [[plan/00-archive/06-ssh-and-the-plugin-contract]] is where SSH
 gets to fight the shape. Write `age` as concretely as `pgp` was written, and let the
 duplication between them stand as evidence for what the third plugin should generalise.
 
 Software-only. Age on a YubiKey goes through the PIV applet via `age-plugin-yubikey`, and
-that is [[plan/09-hardware-credentials]]'s problem; a `hardware`-tier age credential is
+that is [[plan/00-archive/09-hardware-credentials]]'s problem; a `hardware`-tier age credential is
 refused here the same way `plugin_pgp.py` refuses one today.
 
 `docs/artifact-model.md` recorded three known gaps under

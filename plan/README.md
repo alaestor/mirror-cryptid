@@ -176,23 +176,16 @@ provisioned onto a real token, with nothing surprising them. Every segment below
 prerequisite to that.
 
 The protocol itself is written down, in the schema's own language, at
-`tests/schema/milestone/protocol-v0.1.0.nix`. It does not evaluate yet, and that is the
-point: each way it fails is a named gap. `tests/schema/default.nix` scans only `valid/` and
-`refused/`, so it gates nothing until it graduates
-([[plan/14-v0-1-0-acceptance/01-the-protocol-fixture-graduates]]).
+`tests/schema/valid/protocol-v0.1.0.nix`. It evaluates, and `nix run .#schema-simulated`
+applies it end to end against the hardware double -- YubiKey provisioning of both applets
+included. Every prerequisite segment is archived under `plan/00-archive/`.
 
-Segments, in dependency order:
+What is left:
 
 | Segment | What it owes v0.1.0 |
 | --- | --- |
-| [[plan/07-hardware-simulation]] | The two double gaps that block simulated coverage: a YubiKey-shaped ATR (`07`) and PIV GENERATE (`08`, ADR-0072) |
-| [[plan/09-hardware-credentials]] | All three credential types landing, proving, and recovering; `card-present` (ADR-0069); `pgp`'s widened scope (ADR-0070); dispatchable `outputs`; the `settings` block (ADR-0073) |
-| [[plan/12-sealing-host-material]] | Menu-published mechanisms (ADR-0078) and `age-encrypt` (ADR-0071) -- the first mechanism, and the only step that moves private material out of the vault |
-| [[plan/13-the-path-query]] | The `path` verb (ADR-0079/ADR-0080/ADR-0081): cryptid answers where an artifact is, and does not export it |
-| [[plan/10-documentation-reconciliation]] | The drift audit. A release whose docs describe a different program is not one |
-| [[plan/11-vault-session-ergonomics]] | Closing a vault across invocations, and the honesty audit |
-| [[plan/14-v0-1-0-acceptance]] | The gate itself |
+| [[plan/15-simulation-closes-on-hardware]] | Coverage and trust: the seven fixtures the simulated corpus still cannot apply, something that notices when that regresses, and a conformance fixture for provisioning |
+| [[plan/14-v0-1-0-acceptance]] | The gate itself -- the live-fire run on a real token |
 
-Narrative order and dependency order disagree here on purpose: `10` and `11` are numbered
-before the segments they follow, because `blocked-by` is the dependency graph and the
-prefixes are only the order the work reads in.
+`15` is not a hard blocker on `14`; it is what makes the live-fire run boring rather than
+exploratory, which is the whole premise of the gate.
