@@ -9,6 +9,19 @@ top@{ inputs, ... }:
       ...
     }:
     {
+      checks.schema-simulated = pkgs.runCommandLocal "check-schema-simulated" { } ''
+        ${lib.getExe config.packages.schema-simulated-corpus}
+        touch $out
+      '';
+
+      checks.conformance-simulated = pkgs.runCommandLocal "check-conformance-simulated" { } ''
+        ${lib.getExe' config.packages.conformance-simulated-wrapped "conformance-simulated"} \
+          ${lib.concatMapStringsSep " \\\n+          " (fixture: ../../tests/conformance + "/${fixture}") (
+            lib.attrNames (builtins.readDir ../../tests/conformance)
+          )}
+        touch $out
+      '';
+
       # The toolchain is keyed by the binary name cryptid invokes, which is a claim about
       checks.toolchain = pkgs.runCommandLocal "check-toolchain" { } ''
         composed=${lib.makeBinPath (lib.attrValues config.cryptid.tools)}

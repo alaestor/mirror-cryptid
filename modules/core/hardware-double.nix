@@ -200,6 +200,34 @@
               --set CRYPTID_SCHEMA_EVALUATOR ${config.cryptid.schemaEvaluator}
           '';
 
+      packages.schema-simulated-corpus =
+        let
+          refusals = import ../../tests/schema/simulated-refusals.nix;
+          valid = map (lib.removeSuffix ".nix") (lib.attrNames (builtins.readDir ../../tests/schema/valid));
+          unknown = lib.subtractLists valid (lib.attrNames refusals);
+          applicable = lib.subtractLists (lib.attrNames refusals) valid;
+        in
+        assert lib.assertMsg (
+          unknown == [ ]
+        ) "simulated-refusals.nix entries with no matching valid/ fixture: ${toString unknown}";
+        pkgs.writeShellApplication {
+          name = "schema-simulated-corpus";
+          text = ''
+            if [ "$#" -ne 0 ]; then
+              printf '%s\n' 'usage: schema-simulated-corpus' >&2
+              exit 2
+            fi
+
+            status=0
+            ${lib.concatMapStringsSep "\n" (fixture: ''
+              echo "== ${fixture} =="
+              ${lib.getExe' config.packages.schema-simulated-wrapped "schema-simulated"} \
+                ${../../tests/schema/valid + "/${fixture}.nix"} || status=1
+            '') applicable}
+            exit "$status"
+          '';
+        };
+
       apps.schema-simulated = {
         type = "app";
         program = "${config.packages.schema-simulated-wrapped}/bin/schema-simulated";
@@ -211,6 +239,15 @@
           (simulated) hardware presence checks, and material actually generated and landed
           on the double, against a throwaway app home this run tears down on exit. Opt-in
           and non-gating, like `conformance-simulated`.
+        '';
+      };
+
+      apps.schema-simulated-corpus = {
+        type = "app";
+        program = "${lib.getExe config.packages.schema-simulated-corpus}";
+        meta.description = ''
+          Apply every valid schema fixture expected to work against the hardware double.
+          The known exclusions and their reasons are in tests/schema/simulated-refusals.nix.
         '';
       };
     };
