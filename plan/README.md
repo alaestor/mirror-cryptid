@@ -184,7 +184,7 @@ What is left:
 
 | Segment | What it owes v0.1.0 |
 | --- | --- |
-| [[plan/15-simulation-closes-on-hardware]] | Coverage and trust: the seven fixtures the simulated corpus still cannot apply, something that notices when that regresses, and a conformance fixture for provisioning |
+| [[plan/15-simulation-closes-on-hardware]] | The rehearsal: the whole ceremony runnable against the double, not just `apply`; a cryptid that refuses rather than hangs; a corpus that notices its own regressions |
 | [[plan/14-v0-1-0-acceptance]] | The gate itself -- the live-fire run on a real token |
 
 `15` is not a hard blocker on `14`; it is what makes the live-fire run boring rather than

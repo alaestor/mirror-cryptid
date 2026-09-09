@@ -1,22 +1,26 @@
 ---
 tags:
   - type/plan/segment
-  - scope/nix
+  - scope/core
 blocked-by: []
 ---
 
-`nix run .#schema-simulated` now applies `tests/schema/valid/protocol-v0.1.0.nix` end to
-end against the hardware double, YubiKey provisioning of both applets included. That is
-the state segment 14 assumed it already had, and did not: until the four fixes preceding
-this segment, the tool did not build, and once it built it could not complete a single
-apply for any fixture.
+`nix run .#schema-simulated` applies `tests/schema/valid/protocol-v0.1.0.nix` end to end
+against the hardware double in 46 seconds, YubiKey provisioning of both applets included.
+That is the capability segment 14 assumed it already had.
 
-So the milestone's live-fire task is no longer waiting on capability. What remains is
-coverage and trust: a simulation nobody runs proves nothing, and a fixture corpus where
-nine of sixteen entries can be applied is a corpus that hides its own gaps.
+What it does not have is a *rehearsal*. The live-fire task's checklist has five items and
+the simulation covers one of them: `apply`. `proof`, `verify`, and `probe` after the fact
+have never run against the protocol, on the double or anywhere -- and the first attempt to
+run them found that two of the three cannot be aimed at a whole protocol at all, and that
+the third has no command.
 
-Done looks like: every `tests/schema/valid/` fixture is either applicable against the
-double or explicitly marked as evaluation-only with a reason, and something in CI notices
-when that stops being true.
+This segment exists so that the live-fire run is a repeat of something already done, rather
+than the first performance. Everything here is reachable in simulation; none of it needs a
+real token.
+
+Done looks like: the whole ceremony -- plan, apply, proof, verify, probe, recover -- runs
+against the double in one command, over a fixture corpus that is either applicable or
+explicitly marked otherwise, with something in CI that notices when that stops being true.
 
 # Associated Tasks
