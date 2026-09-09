@@ -26,8 +26,20 @@ MANIFEST = {
     "vault": {"provider": "fake"},
     "identities": {"alice": {"meta": {"description": ""}}},
     "credentials": {
-        "alice/primary": {"type": "fake", "class": "secret", "identity": "alice"},
-        "alice/laptop": {"type": "fake", "class": "secret", "identity": "alice"},
+        # `rotationCadence` is mandatory with no default (ADR-0005), so a fixture that
+        # omits it is not a schema any evaluator would emit -- and `verify` reads it.
+        "alice/primary": {
+            "type": "fake",
+            "class": "secret",
+            "identity": "alice",
+            "rotationCadence": "never",
+        },
+        "alice/laptop": {
+            "type": "fake",
+            "class": "secret",
+            "identity": "alice",
+            "rotationCadence": "never",
+        },
     },
 }
 
@@ -632,6 +644,29 @@ class Surface(Plugged):
 
         self.assertTrue(consequential.startswith("! "))
 
+    def test_verify_with_no_target_checks_the_whole_schema(self):
+        """Touchless verbs read a bare invocation as the schema itself."""
+        self.answers(actions=DERIVED)
+
+        self.invoke("verify")
+
+        probed = [
+            call["request"]["target"]["name"]
+            for call in self.calls()
+            if call["verb"] == "probe"
+        ]
+
+        self.assertEqual(
+            probed, [target.name for target in Manifest(MANIFEST).declared()]
+        )
+
+    def test_the_mutating_verbs_still_demand_their_targets(self):
+        # The bare form is a convenience for reading, never for doing: `apply` without a
+        # target would be the whole schema, which is the one thing it must never guess.
+        for verb in ("plan", "apply"):
+            with self.subTest(verb=verb), self.assertRaises(SystemExit):
+                self.invoke(verb)
+
     def test_apply_refuses_an_unknown_plugin_contract_before_mutation(self):
         self.answers(contract=999, actions=DERIVED)
         code, _ = self.invoke("apply", "alice/primary")
@@ -839,6 +874,21 @@ class Prove(Plugged):
         ]
 
         self.assertEqual(proved, ["proof", "proof", "proof"])
+        self.assertEqual(targets, ["alice/one", "alice/two", "alice/pair"])
+
+    def test_no_target_proves_the_whole_schema(self):
+        """`proof` touches nothing, so 'everything declared' has no destructive reading."""
+        self.answers(proof="proved", reason="ok")
+
+        code, _ = self.invoke("proof")
+
+        targets = [
+            call["request"]["target"]["name"]
+            for call in self.calls()
+            if call["verb"] == "proof"
+        ]
+
+        self.assertEqual(code, 0)
         self.assertEqual(targets, ["alice/one", "alice/two", "alice/pair"])
 
     def test_plans_every_walked_target_before_proving_any(self):

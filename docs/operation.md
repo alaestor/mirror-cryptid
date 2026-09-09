@@ -10,7 +10,7 @@ Run Cryptid from a controlled environment. An offline, disposable machine limits
 4. Run `cryptid apply TARGET` only after accepting its effects.
 5. Run `cryptid verify TARGET` and close the vault.
 
-`proof TARGET` tests a declared joint operation, such as encrypting to every member of a group. `explain TARGET` prints the declared rule, inputs, outputs, and commands. `path TARGET` prints an applied artifact's current path. `path` never copies or deploys it.
+`proof TARGET` tests a declared joint operation, such as encrypting to every member of a group. `verify` and `proof` take no target to mean every name the schema declares; `plan` and `apply` always require an explicit list. `explain TARGET` prints the declared rule, inputs, outputs, and commands. `path TARGET` prints an applied artifact's current path. `path` never copies or deploys it.
 
 ## Hardware warning
 

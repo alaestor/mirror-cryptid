@@ -155,9 +155,9 @@ class Manifest:
         """Every declared name, in the schema's own order.
 
         Not a query — there is nothing to ask it, and no way to narrow it. It exists for
-        the one caller that is *about* everything rather than about a target somebody
-        named: `RECOVERY.md` describes the whole directory or it is not a recovery
-        document (recovery.py).
+        the callers that are *about* everything rather than about a target somebody named:
+        `RECOVERY.md` describes the whole directory or it is not a recovery document
+        (recovery.py), and a bare `verify` or `proof` is asking after the schema itself.
         """
         return tuple(
             Target(name, kind, attributes[TYPE_FIELD[kind]], attributes)

@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/core
-status: todo
+status: done
 blocked-by: []
 ---
 
@@ -26,8 +26,27 @@ current state is that a milestone acceptance criterion cannot be performed.
 > reimplementation should go away rather than sit alongside it.
 
 # Tasks
-- [ ] `verify` with no targets verifies everything declared
-- [ ] `proof` with no targets proves everything declared
-- [ ] Resolve `probe`: a CLI verb, or a corrected acceptance criterion with the reason
+- [x] `verify` with no targets verifies everything declared
+- [x] `proof` with no targets proves everything declared
+- [x] Resolve `probe`: a CLI verb, or a corrected acceptance criterion with the reason
       written down
-- [ ] Retire `schema-simulated`'s inline name-walking if core now offers the same thing
+- [x] Retire `schema-simulated`'s inline name-walking if core now offers the same thing
+
+# Decided: `probe` stays a plugin verb
+
+`probe` answers facts; `verify` is what judges them. A `cryptid probe` would print those
+facts unjudged, which is a second and weaker `verify` for the operator to interpret --
+including the `probe-requires-interaction` case, where the honest answer is already a
+finding rather than a fact.
+
+So the acceptance criterion was wrong, not the surface. "`probe` honest about what it
+cannot see" is observed through `verify`'s findings, and the live-fire checklist now says
+so (`plan/14-v0-1-0-acceptance/02-live-fire-on-real-hardware`).
+
+# Retired: `schema-simulated`'s inline walk
+
+The inline Python was a topological sort plus an exposure filter. `cascade.scheduled`
+already orders whatever batch `apply` is handed, and a hardware-exposure credential whose
+landing mints it needs no filtering out -- both were confirmed by running the protocol
+fixture end to end against the double with the names in `Manifest.declared()`'s plain
+order. The walk is now six `jq` lookups, and `schema-simulated` no longer needs a Python.

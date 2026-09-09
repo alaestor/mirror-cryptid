@@ -60,7 +60,6 @@
         runtimeInputs = [
           pkgs.nix
           pkgs.jq
-          pkgs.python3
           # `devices-provisioned.nix` and `protocol-v0.1.0.nix` both declare a real PIN
           pkgs.diceware
           # `protocol-v0.1.0.nix`'s PIV `management-key` producer -- its own constraint
@@ -102,52 +101,22 @@
           # regenerates `RECOVERY.md` and that asks the card what it holds.
           export CRYPTID_VAULT_PASSPHRASE=simulated
 
-          # The same six kinds `Manifest.declared()` (src/cryptid/manifest.py) walks, but
+          # `Manifest.declared()`'s own six kinds, in its own order (manifest.py). The
+          # batch does not need sorting here: `cascade.scheduled` topologically orders
+          # whatever `apply` is handed.
           # shellcheck disable=SC2016
           names=$(
             nix-instantiate --eval --strict --json \
               --argstr file "$CRYPTID_HOME/schema/default.nix" \
               "$CRYPTID_SCHEMA_EVALUATOR" \
-              | python3 -c '
-                  import json, sys
-
-                  schema = json.load(sys.stdin)
-
-                  def topo_sorted_credentials(credentials, landed):
-                      remaining = {
-                          name: entry
-                          for name, entry in credentials.items()
-                          if not (entry.get("exposure") == "hardware" and name in landed)
-                      }
-                      emitted = []
-                      seen = set()
-                      while remaining:
-                          progressed = False
-                          for name, entry in list(remaining.items()):
-                              needs = (entry.get("config") or {}).get("certifiedBy")
-                              if needs is None or needs in seen:
-                                  emitted.append(name)
-                                  seen.add(name)
-                                  del remaining[name]
-                                  progressed = True
-                          if not progressed:
-                              # A real cycle, or a `certifiedBy` naming something outside
-                              # `credentials` entirely -- either way, not something this loop
-                              emitted.extend(remaining.keys())
-                              break
-                      return emitted
-
-                  landings = schema.get("landings") or {}
-                  # Flattened `credential/device` (manifest.py, "landings is likewise
-                  landed = {name.rsplit("/", 1)[0] for name in landings}
-
-                  names = []
-                  names.extend(
-                      topo_sorted_credentials(schema.get("credentials") or {}, landed)
-                  )
-                  for kind in ("deviceSecrets", "landings", "groups", "materializations", "outputs"):
-                      names.extend((schema.get(kind) or {}).keys())
-                  print("\n".join(names))
+              | jq -r '
+                  . as $schema
+                  | (
+                      "credentials", "landings", "groups",
+                      "materializations", "deviceSecrets", "outputs"
+                    ) as $kind
+                  | ($schema[$kind] // {})
+                  | keys_unsorted[]
                 '
           )
 
@@ -156,9 +125,8 @@
             exit 0
           fi
 
-          # One `apply` given every name, in the dependency order established above:
-          # a batch is what `cascade.scheduled` and the `promised` contract exist to
-          # serve. Under expect, because cryptid's prompted device secrets and
+          # One `apply` given every name: a batch is what `cascade.scheduled` and the
+          # `promised` contract exist to serve. Under expect, because cryptid's prompted device secrets and
           # age-plugin-yubikey's PIN UI both insist on a terminal.
           # shellcheck disable=SC2086,SC2016
           exec "$HARNESS_RUN" -- "$READER_RUN" -- bash -c '

@@ -40,6 +40,9 @@ FAILURES = (
 # What `explain` explains when nobody says. The operation that brings a credential into
 DEFAULT_OPERATION = "apply"
 
+# The verbs that read "everything declared" when given no target. Both are touchless.
+WHOLE_SCHEMA = ("verify", "proof")
+
 # The verbs after which `RECOVERY.md` is rewritten. `close` is deliberately not among them:
 REGENERATES = ("init", "open", "rekey")
 
@@ -71,7 +74,15 @@ def parser() -> argparse.ArgumentParser:
         ("proof", "ask whether a target's joint operation actually works"),
     ):
         command = commands.add_parser(name, help=help_text)
-        command.add_argument("targets", nargs="+", metavar="TARGET")
+
+        # `verify` and `proof` touch nothing, so "everything declared" is a reading with
+        # no destructive interpretation. `plan` and `apply` keep demanding names: for
+        # `apply` that is the safety property, and `plan` is its rehearsal.
+        command.add_argument(
+            "targets",
+            nargs="*" if name in WHOLE_SCHEMA else "+",
+            metavar="TARGET",
+        )
 
         if name == "apply":
             command.add_argument(
@@ -465,10 +476,15 @@ def run_path(
     return 0
 
 
+def whole_schema(manifest: Manifest, targets: list[str]) -> list[str]:
+    """The targets named, or every name declared when none were."""
+    return targets or [target.name for target in manifest.declared()]
+
+
 def run_verify(home: Home, targets: list[str], werror: bool | None) -> int:
     """Cheap, touchless, and safe to run constantly. No session, because nothing prompts."""
     manifest = Manifest.read(home)
-    findings = verify.run(targets, manifest, home)
+    findings = verify.run(whole_schema(manifest, targets), manifest, home)
 
     for finding in findings:
         print(finding.describe())
@@ -487,7 +503,9 @@ def run_proof(home: Home, targets: list[str]) -> int:
     is not a failure: only a plugin that actually answered `failed` makes the exit non-zero.
     """
     manifest = Manifest.read(home)
-    resolved = ordering.by_applet(proof.walk(targets, manifest), home)
+    resolved = ordering.by_applet(
+        proof.walk(whole_schema(manifest, targets), manifest), home
+    )
 
     answers = [plugins.ask("plan", target, manifest, home) for target in resolved]
     budget = session.Budget.of(answers)
