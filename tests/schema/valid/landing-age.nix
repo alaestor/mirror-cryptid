@@ -49,9 +49,6 @@
     recipe = "generate-on-card";
     config.slot = "82";
     config.pinPolicy = "once";
-    # `always`, not `cached`: the hardware double's PIV applet reports firmware 4.0.0
-    # (`hardware-double/responder/piv.py`) and `cached` needs 4.3, so `cached` has no
-    # simulated coverage until the double claims a later version.
-    config.touchPolicy = "always";
+    config.touchPolicy = "cached";
   };
 }

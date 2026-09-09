@@ -608,6 +608,7 @@ class PIVGetVersion(unittest.TestCase):
         resp = applet.handle(_c(0x00, 0xFD, 0x00, 0x00))
         self.assertEqual(resp[-2:], SW_OK)
         major, minor, patch = resp[0], resp[1], resp[2]
+        self.assertGreaterEqual((major, minor, patch), (4, 3, 0))
         self.assertLess((major, minor, patch), (5, 3, 0))
 
 
@@ -788,6 +789,15 @@ class PIVKeyGeneration(unittest.TestCase):
         self.assertEqual(response[-2:], SW_OK)
         self.assertEqual(applet.keys.keys(), {0x9A})
         self.assertIsInstance(applet.keys[0x9A], ec.EllipticCurvePrivateKey)
+
+    def test_holds_the_cached_touch_policy(self):
+        applet = PIVApplet()
+        self.assertTrue(self._authenticate(applet, applet.management_key))
+        response = applet.handle(
+            _c(0x00, 0x47, 0x00, 0x82, b"\xac\x09\x80\x01\x11\xaa\x01\x02\xab\x01\x03")
+        )
+        self.assertEqual(response[-2:], SW_OK)
+        self.assertEqual(applet.touch_policies[0x82], 0x03)
 
     def test_generates_and_signs_on_a_retired_slot(self):
         """`age-plugin-yubikey` discovers identities by scanning PIV's twenty retired

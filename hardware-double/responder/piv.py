@@ -57,13 +57,14 @@ _MANAGEMENT_KEY_LENGTHS = {_MANAGEMENT_KEY_TYPE_TDES: 24}
 # TAG_PIN_POLICY ('AA') and its values -- both confirmed against `yubikit.piv`'s own
 # `PIN_POLICY` IntEnum, not `--help`, since `ykman piv keys generate --help` names the
 _TAG_PIN_POLICY = 0xAA
+_TAG_TOUCH_POLICY = 0xAB
 _PIN_POLICY_DEFAULT = 0x00
 _PIN_POLICY_NEVER = 0x01
 _PIN_POLICY_ONCE = 0x02
 _PIN_POLICY_ALWAYS = 0x03
 
 # GET VERSION (INS 'FD') is proprietary to YubiKey's PIV applet, like reset -- every real
-_REPORTED_VERSION = bytes([4, 0, 0])
+_REPORTED_VERSION = bytes([4, 3, 0])
 
 
 def _pad(data: bytes) -> bytes:
@@ -131,6 +132,21 @@ def _unpack_generate_pin_policy(data: bytes) -> int:
     return _PIN_POLICY_DEFAULT
 
 
+def _unpack_generate_touch_policy(data: bytes) -> int:
+    """The optional `AB 01 <policy>` tag in a PIV key-generation request."""
+    if len(data) < 2 or data[0] != 0xAC:
+        return 0
+    inner = data[2 : 2 + data[1]]
+    offset = 3  # past `80 01 <algorithm>`
+    while offset + 1 < len(inner):
+        tag, length = inner[offset], inner[offset + 1]
+        value = inner[offset + 2 : offset + 2 + length]
+        if tag == _TAG_TOUCH_POLICY and length == 1:
+            return value[0]
+        offset += 2 + length
+    return 0
+
+
 @dataclass
 class _Counter:
     value: bytes
@@ -160,6 +176,7 @@ class PIVApplet:
     keys: dict[int, ec.EllipticCurvePrivateKey] = field(default_factory=dict)
     # The PIN policy each key was generated under (`_TAG_PIN_POLICY`), keyed the same way
     pin_policies: dict[int, int] = field(default_factory=dict)
+    touch_policies: dict[int, int] = field(default_factory=dict)
     # PUT DATA/GET DATA objects (SP 800-73-4 section 3.1.2), keyed by the raw object ID
     objects: dict[bytes, bytes] = field(default_factory=dict)
     _pending_witness: bytes | None = None
@@ -172,6 +189,7 @@ class PIVApplet:
         self.management_key_authenticated = False
         self.keys = {}
         self.pin_policies = {}
+        self.touch_policies = {}
         self.objects = {}
         self._pending_witness = None
 
@@ -454,6 +472,7 @@ class PIVApplet:
         private_key = ec.generate_private_key(ec.SECP256R1())
         self.keys[apdu.p2] = private_key
         self.pin_policies[apdu.p2] = _unpack_generate_pin_policy(apdu.data)
+        self.touch_policies[apdu.p2] = _unpack_generate_touch_policy(apdu.data)
         point = private_key.public_key().public_bytes(
             Encoding.X962, PublicFormat.UncompressedPoint
         )

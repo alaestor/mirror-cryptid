@@ -29,7 +29,7 @@ _SLOT_DEVICE_SERIAL = 0x10
 # The same firmware version PIV's own `_REPORTED_VERSION` (`piv.py`) claims, so a real
 # tool reading both applets' versions off one simulated card doesn't see two different
 # figures for what is meant to be a single device.
-_VERSION = bytes([4, 0, 0])
+_VERSION = bytes([4, 3, 0])
 _PROG_SEQ = bytes([0x00])
 _TOUCH_LEVEL = bytes([0x00, 0x00])
 
