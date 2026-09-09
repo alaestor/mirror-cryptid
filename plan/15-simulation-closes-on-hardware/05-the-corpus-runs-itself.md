@@ -27,5 +27,24 @@ assumed.
 - [ ] One entry point that runs the applicable corpus and reports per fixture
 - [ ] Fixtures expected not to apply are named in one place with their reason, so a sweep
       distinguishes "known" from "new"
-- [ ] Decide, with the operator, whether it gates `nix flake check` or stays opt-in like
-      `conformance-simulated`
+- [ ] Register it as a check, and register `conformance-simulated` alongside it
+
+# Decided: it gates
+
+Nested `unshare -rm` works inside a build sandbox with `sandbox = true` and
+`filter-syscalls = true`, verified by building a derivation that does nothing else. The
+double's isolation namespace is therefore reachable from a check, and "opt-in" was a choice
+nobody had made rather than a constraint -- which is presumably why
+`conformance-simulated`'s own non-gating status never got argued either.
+
+It gates because the failure this segment exists to correct is a subsystem that stopped
+building, then stopped applying, while unit tests stayed green across the whole span. A
+sweep nobody runs reproduces exactly that. A few minutes is cheaper than the audit that
+found it.
+
+`conformance-simulated` gates on the same reasoning; leaving it opt-in would preserve a
+rationale that no longer describes anything.
+
+If the gated sweep proves flaky under the sandbox, that is a defect in the double and is
+fixed there. It is not grounds to un-gate. The first gated run should be watched rather
+than assumed.
