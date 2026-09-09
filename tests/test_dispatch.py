@@ -423,6 +423,37 @@ class Pins(unittest.TestCase):
             interaction.secrets["pin:yubikey-primary.openpgp.admin"], b"87654321"
         )
 
+    def test_an_unprovisioned_pin_adopts_the_new_pin_of_the_same_rotation(self):
+        # The producer is not idempotent, so running it twice would authenticate with a
+        # value the token was never given. Provisioning sets `new-pin`; the `pin` in force
+        # once it has is that same value, not a second draw.
+        runs: list[list[str]] = []
+        interaction = self.session()
+        with patch.object(
+            session.Session,
+            "run",
+            lambda _self, _requirement, command: (runs.append(command), "87654321")[1],
+        ):
+            interaction.prepare(
+                session.Budget.of(
+                    [
+                        answer(
+                            "a",
+                            [
+                                {"pin": "yubikey-primary.openpgp.admin"},
+                                {"new-pin": "yubikey-primary.openpgp.admin"},
+                            ],
+                        )
+                    ]
+                )
+            )
+
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(
+            interaction.secrets["pin:yubikey-primary.openpgp.admin"],
+            interaction.secrets["new-pin:yubikey-primary.openpgp.admin"],
+        )
+
     def test_a_prompt_producer_is_an_interaction_like_any_other(self):
         interaction = self.prepare({"pin": "yubikey-primary.openpgp.user"})
 

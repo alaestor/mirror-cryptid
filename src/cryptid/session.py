@@ -159,7 +159,15 @@ class Session:
         """
         deferred: list[tuple[Requirement, str]] = []
 
-        for requirement in requirements:
+        # `new-pin` first, so that a `pin` for an applet this same batch provisions can
+        # adopt the value provisioning is about to set. Producers are not idempotent --
+        # `diceware` run twice yields two different passphrases -- so resolving the `pin`
+        # independently would authenticate with a value the token was never given.
+        ordered = sorted(
+            requirements, key=lambda requirement: requirement.kind != NEW_PIN
+        )
+
+        for requirement in ordered:
             secret, role = self.producer(requirement)
 
             if secret is None:
@@ -172,6 +180,12 @@ class Session:
 
                 if stored is not None:
                     self.hold(requirement, stored)
+                    continue
+
+                replacement = self.secrets.get(f"{NEW_PIN}:{requirement.value}")
+
+                if replacement is not None:
+                    self.hold(requirement, replacement.decode())
                     continue
 
             producer = secret.get("pins", {}).get(role)
