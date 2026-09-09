@@ -616,8 +616,12 @@ class MaterializationVerbs(unittest.TestCase):
             },
         }
 
-    def request(self):
-        return {"target": self.target, "home": {"root": str(self.home.root)}}
+    def request(self, promised=()):
+        return {
+            "target": self.target,
+            "home": {"root": str(self.home.root)},
+            "promised": list(promised),
+        }
 
     def provision_applet(self, applet, **values):
         self.home.private.mkdir(exist_ok=True)
@@ -631,6 +635,21 @@ class MaterializationVerbs(unittest.TestCase):
 
         with self.assertRaises(Refused):
             verbs.materialization_plan(self.request())
+
+    def test_plan_accepts_a_member_this_batch_promises_to_provision(self):
+        self.provision_applet("openpgp", admin="12345678")
+
+        answer = verbs.materialization_plan(
+            self.request(promised=["yubikey-primary.piv"])
+        )
+
+        self.assertEqual(answer["actions"][0]["kind"], "derived")
+
+    def test_plan_still_refuses_a_member_nothing_promises(self):
+        self.provision_applet("openpgp", admin="12345678")
+
+        with self.assertRaises(Refused):
+            verbs.materialization_plan(self.request(promised=["something-else"]))
 
     def test_plan_requires_the_vault(self):
         self.provision_applet("openpgp", admin="12345678")

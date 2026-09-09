@@ -468,7 +468,10 @@ def materialization_plan(request: dict[str, Any]) -> dict[str, Any]:
             if roles.current(scope.device_secret_artifact(home, device, applet)) is None
         ]
 
-    if missing:
+    # A batch that provisions and materializes in one `apply` plans both before either
+    # runs, so a device secret this same batch promises to mint counts as present.
+    promised = set(request.get("promised", []))
+    if missing and not {f"{device}.{applet}" for applet in missing} <= promised:
         raise Refused(
             f"{device} cannot be materialized yet: {', '.join(missing)} not provisioned"
         )
