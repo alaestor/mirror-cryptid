@@ -12,11 +12,20 @@ Run the flake checks with:
 nix flake check
 ```
 
-The repository also provides simulated schema and conformance apps. Pass a fixture explicitly:
+## Hardware rehearsal
+
+The hardware double runs Cryptid against simulated applets in an isolated namespace. It
+tests Cryptid's commands, plugin dispatch, and the protocol it sends to the applets. It
+does not test a real token's firmware, touch enforcement, attestation, entropy, or
+interoperability.
+
+Run one schema fixture, the whole applicable schema corpus, or a conformance fixture:
 
 ```sh
 nix run .#schema-simulated -- tests/schema/valid/protocol-v0.1.0.nix
+nix run .#schema-simulated-corpus
 nix run .#conformance-simulated -- tests/conformance/pgp-landing.json
 ```
 
-The simulator is for repeatable tests. It is not a substitute for real-hardware acceptance.
+`nix flake check` runs the corpus and every simulated conformance fixture. The corpus skips
+only fixtures named in `tests/schema/simulated-refusals.nix`.

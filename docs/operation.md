@@ -12,6 +12,18 @@ Run Cryptid from a controlled environment. An offline, disposable machine limits
 
 `proof TARGET` tests a declared joint operation, such as encrypting to every member of a group. `verify` and `proof` take no target to mean every name the schema declares; `plan` and `apply` always require an explicit list. `explain TARGET` prints the declared rule, inputs, outputs, and commands. `path TARGET` prints an applied artifact's current path. `path` never copies or deploys it.
 
+## Rehearse first
+
+Before provisioning a token, rehearse the schema on the hardware double from a checkout:
+
+```sh
+nix run .#schema-simulated -- path/to/schema.nix
+```
+
+The rehearsal runs Cryptid and its plugins against simulated applets. It catches mistakes
+in Cryptid's plan and apply paths before a reset touches a token. A fake we wrote proves
+our tools behave, not that a real YubiKey does.
+
 ## Hardware warning
 
 Applying device provisioning can reset a declared applet. Cryptid touches only applets explicitly declared for provisioning, but a reset destroys the applet's existing configuration and credentials. Read the plan, confirm the serial number, and keep independent recovery material before continuing.

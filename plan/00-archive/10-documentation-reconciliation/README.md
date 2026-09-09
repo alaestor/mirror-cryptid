@@ -42,3 +42,10 @@ Scope it when it is opened, not now. What it will want:
 > normalization pass run before them is a pass that runs twice.
 
 # Associated Tasks
+
+## Audit follow-up
+
+This audit missed the hardware double because it started from `docs/` and ADRs, then looked
+for stale prose. Nothing in either named the double, so the audit never had a reason to
+inspect it. Future audits must inventory shipped flake apps and checks before reviewing the
+documentation that describes them.

@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/agents
-status: todo
+status: done
 blocked-by:
   - "[[plan/15-simulation-closes-on-hardware/03-the-rehearsal-covers-the-whole-ceremony]]"
 ---
@@ -27,6 +27,6 @@ cryptid being a thing you try on a spare token and a thing you try on your only 
 > YubiKey does." Whatever gets written should carry that, not soften it.
 
 # Tasks
-- [ ] `docs/development.md`: the double, its tiers, and how to run a fixture through it
-- [ ] `docs/operation.md`: that a rehearsal is possible, and what it cannot tell you
-- [ ] Note why the segment 10 audit missed this, somewhere the next audit will read
+- [x] `docs/development.md`: the double, its tiers, and how to run a fixture through it
+- [x] `docs/operation.md`: that a rehearsal is possible, and what it cannot tell you
+- [x] Note why the segment 10 audit missed this, somewhere the next audit will read
