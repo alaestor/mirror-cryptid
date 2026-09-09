@@ -1,0 +1,29 @@
+---
+tags:
+  - type/plan/task
+  - scope/nix
+status: todo
+blocked-by:
+  - "[[plan/15-simulation-closes-on-hardware/04-every-valid-fixture-is-applicable]]"
+---
+
+`tests/schema/valid/landing-age.nix` declares `touchPolicy = "always"` because the double's
+PIV applet reports firmware 4.0.0 (`hardware-double/responder/piv.py`, `_REPORTED_VERSION`)
+and `cached` needs 4.3. The fixture wanted `cached`; task 04 changed it rather than change
+the double, because raising a reported firmware version has a blast radius of its own --
+every other capability gate keyed off that number moves with it.
+
+The goal is narrow, and worth saying plainly because the obvious reading is wrong: this is
+not a test of the double, and not a test of touch behaviour. Nobody presses anything in
+simulation and nothing here proves a YubiKey enforces a policy. What is under test is
+**cryptid** -- that a `cached` landing survives the schema, reaches the applet as the right
+command, and reads back as `cached` afterwards. The double is a mirror; all it has to do is
+be able to hold the value.
+
+# Tasks
+- [ ] Raise `_REPORTED_VERSION` to a firmware that admits `cached`, and check what else in
+      the responder branches on the version
+- [ ] Restore `touchPolicy = "cached"` in `landing-age.nix` and drop the comment explaining
+      why it could not be
+- [ ] Confirm the policy is observable after apply -- a landing that silently degrades to
+      `always` would pass a rehearsal that only checks exit codes

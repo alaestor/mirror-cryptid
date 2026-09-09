@@ -30,9 +30,9 @@ unimplemented. It stays evaluation-only, and should say so in the fixture rather
 looking like a failure in a sweep.
 
 > [!NOTE]
-> Thirteen of sixteen fixtures now apply. The three that do not are marked
-> evaluation-only in a comment at the top of the fixture itself, so a sweep reads as a
-> sweep: `full.nix`, `landings.nix`, `pgp-certified-by-generate-on-card-encrypt.nix`.
+> Thirteen of fifteen fixtures now apply. The two that do not are marked evaluation-only
+> in a comment at the top of the fixture itself, so a sweep reads as a sweep: `full.nix`
+> and `landings.nix`. The sixteenth moved to `refused/`.
 
 # Tasks
 - [x] Give each of the five landing fixtures a `serial`, or a comment saying why not
@@ -49,12 +49,16 @@ generated value would authenticate provisioning and then fail every later use.
 The same fixture had to move from `touchPolicy = "cached"` to `"always"`: the double's PIV
 applet reports firmware 4.0.0 and `cached` needs 4.3. Raising the double's reported version
 is a hardware-double decision with its own blast radius, so `cached` has no simulated
-coverage today.
+coverage today. Carried forward as
+[[plan/15-simulation-closes-on-hardware/08-the-double-can-hold-a-cached-touch-policy]].
 
-`pgp-certified-by-generate-on-card-encrypt.nix` is a *schema* finding, not a fixture bug.
-It declares a `generate-on-card` encryption subkey whose `certifiedBy` primary is offline
-and has no landing, so nothing can ever fill the DEC slot -- yet the evaluator accepts it.
-The refusal belongs in the schema; until it is there the fixture stays evaluation-only.
+`pgp-certified-by-generate-on-card-encrypt.nix` was a *schema* finding, not a fixture bug,
+and the schema now refuses it. ADR-0075 is right that the binding is legitimate -- an
+encryption subkey needs no backsig, so it may name an offline `certifiedBy` primary. It
+just cannot exist: only a primary's own `generate-on-card` landing mints a keyset
+(ADR-0076), and no primary was landed on that token at all. The refusal is stated in those
+terms rather than as co-residency, which is a separate and narrower rule about signing
+subkeys, so neither swallows the other. The fixture now lives in `refused/`.
 
 `landings.nix` can never apply: its credential type comes from `tests/schema/test-plugins.nix`.
 An earlier note claimed it applied clean, which cannot have been true.

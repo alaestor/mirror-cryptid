@@ -167,6 +167,30 @@
             lib.filter (deviceName: !(lib.elem deviceName primaryOnCardDevices)) onCardDevices
           )
       ) pgpCredentialNames;
+
+      # On-card material appears only when a primary's own landing mints the keyset
+      # (ADR-0076), so a subkey landed `generate-on-card` onto a token no primary mints on
+      # names a slot nothing will ever fill.
+      mintingDevices = lib.concatMap (
+        name:
+        lib.filter (
+          deviceName: (landingsByCredential.${name}.${deviceName}.recipe or null) == "generate-on-card"
+        ) (landedOn name)
+      ) (lib.filter (name: credentials.${name}.purpose == "certification") pgpCredentialNames);
+
+      unmintableOnCard = lib.concatMap (
+        name:
+        if credentials.${name}.purpose == "certification" then
+          [ ]
+        else
+          map (deviceName: { inherit name deviceName; }) (
+            lib.filter (
+              deviceName:
+              (landingsByCredential.${name}.${deviceName}.recipe or null) == "generate-on-card"
+              && !(lib.elem deviceName mintingDevices)
+            ) (landedOn name)
+          )
+      ) pgpCredentialNames;
     in
     {
       config.assertions =
@@ -197,6 +221,10 @@
         ++ map (collision: {
           assertion = false;
           message = "credential '${collision.name}' is a signing subkey naming `certifiedBy` primary '${collision.certifiedBy}', but is not co-resident with it: it carries a `generate-on-card` landing on device '${collision.deviceName}', and '${collision.certifiedBy}' names no `generate-on-card` landing on that same device (ADR-0075). Land '${collision.certifiedBy}' on '${collision.deviceName}' with `generate-on-card` too, or land '${collision.name}' with `copy-to-card` under a vault-resident '${collision.certifiedBy}' instead.";
-        }) generateOnCardCollisions;
+        }) generateOnCardCollisions
+        ++ map (collision: {
+          assertion = false;
+          message = "credential '${collision.name}' carries a `generate-on-card` landing on device '${collision.deviceName}', but no certification primary is landed there with `generate-on-card`. On-card material appears only when a primary's landing mints the whole keyset (ADR-0076), so that slot has nothing to fill it. Land the primary on '${collision.deviceName}' with `generate-on-card`, or land '${collision.name}' with `copy-to-card`.";
+        }) unmintableOnCard;
     };
 }

@@ -23,6 +23,7 @@
   output-cycle = "is part of a dependency cycle";
   output-dangling-input = "not declared";
   output-unpublished-mechanism = "no installed plugin publishes";
+  pgp-certified-by-generate-on-card-encrypt = "mints the whole keyset";
   pgp-certified-by-generate-on-card-sign = "co-resident";
   pgp-sig-slot-collision = "SIG slot";
   settings-unknown-diagnostic = "does not have";

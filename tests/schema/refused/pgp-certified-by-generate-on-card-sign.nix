@@ -1,9 +1,7 @@
-# ADR-0075 (corrected in place): the co-residency refusal is scoped to `purpose ==
-# "signing"` only -- an operator who wants a resident signing subkey certified by an
-# offline primary is still asking for what `sq` cannot build. This subkey lands via
-# `generate-on-card` (co-resident on the card), but names an *offline* `certifiedBy`
-# primary that has never been inside that token -- refused at evaluation, beside
-# ADR-0070's SIG-collision refusal.
+# The co-residency refusal, on a signing subkey: it lands via `generate-on-card`
+# (co-resident on the card) but names an *offline* `certifiedBy` primary that has never
+# been inside that token, so nothing on the card can mint it -- refused at evaluation,
+# beside ADR-0070's SIG-collision refusal.
 {
   schemaVersion = 1;
   vault.provider = "luks";
