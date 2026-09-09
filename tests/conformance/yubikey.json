@@ -1,0 +1,42 @@
+{
+  "target": {
+    "name": "yubikey-primary.openpgp",
+    "kind": "deviceSecrets",
+    "type": "yubikey",
+    "attributes": {
+      "class": "secret",
+      "device": "yubikey-primary",
+      "applet": "openpgp",
+      "path": "private/yubikey/yubikey-primary/openpgp",
+      "serial": "12345678",
+      "pins": {
+        "user": { "prompt": true, "command": null },
+        "admin": { "prompt": false, "command": ["echo", "12345678"] }
+      }
+    }
+  },
+  "verbs": ["plan", "apply", "probe"],
+  "schema": {
+    "schemaVersion": 1,
+    "vault": { "provider": "age-tarball" },
+    "devices": {
+      "yubikey-primary": {
+        "serial": "12345678",
+        "provision": {
+          "openpgp": {
+            "pins": {
+              "user": { "prompt": true, "command": null },
+              "admin": { "prompt": false, "command": ["echo", "12345678"] }
+            }
+          }
+        }
+      }
+    }
+  },
+  "secrets": {
+    "new-pin:yubikey-primary.openpgp.user": "123456",
+    "new-pin:yubikey-primary.openpgp.admin": "12345678",
+    "pin:yubikey-primary.openpgp.user": "123456",
+    "pin:yubikey-primary.openpgp.admin": "12345678"
+  }
+}

@@ -792,7 +792,14 @@ class PIVKeyGeneration(unittest.TestCase):
 
     def test_holds_the_cached_touch_policy(self):
         applet = PIVApplet()
-        self.assertTrue(self._authenticate(applet, applet.management_key))
+        encrypted_witness = applet.handle(
+            _c(0x00, 0x87, 0x00, 0x9B, b"\x7c\x02\x80\x00")
+        )[4:12]
+        witness = triple_des_ecb_decrypt(encrypted_witness, applet.management_key)
+        challenge = bytes(range(1, 9))
+        body = b"\x7c\x16\x80\x08" + witness + b"\x81\x08" + challenge + b"\x82\x00"
+        applet.handle(_c(0x00, 0x87, 0x00, 0x9B, body))
+        self.assertTrue(applet.management_key_authenticated)
         response = applet.handle(
             _c(0x00, 0x47, 0x00, 0x82, b"\xac\x09\x80\x01\x11\xaa\x01\x02\xab\x01\x03")
         )

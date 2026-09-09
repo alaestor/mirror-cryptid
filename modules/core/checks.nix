@@ -16,7 +16,7 @@ top@{ inputs, ... }:
 
       checks.conformance-simulated = pkgs.runCommandLocal "check-conformance-simulated" { } ''
         ${lib.getExe' config.packages.conformance-simulated-wrapped "conformance-simulated"} \
-          ${lib.concatMapStringsSep " \\\n+          " (fixture: ../../tests/conformance + "/${fixture}") (
+          ${lib.concatMapStringsSep " \\\n          " (fixture: ../../tests/conformance + "/${fixture}") (
             lib.attrNames (builtins.readDir ../../tests/conformance)
           )}
         touch $out

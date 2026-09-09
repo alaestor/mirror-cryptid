@@ -235,6 +235,7 @@ def run(
     *,
     enabled_tiers: frozenset[str] = frozenset(),
     secrets: dict[str, bytes] | None = None,
+    verbs: tuple[str, ...] = plugins.VERBS,
 ) -> Report:
     """Run every verb the contract names, at whatever tier it is eligible for, and
     aggregate to one verdict. `target` and `manifest` are the caller's fixture — this
@@ -275,8 +276,9 @@ def run(
 
     # `export`, `recover`, and `proof` inspect what `apply` minted (the comment below);
     apply_skipped = False
+    apply_conformant = False
 
-    for verb in plugins.VERBS:
+    for verb in verbs:
         if verb == "describe":
             continue
 
@@ -316,16 +318,32 @@ def run(
 
         # Everything else runs once, against the one home `apply` also runs against, in
         # `plugins.VERBS` order -- `export`, `recover`, and `proof` may be touchless
+        check = _check_one(
+            verb, "vault-open", target, manifest, opened, requirements, secrets
+        )
+        checks.append(check)
+        if verb == "apply":
+            apply_conformant = check.status is Status.CONFORMANT
+
+    if apply_conformant:
         checks.append(
             _check_one(
-                verb, "vault-open", target, manifest, opened, requirements, secrets
+                "plan",
+                "after-apply",
+                target,
+                manifest,
+                opened,
+                ceiling.get("plan", ()),
+                secrets,
             )
         )
 
     return Report(plugin_type, tuple(checks))
 
 
-def load_fixture(path: Path) -> tuple[str, Target, Manifest, dict[str, bytes]]:
+def load_fixture(
+    path: Path,
+) -> tuple[str, Target, Manifest, dict[str, bytes], tuple[str, ...]]:
     """A fixture is the one thing this harness cannot invent: a target the plugin under."""
     data = json.loads(path.read_text())
     raw = data.get("target")
@@ -344,7 +362,12 @@ def load_fixture(path: Path) -> tuple[str, Target, Manifest, dict[str, bytes]]:
         str(key): str(value).encode() for key, value in data.get("secrets", {}).items()
     }
 
-    return target.plugin, target, manifest, secrets
+    verbs = tuple(data.get("verbs", plugins.VERBS))
+    unknown = set(verbs) - set(plugins.VERBS)
+    if unknown:
+        raise ValueError(f"{path}: unknown verbs: {', '.join(sorted(unknown))}")
+
+    return target.plugin, target, manifest, secrets, verbs
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -373,7 +396,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 2
 
-    plugin_type, target, manifest, secrets = load_fixture(Path(fixtures[0]))
+    plugin_type, target, manifest, secrets, verbs = load_fixture(Path(fixtures[0]))
 
     with tempfile.TemporaryDirectory(prefix="cryptid-conformance.") as directory:
         report = run(
@@ -383,6 +406,7 @@ def main(argv: list[str] | None = None) -> int:
             Path(directory),
             enabled_tiers=frozenset(enabled_tiers),
             secrets=secrets,
+            verbs=verbs,
         )
 
     width = max(

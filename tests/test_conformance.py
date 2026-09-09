@@ -51,6 +51,7 @@ class Run(Plugged):
         labels = {(check.verb, check.name) for check in report.checks}
         self.assertIn(("plan", "vault-shut"), labels)
         self.assertIn(("plan", "vault-open"), labels)
+        self.assertIn(("plan", "after-apply"), labels)
 
     def test_an_unrecognised_contract_version_is_nonconformant(self):
         self.answers(proof="proved", contract=99)
@@ -181,13 +182,14 @@ class Fixture(unittest.TestCase):
                 )
             )
 
-            plugin_type, target, loaded_manifest, _secrets = conformance.load_fixture(
-                path
+            plugin_type, target, loaded_manifest, _secrets, verbs = (
+                conformance.load_fixture(path)
             )
 
             self.assertEqual(plugin_type, "age")
             self.assertEqual(target.name, "alice/laptop-age")
             self.assertEqual(loaded_manifest.data["schemaVersion"], 1)
+            self.assertEqual(verbs, plugins.VERBS)
 
     def test_load_fixture_reads_secrets_as_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -202,7 +204,9 @@ class Fixture(unittest.TestCase):
                 )
             )
 
-            _plugin_type, _target, _manifest, secrets = conformance.load_fixture(path)
+            _plugin_type, _target, _manifest, secrets, _verbs = (
+                conformance.load_fixture(path)
+            )
 
             self.assertEqual(secrets, {"pin:token.openpgp.user": b"123456"})
 
@@ -213,7 +217,9 @@ class Fixture(unittest.TestCase):
                 json.dumps({"target": {"name": "t", "type": "age"}, "schema": {}})
             )
 
-            _plugin_type, _target, _manifest, secrets = conformance.load_fixture(path)
+            _plugin_type, _target, _manifest, secrets, _verbs = (
+                conformance.load_fixture(path)
+            )
 
             self.assertEqual(secrets, {})
 
@@ -251,7 +257,9 @@ class TierRegistration(unittest.TestCase):
                 )
             )
 
-            plugin_type, target, _manifest, _secrets = conformance.load_fixture(path)
+            plugin_type, target, _manifest, _secrets, _verbs = conformance.load_fixture(
+                path
+            )
 
             self.assertEqual(plugin_type, "pgp")
             self.assertEqual(target.type, "pgp")
