@@ -590,6 +590,19 @@ class Subkey(Plugin):
         self.assertEqual(again["actions"], [])
         self.assertEqual(self.secret().name, first)
 
+    def test_a_promised_primary_plans_without_naming_commands_it_cannot_build(self):
+        # One `apply` given both names plans both before either runs, so the primary's
+        # generation directory does not exist to be named in `sq`'s argv yet.
+        request = self.request("plan", SUBKEY_TARGET)
+        request["promised"] = [TARGET]
+
+        planned = plugin_pgp.verbs.plan(request)
+
+        self.assertEqual(
+            [action["kind"] for action in planned["actions"]], ["generative"]
+        )
+        self.assertNotIn("commands", planned["actions"][0])
+
     def test_a_closed_vault_plan_names_no_commands_it_cannot_honestly_print(self):
         shutil.rmtree(self.home.private)
         planned = self.run_verb("plan", SUBKEY_TARGET)
@@ -1757,6 +1770,20 @@ class Landing(LandingFixtures, Plugin):
                 self.run_verb("plan", "alice/card-auth/yubikey-primary")
 
         self.assertIn("no vault-resident secret", str(refusal.exception))
+
+    def test_copy_to_card_plans_against_a_credential_this_batch_promises(self):
+        # A batch that mints the credential and lands it plans both before either runs,
+        # so the refusal above would make the pair impossible to apply in one go.
+        self.declare_copy_to_card()
+        self.open_vault()
+        request = self.request("plan", "alice/card-auth/yubikey-primary")
+        request["promised"] = ["alice/card-auth"]
+
+        planned = plugin_pgp.landing.landing_plan(request)
+
+        self.assertIn("once it has been minted", planned["actions"][0]["summary"])
+        self.assertIn({"pin": f"{LANDING_DEVICE}.openpgp.user"}, planned["requires"])
+        self.assertIn({"pin": f"{LANDING_DEVICE}.openpgp.admin"}, planned["requires"])
 
     def test_an_empty_slot_plans_a_copy_from_the_vault(self):
         self.declare_copy_to_card()

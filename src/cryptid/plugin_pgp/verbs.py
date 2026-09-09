@@ -98,7 +98,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     if attributes["purpose"] == PURPOSE:
         return _plan_primary(home, target, attributes)
 
-    return _plan_subkey(home, target, attributes)
+    return _plan_subkey(home, target, attributes, request.get("promised", []))
 
 
 def _plan_primary(
@@ -147,7 +147,10 @@ def _plan_primary(
 
 
 def _plan_subkey(
-    home: Home, target: dict[str, Any], attributes: dict[str, Any]
+    home: Home,
+    target: dict[str, Any],
+    attributes: dict[str, Any],
+    promised: list[str],
 ) -> dict[str, Any]:
     """The `offline` half of : minting a sign/encrypt/authenticate subkey under a."""
     if attributes["exposure"] == "hardware":
@@ -171,6 +174,25 @@ def _plan_subkey(
 
     if generations.current(scope.secret_artifact(home, target["name"])) is not None:
         return {"requires": [], "actions": []}
+
+    # The primary may not exist yet because this same batch is about to mint it. A summary
+    # is all a plan can honestly offer then: `sq`'s argv names the primary's generation
+    # directory, which does not exist to be named until that apply has run.
+    if certified_by in promised and (
+        generations.current(scope.secret_artifact(home, certified_by)) is None
+    ):
+        return {
+            "requires": ["vault-unlocked"],
+            "actions": [
+                {
+                    "kind": "generative",
+                    "summary": (
+                        f"mint a {attributes['algorithm']} {attributes['purpose']} subkey "
+                        f"under '{certified_by}', once it has been minted"
+                    ),
+                }
+            ],
+        }
 
     return {
         "requires": ["vault-unlocked"],

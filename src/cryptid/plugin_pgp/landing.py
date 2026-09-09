@@ -473,6 +473,35 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
 
 def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     """What `apply` would do, from the same read-only decision `apply` makes -- `oct."""
+    scoped = check_landing_scope(request["target"], request["schema"])
+    home = Home(Path(request["home"]["root"]))
+    credential = scoped["credential"]
+
+    # `_decide` refuses a `copy-to-card` whose credential has no vault-resident secret,
+    # which is right for `apply` and wrong for a plan whose own batch is about to mint it.
+    if (
+        scoped["recipe"] == COPY_TO_CARD
+        and credential in request.get("promised", [])
+        and generations.current(scope.secret_artifact(home, credential)) is None
+    ):
+        return {
+            "requires": [
+                "vault-unlocked",
+                {"pin": f"{scoped['device']}.{APPLET}.admin"},
+                {"pin": f"{scoped['device']}.{APPLET}.user"},
+            ],
+            "actions": [
+                {
+                    "kind": "generative",
+                    "destructive": True,
+                    "summary": (
+                        f"copy '{credential}' to the {scoped['purpose']} slot on "
+                        f"{scoped['device']}, once it has been minted"
+                    ),
+                }
+            ],
+        }
+
     decision = _decide(request)
     scoped = decision["scoped"]
 
