@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/yubikey
-status: todo
+status: done
 blocked-by: []
 ---
 
@@ -22,7 +22,7 @@ under `conformance-simulated` on every change rather than when somebody remember
 the schema corpus.
 
 # Tasks
-- [ ] `tests/conformance/yubikey.json`, covering `plan`/`apply`/`probe` on one applet
-- [ ] The reset-from-stock path specifically, including that the plan announces the wipe
-- [ ] The rotation path, since `plan` distinguishes a rotation from a reset by reading the
+- [x] `tests/conformance/yubikey.json`, covering `plan`/`apply`/`probe` on one applet
+- [x] The reset-from-stock path specifically, including that the plan announces the wipe
+- [x] The rotation path, since `plan` distinguishes a rotation from a reset by reading the
       vault and that distinction has only ever been tested against a mock

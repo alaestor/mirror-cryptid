@@ -5,6 +5,7 @@ tags:
 status: todo
 blocked-by:
   - "[[plan/14-v0-1-0-acceptance/01-the-protocol-fixture-graduates]]"
+  - "[[plan/15-simulation-closes-on-hardware]]"
 ---
 
 Provision the operator's real YubiKey with the graduated protocol, end to end, and record

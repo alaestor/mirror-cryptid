@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/nix
-status: todo
+status: doing
 blocked-by:
   - "[[plan/15-simulation-closes-on-hardware/04-every-valid-fixture-is-applicable]]"
 ---
@@ -21,9 +21,16 @@ command, and reads back as `cached` afterwards. The double is a mirror; all it h
 be able to hold the value.
 
 # Tasks
-- [ ] Raise `_REPORTED_VERSION` to a firmware that admits `cached`, and check what else in
+- [x] Raise `_REPORTED_VERSION` to a firmware that admits `cached`, and check what else in
       the responder branches on the version
-- [ ] Restore `touchPolicy = "cached"` in `landing-age.nix` and drop the comment explaining
+- [x] Restore `touchPolicy = "cached"` in `landing-age.nix` and drop the comment explaining
       why it could not be
 - [ ] Confirm the policy is observable after apply -- a landing that silently degrades to
       `always` would pass a rehearsal that only checks exit codes
+
+YK4 discovery falls back from the unimplemented Management applet to OTP, then
+requests DeviceInfo with `READ CONFIG` (`1D`). Firmware 4.3 exposed that
+request; the responder now returns the required metadata. The real-tool reader
+test, `landing-age.nix`, `protocol-v0.1.0.nix`, and the direct schema corpus pass.
+The remaining checklist item needs an assertion that reads the generated PIV
+key's touch policy back rather than only observing a successful apply.

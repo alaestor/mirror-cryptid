@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/nix
-status: todo
+status: doing
 blocked-by:
   - "[[plan/15-simulation-closes-on-hardware/03-the-rehearsal-covers-the-whole-ceremony]]"
   - "[[plan/15-simulation-closes-on-hardware/04-every-valid-fixture-is-applicable]]"
@@ -24,10 +24,10 @@ assumed.
 > fail and why.
 
 # Tasks
-- [ ] One entry point that runs the applicable corpus and reports per fixture
-- [ ] Fixtures expected not to apply are named in one place with their reason, so a sweep
+- [x] One entry point that runs the applicable corpus and reports per fixture
+- [x] Fixtures expected not to apply are named in one place with their reason, so a sweep
       distinguishes "known" from "new"
-- [ ] Register it as a check, and register `conformance-simulated` alongside it
+- [x] Register it as a check, and register `conformance-simulated` alongside it
 
 # Decided: it gates
 
@@ -48,3 +48,7 @@ rationale that no longer describes anything.
 If the gated sweep proves flaky under the sandbox, that is a defect in the double and is
 fixed there. It is not grounds to un-gate. The first gated run should be watched rather
 than assumed.
+
+The gate is registered but not green. It now reaches the fixtures after `71ee60c` fixed
+nested Nix evaluation. `landing-age.nix` and `protocol-v0.1.0.nix` fail because `ykman`
+cannot open the PIV double. Finish task 08 before marking this task done.
