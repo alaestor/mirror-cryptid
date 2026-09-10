@@ -46,7 +46,10 @@
         "type": "pgp",
         "credential": "alice/primary",
         "device": "double",
-        "recipe": "generate-on-card"
+      "recipe": "generate-on-card",
+      "config": {
+        "touchPolicy": "Off"
+      }
       }
     }
   },

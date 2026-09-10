@@ -17,6 +17,9 @@
             printf '%s\n' 'usage: conformance-simulated FIXTURE.json [FIXTURE.json...]' >&2
             exit 2
           fi
+          workdir=$(mktemp -d)
+          trap 'rm -rf "$workdir"' EXIT
+          export HOME="$workdir"
           export CRYPTID_CONFORMANCE_TIERS=simulated
           status=0
           for fixture in "$@"; do
@@ -67,120 +70,126 @@
           pkgs.openssl
         ];
         text = ''
-          if [ "$#" -ne 1 ]; then
-            printf '%s\n' 'usage: schema-simulated SCHEMA.nix' >&2
-            exit 2
-          fi
-          schema=$1
-          if [ ! -f "$schema" ]; then
-            printf 'schema-simulated: %s: not found\n' "$schema" >&2
-            exit 2
-          fi
+            if [ "$#" -ne 1 ]; then
+              printf '%s\n' 'usage: schema-simulated SCHEMA.nix' >&2
+              exit 2
+            fi
+            schema=$1
+            if [ ! -f "$schema" ]; then
+              printf 'schema-simulated: %s: not found\n' "$schema" >&2
+              exit 2
+            fi
 
           workdir=$(mktemp -d)
           trap 'rm -rf "$workdir"' EXIT
+          export HOME="$workdir"
+          # The harness maps its caller to root. A local store then tries to chown
+          # `/nix/store`, while a daemon store is unavailable inside Nix builds.
+          # Evaluation only imports paths already in the package closure.
+          export NIX_REMOTE=dummy://
+          export NIX_STATE_DIR="$workdir/nix-state"
           export CRYPTID_HOME="$workdir/home"
-          mkdir -p "$CRYPTID_HOME/schema" "$CRYPTID_HOME/public" "$CRYPTID_HOME/private"
-          cp "$schema" "$CRYPTID_HOME/schema/original.nix"
+            mkdir -p "$CRYPTID_HOME/schema" "$CRYPTID_HOME/public" "$CRYPTID_HOME/private"
+            cp "$schema" "$CRYPTID_HOME/schema/original.nix"
 
-          # Every fixture declares `luks`, whose `status` insists on a real
-          # `/dev/mapper` node this has no business standing up. `default.nix` is a
-          # thin override forcing `age-tarball` instead; SCHEMA.nix is untouched on
-          # disk. Which backend a fixture names is not what this proves.
-          printf '%s\n' \
-            'let' \
-            '  original = import ./original.nix;' \
-            'in' \
-            'original // { vault = original.vault // { provider = "age-tarball"; }; }' \
-            > "$CRYPTID_HOME/schema/default.nix"
+            # Every fixture declares `luks`, whose `status` insists on a real
+            # `/dev/mapper` node this has no business standing up. `default.nix` is a
+            # thin override forcing `age-tarball` instead; SCHEMA.nix is untouched on
+            # disk. Which backend a fixture names is not what this proves.
+            printf '%s\n' \
+              'let' \
+              '  original = import ./original.nix;' \
+              'in' \
+              'original // { vault = original.vault // { provider = "age-tarball"; }; }' \
+              > "$CRYPTID_HOME/schema/default.nix"
 
-          # A real vault, not a bare `private/` posing as one: `run_apply` validates
-          # the private tree's lineage against the current generation, so the marker
-          # has to exist. ADR-0028's passphrase variable keeps `init`/`adopt`
-          # non-interactive; both run inside the namespace below, since `adopt`
-          # regenerates `RECOVERY.md` and that asks the card what it holds.
-          export CRYPTID_VAULT_PASSPHRASE=simulated
+            # A real vault, not a bare `private/` posing as one: `run_apply` validates
+            # the private tree's lineage against the current generation, so the marker
+            # has to exist. ADR-0028's passphrase variable keeps `init`/`adopt`
+            # non-interactive; both run inside the namespace below, since `adopt`
+            # regenerates `RECOVERY.md` and that asks the card what it holds.
+            export CRYPTID_VAULT_PASSPHRASE=simulated
 
-          # `Manifest.declared()`'s own six kinds, in its own order (manifest.py). The
-          # batch does not need sorting here: `cascade.scheduled` topologically orders
-          # whatever `apply` is handed.
-          # shellcheck disable=SC2016
-          names=$(
-            nix-instantiate --eval --strict --json \
-              --argstr file "$CRYPTID_HOME/schema/default.nix" \
-              "$CRYPTID_SCHEMA_EVALUATOR" \
-              | jq -r '
-                  . as $schema
-                  | (
-                      "credentials", "landings", "groups",
-                      "materializations", "deviceSecrets", "outputs"
-                    ) as $kind
-                  | ($schema[$kind] // {})
-                  | keys_unsorted[]
-                '
-          )
+            # `Manifest.declared()`'s own six kinds, in its own order (manifest.py). The
+            # batch does not need sorting here: `cascade.scheduled` topologically orders
+            # whatever `apply` is handed.
+            # shellcheck disable=SC2016
+            names=$(
+              nix-instantiate --eval --strict --json \
+                --argstr file "$CRYPTID_HOME/schema/default.nix" \
+                "$CRYPTID_SCHEMA_EVALUATOR" \
+                | jq -r '
+                    . as $schema
+                    | (
+                        "credentials", "landings", "groups",
+                        "materializations", "deviceSecrets", "outputs"
+                      ) as $kind
+                    | ($schema[$kind] // {})
+                    | keys_unsorted[]
+                  '
+            )
 
-          if [ -z "$names" ]; then
-            printf 'schema-simulated: %s declares no target -- nothing to apply\n' "$schema" >&2
-            exit 0
-          fi
-
-          # The ceremony in the order an operator performs it: read the plan, apply it,
-          # then ask the two touchless verbs whether it took, then read the runbook as
-          # if cryptid were gone. Only `apply` and `proof` hold secrets, and only they
-          # need a pty -- cryptid's prompted device secrets and age-plugin-yubikey's PIN
-          # UI both insist on one.
-          # shellcheck disable=SC2086,SC2016
-          exec "$HARNESS_RUN" -- "$READER_RUN" -- bash -c '
-            set -e
-            prompted() {
-              ${lib.getExe pkgs.expect} ${../../hardware-double/reader/schema-prompted.exp} \
-                123456 "$CRYPTID_RUN" "$@"
-            }
-
-            "$CRYPTID_RUN" vault init >/dev/null
-
-            # `adopt` regenerates `RECOVERY.md`, which asks the card what it holds. Its
-            # stderr is deliberately not swallowed: a warning here means the runbook
-            # could not be written, which is a finding rather than noise.
-            echo "== vault adopt"
-            "$CRYPTID_RUN" vault adopt --yes >/dev/null
-
-            echo "== plan"
-            "$CRYPTID_RUN" plan "$@"
-
-            echo "== apply"
-            prompted apply --yes "$@"
-
-            # Bare, because the point is that the whole schema is clean rather than the
-            # targets the rehearsal happens to remember to name.
-            echo "== proof"
-            prompted proof
-
-            echo "== verify"
-            "$CRYPTID_RUN" verify
-
-            # ADR-0017: the runbook stands alone or it is not one. A file that exists
-            # but says almost nothing would pass an `-f` test and fail an operator. A
-            # line count would only measure how large the schema happened to be, so the
-            # gate asks after structure instead: every section, and every credential the
-            # rehearsal just applied.
-            echo "== recover"
-            runbook="$CRYPTID_HOME/RECOVERY.md"
-            echo "RECOVERY.md: $(wc -l < "$runbook") lines"
-            missing=
-            for heading in "# Recovery" "## The container" "## What is inside" \
-              "## Put the container away"; do
-              grep -qxF "$heading" "$runbook" || missing="$missing section [$heading]"
-            done
-            for name in "$@"; do
-              grep -qF "$name" "$runbook" || missing="$missing credential [$name]"
-            done
-            if [ -n "$missing" ]; then
-              echo "schema-simulated: RECOVERY.md is missing:$missing" >&2
-              exit 1
+            if [ -z "$names" ]; then
+              printf 'schema-simulated: %s declares no target -- nothing to apply\n' "$schema" >&2
+              exit 0
             fi
-          ' bash $names
+
+            # The ceremony in the order an operator performs it: read the plan, apply it,
+            # then ask the two touchless verbs whether it took, then read the runbook as
+            # if cryptid were gone. Only `apply` and `proof` hold secrets, and only they
+            # need a pty -- cryptid's prompted device secrets and age-plugin-yubikey's PIN
+            # UI both insist on one.
+            # shellcheck disable=SC2086,SC2016
+            exec "$HARNESS_RUN" -- "$READER_RUN" -- bash -c '
+              set -e
+              prompted() {
+                ${lib.getExe pkgs.expect} ${../../hardware-double/reader/schema-prompted.exp} \
+                  123456 "$CRYPTID_RUN" "$@"
+              }
+
+              "$CRYPTID_RUN" vault init >/dev/null
+
+              # `adopt` regenerates `RECOVERY.md`, which asks the card what it holds. Its
+              # stderr is deliberately not swallowed: a warning here means the runbook
+              # could not be written, which is a finding rather than noise.
+              echo "== vault adopt"
+              "$CRYPTID_RUN" vault adopt --yes >/dev/null
+
+              echo "== plan"
+              "$CRYPTID_RUN" plan "$@"
+
+              echo "== apply"
+              prompted apply --yes "$@"
+
+              # Bare, because the point is that the whole schema is clean rather than the
+              # targets the rehearsal happens to remember to name.
+              echo "== proof"
+              prompted proof
+
+              echo "== verify"
+              "$CRYPTID_RUN" verify
+
+              # ADR-0017: the runbook stands alone or it is not one. A file that exists
+              # but says almost nothing would pass an `-f` test and fail an operator. A
+              # line count would only measure how large the schema happened to be, so the
+              # gate asks after structure instead: every section, and every credential the
+              # rehearsal just applied.
+              echo "== recover"
+              runbook="$CRYPTID_HOME/RECOVERY.md"
+              echo "RECOVERY.md: $(wc -l < "$runbook") lines"
+              missing=
+              for heading in "# Recovery" "## The container" "## What is inside" \
+                "## Put the container away"; do
+                grep -qxF "$heading" "$runbook" || missing="$missing section [$heading]"
+              done
+              for name in "$@"; do
+                grep -qF "$name" "$runbook" || missing="$missing credential [$name]"
+              done
+              if [ -n "$missing" ]; then
+                echo "schema-simulated: RECOVERY.md is missing:$missing" >&2
+                exit 1
+              fi
+            ' bash $names
         '';
       };
 
