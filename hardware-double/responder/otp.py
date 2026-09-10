@@ -24,6 +24,7 @@ from dataclasses import dataclass
 from .apdu import SW_INS_NOT_SUPPORTED, SW_OK, CommandAPDU, response
 
 INS_CONFIG = 0x01
+INS_READ_CONFIG = 0x1D
 _SLOT_DEVICE_SERIAL = 0x10
 
 # The same firmware version PIV's own `_REPORTED_VERSION` (`piv.py`) claims, so a real
@@ -36,6 +37,20 @@ _TOUCH_LEVEL = bytes([0x00, 0x00])
 # A fixed serial, matching the convention already used for this double's other
 # stand-in identifiers (`tests/schema/milestone/protocol-v0.1.0.nix`'s own `serial`).
 _SERIAL = (12345678).to_bytes(4, "big")
+
+# YK4's ManagementSession falls back to the OTP applet when the Management
+# applet is absent, then sends READ CONFIG (`1D`) to obtain DeviceInfo.
+_CAPABILITIES = (0x219).to_bytes(2, "big")
+_DEVICE_INFO_TLVS = (
+    b"\x01\x02"
+    + _CAPABILITIES
+    + b"\x02\x04"
+    + _SERIAL
+    + b"\x04\x01\x01"
+    + b"\x05\x03"
+    + _VERSION
+)
+_DEVICE_INFO = bytes([len(_DEVICE_INFO_TLVS)]) + _DEVICE_INFO_TLVS
 
 
 @dataclass
@@ -58,4 +73,6 @@ class OtpApplet:
     def handle(self, apdu: CommandAPDU) -> bytes:
         if apdu.ins == INS_CONFIG and apdu.p1 == _SLOT_DEVICE_SERIAL:
             return response(_SERIAL, SW_OK)
+        if apdu.ins == INS_READ_CONFIG and apdu.p1 == 0x00:
+            return response(_DEVICE_INFO, SW_OK)
         return response(b"", SW_INS_NOT_SUPPORTED)

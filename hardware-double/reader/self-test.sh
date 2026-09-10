@@ -73,6 +73,19 @@ if ! grep -q '^12345678$' "$serials_log"; then
 fi
 printf 'PASS: ykman'\''s own reader-name discovery finds the double and reports its serial\n'
 
+# YK4 discovery falls back through OTP, then asks its ManagementSession for
+# DeviceInfo. A serial alone does not prove that fallback response is valid.
+info_log=/tmp/ykman-info.log
+if ! run ykman --device 12345678 info >"$info_log" 2>&1; then
+  cat "$info_log" >&2
+  fail "ykman info failed against double"
+fi
+if ! grep -qxF 'Firmware version: 4.3.0' "$info_log"; then
+  cat "$info_log" >&2
+  fail "ykman info did not read the double's firmware from DeviceInfo"
+fi
+printf 'PASS: YK4 DeviceInfo discovery reports firmware\n'
+
 # Claim, OpenPGP: a VERIFY/CHANGE REFERENCE DATA sequence through the real `oct` leaves
 # the applet's admin PIN changed, and a subsequent factory-reset puts it back -- the
 # "reset destroys key material" claim's PIN-half, driven by the real tool rather than the
