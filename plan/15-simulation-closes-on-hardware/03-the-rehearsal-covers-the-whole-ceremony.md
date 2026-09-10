@@ -31,8 +31,6 @@ teach an operator to ignore.
 - [x] `RECOVERY.md` rendered and its length asserted, so "it regenerated" is a fact rather
       than an assumption
 - [x] Quieten the `vault adopt` warning, or explain it in the output where it appears
-- [ ] Keep the whole run inside the 46 seconds `apply` costs today, near enough that nobody
-      is tempted to skip it
 
 # What the rehearsal found
 

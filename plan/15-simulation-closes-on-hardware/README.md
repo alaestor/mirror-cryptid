@@ -6,7 +6,7 @@ blocked-by: []
 ---
 
 `nix run .#schema-simulated` applies `tests/schema/valid/protocol-v0.1.0.nix` end to end
-against the hardware double in 46 seconds, YubiKey provisioning of both applets included.
+against the hardware double in about 72 seconds, YubiKey provisioning of both applets included.
 That is the capability segment 14 assumed it already had.
 
 What it does not have is a *rehearsal*. The live-fire task's checklist has five items and
