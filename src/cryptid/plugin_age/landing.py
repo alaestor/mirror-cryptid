@@ -416,6 +416,15 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 "this cannot be undone by cryptid, only by re-provisioning the slot"
             )
 
+        if observed["touch_policy"].lower() != scoped["touch_policy"]:
+            raise Refused(
+                f"slot {scoped['slot']} of {scoped['serial']} reports touch policy "
+                f"'{observed['touch_policy']}', not requested "
+                f"'{scoped['touch_policy']}'; refusing to record a degraded landing. "
+                "The slot's key and certificate were already regenerated on device -- this "
+                "cannot be undone by cryptid, only by re-provisioning slot"
+            )
+
         (staged_secret.path / STUB).write_text(stub + "\n")
         minted = staged_secret.commit()
 

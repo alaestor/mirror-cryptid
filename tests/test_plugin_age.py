@@ -1580,6 +1580,37 @@ class Landing(unittest.TestCase):
 
         self.assertIn("mismatch", str(refusal.exception))
 
+    def test_apply_refuses_a_touch_policy_that_the_card_did_not_keep(self):
+        self.home.private.mkdir(exist_ok=True)
+        stub, recipient = landing_expected()
+        secrets, _ = plugins.deliver(
+            {
+                f"pin:{LANDING_DEVICE}.piv.management-key": b"010203040506070801020304050607080102030405060708",
+                f"pin:{LANDING_DEVICE}.piv.pin": b"123456",
+            }
+        )
+
+        def run_stdin(argv, lines):
+            if "keys" in argv:
+                return landing_pubkey_pem()
+            return b""
+
+        with (
+            patch.object(
+                plugin_age.tool,
+                "age_plugin_yubikey",
+                side_effect=[
+                    Refused("SlotHasNoIdentity"),
+                    identity_metadata(stub, recipient, touch_policy="Always"),
+                ],
+            ),
+            patch.object(plugin_age.tool, "run_stdin", side_effect=run_stdin),
+            self.assertRaises(Refused) as refusal,
+        ):
+            self.run_verb("apply", secrets)
+
+        self.assertIn("touch policy", str(refusal.exception))
+
     def test_probe_reports_unobservable_policy_drift_without_attestation(self):
         stub, recipient = landing_expected()
         self.seed_record(stub, recipient)

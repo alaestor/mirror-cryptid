@@ -25,7 +25,7 @@ be able to hold the value.
       the responder branches on the version
 - [x] Restore `touchPolicy = "cached"` in `landing-age.nix` and drop the comment explaining
       why it could not be
-- [ ] Confirm the policy is observable after apply -- a landing that silently degrades to
+- [x] Confirm the policy is observable after apply -- a landing that silently degrades to
       `always` would pass a rehearsal that only checks exit codes
 
 YK4 discovery falls back from the unimplemented Management applet to OTP, then
