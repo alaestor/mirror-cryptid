@@ -1464,6 +1464,9 @@ class Landing(LandingFixtures, Plugin):
             "signature_key": landing_slot("SIG0000000000000000000000000000000000AA"),
             "decryption_key": landing_slot("DEC0000000000000000000000000000000000BB"),
         }
+        after_touch = {
+            name: slot | {"touch_policy": "Cached"} for name, slot in after.items()
+        }
 
         def answer_run_fd_paths(argv, *_args, **_kwargs):
             # `oct admin generate --output PATH ...` writes the certificate to PATH as a
@@ -1477,7 +1480,7 @@ class Landing(LandingFixtures, Plugin):
             return ""
 
         with (
-            self.mock_oct({0: {}, 1: after, 2: after}),
+            self.mock_oct({0: {}, 1: after, 2: after, 3: after_touch}),
             self.mock_sq(after["signature_key"]["fingerprint"]),
             patch.object(plugin_pgp.tool, "run") as run,
             patch.object(
@@ -1496,10 +1499,16 @@ class Landing(LandingFixtures, Plugin):
         run.assert_not_called()
         # `touch` needs the Admin PIN too, so it travels through `run_fd_paths` like
         # `generate`/`import`/`proof`'s own calls do, not bare `run`.
-        touch_argv, touch_secrets = run_fd_paths.call_args_list[-1].args
-        self.assertIn("touch", touch_argv)
-        self.assertIn("--admin-pin", touch_argv)
-        self.assertEqual(set(touch_secrets), {"{admin}"})
+        touch_calls = run_fd_paths.call_args_list[-2:]
+        self.assertEqual(
+            {call.args[0][call.args[0].index("--key") + 1] for call in touch_calls},
+            {"SIG", "DEC"},
+        )
+        for call in touch_calls:
+            touch_argv, touch_secrets = call.args
+            self.assertIn("touch", touch_argv)
+            self.assertIn("--admin-pin", touch_argv)
+            self.assertEqual(set(touch_secrets), {"{admin}"})
 
         self.assertEqual(
             applied["observed"]["fingerprint"], after["signature_key"]["fingerprint"]
@@ -1516,6 +1525,7 @@ class Landing(LandingFixtures, Plugin):
             ).read_text()
         )
         self.assertEqual(record["fingerprint"], after["signature_key"]["fingerprint"])
+        self.assertEqual(record["touch_policy"], "Cached")
 
         # Task 15: `export` is touchless (ADR-0049's ceiling) and has no PIN to spend
         # reconstructing a certificate live the way `landing_proof`'s own `oct pubkey`

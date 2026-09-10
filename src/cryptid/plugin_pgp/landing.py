@@ -169,6 +169,34 @@ def keyset_members(schema: dict[str, Any], primary: str, device: str) -> dict[st
     return found
 
 
+def keyset_touch_policies(
+    schema: dict[str, Any], primary: str, device: str
+) -> dict[str, str]:
+    """Touch policy for every landing minted by the primary's keyset action."""
+    policies = {}
+    credentials = schema.get("credentials", {})
+    for landing in schema.get("landings", {}).values():
+        if (
+            landing["type"] != "pgp"
+            or landing["device"] != device
+            or landing["recipe"] != GENERATE_ON_CARD
+        ):
+            continue
+
+        credential = credentials.get(landing["credential"])
+        if credential is None:
+            continue
+        if (
+            landing["credential"] != primary
+            and credential["config"].get("certifiedBy") != primary
+        ):
+            continue
+
+        policies[credential["purpose"]] = landing["config"]["touchPolicy"]
+
+    return policies
+
+
 def mints_on(schema: dict[str, Any], primary: str, device: str) -> bool:
     """Whether `primary` has a `generate-on-card` landing on `device` -- the only landing
     that mints, and so the only one a subkey's slot can be filled by (ADR-0076)."""
@@ -817,6 +845,17 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 "by cryptid, only by re-provisioning the slot"
             )
 
+        for purpose, policy in keyset_touch_policies(
+            request["schema"], scoped["credential"], device
+        ).items():
+            tool.run_fd_paths(
+                touch_command(
+                    decision["identifier"], PURPOSE_TOUCH_SLOT[purpose], policy
+                ),
+                {"{admin}": admin_pin},
+            )
+
+        slot = status(decision["identifier"]).get(slot_key) or {}
         (staged.path / LANDING_RECORD).write_text(
             json.dumps(
                 {
@@ -825,15 +864,6 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                     "touch_policy": slot.get("touch_policy"),
                 }
             )
-        )
-
-        tool.run_fd_paths(
-            touch_command(
-                decision["identifier"],
-                PURPOSE_TOUCH_SLOT[scoped["purpose"]],
-                scoped["touch_policy"],
-            ),
-            {"{admin}": admin_pin},
         )
 
         committed = staged.commit()
