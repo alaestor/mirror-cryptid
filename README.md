@@ -34,5 +34,3 @@ cryptid --home /path/to/home vault close
 - [Development](docs/development.md)
 - [Glossary](CONTEXT.md)
 - [Active ADRs](docs/adr/README.md)
-
-The previous documentation is preserved in [docs/.old](docs/.old). It is historical reference, not current guidance.
