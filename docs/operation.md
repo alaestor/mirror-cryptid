@@ -28,4 +28,4 @@ our tools behave, not that a real YubiKey does.
 
 Applying device provisioning can reset a declared applet. Cryptid touches only applets explicitly declared for provisioning, but a reset destroys the applet's existing configuration and credentials. Read the plan, confirm the serial number, and keep independent recovery material before continuing.
 
-Use `nix run .#conformance-simulated` and `nix run .#schema-simulated` for development checks. They do not prove touch enforcement, firmware behavior, attestation, hardware entropy, or real-device interoperability.
+No simulated check proves touch enforcement, firmware behavior, attestation, hardware entropy, or real-device interoperability. See [development](development.md) for what the double does cover.

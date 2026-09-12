@@ -1,6 +1,8 @@
 # Active ADRs
 
-These decisions still constrain the project. Earlier ADRs are historical reference in [docs/.old/adr](../.old/adr).
+These decisions still constrain the project. The corpus they replaced is historical reference in [docs/.old/adr](../.old/adr).
+
+Both sets number from 0001, so a citation in older source comments usually means the historical file rather than the active one of the same number. New code should state its reasoning inline instead of adding a citation.
 
 | ADR | Decision |
 | --- | --- |
