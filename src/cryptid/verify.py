@@ -20,7 +20,8 @@ class Level(StrEnum):
     PROBLEM = "problem"
 
 
-# `Level`'s -- an operator overrides toward one of these, never toward `ok`/`healed`,
+# The levels an operator can name. Never `ok`/`healed`: an override says how loudly a
+# diagnostic speaks when it finds something, not what counts as having found it.
 DIAGNOSTIC_LEVELS = {
     "debug": Level.DEBUG,
     "info": Level.INFO,
@@ -402,15 +403,29 @@ def check(target: Target, manifest: Manifest, home: Home) -> list[Finding]:
 
 
 def leveled(findings: list[Finding], diagnostics: dict[str, str]) -> list[Finding]:
-    """`settings.diagnostics.<name>` overrides a finding's level; `off` drops it."""
+    """`settings.diagnostics.<name>` levels a finding that found something; `off` drops it.
+
+    A check reports itself whether or not it found anything, and both halves carry the
+    diagnostic's name -- `rotation-overdue` says "within its cadence" under the same name it
+    says "past its cadence". Only the half that found something is the diagnostic firing, so
+    an `ok` finding keeps its level: levelling it would relabel a passing check as the very
+    problem the operator was tuning the severity of, and leave them unable to soften a
+    diagnostic without also making its successes shout.
+
+    `off` still drops an `ok` finding, because silencing a diagnostic means silencing its
+    remarks too, not just its complaints.
+    """
     leveled_findings = []
 
     for finding in findings:
         override = diagnostics.get(finding.name)
 
-        if override is None:
+        if override == "off":
+            continue
+
+        if override is None or finding.level is Level.OK:
             leveled_findings.append(finding)
-        elif override != "off":
+        else:
             leveled_findings.append(
                 dataclasses.replace(finding, level=DIAGNOSTIC_LEVELS[override])
             )

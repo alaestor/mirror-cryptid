@@ -42,6 +42,29 @@ class Leveled(unittest.TestCase):
         original = finding(Level.WARNING, "stale-landing")
         self.assertEqual(leveled([original], {"declared-exists": "error"}), [original])
 
+    def test_a_passing_check_keeps_its_level(self):
+        # `rotation-overdue` reports a credential inside its cadence under the same name it
+        # reports one past it. Levelling the former would announce a problem that the check
+        # just established does not exist.
+        original = finding(Level.OK, "rotation-overdue")
+        self.assertEqual(leveled([original], {"rotation-overdue": "error"}), [original])
+
+    def test_off_drops_a_passing_check_too(self):
+        # Suppressing a diagnostic suppresses everything it says, not only its complaints.
+        findings = leveled(
+            [finding(Level.OK, "rotation-overdue")], {"rotation-overdue": "off"}
+        )
+        self.assertEqual(findings, [])
+
+    def test_healed_is_levelled_like_any_other_finding(self):
+        # `metadata-healed` emits HEALED and nothing else, so exempting it the way `ok` is
+        # exempt would leave an operator no way to level it at all. A repair that happened
+        # is something found, unlike a check that simply passed.
+        [result] = leveled(
+            [finding(Level.HEALED, "metadata-healed")], {"metadata-healed": "warn"}
+        )
+        self.assertEqual(result.level, Level.WARNING)
+
 
 class Failed(unittest.TestCase):
     def test_problem_always_fails(self):

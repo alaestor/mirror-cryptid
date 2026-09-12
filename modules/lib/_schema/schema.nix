@@ -595,9 +595,12 @@ in
           diagnostics = lib.mkOption {
             default = { };
             description = ''
-              Per-name level, overriding the level a finding of that name would otherwise
-              carry. `off` suppresses it entirely. The name set is core's own and closed
-              (ADR-0073); an unknown name is refused below rather than silently ignored.
+              Per-name level for a diagnostic that found something, overriding the level
+              such a finding would otherwise carry. A check that passed keeps its `ok`
+              level and is never levelled up, so softening a diagnostic does not make its
+              successes shout; `off` suppresses the name entirely, passing checks included.
+              The name set is core's own and closed (ADR-0073); an unknown name is refused
+              below rather than silently ignored.
             '';
             type = lib.types.attrsOf (
               lib.types.enum [
