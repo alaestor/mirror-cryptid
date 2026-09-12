@@ -13,3 +13,4 @@ These decisions still constrain the project. Earlier ADRs are historical referen
 | [0007](0007-landings.md) | A landing is a credential-device artifact |
 | [0008](0008-path-query.md) | Cryptid returns artifact paths instead of exporting |
 | [0009](0009-plugin-reported-destructiveness.md) | Plugins report destructive actions |
+| [0010](0010-pgp-material-off-piv.md) | PGP material does not land on the PIV applet |

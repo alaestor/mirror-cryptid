@@ -29,6 +29,11 @@ ergonomics. That comment is the debt this task pays off.
       host-resident signing subkey, and the `pgp-certify` output linking it to the primary
 - [ ] Switch git signing over to the delegate for agent use, and confirm signatures verify
       against the certification chain rather than only against a locally-trusted key
+- [ ] Upload the delegate's certificate to the forge in its own right, with a user ID whose
+      email is verified on the account. A forge matches a signature's key ID against the
+      keys registered to an account and does not evaluate certifications, so the primary's
+      vouching for the delegate does not make the forge accept it -- both certificates have
+      to be present, and the certification earns offline verifiability instead
 - [ ] Raise the primary signing landing's `touchPolicy` off `Off`, and delete the
       `WARN(security)` comment rather than leaving it to describe a state that no longer
       holds

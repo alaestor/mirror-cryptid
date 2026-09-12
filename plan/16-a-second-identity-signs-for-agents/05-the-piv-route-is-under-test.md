@@ -11,6 +11,7 @@ them were wrong as written, so the conclusion was re-tested rather than inherite
 note records what the experiment found.
 
 **The route works mechanically, and the objection that survives is the one that kills it.**
+The conclusion is recorded as ADR-0010; this note is the evidence behind it.
 
 ## What was run
 

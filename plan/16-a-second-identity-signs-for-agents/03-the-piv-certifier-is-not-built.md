@@ -6,6 +6,12 @@ status: dropped
 blocked-by: []
 ---
 
+> [!NOTE]
+> The decision this note argues for is now recorded as ADR-0010, on evidence this note did
+> not have. Read [[05-the-piv-route-is-under-test]] for what was actually measured; what
+> follows is the reasoning that preceded it, kept because two of its three objections were
+> wrong and the record of how is worth more than a tidy file.
+
 The original shape of this segment put the delegate's certifying key in the YubiKey's PIV
 applet, slot `9C`. The reasoning was sound as far as it went: the OpenPGP applet's SIG slot
 is already occupied by the primary identity's signing subkey, the OpenPGP spec exposes no

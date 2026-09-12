@@ -56,10 +56,25 @@ and public rather than secret. That is exactly the shape `pgp-revoke` and `pgp-p
 already have, and ADR-0080 already settled the precedent that an artifact minted once,
 later, and deliberately is a mechanism rather than a role.
 
-**The delegate certifier is vault-resident, not hardware-resident.** See
-[[03-the-piv-certifier-is-not-built]] for the investigation and the reasoning. The short
-version: nothing cryptid ships can use a PIV-resident key as an OpenPGP key, and the vault
-already solves the problem the PIV idea was reaching for.
+**The delegate certifier is vault-resident, not hardware-resident.** Settled, and recorded
+as ADR-0010. The route that would have put it on the token's PIV applet was tested rather
+than argued about; see [[05-the-piv-route-is-under-test]] for what was measured and
+[[03-the-piv-certifier-is-not-built]] for the reasoning it replaced. The short version: the
+one host setting that reaches PIV takes the OpenPGP applet away from `gpg`, so a hardware
+home for the delegate costs the operator the applet their primary identity lives on.
+
+**Cryptid mints the delegate's subkeys; they are not created imperatively on the host.**
+This is what makes vault residency cheap rather than merely acceptable. Rotation is a
+vault unlock and one `cryptid apply`, so the extractability of a vault-resident certifier
+is bounded by a cadence cryptid enforces, rather than by how often the operator feels like
+running `gpg` by hand.
+
+**The certification linking the identities is wanted even though nothing requires it.**
+Forges verify signatures by matching key IDs against registered keys and never consult a
+web of trust, so the delegate would be accepted at the forge with no certification at all.
+The linkage is kept because it makes the delegation verifiable offline and independent of
+any one forge's key registry, which is what makes revoking it meaningful rather than
+administrative.
 
 **The delegate is a full identity with its own user ID, not an anonymous key.** The point is
 that a verifier can tell the two actors apart; an unnamed key would defeat that.
