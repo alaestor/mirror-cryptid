@@ -309,7 +309,7 @@ in
       type = lib.types.enum vaultProviders;
       description = ''
         Which vault backend holds the secret material. The enum is the set of backends this
-        build was composed with (ADR-0016).
+        build was composed with.
       '';
     };
 
@@ -343,7 +343,7 @@ in
             provision = lib.mkOption {
               default = { };
               description = ''
-                Declared per applet, and declared by presence (ADR-0054): a block here is
+                Declared per applet, and declared by presence: a block here is
                 the instruction to provision that applet -- PINs, PUK, retry counters,
                 policies -- and omission is the instruction not to. There is no `false`.
               '';
@@ -359,7 +359,7 @@ in
                       default = [ ];
                       description = ''
                         Transports to disable for this applet, named explicitly. Never a
-                        sweep (ADR-0055): disabling every transport a token has strands a
+                        sweep: disabling every transport a token has strands a
                         declared applet, and evaluation refuses that.
                       '';
                     };
@@ -367,8 +367,8 @@ in
                     pins = lib.mkOption {
                       default = { };
                       description = ''
-                        One producer declaration per PIN-like value this applet needs
-                        (ADR-0059): exactly one of `prompt` or `command`, no default.
+                        One producer declaration per PIN-like value this applet needs:
+                        exactly one of `prompt` or `command`, no default.
                       '';
                       type = lib.types.attrsOf (
                         lib.types.submodule {
@@ -405,7 +405,7 @@ in
       description = ''
         People or roles credentials may belong to. Nothing is inferred from an identity's
         name: it is also the operator's selector -- naming one on the command line expands
-        to every credential that names it, uniformly for every command (ADR-0039).
+        to every credential that names it, uniformly for every command.
       '';
       type = lib.types.attrsOf (
         lib.types.submodule {
@@ -429,14 +429,14 @@ in
                 type = lib.types.nullOr lib.types.str;
                 default = null;
                 description = ''
-                  The published recipe this group materializes by (ADR-0048): an
+                  The published recipe this group materializes by: an
                   operation the owning plugin performs on its members to produce this
                   group's output together with a proof that the output is what it
                   claims. Naming one no plugin publishes, or one belonging to a plugin
                   other than the members' own, is refused at evaluation -- the menu
                   lives in the plugin's schema module and nowhere else, so this is
-                  unrepresentable rather than checked, the same argument ADR-0022 makes
-                  for the `type` enum one level down. `null` is a group with no proof to
+                  unrepresentable rather than checked, the same argument the `type` enum
+                  one level down makes. `null` is a group with no proof to
                   gate its `apply` on beyond the plugin's own default.
                 '';
               };
@@ -517,7 +517,7 @@ in
               mechanism = lib.mkOption {
                 type = lib.types.str;
                 description = ''
-                  The transformation, checked against a published menu (ADR-0078):
+                  The transformation, checked against a published menu:
                   `pgp-paperkey`, `qrencode`, `age-encrypt`, ... Naming one no installed
                   plugin publishes is refused at evaluation.
                 '';
@@ -528,7 +528,7 @@ in
                 default = { };
                 description = ''
                   The publishing plugin's own arguments, layered here the way a
-                  credential's and a landing's already are (ADR-0037, ADR-0078).
+                  credential's and a landing's already are.
                 '';
               };
 
@@ -541,8 +541,8 @@ in
                   The one plugin type whose menu publishes `mechanism`, derived rather
                   than authored. `manifest.Target.plugin` (core) reads this to dispatch
                   an output to its owning plugin's executable -- `age-encrypt` runs
-                  `cryptid-plugin-age`, not a package named after the mechanism itself
-                  (ADR-0071 rules that package out on purpose). `null` only when
+                  `cryptid-plugin-age`, not a package named after the mechanism itself,
+                  which is deliberately ruled out. `null` only when
                   `mechanism` names nothing an installed plugin publishes, which
                   `outputAssertions` below refuses before this would ever be read.
                 '';
@@ -557,7 +557,7 @@ in
                 );
                 description = ''
                   Artifact references resolved out of `config`, per the publishing
-                  mechanism's own `references` (ADR-0078). Derived, never authored.
+                  mechanism's own `references`. Derived, never authored.
                 '';
               };
 
@@ -577,8 +577,8 @@ in
     settings = lib.mkOption {
       default = { };
       description = ''
-        Operator-owned severity, governing cryptid's own `verify` findings only
-        (ADR-0036/ADR-0073) -- never a wrapped tool's own stderr.
+        Operator-owned severity, governing cryptid's own `verify` findings only -- never a
+        wrapped tool's own stderr.
       '';
       type = lib.types.submodule {
         options = {
@@ -595,12 +595,11 @@ in
           diagnostics = lib.mkOption {
             default = { };
             description = ''
-              Per-name level for a diagnostic that found something, overriding the level
-              such a finding would otherwise carry. A check that passed keeps its `ok`
-              level and is never levelled up, so softening a diagnostic does not make its
-              successes shout; `off` suppresses the name entirely, passing checks included.
-              The name set is core's own and closed (ADR-0073); an unknown name is refused
-              below rather than silently ignored.
+              Per-name level for a diagnostic that found something. A check that passed
+              keeps its `ok` level, so softening a diagnostic does not make its successes
+              shout; `off` suppresses the name entirely, passing checks included. The name
+              set is core's own and closed: an unknown name is refused below rather than
+              silently ignored.
             '';
             type = lib.types.attrsOf (
               lib.types.enum [

@@ -1,4 +1,4 @@
-# ADR-0036/ADR-0073: the settings block, a known diagnostic levelled by the operator,
+# The settings block, a known diagnostic levelled by the operator,
 # and `warnings-as-errors` -- all optional, none required for a schema to evaluate.
 {
   schemaVersion = 1;

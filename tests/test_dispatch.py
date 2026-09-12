@@ -26,7 +26,7 @@ MANIFEST = {
     "vault": {"provider": "fake"},
     "identities": {"alice": {"meta": {"description": ""}}},
     "credentials": {
-        # `rotationCadence` is mandatory with no default (ADR-0005), so a fixture that
+        # `rotationCadence` is mandatory with no default, so a fixture that
         # omits it is not a schema any evaluator would emit -- and `verify` reads it.
         "alice/primary": {
             "type": "fake",
@@ -55,7 +55,7 @@ MANIFEST_WITH_GROUP = {
         "alice/pair": {
             "materializedBy": "fake",
             # `{"name": ...}` entries, not bare strings: `modules/lib/_schema/schema.nix`
-            # evaluates every group member into an ingredient dict (ADR-0048), and
+            # evaluates every group member into an ingredient dict, and
             # `member_names`-style helpers across the real plugins unwrap it the same
             # way -- a bare-string fixture here would never catch a caller that forgot
             # to.
@@ -946,7 +946,7 @@ class Prove(Plugged):
 
 
 class Cascade(Plugged):
-    """`plan`/`apply` widen to the downstream closure a bare member feeds (ADR-0045)."""
+    """`plan`/`apply` widen to the downstream closure a bare member feeds."""
 
     def setUp(self):
         super().setUp()
@@ -1030,7 +1030,7 @@ class Cascade(Plugged):
 
 
 class Destruction(Plugged):
-    """A destructive step is marked, and named with what it endangers (ADR-0055/0062)."""
+    """A destructive step is marked, and named with what it endangers."""
 
     def setUp(self):
         super().setUp()
@@ -1095,7 +1095,7 @@ class Destruction(Plugged):
 
     def test_a_credential_on_another_applet_is_not_endangered(self):
         # The reset is applet-scoped, so a credential landing on PIV survives an OpenPGP
-        # wipe and saying otherwise is the false alarm ADR-0055 exists to prevent.
+        # wipe and saying otherwise is the false alarm applet-scoping exists to prevent.
         self.answers(actions=DESTRUCTIVE, applet="piv")
 
         _, printed = self.invoke("plan", "yubikey-primary.openpgp")

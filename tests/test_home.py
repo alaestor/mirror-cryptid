@@ -1,7 +1,7 @@
 """The layout invariants: cryptid owns two path levels, and secrets need the vault.
 
-Path placement is derived from an artifact's class and type rather than declared
-(ADR-0023), so the interesting cases are the ones the layout refuses: a name that escapes
+Path placement is derived from an artifact's class and type rather than declared,
+so the interesting cases are the ones the layout refuses: a name that escapes
 its box, and secret material written while `private/` is not there to hold it.
 """
 

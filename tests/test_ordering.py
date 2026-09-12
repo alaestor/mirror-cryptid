@@ -1,5 +1,5 @@
 """`ordering.by_applet`: a resolved target list, grouped by (device, applet) without
-being reshuffled otherwise (ADR-0068).
+being reshuffled otherwise.
 """
 
 from cryptid import manifest, ordering, plugins

@@ -110,8 +110,8 @@ def group_schema(*, gated: bool = False) -> dict:
 
     `mutually-encryptable` is still refused for this plugin at eval time
     (tests/schema/refused/ssh-group-mutually-encryptable.nix) -- it is not on this
-    plugin's menu. `gated` instead selects its own published recipe, `grant-usable`
-    (ADR-0048): every grant in the file proved usable before `apply` commits.
+    plugin's menu. `gated` instead selects its own published recipe, `grant-usable`:
+    every grant in the file proved usable before `apply` commits.
     """
     return {
         "schemaVersion": 1,
@@ -212,7 +212,7 @@ class Describe(Plugin):
         self.assertNotIn("ecdsa-sk", described["algorithms"])
 
     def test_offers_proof_like_every_plugin(self):
-        # `proof` is mandatory (ADR-0043): declining is something this plugin says in the
+        # `proof` is mandatory: declining is something this plugin says in the
         # answer, not something core infers from a missing verb.
         self.assertIn("proof", plugin_ssh.verbs.describe({})["verbs"])
         self.assertIn("proof", plugin_ssh.verbs.VERBS)
@@ -261,7 +261,7 @@ class Plan(Plugin):
         self.assertIsNone(self.public())
 
     def test_the_derive_step_declares_a_capture(self):
-        # ADR-0051: `-y` prints to stdout and has no `-o`, so the printed sequence is only
+        # `-y` prints to stdout and has no `-o`, so the printed sequence is only
         # honest if the disposition is structural rather than left to the summary's prose.
         self.open_vault()
         commands = self.run_verb("plan")["actions"][0]["commands"]
@@ -439,7 +439,6 @@ class Apply(Plugin):
         self.assertEqual(list(self.home.private.rglob("*.staging")), [])
 
     def test_a_key_that_cannot_sign_is_never_committed(self):
-        # ADR-0044: the proof gates the commit, inside the same staging window.
         self.open_vault()
 
         with patch.object(
@@ -589,7 +588,7 @@ class Proof(Plugin):
     def test_a_closed_vault_raises_rather_than_answers(self):
         # An SSH key proves itself by signing, which needs the private half. With the vault
         # shut, `proof` was called without its own declared `vault-unlocked` requirement
-        # met (ADR-0049) — a wrong call, not a fact about the target to answer over.
+        # met — a wrong call, not a fact about the target to answer over.
         self.open_vault()
         self.run_verb("apply")
         shutil.rmtree(self.home.private)
@@ -622,7 +621,7 @@ class Proof(Plugin):
     def test_a_proof_leaves_nothing_on_any_filesystem(self):
         # `ssh-keygen -Y verify` takes paths, not stdin, for both the allowed-signers list
         # and the signature. They are pipes under /dev/fd rather than files, so a proof is
-        # zero-trace the way ADR-0011 asks (docs/plugins.md#where-the-plaintext-goes).
+        # zero-trace: no plaintext reaches any filesystem, even transiently.
         self.open_vault()
         self.run_verb("apply")
         before = sorted(path.name for path in self.secret().files())
@@ -716,7 +715,7 @@ class Group(Plugin):
             self.assertIn(f"# {member}", content)
 
     def test_apply_defers_the_merge_when_a_member_has_no_key_yet(self):
-        """A group is a DAG a member at a time, not a batch (ADR-0045): a member that has
+        """A group is a DAG a member at a time, not a batch: a member that has
         simply never been minted yet defers the merge rather than refusing outright, so
         naming a bare member cascades into this without also aborting that member's own
         mint in the same `apply`.
@@ -886,7 +885,7 @@ class GatedGroup(Plugin):
 
 class NoExpect(unittest.TestCase):
     def test_the_plugin_drives_no_pseudo_terminal(self):
-        """Every `ssh-keygen` input is a flag, a path, or a pipe (ADR-0031).
+        """Every `ssh-keygen` input is a flag, a path, or a pipe.
 
         `ssh-keygen` prompts for exactly one thing — a passphrase — and this plugin never
         asks for one, so nothing here has any business allocating a terminal.
@@ -983,7 +982,7 @@ class Landing(unittest.TestCase):
     `ssh-keygen -t *-sk` and a real `ssh-keygen -t ed25519` underneath it.
 
     Unlike `plugin_age.landing`/`plugin_pgp.landing`'s own `Landing` classes, this does not
-    mock `tool.run` wholesale: no hardware double exists for FIDO2 at all (ADR-0052), but
+    mock `tool.run` wholesale: no hardware double exists for FIDO2 at all, but
     `landing_apply` reads the `.pub` sibling off the filesystem and then runs `sign.round_trip`
     for real (its own `-Y sign`/`-Y verify` calls, also through `tool.run`), so a fake that
     stopped at "was `tool.run` called with the right argv" would never exercise either of
@@ -1303,7 +1302,7 @@ class LandingRecover(Landing):
 
 @unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
 class Fido2StandIn(unittest.TestCase):
-    """Task 05's tier-one recording stand-in (ADR-0052): a real `ssh-keygen` executable on
+    """Task 05's tier-one recording stand-in: a real `ssh-keygen` executable on
     `$PATH` fakes only `-t ed25519-sk`/`-t ecdsa-sk`, the one call this environment cannot
     make against real hardware, and re-dispatches everything else -- the software
     generate, `-y`, `-Y sign`/`-Y verify` `landing_apply`/`sign.round_trip` also run -- to
@@ -1417,7 +1416,7 @@ class Fido2StandIn(unittest.TestCase):
 
     def test_no_secret_reaches_any_calls_argv_or_environment(self):
         # This plugin's own claim (`landing.py`'s module docstring): no PIN or touch ever
-        # travels through this module at all, so the general ADR-0052 leak scan has
+        # travels through this module at all, so the general leak scan has
         # nothing narrower to look for than the word itself never turning up structurally.
         self.seed(fido2_tokens={"default": {"pin_set": True}})
         plugin_ssh.landing.landing_apply(self.request("apply"))

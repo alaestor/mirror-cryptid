@@ -25,7 +25,7 @@ top@{ ... }:
                 mkdir -p "$out/bin"
                 cat > "$out/bin/cryptid-plugin-qrencode" <<'SCRIPT'
                 #!${pkgs.runtimeShell}
-                echo "cryptid-plugin-qrencode: the qrencode mechanism is published but not yet implemented (plan/12-sealing-host-material)" >&2
+                echo "cryptid-plugin-qrencode: the qrencode mechanism is published but not yet implemented" >&2
                 exit 1
                 SCRIPT
                 chmod +x "$out/bin/cryptid-plugin-qrencode"

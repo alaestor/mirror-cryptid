@@ -1,4 +1,4 @@
-# ADR-0008's break-glass story, wired the way task 05's checklist names it: a `hardware`
+# A break-glass setup: a `hardware`
 # ssh credential's `meta.recovery` names an ordinary `offline` ssh credential, the operator's
 # way in when the token is gone. Nothing checks the name -- `dangling-meta-recovery.nix`
 # already proves that generically -- so what this fixture proves instead is that ssh has no

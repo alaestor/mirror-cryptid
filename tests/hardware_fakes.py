@@ -1,4 +1,4 @@
-"""Tier one of ADR-0052: recording stand-ins for the pinned hardware tools -- `ykman`,
+"""Tier one: recording stand-ins for the pinned hardware tools -- `ykman`,
 `oct`, and `age-plugin-yubikey` -- on `$PATH` under their own names, in the same spirit as
 `tests/fakes.py`'s plugin double but pointed at a different boundary. They prove claims
 about *cryptid*: that invocations are well-formed for the pinned CLI shape, that
@@ -393,7 +393,7 @@ class HardwareDoubles(unittest.TestCase):
         return records
 
     def assert_no_leak(self, secrets: list[str]) -> None:
-        """The general scan ADR-0052 asks for: none of `secrets` may appear in any
+        """The general leak scan: none of `secrets` may appear in any
         logged invocation's argv or environment, or anywhere on disk under `self.root`
         other than the harness's own log and state files, for *any* call -- not just the
         ones a test happened to assert against directly."""

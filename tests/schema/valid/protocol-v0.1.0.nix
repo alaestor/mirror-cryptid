@@ -11,7 +11,7 @@
   settings = {
     warnings-as-errors = false;
     diagnostics = {
-      # A hardware credential whose only copy is on one token (ADR-0070). Deliberately
+      # A hardware credential whose only copy is on one token. Deliberately
       # `warn` and not `error`: the offline primary below is this protocol's answer to it.
       sole-certifier = "warn";
       rotation-overdue = "warn";
@@ -179,12 +179,12 @@
   };
 
   landings = {
-    # `generate-on-card` is refused here (ADR-0075): a resident signing subkey needs an
+    # `generate-on-card` is refused here: a resident signing subkey needs an
     # embedded backsig only the subkey's own secret can author, and `sq` cannot make that
     # true for material an offline `alice/primary` never shared a place with. `copy-to-card`
     # mints the subkey in the vault under the offline primary -- where both secrets really
     # are co-resident for the moment binding is possible -- then stages a copy onto the
-    # token; the vault keeps its own copy rather than ever destroying it (ADR-0065), so this
+    # token; the vault keeps its own copy rather than ever destroying it, so this
     # is strictly more recoverable than `generate-on-card` was, at the cost of the subkey's
     # secret existing somewhere besides the token.
     "alice/card-sign"."yubikey-primary" = {
@@ -192,8 +192,8 @@
       config.touchPolicy = "Cached";
     };
     # `generate-on-card` only ever mints jointly with its `certifiedBy` primary's own
-    # landing (ADR-0075/ADR-0076's co-residency, `plugin_pgp.landing`'s own docstring) --
-    # `alice/primary` is `offline` and declares no landing of its own, so nothing ever
+    # landing: `plugin_pgp.landing` requires co-residency. `alice/primary` is `offline`
+    # and declares no landing of its own, so nothing ever
     # lands the SIG slot that a joint generate needs. `copy-to-card` has no such
     # dependency (it stages the vault-resident subkey the offline primary already
     # certified), the same reasoning `alice/card-sign` above already follows.
@@ -245,7 +245,7 @@
   };
 
   outputs = {
-    # ADR-0071: the host subkey, age-encrypted so it can leave the vault at all. The one
+    # The host subkey, age-encrypted so it can leave the vault at all. The one
     # step that moves private material out, and therefore one cryptid plans and proves.
     #
     # The deployment story this models, end to end:

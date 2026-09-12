@@ -1,4 +1,4 @@
-# ADR-0070: a certification primary may itself be `hardware`-exposure, the same policy
+# A certification primary may itself be `hardware`-exposure, the same policy
 # choice `exposure` already lets any other credential make. `oct admin generate` mints it
 # straight onto the applet; nothing here mints anything offline.
 {

@@ -1,4 +1,4 @@
-# A plugin reference (ADR-0040) folds into the same dependency graph an output's
+# A plugin reference folds into the same dependency graph an output's
 # `inputs` does, so a cycle through credentials is refused exactly like one through
 # outputs -- credentials just didn't have edges to cycle through before this mechanism.
 {

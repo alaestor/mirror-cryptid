@@ -105,7 +105,7 @@ SUBKEY_TARGET = "alice/primary-encrypt"
 
 
 def subkey(certified_by: str, purpose: str = "encryption") -> dict:
-    """A sign/encrypt/authenticate subkey credential (ADR-0070), shaped like `credential`
+    """A sign/encrypt/authenticate subkey credential, shaped like `credential`
     above rather than `FALLBACK`'s primary — `certifiedBy` is its one distinguishing
     attribute, and it carries no `userids` of its own."""
     return {
@@ -242,7 +242,7 @@ class Describe(Plugin):
         self.assertIn("ed25519", described["algorithms"])
 
     def test_offers_proof_like_every_plugin(self):
-        # `proof` is mandatory (ADR-0043): declining is something PGP says in the answer,
+        # `proof` is mandatory: declining is something PGP says in the answer,
         # not something core infers from a missing verb.
         self.assertIn("proof", plugin_pgp.verbs.describe({})["verbs"])
         self.assertIn("proof", plugin_pgp.verbs.VERBS)
@@ -254,7 +254,7 @@ class Describe(Plugin):
         self.assertEqual(sorted(artifacts["public"]), ["cert.pgp"])
 
     def test_the_plan_apply_proof_ceiling_covers_a_landings_pin_too(self):
-        # ADR-0049: one ceiling per verb, over any target kind — a lone credential's
+        # One ceiling per verb, over any target kind — a lone credential's
         # `plan`/`apply` never spends a PIN, but a landing's does (`landing.landing_plan`/
         # `landing_apply`/`landing_proof`), so the ceiling this ships has to cover both
         # shapes at once rather than only the credential one.
@@ -269,7 +269,7 @@ class Describe(Plugin):
             self.assertIn("pin", kinds)
 
     def test_names_the_applet_a_landing_lands_on(self):
-        # `plugins.applet` reads this to scope a reset's blast radius (ADR-0055); a card
+        # `plugins.applet` reads this to scope a reset's blast radius; a card
         # subkey lives on the OpenPGP applet, and a missing key here would make it
         # invisible to a PIV or FIDO2 reset's endangerment enumeration.
         self.assertEqual(plugin_pgp.verbs.describe({})["applet"], "openpgp")
@@ -333,7 +333,7 @@ class Scope(Plugin):
         return str(refusal.exception)
 
     def test_a_subkey_naming_no_primary(self):
-        # ADR-0070: a sign/encrypt/authenticate subkey is minted under a named
+        # A sign/encrypt/authenticate subkey is minted under a named
         # `certifiedBy` primary; naming none leaves nothing to bind it to.
         self.assertIn("certifiedBy", self.refuses(purpose="signing"))
 
@@ -353,7 +353,7 @@ class Scope(Plugin):
 
     def test_an_expiry_in_no_recognized_duration(self):
         # `expiry` reads cryptid's own duration grammar (the same words `rotationCadence`
-        # does, ADR-0038), not `sq`'s -- a value in neither grammar is this plugin's own
+        # does), not `sq`'s -- a value in neither grammar is this plugin's own
         # refusal to make, before ever reaching for `sq`.
         self.assertIn("expiry", self.refuses(expiry="3 months"))
 
@@ -442,7 +442,7 @@ class Apply(Plugin):
             self.run_verb("apply")
 
     def test_a_failing_selftest_refuses_before_minting(self):
-        # ADR-0018's gate: generative work does not proceed on an unproven toolchain, and
+        # Generative work does not proceed on an unproven toolchain, and
         # refusing has to leave nothing behind.
         broken = plugin_pgp.scope.selftest.Result(
             "sq.key-generate", plugin_pgp.scope.selftest.Status.FAIL, "sq exited 1"
@@ -531,7 +531,7 @@ class Reconciliation(Plugin):
 
 @unittest.skipUnless(have_sq(), "sq is not on PATH")
 class Subkey(Plugin):
-    """ADR-0070's second half: an `offline` subkey minted under a vault-resident primary."""
+    """The second half of the sign/encrypt/authenticate story: an `offline` subkey minted under a vault-resident primary."""
 
     def setUp(self):
         super().setUp()
@@ -645,7 +645,7 @@ class HostResidentSubkey(Plugin):
 
 
 class HardwarePrimary(Plugin):
-    """ADR-0070: a `hardware`-exposure certification primary. Its material comes only from
+    """A `hardware`-exposure certification primary. Its material comes only from
     a landing's `oct admin generate`, so this module's `plan`/`apply` have nothing to mint
     and say so without reaching for `sq` at all — no `have_sq()` gate needed."""
 
@@ -697,7 +697,7 @@ class HardwarePrimary(Plugin):
 
 
 class HardwareSubkey(Plugin):
-    """ADR-0070: a `hardware`-exposure sign/encrypt/authenticate subkey. Its material
+    """A `hardware`-exposure sign/encrypt/authenticate subkey. Its material
     comes only from a landing's `generate-on-card`/`copy-to-card`, so this module's
     `plan`/`apply` have nothing to mint and say so without reaching for `sq` at all —
     mirrors `HardwarePrimary` above, no `have_sq()` gate needed."""
@@ -774,8 +774,7 @@ class Probe(Plugin):
 
     def test_a_missing_secret_key_is_a_finding(self):
         # The certificate exists but `key.pgp` does not: whether that is a problem is this
-        # plugin's own judgment to form, not a fact `verify` would otherwise let go unread
-        # (ADR-0038, artifact-model.md#known-gaps-and-a-future-rework-of-verify).
+        # plugin's own judgment to form, not a fact `verify` would otherwise let go unread.
         (self.secret().path / plugin_pgp.constants.KEY).unlink()
 
         findings = self.run_verb("probe")["findings"]
@@ -804,7 +803,7 @@ class Probe(Plugin):
 
 @unittest.skipUnless(have_sq(), "sq is not on PATH")
 class Judgment(Plugin):
-    """`algorithm` and `expiry` are this plugin's own to judge (ADR-0038), so `probe`
+    """`algorithm` and `expiry` are this plugin's own to judge, so `probe`
     returns them as `findings` rather than leaving `verify` to compare against `facts`.
 
     Driven through `run_verb` rather than through core, so patching this module's own
@@ -895,7 +894,7 @@ class Export(Plugin):
 
 
 class Proof(Plugin):
-    """PGP answers `not-applicable` for a lone credential or a group (ADR-0043) -- a
+    """PGP answers `not-applicable` for a lone credential or a group -- a
     landing is the one shape with a real joint operation, and gets a real answer instead
     (`LandingProof`, below)."""
 
@@ -1009,7 +1008,7 @@ class Group(Plugin):
         self.assertEqual(len(observed["fingerprints"]), len(GROUP_MEMBERS))
 
     def test_apply_defers_the_merge_when_a_member_has_no_certificate_yet(self):
-        """A group is a DAG a member at a time, not a batch (ADR-0045): a member that has
+        """A group is a DAG a member at a time, not a batch: a member that has
         simply never been minted yet defers the merge rather than refusing outright, so
         naming a bare member cascades into this without also aborting that member's own
         mint in the same `apply`.
@@ -1122,7 +1121,7 @@ def mechanism_schema() -> dict:
 @unittest.skipUnless(have_sq(), "sq is not on PATH")
 class Mechanism(Plugin):
     """`pgp-revoke`: an `outputs`-kind target, dispatched through `mechanism.py` rather
-    than `mint.py`/`group.py` (ADR-0080/ADR-0078)."""
+    than `mint.py`/`group.py`."""
 
     def setUp(self):
         super().setUp()
@@ -1499,8 +1498,8 @@ LANDING_USERIDS = ["Alice Adams <alice@example.org>"]
 
 def landing_schema() -> dict:
     """A certification primary (`alice/primary`, the SIG slot) and its encryption subkey
-    (`alice/card-decrypt`, DEC), co-resident on the same device -- the shape ADR-0075/
-    ADR-0076 correlate through `certifiedBy`, not through matching `userids`. Built by
+    (`alice/card-decrypt`, DEC), co-resident on the same device -- a shape correlated
+    through `certifiedBy`, not through matching `userids`. Built by
     hand rather than through `landing-pgp.nix`, which declares only one credential and a
     `null` serial (schema.md's `serial` follows the device, and that fixture's
     `devices.yubikey-primary` declares none)."""
@@ -1607,7 +1606,7 @@ class LandingFixtures:
     def declare_copy_to_card(self) -> None:
         """`alice/card-auth`: an `authentication` subkey, `offline` exposure -- vault-
         resident, certified by `alice/primary` -- landed on `LANDING_DEVICE` through
-        `copy-to-card` rather than `generate-on-card` (ADR-0064/0065/0075)."""
+        `copy-to-card` rather than `generate-on-card`."""
         self.schema["credentials"]["alice/card-auth"] = {
             "type": "pgp",
             "purpose": "authentication",
@@ -1677,11 +1676,11 @@ class LandingFixtures:
 
 
 class Landing(LandingFixtures, Plugin):
-    """`landings`-kind `plan`/`apply`/`probe` (ADR-0064/0065), driven against a mocked
+    """`landings`-kind `plan`/`apply`/`probe`, driven against a mocked
     `oct` -- there is no hardware double reachable from a unit run, so `tool.oct`/
     `tool.run`/`tool.run_fd_paths` stand in, the same idiom `Tool`'s own mocks use in
     `test_plugin_yubikey.py` for `ykman`. Covers the certification-primary-mints-the-
-    keyset design ADR-0075/ADR-0076 settled on.
+    keyset design.
     """
 
     def test_resolve_identifier_matches_by_serial(self):
@@ -1777,7 +1776,7 @@ class Landing(LandingFixtures, Plugin):
         self.assertEqual(record["fingerprint"], after["signature_key"]["fingerprint"])
         self.assertEqual(record["touch_policy"], "Cached")
 
-        # Task 15: `export` is touchless (ADR-0049's ceiling) and has no PIN to spend
+        # Task 15: `export` is touchless (a describe-time ceiling) and has no PIN to spend
         # reconstructing a certificate live the way `landing_proof`'s own `oct pubkey`
         # readback does -- so `oct admin generate --output`'s own certificate must be
         # persisted into the landing's public generation as `cert.pgp`, not discarded,
@@ -1824,7 +1823,7 @@ class Landing(LandingFixtures, Plugin):
 
     def test_a_populated_slot_with_no_record_is_adopted_without_regenerating(self):
         fingerprint = "SIG0000000000000000000000000000000000AA"
-        # ADR-0044's gate now covers `adopt` too, so this landing's own proof runs --
+        # The proof gate now covers `adopt` too, so this landing's own proof runs --
         # it needs the User PIN (for `oct pubkey`/`oct sign`) even though adoption
         # itself writes nothing to the card.
         secrets, _ = plugins.deliver({f"pin:{LANDING_DEVICE}.openpgp.user": b"123456"})
@@ -1883,7 +1882,7 @@ class Landing(LandingFixtures, Plugin):
         # SIG is empty; DEC's own slot is already populated, and unrecorded. The primary's
         # `generate` would write DEC too (`--no-dec` follows from `keyset_members`, which
         # sees `alice/card-decrypt` declared here), so `apply`/`plan` refuse outright
-        # rather than overwrite material cryptid did not put there (ADR-0076).
+        # rather than overwrite material cryptid did not put there.
         dec_fingerprint = "DEC0000000000000000000000000000000000BB"
 
         with self.mock_oct({0: {"decryption_key": landing_slot(dec_fingerprint)}}):
@@ -1895,7 +1894,7 @@ class Landing(LandingFixtures, Plugin):
 
     def test_a_subkey_landing_never_mints_on_an_empty_slot(self):
         # `alice/card-decrypt` can adopt or drift, but it never calls `generate` itself
-        # (ADR-0076) -- an empty slot with nothing else to do is a refusal, not a plan.
+        # -- an empty slot with nothing else to do is a refusal, not a plan.
         with self.mock_oct({0: {}}):
             with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
                 self.run_verb("plan", "alice/card-decrypt/yubikey-primary")
@@ -1928,8 +1927,8 @@ class Landing(LandingFixtures, Plugin):
     def test_check_landing_scope_accepts_a_signing_purpose_copy_to_card_landing(self):
         # `sq` cannot author the embedded backsig `generate-on-card` would need, but
         # `copy-to-card` mints the subkey in the vault under an offline primary first --
-        # both secrets are in the room at that moment, so the backsig is no obstacle
-        # (ADR-0075). This is the shape `protocol-v0.1.0.nix`'s `alice/card-sign` uses.
+        # both secrets are in the room at that moment, so the backsig is no obstacle.
+        # This is the shape `protocol-v0.1.0.nix`'s `alice/card-sign` uses.
         self.schema["credentials"]["alice/card-sign"] = {
             "type": "pgp",
             "purpose": "signing",
@@ -1975,7 +1974,7 @@ class Landing(LandingFixtures, Plugin):
 
     def test_probe_reports_an_undeclared_key_on_a_sibling_slot(self):
         # AUT is populated but no landing on this device declares an authentication
-        # credential -- `alice/primary`'s own probe should surface it (ADR-0076), since it
+        # credential -- `alice/primary`'s own probe should surface it, since it
         # is the only `certification`-purpose landing on the device.
         sig_fingerprint = "SIG0000000000000000000000000000000000AA"
         self.seed_record("alice/primary/yubikey-primary", sig_fingerprint)
@@ -2055,7 +2054,7 @@ class Landing(LandingFixtures, Plugin):
 
         self.assertEqual(planned["actions"][0]["kind"], "derived")
         self.assertIn("copy", planned["actions"][0]["summary"])
-        # The import itself needs no User PIN, but ADR-0044's proof gate now runs
+        # The import itself needs no User PIN, but the proof gate now runs
         # after `import` completes and does -- `requires` carries it regardless.
         self.assertIn({"pin": f"{LANDING_DEVICE}.openpgp.user"}, planned["requires"])
 
@@ -2084,8 +2083,8 @@ class Landing(LandingFixtures, Plugin):
 
         # This is the `copy-to-card` (AUT) shape: `landing_proof` reads binding from the
         # vault-resident certificate rather than `oct pubkey` (the certifying primary is
-        # `offline`, not co-resident -- ADR-0075), and AUT skips the functional check
-        # (ADR-0077) -- so `import` itself is the only call `run_fd_paths` sees.
+        # `offline`, not co-resident), and AUT skips the functional check
+        # -- so `import` itself is the only call `run_fd_paths` sees.
         argv = run_fd_paths.call_args_list[0].args[0]
         self.assertIn("import", argv)
         self.assertIn("--aut-fp", argv)
@@ -2127,7 +2126,7 @@ class Landing(LandingFixtures, Plugin):
 
 
 class LandingProof(LandingFixtures, Plugin):
-    """`landing_proof` itself (ADR-0030), called directly via `verbs.proof` rather than
+    """`landing_proof` itself, called directly via `verbs.proof` rather than
     through `apply`'s own gate -- `Landing`'s own `apply`/`plan` tests above only ever
     exercise `landing_proof` as a side effect of the gate; these drive it head-on."""
 
@@ -2180,7 +2179,7 @@ class LandingProof(LandingFixtures, Plugin):
 
     def test_authentication_gets_binding_only(self):
         # `alice/card-auth` is `copy-to-card`, so its certifying primary is `offline`
-        # rather than co-resident (ADR-0075) -- binding reads the credential's own
+        # rather than co-resident -- binding reads the credential's own
         # vault-resident certificate (`mint_subkey`'s real, already-made self-signature)
         # instead of asking the card to reconstruct one, since there is no primary
         # secret on this card to do that reconstruction with.
@@ -2353,7 +2352,7 @@ class LandingProof(LandingFixtures, Plugin):
 
 
 class LandingRecover(LandingFixtures, Plugin):
-    """`landing_recover` (ADR-0032/task 06): PIN-less, `oct status`-only, no vault
+    """`landing_recover` (task 06): PIN-less, `oct status`-only, no vault
     artifact of its own to name unlike a lone credential's `recover`."""
 
     def test_nothing_landed_says_so_plainly(self):

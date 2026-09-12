@@ -13,7 +13,7 @@ from fakes import Plugged
 
 
 class TierSelection(unittest.TestCase):
-    """`eligible_tier` is a pure function of a verb's `describe` ceiling, per ADR-0049 —
+    """`eligible_tier` is a pure function of a verb's `describe` ceiling --
     never hardcoded, never read off `plan`."""
 
     def test_vault_only_is_the_fake_tier(self):
@@ -233,9 +233,9 @@ class TierRegistration(unittest.TestCase):
         self.assertEqual(conformance.tiers_from_env({}), frozenset())
 
     def test_an_output_fixture_dispatches_through_its_mechanisms_owner(self):
-        # `type` names the transformed artifact's plugin (path derivation, ADR-0023); the
+        # `type` names the transformed artifact's plugin (path derivation); the
         # harness has to run the plugin that *owns the mechanism* the fixture is actually
-        # about, named by `plugin` (ADR-0078) -- not `mechanism` itself, since
+        # about, named by `plugin` -- not `mechanism` itself, since
         # `pgp-paperkey` is not an executable name.
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "fixture.json"

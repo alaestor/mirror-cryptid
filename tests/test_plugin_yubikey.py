@@ -343,8 +343,8 @@ class PlanAndApply(unittest.TestCase):
 
     def test_plan_resets_when_the_declared_role_set_has_drifted(self):
         # Only "admin" is on file, but the declaration names "admin" and "user" both --
-        # a different role set than what is provisioned, so ADR-0056 says reset, not
-        # refuse (a reset mints over a secret that is sitting right there).
+        # a different role set than what is provisioned, so this resets, not
+        # refuses (a reset mints over a secret that is sitting right there).
         self.home.private.mkdir(exist_ok=True)
         artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
         with generations.stage(artifact) as staged:
@@ -382,7 +382,7 @@ class PlanAndApply(unittest.TestCase):
         self.assertIn({"new-pin": "yubikey-primary.openpgp.admin"}, answer["requires"])
         self.assertIn("rotate", answer["actions"][0]["summary"])
         self.assertNotIn("factory-reset", str(answer["actions"][0]["commands"]))
-        # A rotation leaves the applet's contents alone (ADR-0056), so nothing is
+        # A rotation leaves the applet's contents alone, so nothing is
         # endangered and core has nothing to enumerate.
         self.assertNotIn("destructive", answer["actions"][0])
 
@@ -491,7 +491,7 @@ class PlanAndApply(unittest.TestCase):
     def test_apply_refuses_a_producer_output_that_fails_the_published_constraint(self):
         # The deferred 4th schema refusal (plan/08's task list, item 3): a producer's
         # output is unknowable until it runs, so this is checked at the top of `apply`,
-        # never at `plan` time (ADR-0059).
+        # never at `plan` time.
         self.home.private.mkdir(exist_ok=True)
 
         with patch.object(

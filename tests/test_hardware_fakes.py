@@ -1,4 +1,4 @@
-"""Tier one of ADR-0052, self-tested (plan/07/02): the recording stand-ins are real
+"""Tier one, self-tested (plan/07/02): the recording stand-ins are real
 executables driving `plugin_yubikey`'s actual subprocess plumbing (`tool.py`,
 `provision.py`), not a Python-level mock of it. What each test proves is named in its own
 docstring, matching the claims list in the task file.

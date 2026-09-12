@@ -1,5 +1,5 @@
 # A PIN with no producer selected -- neither `prompt` nor `command` -- has no default
-# spelling (ADR-0059).
+# spelling.
 {
   schemaVersion = 1;
   vault.provider = "luks";

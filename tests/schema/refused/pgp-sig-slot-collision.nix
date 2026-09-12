@@ -1,4 +1,4 @@
-# ADR-0070: the OpenPGP applet's SIG slot holds one key. A hardware-exposure
+# The OpenPGP applet's SIG slot holds one key. A hardware-exposure
 # certification primary and a signing-purpose subkey cannot both land on the same
 # device -- `oct admin generate` mints SIG unconditionally, so either one would remint the
 # other as a side effect. Unrepresentable, refused at evaluation rather than offered as a

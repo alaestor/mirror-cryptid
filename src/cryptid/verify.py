@@ -405,15 +405,9 @@ def check(target: Target, manifest: Manifest, home: Home) -> list[Finding]:
 def leveled(findings: list[Finding], diagnostics: dict[str, str]) -> list[Finding]:
     """`settings.diagnostics.<name>` levels a finding that found something; `off` drops it.
 
-    A check reports itself whether or not it found anything, and both halves carry the
-    diagnostic's name -- `rotation-overdue` says "within its cadence" under the same name it
-    says "past its cadence". Only the half that found something is the diagnostic firing, so
-    an `ok` finding keeps its level: levelling it would relabel a passing check as the very
-    problem the operator was tuning the severity of, and leave them unable to soften a
-    diagnostic without also making its successes shout.
-
-    `off` still drops an `ok` finding, because silencing a diagnostic means silencing its
-    remarks too, not just its complaints.
+    A check reports itself pass or fail under one name, so levelling an `ok` finding would
+    relabel a passing check as the problem the operator was tuning the severity of. `off`
+    drops it anyway: silencing a diagnostic silences its remarks along with its complaints.
     """
     leveled_findings = []
 

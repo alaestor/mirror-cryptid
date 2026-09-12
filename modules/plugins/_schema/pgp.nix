@@ -15,8 +15,8 @@
         type = lib.types.str;
         description = ''
           The concrete curve or key type, in this plugin's own vocabulary. Only this
-          plugin interprets it — equality across two curve names is a coincidence of
-          spelling, not compatibility (ADR-0038) — so it lives here rather than in the
+          plugin interprets it, equality across two curve names is a coincidence of
+          spelling, not compatibility, so it lives here rather than in the
           shared base. See schema.md's "Algorithm compatibility".
         '';
       };
@@ -37,8 +37,8 @@
         default = [ ];
         description = ''
           The user IDs a primary key is certified under. PGP-native and read only by this
-          plugin, so it lives under `config` rather than the shared base
-          (ADR-0039). Meaningless on a sign/encrypt/authenticate subkey — it wears the
+          plugin, so it lives under `config` rather than the shared base.
+          Meaningless on a sign/encrypt/authenticate subkey — it wears the
           identities its `certifiedBy` primary already carries — so it defaults empty
           rather than being mandatory for every `pgp` credential.
         '';
@@ -49,9 +49,9 @@
         default = null;
         description = ''
           The certification primary that certifies this subkey, named rather than
-          declared twice (ADR-0070). Set only on a sign/encrypt/authenticate subkey; a
+          declared twice. Set only on a sign/encrypt/authenticate subkey; a
           certification primary names none. Resolved and validated by core through
-          `references` below, folded into the one dependency graph ADR-0040 describes.
+          `references` below, folded into the one dependency graph.
         '';
       };
     };
@@ -128,7 +128,7 @@
           "Cached"
         ];
         description = ''
-          `oct`'s own touch-policy vocabulary for this slot (ADR-0066). Mandatory, no
+          `oct`'s own touch-policy vocabulary for this slot. Mandatory, no
           default -- every value here is a real, distinct policy `oct` enforces
           differently, and inventing a default would be cryptid picking a security
           posture the operator never declared.
@@ -192,8 +192,8 @@
           )
       ) pgpCredentialNames;
 
-      # On-card material appears only when a primary's own landing mints the keyset
-      # (ADR-0076), so a subkey landed `generate-on-card` onto a token no primary mints on
+      # On-card material appears only when a primary's own landing mints the keyset,
+      # so a subkey landed `generate-on-card` onto a token no primary mints on
       # names a slot nothing will ever fill.
       mintingDevices = lib.concatMap (
         name:
@@ -279,11 +279,11 @@
         }) sigCollisions
         ++ map (collision: {
           assertion = false;
-          message = "credential '${collision.name}' is a signing subkey naming `certifiedBy` primary '${collision.certifiedBy}', but is not co-resident with it: it carries a `generate-on-card` landing on device '${collision.deviceName}', and '${collision.certifiedBy}' names no `generate-on-card` landing on that same device (ADR-0075). Land '${collision.certifiedBy}' on '${collision.deviceName}' with `generate-on-card` too, or land '${collision.name}' with `copy-to-card` under a vault-resident '${collision.certifiedBy}' instead.";
+          message = "credential '${collision.name}' is a signing subkey naming `certifiedBy` primary '${collision.certifiedBy}', but is not co-resident with it: it carries a `generate-on-card` landing on device '${collision.deviceName}', and '${collision.certifiedBy}' names no `generate-on-card` landing on that same device. Land '${collision.certifiedBy}' on '${collision.deviceName}' with `generate-on-card` too, or land '${collision.name}' with `copy-to-card` under a vault-resident '${collision.certifiedBy}' instead.";
         }) generateOnCardCollisions
         ++ map (collision: {
           assertion = false;
-          message = "credential '${collision.name}' carries a `generate-on-card` landing on device '${collision.deviceName}', but no certification primary is landed there with `generate-on-card`. On-card material appears only when a primary's landing mints the whole keyset (ADR-0076), so that slot has nothing to fill it. Land the primary on '${collision.deviceName}' with `generate-on-card`, or land '${collision.name}' with `copy-to-card`.";
+          message = "credential '${collision.name}' carries a `generate-on-card` landing on device '${collision.deviceName}', but no certification primary is landed there with `generate-on-card`. On-card material appears only when a primary's landing mints the whole keyset, so that slot has nothing to fill it. Land the primary on '${collision.deviceName}' with `generate-on-card`, or land '${collision.name}' with `copy-to-card`.";
         }) unmintableOnCard
         ++ certifyAssertions;
     };

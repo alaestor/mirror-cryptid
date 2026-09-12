@@ -1,6 +1,6 @@
 # The device declaration language in full: serial, a provisioned applet with policy
 # fields cryptid invents no vocabulary for, a disabled transport that does not strand
-# the applet, and both PIN-producer spellings (ADR-0054/0055/0059).
+# the applet, and both PIN-producer spellings.
 {
   schemaVersion = 1;
   vault.provider = "luks";

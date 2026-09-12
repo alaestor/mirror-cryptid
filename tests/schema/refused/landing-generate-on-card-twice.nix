@@ -1,5 +1,5 @@
 # At most one landing of a credential may select `generate-on-card`: generating on-card
-# twice mints two different keys wearing one name (ADR-0065).
+# twice mints two different keys wearing one name.
 {
   schemaVersion = 1;
   vault.provider = "luks";

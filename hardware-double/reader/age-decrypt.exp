@@ -16,7 +16,7 @@
 #
 # Requires `age` (and, transitively, `age-plugin-yubikey` on `$PATH`) already pointed at
 # the double -- run inside `hardware-double-harness -- hardware-double-reader -- ...`,
-# same as any other real-tool invocation against it (docs/tooling.md).
+# same as any other real-tool invocation against it.
 #
 # Exit status mirrors `age`'s own: 0 on a clean decrypt, non-zero (with the transcript
 # already on stdout, since expect doesn't swallow it) on anything else -- a refused PIN,

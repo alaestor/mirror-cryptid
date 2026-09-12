@@ -257,7 +257,7 @@ class OpenPGPTouchPolicy(unittest.TestCase):
         present = dict(decode_tlv(discretionary))
         self.assertEqual(present[0xD6], fixed)
         # Untouched slots stay at the default -- `oct admin touch` scopes to one slot
-        # at a time (ADR-0066), never all three.
+        # at a time, never all three.
         self.assertEqual(present[0xD7], bytes([0x00, 0x00]))
 
     def test_put_data_requires_admin_pin(self):

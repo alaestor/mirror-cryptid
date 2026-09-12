@@ -40,7 +40,7 @@ if os.environ.get("FAKE_GIBBERISH") == verb:
 
 requires = json.loads(os.environ.get("FAKE_REQUIRES", "[]"))
 
-# `describe`'s `requires` is a per-verb ceiling (ADR-0049), shaped as a dict rather than
+# `describe`'s `requires` is a per-verb ceiling, shaped as a dict rather than
 # the flat list every other verb's answer carries. Whatever this run is told to require,
 # the fake declares as the ceiling for every verb, so core's precheck against it never
 # trips over a fixture that never claimed otherwise.
@@ -121,7 +121,7 @@ class Plugged(unittest.TestCase):
 
         if applet is not None:
             # `describe`'s landing applet: the half of the endangered-credentials join
-            # that belongs to the credential plugin (ADR-0055).
+            # that belongs to the credential plugin.
             settings["FAKE_APPLET"] = applet
 
         if proof is not None:

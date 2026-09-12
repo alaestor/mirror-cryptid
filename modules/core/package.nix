@@ -46,7 +46,7 @@ top@{ ... }:
         description = ''
           The pinned toolchain, keyed by the binary name cryptid invokes. Pinning lives
           here, in how the build composes `$PATH`; cryptid's own code only ever performs
-          an ordinary lookup by name. See docs/tooling.md.
+          an ordinary lookup by name.
         '';
       };
 
@@ -56,7 +56,7 @@ top@{ ... }:
           The generated schema evaluator: the composed plugin and backend sets, baked in,
           against which any schema file is checked. `cryptid`'s own wrapper points
           `CRYPTID_SCHEMA_EVALUATOR` at it, and `checks.unit` shells out to the same
-          derivation so it exercises the real runtime path (ADR-0041).
+          derivation so it exercises the real runtime path.
         '';
       };
 

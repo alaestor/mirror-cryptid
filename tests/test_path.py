@@ -1,4 +1,4 @@
-"""`path`: a target's one file, joined onto one generation (ADR-0079/ADR-0080).
+"""`path`: a target's one file, joined onto one generation.
 
 No plugin runs here -- `path` never asks one, so the box under test is built by hand with
 `generations.stage`, exactly the acceptance test `test_generations.py` already holds

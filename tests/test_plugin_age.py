@@ -5,10 +5,9 @@ Nothing here is faked, for the same reason `test_plugin_pgp.py` fakes nothing: `
 and no hardware, and the whole point of this plugin is what the tool actually produces.
 
 This file deliberately does not import from or subclass `test_plugin_pgp.py`. The two
-plugins' tests look alike on purpose — the duplication is the evidence
-`plan/05-age-and-joint-operations/04-the-age-plugin.md` and `docs/plugins.md`'s YAGNI
-warning argue from, not something to collapse behind a shared helper before a third plugin
-earns one.
+plugins' tests look alike on purpose — two similar plugins are not yet evidence of a
+shared abstraction, and collapsing them behind a helper before a third plugin earns one
+would couple each plugin's tests to the others'.
 
 The manifest under test is the real one where the check provides it, following
 `test_plugin_pgp.py`'s own pattern: `checks.unit` evaluates `tests/schema/valid/full.nix`
@@ -204,7 +203,7 @@ class Describe(Plugin):
         self.assertIn("mlkem768x25519", described["algorithms"])
 
     def test_offers_proof_like_every_plugin(self):
-        # `proof` is mandatory (ADR-0043): declining is something age says in the answer,
+        # `proof` is mandatory: declining is something age says in the answer,
         # not something core infers from a missing verb.
         self.assertIn("proof", plugin_age.verbs.describe({})["verbs"])
         self.assertIn("proof", plugin_age.verbs.VERBS)
@@ -363,7 +362,7 @@ class Apply(Plugin):
             self.run_verb("apply")
 
     def test_a_failing_selftest_refuses_before_minting(self):
-        # ADR-0018's gate: generative work does not proceed on an unproven toolchain, and
+        # Generative work does not proceed on an unproven toolchain, and
         # refusing has to leave nothing behind.
         broken = plugin_age.scope.selftest.Result(
             "age.keygen", plugin_age.scope.selftest.Status.FAIL, "age-keygen exited 1"
@@ -390,7 +389,7 @@ class Apply(Plugin):
         self.assertIsNone(self.secret())
 
     def test_a_proof_gated_apply_refuses_and_leaves_zero_trace(self):
-        # ADR-0044: apply proof-gates its own commit. A failed round trip has to raise
+        # `apply` proof-gates its own commit. A failed round trip has to raise
         # before either half's staging directory commits, and the `generations.stage()`
         # context manager's own exception handling wipes the staging dir behind it — so a
         # failed proof leaves zero trace, not a half-minted generation.
@@ -493,7 +492,7 @@ class Probe(Plugin):
 
     def test_a_missing_identity_is_a_finding(self):
         # The recipient exists but `identity.txt` does not: whose judgment this is is this
-        # plugin's own (ADR-0038), not something `verify` would otherwise let go unread.
+        # plugin's own, not something `verify` would otherwise let go unread.
         (self.secret().path / "identity.txt").unlink()
 
         findings = self.run_verb("probe")["findings"]
@@ -520,7 +519,7 @@ class Probe(Plugin):
 
 @unittest.skipUnless(have_age(), "age is not on PATH")
 class Judgment(Plugin):
-    """`algorithm` is this plugin's own to judge (ADR-0038), so `probe` returns it as a
+    """`algorithm` is this plugin's own to judge, so `probe` returns it as a
     `finding` rather than leaving `verify` to compare against `facts`.
     """
 
@@ -580,7 +579,7 @@ class Export(Plugin):
 
 class Proof(Plugin):
     def test_a_group_target_answers_failed_before_materialization(self):
-        # `proof` is mandatory (ADR-0043) and a group's joint proof is applicable for
+        # `proof` is mandatory and a group's joint proof is applicable for
         # every group this plugin materializes, gated or not — "nothing to prove yet" is
         # an honest `failed`, not a declination.
         answered = plugin_age.verbs.proof(
@@ -721,7 +720,7 @@ class Group(Plugin):
         self.assertEqual(len(observed["recipients"]), len(GROUP_MEMBERS))
 
     def test_apply_defers_the_merge_when_a_member_has_no_recipient_yet(self):
-        """A group is a DAG a member at a time, not a batch (ADR-0045): a member that has
+        """A group is a DAG a member at a time, not a batch: a member that has
         simply never been minted yet defers the merge rather than refusing outright, so
         naming a bare member cascades into this without also aborting that member's own
         mint in the same `apply`.
@@ -985,7 +984,7 @@ def mechanism_schema() -> dict:
 @unittest.skipUnless(have_age(), "age is not on PATH")
 class Mechanism(Plugin):
     """`age-encrypt`: an `outputs`-kind target, dispatched through `mechanism.py` rather
-    than `mint.py`/`group.py` (ADR-0071/ADR-0078)."""
+    than `mint.py`/`group.py`."""
 
     def setUp(self):
         super().setUp()
@@ -1386,7 +1385,7 @@ class Landing(unittest.TestCase):
         return patch.object(plugin_age.tool, "age_plugin_yubikey", side_effect=answer)
 
     def seed_record(self, stub: str, recipient: str) -> None:
-        # `landing.json` lives beside the generations, not inside one (ADR-0081) -- a
+        # `landing.json` lives beside the generations, not inside one -- a
         # generation with `recipient.txt` alone is what `path` requires to answer for the
         # `.public` side.
         box = self.home.artifact("public", "age", LANDING_NAME)
@@ -1417,8 +1416,8 @@ class Landing(unittest.TestCase):
         # `_decide` only reaches this shape when the slot is observed empty -- nothing
         # there to destroy, so unlike `apply`'s own post-hoc report (which always writes
         # over a retired slot once one is actually seen), `plan`'s speculative action here
-        # carries no `destructive` key (ADR-0062, same as `plugin_pgp.landing`'s own
-        # empty-slot "generate").
+        # carries no `destructive` key, same as `plugin_pgp.landing`'s own
+        # empty-slot "generate".
         with self.mock_identity(present=False):
             planned = self.run_verb("plan")
 
@@ -1641,7 +1640,7 @@ class Landing(unittest.TestCase):
 
 
 class LandingRecover(unittest.TestCase):
-    """`landing_recover` (ADR-0032/task 06): PIN-less, `age-plugin-yubikey --identity`-
+    """`landing_recover` (task 06): PIN-less, `age-plugin-yubikey --identity`-
     only -- the recorded stub is a convenience this reads back live rather than the only
     copy (unlike `plugin_pgp.landing`'s primary, unlike `plugin_ssh.landing`'s handle)."""
 

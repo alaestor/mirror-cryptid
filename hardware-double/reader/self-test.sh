@@ -4,7 +4,7 @@
 # virtual reader, inside 04's isolation namespace, and asserts the three claims tier one
 # cannot make end to end through the real tools rather than only against 05's responder
 # interface. Never wired into checks.unit; its absence from CI is a recorded skip (exit
-# 77, same as the harness's own run.sh), not a silent pass. See ADR-0052/ADR-0063.
+# 77, same as the harness's own run.sh), not a silent pass.
 #
 # HARNESS_RUN names the isolation harness (04); READER_RUN names the vpcd wire client
 # (this task). Both are set by the Nix wrapper.

@@ -24,7 +24,7 @@ MANIFEST = Manifest(
             "alice/pair": {
                 "materializedBy": "fake",
                 # `{"name": ...}` entries, matching the real schema evaluator's own
-                # ingredient shape (ADR-0048) -- see test_dispatch.py's MANIFEST_WITH_GROUP.
+                # ingredient shape -- see test_dispatch.py's MANIFEST_WITH_GROUP.
                 "members": [{"name": "alice/one"}, {"name": "alice/two"}],
             }
         },

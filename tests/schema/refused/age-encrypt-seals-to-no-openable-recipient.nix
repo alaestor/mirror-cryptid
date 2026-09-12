@@ -1,4 +1,4 @@
-# ADR-0071: sealing to a recipient set with no member the operator can open would seal a
+# Sealing to a recipient set with no member the operator can open would seal a
 # key nobody can decrypt and leave `proof` with nothing to run. Refused at evaluation, not
 # discovered at `apply` -- `builder-key`, the lone member of `recipients`, is itself
 # `host-resident`, so no one holds its private half.

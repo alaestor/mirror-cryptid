@@ -1,5 +1,5 @@
-# A mechanism no plugin publishes (ADR-0078) is unrepresentable rather than checked -- the
-# same argument ADR-0048 makes for a group's `recipe`. `pgp` publishes `pgp-paperkey`; it
+# A mechanism no plugin publishes is unrepresentable rather than checked, like an
+# unpublished group `recipe`. `pgp` publishes `pgp-paperkey`; it
 # publishes nothing named `paperkey`.
 {
   schemaVersion = 1;

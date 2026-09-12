@@ -32,7 +32,7 @@
           if lib.hasPrefix pluginPrefix pkg.pname then
             lib.removePrefix pluginPrefix pkg.pname
           else
-            throw "cryptid: plugin package '${pkg.pname}' is not named `${pluginPrefix}<name>` (ADR-0041)";
+            throw "cryptid: plugin package '${pkg.pname}' is not named `${pluginPrefix}<name>`";
 
         composed = config.cryptid.official-plugins ++ config.cryptid.thirdparty-plugins;
         allNamed = composed ++ config.cryptid.device-plugins;
@@ -51,8 +51,8 @@
           ];
           description = ''
             First-party plugin packages, each carrying both halves — executable and schema
-            module — per ADR-0041. Composed with `thirdparty-plugins`; the split between
-            the two lists is purely ergonomic and has no mechanical meaning (see the ADR).
+            module. Composed with `thirdparty-plugins`; the split between
+            the two lists is purely ergonomic and has no mechanical meaning.
           '';
         };
 
@@ -66,12 +66,11 @@
           type = lib.types.listOf lib.types.package;
           default = [ ];
           description = ''
-            Device plugin packages (docs/plugins.md#device-plugins-the-token-itself) --
-            found on the composed `$PATH` exactly like a credential plugin, but never fed
-            to the schema evaluator's `plugins` argument, because that set doubles as the
-            credential `type` enum (ADR-0022) and a device is not one. Not built with
-            `mkCryptidPlugin` (ADR-0041's builder always attaches a `type`-enum schema
-            module), for the same reason.
+            Device plugin packages -- found on the composed `$PATH` exactly like a
+            credential plugin, but never fed to the schema evaluator's `plugins` argument,
+            because that set doubles as the credential `type` enum and a device is not one.
+            Not built with `mkCryptidPlugin`, whose builder always attaches a `type`-enum
+            schema module, for the same reason.
           '';
         };
 
@@ -81,7 +80,7 @@
             if duplicated == [ ] then
               composed
             else
-              throw "cryptid: two composed plugin packages share the name(s) ${lib.concatStringsSep ", " duplicated} (ADR-0041)";
+              throw "cryptid: two composed plugin packages share the name(s) ${lib.concatStringsSep ", " duplicated}";
           description = ''
             `official-plugins ++ thirdparty-plugins`, asserted collision-free by name
             (also against `device-plugins`, since all three land on the same `$PATH`) at
@@ -97,7 +96,7 @@
             if duplicated == [ ] then
               config.cryptid.device-plugins
             else
-              throw "cryptid: two composed plugin packages share the name(s) ${lib.concatStringsSep ", " duplicated} (ADR-0041)";
+              throw "cryptid: two composed plugin packages share the name(s) ${lib.concatStringsSep ", " duplicated}";
           description = ''
             `device-plugins`, asserted collision-free the same way `pluginPackages` is.
             The composed `$PATH` is `pluginPackages ++ devicePluginPackages`; only the

@@ -9,7 +9,7 @@ different questions.
 Each check reports pass, fail, or unreachable, and only a `fail` fails the run. A check
 that needs a token reports unreachable when none is attached, which is an operational
 condition rather than a CI mode: one set of checks runs everywhere and the environment
-decides what is reachable. See docs/tooling.md and docs/adr/0018.
+decides what is reachable.
 """
 
 import json
@@ -275,7 +275,7 @@ def check_age_keygen_postquantum(work: Path) -> str:
     """The prefix `plugin_age.py`'s `probe` reads the algorithm off, made load-bearing.
 
     `age1pq1…` versus plain `age1…` is the whole of how this plugin tells a post-quantum
-    recipient from a conventional one with the vault shut (ADR-0018): a release that
+    recipient from a conventional one with the vault shut: a release that
     changes the prefix fails here instead of silently mis-reporting every group's algorithm.
     """
     identity, recipient = age_material(work, postquantum=True)
@@ -392,7 +392,7 @@ def check_ssh_pubkey_derive(work: Path) -> str:
     `plugin_ssh`'s `apply` writes the public line from what `-y` prints rather than from
     the sibling `ssh-keygen` drops beside the private key, and its `recover` instructions
     tell an operator the public half is always recoverable from the private one. Both stop
-    being true if this stops working (ADR-0018).
+    being true if this stops working.
     """
     private, line = ssh_material(work)
     sibling = (private.parent / f"{private.name}.pub").read_text().strip()
@@ -408,9 +408,9 @@ def check_ssh_pubkey_derive(work: Path) -> str:
 def check_ssh_sign_verify(work: Path) -> str:
     """The whole of this plugin's proof, including the pipes it hands `-Y verify`.
 
-    A proof that needed the filesystem would be a proof leaving traces behind
-    (docs/plugins.md#where-the-plaintext-goes), so `plugin_ssh` passes both the
-    allowed-signers list and the signature as `/dev/fd` pipes. That `ssh-keygen` accepts
+    A proof that needed the filesystem would be a proof leaving plaintext behind, so
+    `plugin_ssh` passes both the allowed-signers list and the signature as `/dev/fd`
+    pipes. That `ssh-keygen` accepts
     them is a behaviour, not a promise, and this is where a release that changed it fails.
     """
     private, line = ssh_material(work)
@@ -546,9 +546,9 @@ CHECKS: dict[str, Callable[[Path], str]] = {
 def run_checks(work: Path, only: str = "") -> list[Result]:
     """Every check, or the ones under one tool's prefix.
 
-    The prefix exists for ADR-0018's gate: a plugin about to do generative work asks
-    whether *its* pinned tools still behave, and making it sit through the whole set would
-    be answering a question it did not ask.
+    The prefix lets a plugin about to do generative work ask whether *its* pinned tools
+    still behave, without sitting through the whole set and answering a question it did
+    not ask.
     """
     results = []
 

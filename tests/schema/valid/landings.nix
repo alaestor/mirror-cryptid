@@ -3,7 +3,7 @@
 # apply it.
 #
 # One credential landed on two tokens: the case a single `device` field could never say
-# (ADR-0064). Only the first selects `generate-on-card`; the second copies it, which is
+# directly. Only the first selects `generate-on-card`; the second copies it, which is
 # the only way a second token can carry the same name.
 {
   schemaVersion = 1;

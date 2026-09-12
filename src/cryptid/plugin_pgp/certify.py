@@ -2,7 +2,7 @@
 
 `certifiedBy` binds a subkey to its own primary. This is the other relation -- a primary
 making a public statement about a *separate* primary's user ID, which is what makes a
-delegated signing identity verifiable offline rather than merely asserted (ADR-0010).
+delegated signing identity verifiable offline rather than merely asserted.
 """
 
 import json

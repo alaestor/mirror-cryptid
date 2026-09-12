@@ -1,4 +1,4 @@
-"""The three-way reporting contract: only a `fail` fails the run (ADR-0018).
+"""The three-way reporting contract: only a `fail` fails the run.
 
 A missing token has to stay an operational condition rather than a broken toolchain, or
 `selftest` cannot be in the failure path of every generative `apply` without making

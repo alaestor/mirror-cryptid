@@ -2,7 +2,7 @@
 # `pgp`, exercised through age's own `schema` module: a post-quantum recipient paired with
 # a conventional one in a `mutually-encryptable` group. Unlike pgp's equality, which only
 # approximates compatibility, age's rule is exact label-set agreement with no partial
-# overlap (ADR-0046) -- the same eval-time check happens to model it exactly.
+# overlap -- the same eval-time check happens to model it exactly.
 {
   schemaVersion = 1;
   vault.provider = "luks";

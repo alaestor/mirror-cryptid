@@ -8,7 +8,7 @@
     recipe = lib.mkOption {
       type = lib.types.str;
       description = ''
-        The published recipe this landing is produced by (ADR-0065): `generate-on-card`
+        The published recipe this landing is produced by: `generate-on-card`
         (entropy consumed on the token, no copy ever existed off it) or `copy-to-card`
         (material that exists elsewhere, copied here without disturbing the original).
         No default. Naming one the credential's plugin does not publish, and generating

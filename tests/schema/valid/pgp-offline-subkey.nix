@@ -1,4 +1,4 @@
-# ADR-0070's second half: an `offline` sign/encrypt/authenticate subkey, minted into the
+# An `offline` sign/encrypt/authenticate subkey, minted into the
 # vault under a named certification primary (`config.certifiedBy`) -- what finally gives
 # `copy-to-card` material to stage. `userids` is the primary's alone; a subkey wears the
 # identities its primary already carries.

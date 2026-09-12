@@ -51,7 +51,7 @@ class Agreement(Verify):
         self.assertFalse(verify.failed(findings))
 
     def test_carries_the_plugins_own_findings(self):
-        # `algorithm` and `expiry` are pgp's own to judge (ADR-0038); this only checks
+        # `algorithm` and `expiry` are pgp's own to judge; this only checks
         # that `verify` carries whatever `probe` returned rather than judging them itself
         # — the judgment itself is `test_plugin_pgp.Judgment`'s to cover.
         self.assertIn("algorithm is 'ed25519'", self.messages(self.verified()))
@@ -93,7 +93,7 @@ class RecordIsACache(Verify):
     def test_declared_versus_observed_drift_is_reported_and_never_healed(self):
         # The schema says one algorithm, the certificate says another. That is a real
         # problem needing a human plan and apply; healing it silently would be the policy
-        # branching ADR-0003 forbids.
+        # branching this module forbids.
         self.schema["credentials"][TARGET]["config"]["algorithm"] = "rsa4096"
         self.manifest = type(self.manifest)(self.schema)
 
@@ -203,7 +203,7 @@ class DeclaredExistsTriState(unittest.TestCase):
         self.assertIn("its landing", findings[0].message)
 
     def test_a_landings_exists_none_does_not_blame_the_vault(self):
-        # ADR-0068: a landing's `exists: null` has nothing to do with the vault -- the
+        # A landing's `exists: null` has nothing to do with the vault -- the
         # token may simply not be present, or its applet may need a PIN cryptid does not
         # hold. `probe` stays promptless either way rather than asking for it.
         landing = manifest.Target(
@@ -327,7 +327,7 @@ class ParseCadence(unittest.TestCase):
 
 
 class RotationOverdue(unittest.TestCase):
-    """`rotation_overdue` as a pure function (ADR-0033) -- measured against the
+    """`rotation_overdue` as a pure function -- measured against the
     credential's current generation's own `created` timestamp, not any other clock.
     """
 

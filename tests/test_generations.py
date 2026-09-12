@@ -83,7 +83,7 @@ class AtomicCommit(Store):
         # `self.artifact` itself is newly created by this first-ever `stage()` call, so a
         # failure has to unwind it along with everything under it — not merely empty it
         # out — or an operator would find directories on disk for a credential that was
-        # never actually created (ADR-0011).
+        # never actually created.
         self.assertFalse(self.artifact.exists())
 
     def test_a_failure_on_a_later_generation_keeps_the_artifact_directory(self):

@@ -100,7 +100,7 @@ class Resolution(unittest.TestCase):
         self.assertEqual(target.type, "yubikey")
 
     def test_an_output_resolves_to_its_transformed_artifacts_type(self):
-        # `type` is for path derivation (ADR-0023): the artifact the output transforms,
+        # `type` is for path derivation: the artifact the output transforms,
         # not the mechanism plugin that builds it.
         target = self.manifest.resolve("paper-primary")
 
@@ -109,7 +109,7 @@ class Resolution(unittest.TestCase):
 
     def test_an_output_dispatches_to_its_mechanisms_owning_plugin(self):
         # Not `mechanism` itself (`pgp-paperkey`): the owning plugin's own executable
-        # name, `plugin`, derived by the evaluator (ADR-0078).
+        # name, `plugin`, derived by the evaluator.
         target = self.manifest.resolve("paper-primary")
 
         self.assertEqual(target.plugin, "pgp")
@@ -142,7 +142,7 @@ class Resolution(unittest.TestCase):
 
     def test_naming_an_identity_expands_to_every_credential_that_claims_it(self):
         # An identity is never a target itself: naming one fans out, uniformly for every
-        # multi-target command (ADR-0039).
+        # multi-target command.
         names = [target.name for target in self.manifest.resolve_all(["alice"])]
 
         self.assertTrue(names)

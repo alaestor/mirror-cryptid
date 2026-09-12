@@ -1,5 +1,5 @@
 # A landing's `recipe` must be published by its credential's plugin, the same class of
-# refusal a group's unpublished recipe already is (ADR-0065).
+# refusal a group's unpublished recipe already is.
 {
   schemaVersion = 1;
   vault.provider = "luks";

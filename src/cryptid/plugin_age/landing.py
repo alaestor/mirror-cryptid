@@ -126,18 +126,17 @@ def certificates_command(
 
 
 def identity_command(serial: str, slot: str) -> list[str]:
-    """`age-plugin-yubikey --identity`, scoped to one slot -- the path that reads
-    attestation-backed policies (`Metadata::extract`'s `all = true`, task 04's own
-    `[!CAUTION]`), touchless: nothing here supplies a PIN."""
+    """`age-plugin-yubikey --identity`, scoped to one slot -- the only path that reads
+    PIN and touch policies back, via `Metadata::extract`'s `all = true`. Touchless:
+    nothing here supplies a PIN."""
     return tool.age_plugin_yubikey_invocation(
         "--identity", "--serial", serial, "--slot", slot_ui(slot)
     )
 
 
 def subject_for(name: str) -> str:
-    """A cryptid-owned certificate subject -- never `O=age-plugin-yubikey`
-    (`util.rs::extract_name` would then read policies only from an extension `ykman`
-    cannot write; task 04's own `[!CAUTION]`)."""
+    """A cryptid-owned certificate subject -- never `O=age-plugin-yubikey`, which makes
+    `util.rs::extract_name` read policies only from an extension `ykman` cannot write."""
     return f"O=cryptid,CN={name}"
 
 
@@ -610,7 +609,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                     "level": "warning",
                     "message": (
                         "attestation-backed policies are unavailable, so policy drift "
-                        "here is unobservable, not absent (task 04's own note)"
+                        "here is unobservable, not absent"
                     ),
                     "name": "age-attestation-unavailable",
                 }

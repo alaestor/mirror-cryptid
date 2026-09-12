@@ -1,4 +1,4 @@
-# A landing's device key resolves to a declared device or it is a typo (ADR-0064).
+# A landing's device key resolves to a declared device or it is a typo.
 {
   schemaVersion = 1;
   vault.provider = "luks";

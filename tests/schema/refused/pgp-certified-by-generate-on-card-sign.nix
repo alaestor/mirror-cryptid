@@ -1,7 +1,7 @@
 # The co-residency refusal, on a signing subkey: it lands via `generate-on-card`
 # (co-resident on the card) but names an *offline* `certifiedBy` primary that has never
 # been inside that token, so nothing on the card can mint it -- refused at evaluation,
-# beside ADR-0070's SIG-collision refusal.
+# alongside the SIG-collision refusal.
 {
   schemaVersion = 1;
   vault.provider = "luks";

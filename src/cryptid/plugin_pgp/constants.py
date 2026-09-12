@@ -98,9 +98,9 @@ LANDING_RECORD = "landing.json"
 
 AUT_PROOF_UNSUPPORTED = (
     "AUT's functional check (a real authentication challenge) has no pinned-tool surface "
-    "yet -- neither `oct` nor `sq` sends INTERNAL AUTHENTICATE -- and is deferred per "
-    "ADR-0077 until there is real demand for it; only the certification binding was "
-    "checked for this subkey"
+    "yet -- neither `oct` nor `sq` sends INTERNAL AUTHENTICATE -- and is deferred until "
+    "there is real demand for it; only the certification binding was checked for this "
+    "subkey"
 )
 
 BAD_SIGNATURES = re.compile(r"Bad Signatures:\s*(\d+)")

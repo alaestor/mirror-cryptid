@@ -1,4 +1,4 @@
-# Mandatory with no default per ADR-0005, same as `rotationCadence` -- but plugin-owned,
+# Mandatory with no default, same as `rotationCadence` -- but plugin-owned,
 # so it's the pgp plugin's own option that goes undefined here rather than a shared-base
 # field.
 {

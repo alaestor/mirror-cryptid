@@ -105,7 +105,7 @@
 
             # A real vault, not a bare `private/` posing as one: `run_apply` validates
             # the private tree's lineage against the current generation, so the marker
-            # has to exist. ADR-0028's passphrase variable keeps `init`/`adopt`
+            # has to exist. The passphrase variable below keeps `init`/`adopt`
             # non-interactive; both run inside the namespace below, since `adopt`
             # regenerates `RECOVERY.md` and that asks the card what it holds.
             export CRYPTID_VAULT_PASSPHRASE=simulated
@@ -169,7 +169,7 @@
               echo "== verify"
               "$CRYPTID_RUN" verify
 
-              # ADR-0017: the runbook stands alone or it is not one. A file that exists
+              # The runbook stands alone or it is not one. A file that exists
               # but says almost nothing would pass an `-f` test and fail an operator. A
               # line count would only measure how large the schema happened to be, so the
               # gate asks after structure instead: every section, and every credential the

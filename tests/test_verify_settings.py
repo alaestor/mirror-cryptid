@@ -1,4 +1,4 @@
-"""ADR-0036/ADR-0073: the settings block's two knobs, in isolation from any plugin.
+"""The settings block's two knobs, in isolation from any plugin.
 
 `verify.leveled` and `verify.failed` are pure functions over `Finding` objects, so unlike
 `test_verify.py` (which needs a real `sq` and a real app home to exercise the three-way
@@ -80,7 +80,7 @@ class Failed(unittest.TestCase):
 
     def test_promotion_composes_with_the_off_override(self):
         # `off` still drops the finding even under `--werror`; promotion has nothing left
-        # to promote once the per-name override has removed it (ADR-0073 before ADR-0036).
+        # to promote once the per-name override has removed it.
         findings = leveled([finding(Level.WARNING)], {"declared-exists": "off"})
         self.assertFalse(failed(findings, warnings_as_errors=True))
 

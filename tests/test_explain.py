@@ -21,12 +21,12 @@ from test_plugin_pgp import GROUP_MEMBERS, TARGET, Plugin, group_schema, have_sq
 # a plan and the apply that follows it: the name carries the second it was written in, and
 # `apply` writes into the `.staging` name it renames from. That suffix is cryptid's
 # atomic-commit mechanism rather than a step in the procedure, which is exactly why the
-# printed sequence does not have it (ADR-0011, plugin_pgp.mint.prospective).
+# printed sequence does not have it (plugin_pgp.mint.prospective).
 GENERATION = re.compile(r"\d{8}T\d{6}@\d+(\.staging)?")
 
 # What a recovery instruction is allowed to be. Not a lint — the point is that every command
 # in the document is a tool with a manual page, reachable by its ordinary name, rather than
-# anything that only means something inside cryptid (ADR-0017).
+# anything that only means something inside cryptid.
 ORDINARY = {
     "age",
     "cryptsetup",
@@ -77,7 +77,7 @@ class Explains(Plugin):
         self.assertIn(str(self.home.private / "pgp" / "alice" / "primary"), printed)
 
     def test_it_shows_one_sequence_and_never_an_alternative(self):
-        # ADR-0003's payoff: a rule that resolves rather than decides has one sequence for
+        # A rule that resolves rather than decides has one sequence for
         # the state at hand, so nothing printed here may hedge about which branch was taken.
         printed = self.printed().lower()
 
@@ -219,7 +219,7 @@ class Runbook(Plugin):
             self.assertIn(command.split()[0], ORDINARY, command)
 
     def test_it_never_tells_anyone_to_run_cryptid(self):
-        # The floor from ADR-0017: a recovery document that assumes the thing it is
+        # A recovery document that assumes the thing it is
         # recovering from is not a recovery document.
         for verb in ("plan", "apply", "verify", "explain", "vault"):
             self.assertNotIn(f"cryptid {verb}", self.document)

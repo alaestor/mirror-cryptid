@@ -78,7 +78,7 @@
   };
 
   groups.recipients = {
-    # A qualified ingredient entry (ADR-0048) alongside a bare-name one, so the corpus
+    # A qualified ingredient entry alongside a bare-name one, so the corpus
     # exercises both shapes at once: the bare name still evaluates unchanged.
     members = [
       { name = "alice/laptop-age"; }

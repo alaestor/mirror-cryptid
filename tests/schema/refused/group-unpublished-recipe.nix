@@ -1,5 +1,5 @@
-# A recipe no plugin publishes (ADR-0048) is unrepresentable rather than checked -- the
-# same argument ADR-0022 makes for the `type` enum, one level down. `age` publishes
+# A recipe no plugin publishes is unrepresentable rather than checked -- the
+# same argument the `type` enum's own closed vocabulary makes, one level down. `age` publishes
 # `mutually-encryptable`; it publishes nothing named `signed-by-committee`.
 {
   schemaVersion = 1;

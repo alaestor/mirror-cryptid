@@ -61,8 +61,7 @@ def resolve_identifier(serial: str) -> str:
 
 def status(identifier: str) -> dict[str, Any]:
     """`oct status` for one card -- read without a PIN, so `probe` and the read-only half
-    of `plan`/`apply` stay touchless (task 03's own note; confirmed against
-    `__git-ignored-legacy-files/oct-status-example.json`)."""
+    of `plan`/`apply` stay touchless."""
     return json.loads(
         tool.oct("--output-format", "json", "status", "--card", identifier)
     )
@@ -93,7 +92,7 @@ def check_landing_scope(
             "the OpenPGP applet's SIG slot holds the keyset's certification primary "
             "when generated, not a signing-purpose subkey -- `sq` cannot author the "
             "embedded backsig a resident signing subkey needs without both secrets in "
-            "one place at the moment of minting (ADR-0070, ADR-0075, ADR-0076) -- land "
+            "one place at the moment of minting -- land "
             "a certification-purpose credential instead, or use `copy-to-card` under "
             "an offline primary, which mints the backsig in the vault first"
         )
@@ -199,7 +198,7 @@ def keyset_touch_policies(
 
 def mints_on(schema: dict[str, Any], primary: str, device: str) -> bool:
     """Whether `primary` has a `generate-on-card` landing on `device` -- the only landing
-    that mints, and so the only one a subkey's slot can be filled by (ADR-0076)."""
+    that mints, and so the only one a subkey's slot can be filled by."""
     return any(
         landing["type"] == "pgp"
         and landing["device"] == device
@@ -295,8 +294,8 @@ def pubkey_command(identifier: str, userid: str) -> list[str]:
     """`oct pubkey`'s argv -- the live source `proof`'s binding check reads, in place of a
     persisted certificate this plugin has nowhere honest to keep one (a `hardware`-
     exposure credential wears no vault artifact of its own, this module's own docstring).
-    Confirmed against the hardware double (task 03's own note): reconstructs the keyset's
-    certificate live, from whatever key material the card currently holds, with a fresh,
+    Confirmed against the hardware double: it reconstructs the keyset's certificate
+    live, from whatever key material the card currently holds, with a fresh,
     individually valid self-signature over the primary UID and every subkey binding each
     time it's called -- the User PIN alone authorizes it, no Admin session, and nothing on
     the card is touched (`oct pubkey` is a sibling of `admin`, not a subcommand of it).
@@ -368,7 +367,7 @@ def _record(generation: generations.Generation | None) -> dict[str, Any] | None:
 def _decide(request: dict[str, Any]) -> dict[str, Any]:
     """The read-only half `plan` and `apply` share: what is on the card, what is already
     recorded, and which of the three shapes above this landing is. Touches only `oct
-    status`, so it stays PIN-less (task 03's own note)."""
+    status`, so it stays PIN-less."""
     target = request["target"]
     schema = request["schema"]
     scoped = check_landing_scope(target, schema)
@@ -543,7 +542,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     # The same correction for the other recipe: `oct admin generate` mints the whole
-    # keyset in one invocation (ADR-0076), so a subkey's own `generate-on-card` landing
+    # keyset in one invocation, so a subkey's own `generate-on-card` landing
     # never calls it. `_decide` is right to refuse that on an empty slot, and wrong when
     # the primary's landing is in this very batch and about to fill it.
     if (
@@ -608,7 +607,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
             f"{decision['identifier']} already carries unrecorded material in the slot(s) "
             f"generating this keyset would write ({', '.join(decision['occupied'])}); "
             "cryptid will not overwrite what it did not make -- reprovision the applet "
-            "(a declared wipe, ADR-0056) first"
+            "(a declared wipe) first"
         )
 
     if decision["shape"] == "import":
@@ -691,7 +690,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             f"{decision['identifier']} already carries unrecorded material in the slot(s) "
             f"generating this keyset would write ({', '.join(decision['occupied'])}); "
             "cryptid will not overwrite what it did not make -- reprovision the applet "
-            "(a declared wipe, ADR-0056) first"
+            "(a declared wipe) first"
         )
 
     if decision["shape"] == "adopt":

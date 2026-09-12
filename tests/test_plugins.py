@@ -154,8 +154,8 @@ class Invocation(Plugged):
 
     def test_an_output_dispatches_to_its_mechanism_owner_not_its_path_type(self):
         # `type` on an output is the artifact it transforms, carried for path derivation
-        # only (ADR-0023) -- dispatch reads `plugin`, the mechanism's owning plugin
-        # (plan/09-hardware-credentials/11, ADR-0078), not `mechanism` itself: a
+        # only -- dispatch reads `plugin`, the mechanism's owning plugin
+        # (plan/09-hardware-credentials/11), not `mechanism` itself: a
         # format-owned mechanism's name (`age-encrypt`) is not its owner's executable name.
         output = Target(
             "paper-primary",

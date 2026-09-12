@@ -334,7 +334,7 @@ class Lifecycle(Backed):
 
     def test_a_vault_opened_by_one_instance_closes_from_another(self):
         """LUKS needs no remembered secret, so this was never broken — pinned so the age
-        backend's catching up (ADR-0028) has a same-shaped test on both backends."""
+        backend's catching up has a same-shaped test on both backends."""
         self.existing_container()
         self.vault.open("hunter2")
 

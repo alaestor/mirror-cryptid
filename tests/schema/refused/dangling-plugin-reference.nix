@@ -1,4 +1,4 @@
-# A plugin's `references` (ADR-0040) resolve against the same `declared` predicate
+# A plugin's `references` resolve against the same `declared` predicate
 # `outputs.inputs` uses. Nothing is conjured into existence here either.
 {
   schemaVersion = 1;

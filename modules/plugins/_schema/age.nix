@@ -12,12 +12,10 @@
         ];
         description = ''
           The concrete keypair algorithm, in age's own vocabulary rather than a free
-          string: the format defines exactly these values (growing only when a hardware
-          recipient arrives, see plan/09-hardware-credentials), so recording them as an
-          enum records a fact rather than a preference, and a typo becomes a Nix refusal
-          instead of a runtime one (ADR-0038, schema.md's "Algorithm compatibility"). Only
-          this plugin interprets it -- equality across two curve names is a coincidence of
-          spelling, not compatibility.
+          string: the format defines exactly these values, so recording them as an enum
+          records a fact rather than a preference, and a typo becomes a Nix refusal
+          instead of a runtime one. Only this plugin interprets it -- equality across two
+          curve names is a coincidence of spelling, not compatibility.
         '';
       };
     };
@@ -109,7 +107,7 @@
           "never"
         ];
         description = ''
-          `age-plugin-yubikey --touch-policy` for this slot (ADR-0066). Mandatory, no
+          `age-plugin-yubikey --touch-policy` for this slot. Mandatory, no
           default, for the same reason `pinPolicy` has none.
         '';
       };

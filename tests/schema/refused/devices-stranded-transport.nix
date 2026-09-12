@@ -1,5 +1,5 @@
 # Disabling every transport a token has strands the applet cryptid was told to
-# provision -- never a sweep (ADR-0055).
+# provision -- never a sweep.
 {
   schemaVersion = 1;
   vault.provider = "luks";

@@ -1,4 +1,4 @@
-# ADR-0073: the diagnostic name set is core's own and closed, not free-form -- an
+# The diagnostic name set is core's own and closed, not free-form -- an
 # operator who mistypes one gets a refusal naming the known set, not silence.
 {
   schemaVersion = 1;

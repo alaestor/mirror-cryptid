@@ -74,7 +74,7 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
         "reason": (
             "this plugin mints a certify-only primary with no subkey pairing to check, "
             "and a group is a merge of certificates rather than a joint operation; proof "
-            "runs only for card subkeys landed on an applet (ADR-0030)"
+            "runs only for card subkeys landed on an applet"
         ),
     }
 

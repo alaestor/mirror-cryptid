@@ -15,9 +15,9 @@
           The concrete key algorithm, in OpenSSH's own vocabulary rather than a free
           string. Deliberately shorter than the format's full list: `rsa` and `dsa` are
           absent because nothing here wants to mint them, and the `-sk` variants
-          (`ed25519-sk`, `ecdsa-sk`) are hardware and arrive with
-          plan/09-hardware-credentials. Only this plugin interprets it -- equality across
-          two curve names is a coincidence of spelling, not compatibility (ADR-0038).
+          (`ed25519-sk`, `ecdsa-sk`) are hardware-backed and declared on a landing
+          instead. Only this plugin interprets it -- equality across two curve names is a
+          coincidence of spelling, not compatibility.
         '';
       };
     };
@@ -40,7 +40,7 @@
           Whether the credential handle is stored on the authenticator (`-O resident`).
           Mandatory, no default: with it, `ssh-keygen -K` can regenerate the stub from the
           token; without it, the stub on disk is the only copy of the handle, and losing it
-          makes the key unreachable with the token in hand (ADR-0065).
+          makes the key unreachable with the token in hand.
         '';
       };
 

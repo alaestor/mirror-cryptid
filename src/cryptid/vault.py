@@ -17,11 +17,11 @@ generation untouched (see each backend's own module for how it gets there).
 
 `recovery` is required of every backend too, and is not a sixth verb: it performs nothing
 and changes nothing, it says how a person opens the container without any of this code.
-Requiring it here is what stops a backend shipping without an answer (ADR-0017).
+Requiring it here is what stops a backend shipping without an answer.
 
 Defining the interface at all is what stops the rest of cryptid from assuming a mountpoint,
 which is the assumption tangled through every path the legacy scripts touched. Once open, a
-vault is just a folder path. See docs/state.md, ADR-0014, ADR-0026, and ADR-0027.
+vault is just a folder path.
 """
 
 import hashlib
@@ -131,7 +131,7 @@ def validate_lineage(home: Home, container: "Vault") -> None:
 
 def vault_passphrase(prompt: Callable[[str], str], text: str) -> str:
     """The vault's passphrase: `$CRYPTID_VAULT_PASSPHRASE` if the operator set it, a fresh
-    prompt otherwise (ADR-0028).
+    prompt otherwise.
 
     Set-but-empty refuses, naming the variable, rather than falling back to `prompt` — a
     fallback would make a broken wrapper indistinguishable from an unset one, and the
@@ -213,7 +213,7 @@ class Vault(ABC):
     provider: str
 
     # The one file a generation directory holds. Backend-fixed, not operator-facing —
-    # `vault/<written>@<N>/<filename>` is the whole shape (ADR-0026).
+    # `vault/<written>@<N>/<filename>` is the whole shape.
     filename: str
 
     # How many generations `publish` keeps. `backend()` sets this from the schema's
@@ -251,7 +251,7 @@ class Vault(ABC):
         `seal` writes the finished container to the path it is given, inside a staging
         directory beside the rest of `vault/`. Nothing about the previous current
         generation is touched until the rename that commits the new one succeeds
-        (`generations.stage`, ADR-0011's zero-trace shape), so a `seal` failure leaves
+        (`generations.stage`), so a `seal` failure leaves
         whatever was current before this call exactly as it was. Retention (`self.retain`)
         only ever runs after that commit, and never removes the generation it just made
         current.
@@ -296,8 +296,8 @@ class Vault(ABC):
         """Opening this container by hand, with none of this code available.
 
         Part of the interface rather than an afterthought: a backend that cannot say how a
-        person opens its container is a backend that fails the recovery floor
-        (ADR-0017), and the abstract method is what makes that impossible to ship by
+        person opens its container is a backend that fails the recovery floor,
+        and the abstract method is what makes that impossible to ship by
         omission. What it returns ends up in `RECOVERY.md` verbatim (recovery.py), split at
         `Recovery.opening`/`Recovery.closing` so a plugin's own steps can be rendered
         between the two rather than after both.
@@ -308,7 +308,7 @@ def backend(provider: str, home: Home, retain: int = DEFAULT_RETAIN) -> Vault:
     """The backend a schema's `vault.provider` names.
 
     Which providers a build admits is settled in Nix, where the composed backend set
-    derives the enum (ADR-0016). By the time a name reaches here it has already survived
+    derives the enum. By the time a name reaches here it has already survived
     that enum, so an unknown one is a build that shipped a backend module without an
     implementation rather than an operator's typo. `retain` is the schema's own
     `vault.retain` (`manifest.retain`); a caller with no manifest in hand — a test,

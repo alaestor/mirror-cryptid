@@ -14,7 +14,7 @@ plugins
       };
 
     # A minimal stand-in for a hardware plugin, so the `landings` corpus below can
-    # exercise ADR-0064/0065's refusals without waiting on `pgp`/`age`/`ssh` to publish
+    # exercise landing refusals without waiting on `pgp`/`age`/`ssh` to publish
     # their own (segment 09's plugin tasks).
     landingRecipes = [
       "generate-on-card"
@@ -30,7 +30,7 @@ plugins
       };
   };
 
-  # A minimal stand-in for PGP's future `certifiedBy`, so `references` (ADR-0040) has
+  # A minimal stand-in for PGP's future `certifiedBy`, so `references` has
   # a fixture exercising it without waiting on subkeys to land.
   linking = {
     purposes = [ "signing" ];
