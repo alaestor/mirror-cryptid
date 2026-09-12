@@ -19,8 +19,11 @@ implementation. It is also what a recipe is *for*, since the two consume genuine
 inputs — `generate-on-card` takes entropy and a hardware event, `copy-to-card` takes an
 existing vault credential and a hardware event — and produce different recovery stories.
 
-`age` and `ssh` publish only `generate-on-card`. PIV and FIDO2 cannot import at all, so this
-is a fact about the applets rather than a decision.
+`age` and `ssh` publish only `generate-on-card`, but for two different reasons. For `ssh` it
+is a fact about the applet: FIDO2 cannot import at all. For `age` it is a fact about the
+tool: PIV itself imports perfectly well (`ykman piv keys import` writes a chosen private key
+into a slot), but `age-plugin-yubikey` exposes no such operation, so a `copy-to-card` recipe
+would have nothing to call.
 
 **`copy-to-card` never destroys the vault copy.** The material is staged and written to the
 token; the credential it came from is untouched, exactly as no other generative operation

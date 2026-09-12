@@ -46,8 +46,10 @@
     ];
   };
 
-  # PIV cannot import (there is no "write this exact private key" operation
-  # `age-plugin-yubikey` exposes), so unlike `pgp`, only the one origin exists to publish.
+  # `age-plugin-yubikey` exposes no "write this exact private key" operation, so unlike
+  # `pgp`, only the one origin exists to publish. The limit is the tool's and not PIV's --
+  # `ykman piv keys import` writes a chosen key into a slot -- so this is revisitable if age
+  # ever grows an import path, rather than closed off by the applet.
   landingRecipes = [ "generate-on-card" ];
 
   # `age-plugin-yubikey`'s own flags (verified against its `--help`, `age-plugin-yubikey
