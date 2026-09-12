@@ -35,13 +35,6 @@ needs to know versioning exists.
 > have cryptid read it back as its own. If that test is awkward to write, the layout is
 > wrong.
 
-> [!CAUTION]
-> **Garbage collection is never automatic on `secret` material.** Deleting anything the
-> vault holds requires an explicit, confirmed operation, no exceptions. Public and derived
-> artifacts are freely regenerable and are the only things GC may prune unprompted.
-> This task implements the invariant; the `prune` command is parked in
-> [unplanned-feature-ideas.md](../../docs/unplanned-feature-ideas.md) and is not built here.
-
 # Tasks
 - [x] Create and inspect the app home layout; `schema/` as a directory, not a file --
       `cryptid.home.Home` creates `schema/` and `public/`, and leaves `private/` to the
@@ -58,10 +51,5 @@ needs to know versioning exists.
 - [x] Temp-area-then-commit, leaving zero trace on failure -- `<timestamp>@<N>.staging`
       beside the destination, so the commit is one rename and secret material never leaves
       the vault, not even in passing.
-- [x] Retention with retired-but-referenced generations pinned; no automatic secret
-      deletion -- `prunable` returns nothing at all for `secret`, keeps the newest N
-      otherwise, and takes pinned numbers from the caller. Retirement is not recorded yet:
-      state.md fixes the metadata file's fields at two, and a `retired` mark has no
-      producer until rotation exists. `pinned` is the seam it will use.
 - [x] Hand-built generation round-trip test -- `tests/test_generations.py::HandBuilt`
       builds one with `mkdir` and a text editor, then reads it back as cryptid's own.

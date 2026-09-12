@@ -2,7 +2,7 @@
 
 import re
 import shutil
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -20,10 +20,8 @@ METADATA = "metadata"
 # A half-built generation is named so it cannot be mistaken for a finished one, by cryptid
 STAGING = ".staging"
 
+
 # Enough history to cover a rotation window, and the operator's to change.
-DEFAULT_KEEP = 5
-
-
 def now() -> str:
     return datetime.now(UTC).strftime(TIMESTAMP)
 
@@ -228,32 +226,3 @@ def stage(
                 # Not empty — something else landed there during the attempt, or a
                 break
         raise
-
-
-def prunable(
-    artifact: Path,
-    artifact_class: str,
-    keep: int = DEFAULT_KEEP,
-    pinned: Iterable[int] = (),
-) -> list[Generation]:
-    """Which generations garbage collection may take without asking.
-
-    Never any of them under `secret`: deleting what the vault holds is an explicit,
-    confirmed operation, no exceptions. Public and derived artifacts are freely
-    regenerable, so they are the only things this returns, and a caller still has to pin
-    anything old ciphertext depends on.
-    """
-    if artifact_class == "secret":
-        return []
-
-    if keep < 1:
-        raise Refused("retention keeps at least the current generation")
-
-    pinned = set(pinned)
-    generations = read(artifact)
-
-    return [
-        generation
-        for generation in generations[: max(len(generations) - keep, 0)]
-        if generation.number not in pinned
-    ]

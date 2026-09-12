@@ -23,8 +23,7 @@ reasoning.
       an unresolvable input is refused at evaluation
 - [x] Path derivation and generations for an output, on the terms ADR-0034 and ADR-0026
       already set
-- [x] `verify` and garbage collection see outputs; `endangered` does not (an output holds no
-      device material)
+- [x] `verify` sees outputs; `endangered` does not (an output holds no device material)
 - [x] Conformance fixtures cover an `outputs`-kind target, the way `08` is doing for
       `landings`
 

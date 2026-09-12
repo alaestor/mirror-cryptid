@@ -48,20 +48,6 @@ class Naming(Store):
 
         self.assertEqual(generations.current(self.artifact), newest)
 
-    def test_numbers_survive_collection_of_the_generations_that_held_them(self):
-        # The directory is the record, so a number lives as long as the highest one on
-        # disk does. Retention only ever takes from the old end, which is what keeps
-        # "assigned once, never reused" true without a counter file to desync.
-        for index in range(1, 4):
-            self.build(f"202507{index:02d}T093000")
-
-        for stale in generations.prunable(self.artifact, "public", keep=1):
-            for path in stale.path.iterdir():
-                path.unlink()
-            stale.path.rmdir()
-
-        self.assertEqual(generations.next_number(self.artifact), 4)
-
     def test_a_directory_that_is_not_a_generation_is_left_alone(self):
         self.build("20250714T093000")
         (self.artifact / "notes").mkdir()
@@ -198,42 +184,6 @@ class HandBuilt(unittest.TestCase):
             (staging.generation.path / "metadata").read_text(),
             "created: 20250714T093000\ndeployed: builder\n",
         )
-
-
-class Retention(Store):
-    def populate(self, count: int) -> None:
-        for index in range(1, count + 1):
-            self.build(f"202507{index:02d}T093000")
-
-    def test_secret_material_is_never_collected_unprompted(self):
-        self.populate(9)
-
-        self.assertEqual(generations.prunable(self.artifact, "secret"), [])
-
-    def test_public_artifacts_keep_the_newest_generations(self):
-        self.populate(9)
-
-        kept = [
-            generation.name
-            for generation in generations.read(self.artifact)
-            if generation not in generations.prunable(self.artifact, "public", keep=5)
-        ]
-
-        self.assertEqual(len(kept), 5)
-        self.assertEqual(kept[-1], "20250709T093000@9")
-
-    def test_a_pinned_generation_survives_its_age(self):
-        self.populate(9)
-
-        prunable = generations.prunable(self.artifact, "public", keep=5, pinned=[1])
-
-        self.assertNotIn(1, [generation.number for generation in prunable])
-
-    def test_retention_never_takes_the_current_generation(self):
-        self.populate(3)
-
-        with self.assertRaises(Refused):
-            generations.prunable(self.artifact, "public", keep=0)
 
 
 class Orphaned(unittest.TestCase):

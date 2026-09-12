@@ -19,8 +19,8 @@ backend interface here; wire it into the plugin contract in
 Carries a decision from [[plan/01-grilling/04-artifact-model]]: rotation is
 non-destructive by design — cryptid never destroys its own bookkeeping about a
 generation when it has a choice (retired generations are retained, not deleted). The
-physical retention/pruning mechanism is undecided; the legacy datetime-prefix scheme
-(which doubled as rollback/pruning) is a candidate, as is something closer to
+physical retention is undecided; the legacy datetime-prefix scheme, which also supported
+rollback, is a candidate, as is something closer to
 content-addressed/versioned storage — pick based on what this task actually needs, not
 by carrying the legacy mechanism forward by default.
 
@@ -50,7 +50,7 @@ by carrying the legacy mechanism forward by default.
 > rather than retrofitted into the already-crystallized `schema.md`. Generation's
 > `@N` counter survived a real challenge to its necessity (datetime alone looked
 > sufficient at first) once the stable-reference and clock-skew arguments surfaced.
-> Record keeping confirmed Option A (directory-is-the-record); journal, prune,
+> Record keeping confirmed Option A (directory-is-the-record); journal,
 > attestation-hashing, and a git-backed-history idea all got parked in the new
 > [unplanned-feature-ideas.md](../../docs/unplanned-feature-ideas.md) rather than
 > designed.

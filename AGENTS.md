@@ -21,7 +21,7 @@ the whole vocabulary.
 - `design` -- grilling/finalizing `docs/brainstorming/`, `docs/adr/`, `CONTEXT.md`
 - `core` -- the dispatcher, target resolution, `plan`/`apply`/`verify`/`explain`
 - `schema` -- the Nix schema module system and the manifest it evaluates to
-- `state` -- app home layout, the generation store, records, garbage collection
+- `state` -- app home layout, the generation store, records
 - `vault` -- the backend interface and its implementations
 - `pgp`, `age`, `ssh`, `yubikey` -- one per shipped plugin
 - list to be expanded as needed; submit suggestions for user approval before adding to this list.

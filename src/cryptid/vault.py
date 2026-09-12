@@ -50,7 +50,7 @@ PASSPHRASE_ENV = "CRYPTID_VAULT_PASSPHRASE"
 LINEAGE = ".cryptid-vault-lineage.json"
 
 # Enough history to recover from a bad close without asking the operator to plan ahead, and
-DEFAULT_RETAIN = generations.DEFAULT_KEEP
+DEFAULT_RETAIN = 5
 
 
 def lineage_path(home: Home) -> Path:

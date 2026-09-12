@@ -89,8 +89,8 @@ Not tasks, and not designed. Recorded so the ordering argument isn't re-derived 
    merged recipients file), then `ssh`. Extract the plugin contract only where the third
    one fights the shape, per [plugins.md](../../docs/plugins.md)'s YAGNI warning — and
    write it up then, as the conformance harness `plan/README.md` describes.
-3. **Cutover.** Host signing subkeys, the mechanism plugins, garbage collection's command
-   surface, and retiring the legacy script catalog against the migration table in
+3. **Cutover.** Host signing subkeys, the mechanism plugins, and retiring the legacy script
+   catalog against the migration table in
    [tooling.md](../../docs/tooling.md#migrating-the-legacy-scripts).
 
 > [!NOTE]
