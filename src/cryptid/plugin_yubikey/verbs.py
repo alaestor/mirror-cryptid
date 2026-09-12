@@ -189,6 +189,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                     "summary": (
                         f"rotate the {applet} applet on {device}: refresh "
                         f"{', '.join(names) if names else 'nothing'}"
+                        f"{provision.loss_consequence(applet, names)}"
                     ),
                     "commands": provision.printable_rotation_sequence(
                         applet, names, identifier
@@ -210,6 +211,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                 "summary": (
                     f"provision the {applet} applet on {device}: reset it, then set "
                     f"{', '.join(names) if names else 'nothing'}"
+                    f"{provision.loss_consequence(applet, names)}"
                 ),
                 "commands": provision.printable_sequence(applet, names, identifier),
             }

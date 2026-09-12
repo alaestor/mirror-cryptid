@@ -134,6 +134,16 @@
           posture the operator never declared.
         '';
       };
+
+      options.allowIrreversible = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Explicit acknowledgement that this landing may select an OpenPGP policy which
+          cannot be relaxed without deleting the private key. Leave false for `Off`, `On`,
+          and `Cached`.
+        '';
+      };
     };
 
   schema =
@@ -156,6 +166,32 @@
       ) pgpCredentialNames;
 
       signers = lib.filter (name: credentials.${name}.purpose == "signing") pgpCredentialNames;
+
+      fixedWithoutAcknowledgement = lib.concatMap (
+        name:
+        map (device: { inherit name device; }) (
+          lib.filter (
+            device:
+            let
+              landing = landingsByCredential.${name}.${device};
+            in
+            landing.config.touchPolicy == "Fixed" && !landing.config.allowIrreversible
+          ) (landedOn name)
+        )
+      ) pgpCredentialNames;
+
+      acknowledgementWithoutFixed = lib.concatMap (
+        name:
+        map (device: { inherit name device; }) (
+          lib.filter (
+            device:
+            let
+              landing = landingsByCredential.${name}.${device};
+            in
+            landing.config.allowIrreversible && landing.config.touchPolicy != "Fixed"
+          ) (landedOn name)
+        )
+      ) pgpCredentialNames;
 
       sigCollisions = lib.concatMap (
         primary:
@@ -285,6 +321,14 @@
           assertion = false;
           message = "credential '${collision.name}' carries a `generate-on-card` landing on device '${collision.deviceName}', but no certification primary is landed there with `generate-on-card`. On-card material appears only when a primary's landing mints the whole keyset, so that slot has nothing to fill it. Land the primary on '${collision.deviceName}' with `generate-on-card`, or land '${collision.name}' with `copy-to-card`.";
         }) unmintableOnCard
+        ++ map (landing: {
+          assertion = false;
+          message = "landing '${landing.name}/${landing.device}' selects touchPolicy = Fixed, which cannot be relaxed without deleting the private key. Set config.allowIrreversible = true to acknowledge that consequence.";
+        }) fixedWithoutAcknowledgement
+        ++ map (landing: {
+          assertion = false;
+          message = "landing '${landing.name}/${landing.device}' sets config.allowIrreversible = true without selecting touchPolicy = Fixed. Remove the stale acknowledgement.";
+        }) acknowledgementWithoutFixed
         ++ certifyAssertions;
     };
 }

@@ -44,3 +44,4 @@ Every ADR carries YAML frontmatter with a `status` of `proposed`, `accepted`, `d
 | [0036](0036-double-may-use-a-real-crypto-library.md) | The hardware double may depend on a real crypto library |
 | [0037](0037-pgp-accepts-hardware-exposure-for-a-primary.md) | `pgp` accepts `hardware` exposure for a primary |
 | [0038](0038-host-material-sealing-is-an-age-mechanism.md) | Host material sealing is a mechanism the `age` plugin publishes |
+| [0039](0039-irreversible-hardware-policy-requires-local-opt-in.md) | Irreversible hardware policy requires local opt-in |

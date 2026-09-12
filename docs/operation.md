@@ -28,4 +28,13 @@ our tools behave, not that a real YubiKey does.
 
 Applying device provisioning can reset a declared applet. Cryptid touches only applets explicitly declared for provisioning, but a reset destroys the applet's existing configuration and credentials. Read the plan, confirm the serial number, and keep independent recovery material before continuing.
 
+OpenPGP `Fixed` touch policy cannot be relaxed without deleting the private key. A landing
+must set `config.allowIrreversible = true` beside `touchPolicy = "Fixed"`; `apply --yes`
+does not substitute for that acknowledgement.
+
+Cryptid can provision the OpenPGP admin PIN and PIV management key. Both can be rotated
+while the current value is known. Losing either value leaves destructive applet reset as
+the recovery path, which deletes every credential in that applet. `cryptid plan` states
+this consequence on the command that changes the value.
+
 No simulated check proves touch enforcement, firmware behavior, attestation, hardware entropy, or real-device interoperability. See [development](development.md) for what the double does cover.

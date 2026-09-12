@@ -28,7 +28,9 @@
   pgp-certify-certifier-is-not-a-certification-primary = "only a certification primary";
   pgp-certify-certifies-a-subkey = "wears the identities";
   pgp-certify-certifies-itself = "with itself";
+  pgp-fixed-touch-without-acknowledgement = "allowIrreversible";
   pgp-sig-slot-collision = "SIG slot";
+  pgp-stale-irreversible-acknowledgement = "stale acknowledgement";
   settings-unknown-diagnostic = "does not have";
   ssh-group-mutually-encryptable = "does not publish";
   ssh-unsupported-purpose = "does not implement";

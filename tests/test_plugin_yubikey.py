@@ -228,6 +228,13 @@ class Provision(unittest.TestCase):
         self.assertIn("factory-reset", sequence[0]["argv"])
         self.assertEqual(len(sequence), 3)
 
+    def test_management_secrets_name_the_cost_of_losing_them(self):
+        openpgp = provision.printable_rotation_sequence("openpgp", ["admin"], "card")
+        piv = provision.printable_rotation_sequence("piv", ["management-key"], "42")
+
+        self.assertIn("destructive openpgp applet reset", openpgp[0]["summary"])
+        self.assertIn("destructive piv applet reset", piv[0]["summary"])
+
     def test_resolve_identifier_is_the_serial_itself_for_piv(self):
         self.assertEqual(provision.resolve_identifier("piv", "123456"), "123456")
 
@@ -381,6 +388,9 @@ class PlanAndApply(unittest.TestCase):
         self.assertIn({"pin": "yubikey-primary.openpgp.admin"}, answer["requires"])
         self.assertIn({"new-pin": "yubikey-primary.openpgp.admin"}, answer["requires"])
         self.assertIn("rotate", answer["actions"][0]["summary"])
+        self.assertIn(
+            "destructive openpgp applet reset", answer["actions"][0]["summary"]
+        )
         self.assertNotIn("factory-reset", str(answer["actions"][0]["commands"]))
         # A rotation leaves the applet's contents alone, so nothing is
         # endangered and core has nothing to enumerate.

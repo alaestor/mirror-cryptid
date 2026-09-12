@@ -2,36 +2,30 @@
 tags:
   - type/plan/task
   - scope/plugin/pgp
-status: todo
+status: done
 blocked-by: []
 ---
 
-`modules/plugins/_schema/pgp.nix` accepts `touchPolicy = "Fixed"` alongside `Off`, `On`, and
-`Cached`, with no comment distinguishing it and nothing anywhere that treats it differently.
-Grepping the plugin for `Fixed` finds only the enum itself and ADR-0066's listing of `oct`'s
-vocabulary -- no refusal, no warning, no diagnostic, no mention in any docstring.
+OpenPGP `Fixed` touch policy requires touch for every private-key operation and cannot be
+disabled without deleting that private key. An OpenPGP applet reset also clears it because
+the reset deletes every key in the applet. Yubico documents `Cached-Fixed` with the same
+property, but Cryptid does not expose that value.
 
-That makes it the only value in the schema's touch-policy vocabulary the operator cannot take
-back. The other three are policy choices; this one is closer to a destructive operation, and
-cryptid currently accepts it as silently as the rest.
+Sources: [YubiKey Manager OpenPGP commands](https://docs.yubico.com/software/yubikey/tools/ykman/OpenPGP_Commands.html)
+and [Yubico's PIV management-key guidance](https://docs.yubico.com/yesdk/users-manual/application-piv/pin-puk-mgmt-key.html).
 
-This is a general landing-validation concern rather than something the agent-identity work
-depends on. It is filed here because that work is what surfaced it.
+PIV does not share this setting. Its `cached` touch policy is not permanent. The nearby
+PIV management key is different again: Cryptid can rotate it while the current value is
+known, but losing it leaves a destructive PIV reset as the recovery path.
 
-> [!NOTE]
-> ADR-0009 already establishes that plugins report destructive actions, and ADR-0073
-> establishes that diagnostics are named and levelled individually by the operator. A named
-> diagnostic alongside `sole-certifier` and `rotation-overdue` is the shape that fits; an
-> outright refusal is probably wrong, since `Fixed` is a legitimate posture for a key the
-> operator genuinely never wants to loosen.
+The schema now refuses `touchPolicy = "Fixed"` unless that landing also sets
+`config.allowIrreversible = true`. This local acknowledgement is separate from `apply
+--yes`, which confirms one execution rather than accepting a permanent policy. Plans that
+change an OpenPGP admin PIN or PIV management key state what losing it would destroy.
 
 # Tasks
-- [ ] Confirm `Fixed`'s semantics against `oct`'s own documentation rather than inherited
-      assumption -- specifically whether reverting requires regenerating the key, resetting
-      the applet, or is impossible outright
-- [ ] Decide whether `age`'s PIV vocabulary has an equivalent one-way value, or whether this
-      is unique to the OpenPGP applet
-- [ ] Add a named diagnostic so a `Fixed` landing is surfaced at plan time rather than
-      discovered after the fact
-- [ ] Confirm whether `plan`'s destructiveness reporting (ADR-0009) should also name it, since
-      applying it forecloses a future change the operator may not have considered
+
+- [x] Confirm `Fixed` semantics against Yubico's `ykman` documentation
+- [x] Check PIV for an equivalent permanent touch policy
+- [x] Require an off-by-default acknowledgement on each `Fixed` landing
+- [x] Name destructive recovery when provisioning management secrets

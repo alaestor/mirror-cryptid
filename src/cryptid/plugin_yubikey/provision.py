@@ -138,6 +138,14 @@ def printable_sequence(
     return sequence
 
 
+def loss_consequence(applet: str, roles: list[str]) -> str:
+    """What losing an administrative value would force the operator to destroy."""
+    management_role = {OPENPGP: "admin", PIV: "management-key"}.get(applet)
+    if management_role not in roles:
+        return ""
+    return f"; losing '{management_role}' requires a destructive {applet} applet reset"
+
+
 def printable_rotation_sequence(
     applet: str, roles: list[str], identifier: str
 ) -> list[dict[str, Any]]:
@@ -145,7 +153,10 @@ def printable_rotation_sequence(
     return [
         {
             "argv": set_command(applet, role, identifier),
-            "summary": f"set '{role}' from the delivered producer",
+            "summary": (
+                f"set '{role}' from the delivered producer"
+                + loss_consequence(applet, [role])
+            ),
         }
         for role in sorted(roles)
     ]
