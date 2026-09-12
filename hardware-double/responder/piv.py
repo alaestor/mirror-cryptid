@@ -66,6 +66,47 @@ _PIN_POLICY_ALWAYS = 0x03
 # GET VERSION (INS 'FD') is proprietary to YubiKey's PIV applet, like reset -- every real
 _REPORTED_VERSION = bytes([4, 3, 0])
 
+# SP 800-73-4 Part 2, section 3.1.1 -- the tags making up SELECT's Application Property
+# Template, and the two halves of the PIV card application AID: NIST's registered
+# application provider identifier, and the application's own extension of it.
+_TAG_APPLICATION_PROPERTY_TEMPLATE = 0x61
+_TAG_APPLICATION_IDENTIFIER = 0x4F
+_TAG_APPLICATION_LABEL = 0x50
+_TAG_ALLOCATION_AUTHORITY = 0x79
+_RID = bytes.fromhex("A000000308")
+_PIX = bytes.fromhex("000010000100")
+_APPLICATION_LABEL = b"YubiKey PIV"
+
+# SP 800-73-4 Part 1, section 3.1.2 -- the two objects a client reads to identify a PIV
+# card, and which a real applet ships populated from the factory rather than leaving for
+# PUT DATA to create. `scdaemon` reads both before it will treat the applet as usable.
+_OBJECT_CHUID = bytes.fromhex("5FC102")
+_OBJECT_DISCOVERY = bytes.fromhex("5FC107")
+# The Card Holder Unique Identifier's own fields: FASC-N ('30'), GUID ('34'), expiry date
+# ('35' -- 'YYYYMMDD' in ASCII), signature ('3E', empty: the double signs nothing) and the
+# error-detection code ('FE', empty by definition). The FASC-N is the all-purpose
+# non-federal placeholder every non-government PIV implementation uses.
+_DEFAULT_CHUID = (
+    bytes.fromhex("3019D4E739DA739CED39CE739D836858210842108421C84210C3EB")
+    + bytes.fromhex("3410")
+    + bytes.fromhex("00112233445566778899AABBCCDDEEFF")
+    + b"\x35\x08"
+    + b"20300101"
+    + bytes.fromhex("3E00FE00")
+)
+# The Discovery Object is a '7E' template holding the AID and the PIN usage policy
+# ('5F2F': application PIN only, no global PIN).
+_DEFAULT_DISCOVERY = (
+    b"\x7e\x12" + b"\x4f\x0b" + _RID + _PIX + bytes.fromhex("5F2F024000")
+)
+
+
+def _default_objects() -> dict[bytes, bytes]:
+    """The objects a factory-fresh applet already serves. A fresh double used to start
+    with none at all, so every GET DATA answered 'file not found' and clients that
+    identify a card by reading CHUID and Discovery concluded there was no PIV applet."""
+    return {_OBJECT_CHUID: _DEFAULT_CHUID, _OBJECT_DISCOVERY: _DEFAULT_DISCOVERY}
+
 
 def _pad(data: bytes) -> bytes:
     """Both the PIN and PUK are compared as fixed 8-byte fields, short values padded
@@ -178,7 +219,7 @@ class PIVApplet:
     pin_policies: dict[int, int] = field(default_factory=dict)
     touch_policies: dict[int, int] = field(default_factory=dict)
     # PUT DATA/GET DATA objects (SP 800-73-4 section 3.1.2), keyed by the raw object ID
-    objects: dict[bytes, bytes] = field(default_factory=dict)
+    objects: dict[bytes, bytes] = field(default_factory=_default_objects)
     _pending_witness: bytes | None = None
 
     def reset(self) -> None:
@@ -190,7 +231,7 @@ class PIVApplet:
         self.keys = {}
         self.pin_policies = {}
         self.touch_policies = {}
-        self.objects = {}
+        self.objects = _default_objects()
         self._pending_witness = None
 
     def deselect(self) -> None:
@@ -202,6 +243,20 @@ class PIVApplet:
         self.pin_verified = False
         self.management_key_authenticated = False
         self._pending_witness = None
+
+    def select_response(self) -> bytes:
+        """SP 800-73-4 Part 2, section 3.1.1: SELECT answers with an Application Property
+        Template ('61'), carrying the application's own PIX ('4F') and, nested under '79',
+        the NIST RID it allocates from. Answering SELECT with an empty body is what a
+        card-edge that has nothing to say would do, and clients that only ever SELECT to
+        switch applets accept it -- but `scdaemon` parses this template to decide the
+        applet is PIV, and silently moves on to the next application without it."""
+        return tlv(
+            _TAG_APPLICATION_PROPERTY_TEMPLATE,
+            tlv(_TAG_APPLICATION_IDENTIFIER, _PIX)
+            + tlv(_TAG_ALLOCATION_AUTHORITY, tlv(_TAG_APPLICATION_IDENTIFIER, _RID))
+            + tlv(_TAG_APPLICATION_LABEL, _APPLICATION_LABEL),
+        )
 
     def handle(self, apdu: CommandAPDU) -> bytes:
         if apdu.ins == 0x20:
@@ -417,6 +472,10 @@ class PIVApplet:
         stored = self.objects.get(object_id)
         if stored is None:
             return response(b"", SW_FILE_NOT_FOUND)
+        if object_id == _OBJECT_DISCOVERY:
+            # The Discovery Object is the one exception to the '53' wrapper: section
+            # 3.1.2 has it answer with its own '7E' template directly.
+            return response(stored, SW_OK)
         return response(tlv(0x53, stored), SW_OK)
 
     def _put_data(self, apdu: CommandAPDU) -> bytes:

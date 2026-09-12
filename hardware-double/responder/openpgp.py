@@ -34,6 +34,18 @@ _CRT_TO_SLOT = {0xB6: "sig", 0xB8: "dec", 0xA4: "aut"}
 _TAG_APPLICATION_IDENTIFIER = 0x4F
 _TAG_APPLICATION_RELATED_DATA = 0x6E
 _TAG_CARDHOLDER_RELATED_DATA = 0x0065
+# Section 4.4.3.1 -- Cardholder Name, nested under Cardholder Related Data but also
+# readable on its own. `scdaemon` reads it directly, immediately after '00 65', and
+# treats a failure as fatal: without it the card is rejected outright and never reaches
+# APPTYPE selection, so an unset name must answer OK-and-empty rather than refuse.
+_TAG_CARDHOLDER_NAME = 0x005B
+# The other two members of Cardholder Related Data, read directly and just as fatally:
+# Language Preference and Sex (sections 4.4.3.1-4.4.3.2). Sex is a single ISO 5218 digit,
+# for which '9' is "not applicable" -- the value an unpersonalised card carries, and an
+# empty answer here is not obviously well-formed to a client expecting one byte.
+_TAG_LANGUAGE_PREFERENCE = 0x5F2D
+_TAG_SEX = 0x5F35
+_SEX_NOT_APPLICABLE = b"9"
 _TAG_LOGIN_DATA = 0x005E
 _TAG_URL = 0x5F50
 _TAG_SECURITY_SUPPORT_TEMPLATE = 0x007A
@@ -249,6 +261,12 @@ class OpenPGPApplet:
         if tag == _TAG_URL:
             # Section 4.4.3.4 -- 'oct status' reads this back too (the certificate
             return response(b"", SW_OK)
+        if tag in (_TAG_CARDHOLDER_NAME, _TAG_LANGUAGE_PREFERENCE):
+            # Unset, so the value itself is empty -- but the status word must be OK; see
+            # the tag's own comment for what refusing it costs.
+            return response(b"", SW_OK)
+        if tag == _TAG_SEX:
+            return response(_SEX_NOT_APPLICABLE, SW_OK)
         if tag == _TAG_LOGIN_DATA:
             # Section 4.4.3.3 -- also read unconditionally by 'oct status'; same
             # "never configured" answer.

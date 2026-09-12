@@ -550,6 +550,21 @@ class OpenPGPGetData(unittest.TestCase):
         self.assertEqual(tag, 0x65)
         self.assertEqual(value, b"")
 
+    def test_cardholder_name_and_language_answer_ok_but_empty(self):
+        # `scdaemon` reads all three Cardholder Related Data members directly, right
+        # after the '00 65' template, and abandons the card on the first refusal -- so
+        # an unpersonalised card has to answer these, not merely carry the template.
+        applet = OpenPGPApplet()
+        for tag in (0x5B, 0x5F2D):
+            resp = applet.handle(_c(0x00, 0xCA, tag >> 8, tag & 0xFF))
+            self.assertEqual(resp, SW_OK)
+
+    def test_sex_answers_the_iso_5218_not_applicable_digit(self):
+        applet = OpenPGPApplet()
+        resp = applet.handle(_c(0x00, 0xCA, 0x5F, 0x35))
+        self.assertEqual(resp[-2:], SW_OK)
+        self.assertEqual(resp[:-2], b"9")
+
     def test_login_data_and_url_answer_ok_but_empty(self):
         applet = OpenPGPApplet()
         for tag in (0x5E, 0x5F50):
@@ -1016,6 +1031,38 @@ class PIVGetData(unittest.TestCase):
             _c(0x00, 0xCB, 0x3F, 0xFF, bytes([0x5C, 0x03, 0x5F, 0xC1, 0x09]))
         )
         self.assertEqual(resp, b"\x6a\x82")
+
+    def test_chuid_and_discovery_are_served_by_a_fresh_applet(self):
+        # The two objects a client reads to decide a PIV applet is there at all. An
+        # applet that only serves what PUT DATA wrote is indistinguishable from absent.
+        applet = PIVApplet()
+        chuid = applet.handle(
+            _c(0x00, 0xCB, 0x3F, 0xFF, bytes([0x5C, 0x03, 0x5F, 0xC1, 0x02]))
+        )
+        self.assertEqual(chuid[-2:], SW_OK)
+        self.assertEqual(chuid[0], 0x53)
+
+        discovery = applet.handle(
+            _c(0x00, 0xCB, 0x3F, 0xFF, bytes([0x5C, 0x03, 0x5F, 0xC1, 0x07]))
+        )
+        self.assertEqual(discovery[-2:], SW_OK)
+        # Discovery is the one object answered bare, in its own '7E' template.
+        [(tag, value)] = decode_tlv(discovery[:-2])
+        self.assertEqual(tag, 0x7E)
+        self.assertIn(bytes.fromhex("A000000308000010000100"), value)
+
+
+class PIVSelect(unittest.TestCase):
+    def test_select_answers_an_application_property_template(self):
+        # SELECT's reply is how `scdaemon` recognises the applet; an empty body is
+        # enough for a client that only SELECTs to switch applets, and not enough here.
+        [(tag, value)] = decode_tlv(PIVApplet().select_response())
+        self.assertEqual(tag, 0x61)
+        members = dict(decode_tlv(value))
+        self.assertEqual(members[0x4F], bytes.fromhex("000010000100"))
+        self.assertEqual(
+            dict(decode_tlv(members[0x79]))[0x4F], bytes.fromhex("A000000308")
+        )
 
 
 class Deselect(unittest.TestCase):

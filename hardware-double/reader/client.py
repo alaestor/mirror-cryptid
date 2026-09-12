@@ -138,7 +138,10 @@ class Card:
                 return response(b"", SW_OK)
             if _aid_matches(apdu.data, _PIV_AID):
                 self.selected = self.piv
-                return response(b"", SW_OK)
+                # Like OTP and CTAP below, PIV's SELECT reply carries a body of its own --
+                # the Application Property Template `scdaemon` reads to recognise the
+                # applet at all.
+                return response(self.piv.select_response(), SW_OK)
             if _aid_matches(apdu.data, _OTP_AID):
                 self.selected = self.otp
                 # Unlike OpenPGP/PIV, SELECT's own reply carries session state --

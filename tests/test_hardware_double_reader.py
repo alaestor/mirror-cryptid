@@ -42,10 +42,12 @@ def _select_openpgp(card):
 
 
 def _select_piv(card):
-    # SP 800-73-4 Appendix B's own AID.
+    # SP 800-73-4 Appendix B's own AID. Unlike OpenPGP's, this SELECT answers with a body
+    # of its own -- the Application Property Template -- so only the status word is
+    # checked here; `PIVSelect` in the responder's tests covers the template's shape.
     aid = bytes.fromhex("A000000308000010000100")
     header = bytes([0x00, 0xA4, 0x04, 0x00, len(aid)])
-    assert card.handle(header + aid) == SW_OK
+    assert card.handle(header + aid)[-2:] == SW_OK
 
 
 def _select_ctap(card):
