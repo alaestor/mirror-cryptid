@@ -25,7 +25,7 @@ ergonomics. That comment is the debt this task pays off.
 > one-way.
 
 # Tasks
-- [ ] Land the agent identity in `.production-schema.nix`: the delegate primary, its
+- [x] Land the agent identity in `.production-schema.nix`: the delegate primary, its
       host-resident signing subkey, and the `pgp-certify` output linking it to the primary
 - [ ] Switch git signing over to the delegate for agent use, and confirm signatures verify
       against the certification chain rather than only against a locally-trusted key
@@ -37,8 +37,13 @@ ergonomics. That comment is the debt this task pays off.
 - [ ] Raise the primary signing landing's `touchPolicy` off `Off`, and delete the
       `WARN(security)` comment rather than leaving it to describe a state that no longer
       holds
-- [ ] Confirm the `sole-certifier` and `rotation-overdue` diagnostics say something sensible
-      about a schema with two certification primaries
+- [x] Confirm the `sole-certifier` and `rotation-overdue` diagnostics say something sensible
+      about a schema with two certification primaries. `sole-certifier` emits nothing: it is
+      scoped to `hardware`-exposure primaries, and both of these are `offline`, so a second
+      certifier neither triggers it nor suppresses a warning that was wanted.
+      `rotation-overdue` reports each credential `ok` and within its 13mo cadence, including
+      the delegate's, now that a passing check is no longer levelled by
+      `settings.diagnostics`
 - [ ] The production schema rehearses unmodified -- blocked: its ssh landing sets
       `verifyRequired = true`, which no harness can answer yet
       ([[plan/15-simulation-closes-on-hardware/09-the-harness-answers-a-fido2-pin]]).
