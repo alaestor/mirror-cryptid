@@ -26,7 +26,8 @@ The `pgp` plugin drives `sq` and `oct`. Checked directly:
 
 The only implementation that bridges PIV to OpenPGP is GnuPG's `scdaemon`, which is what the
 supporting research described. That path was evaluated against what this project actually
-uses and rejected on three counts.
+uses and rejected on three counts, one of which was later tested and withdrawn. The
+rejection stands on the second, which testing strengthened.
 
 **It makes GnuPG load-bearing.** `gpg` is already a declared tool, but for one narrow
 interop job: `sq encrypt` emits a v6 PKESK that `oct decrypt` cannot read, so `gpg`
@@ -34,14 +35,23 @@ encrypts one sample during landing proof. That is a contained workaround. Making
 the mechanism by which the delegate certifies at all is a different proposition -- a daemon
 in the critical path of every certification.
 
-**It requires host-wide configuration.** Because the token exposes both applets, GnuPG
-prefers OpenPGP unless `application-priority piv` is set in `scdaemon.conf`. That is a
-global setting on the operator's machine, affecting every other GnuPG consumer, set to suit
-cryptid. Cryptid's blast radius should not include the host's GnuPG behaviour.
+**It requires host-wide configuration, and that configuration is exclusive.** Because the
+token exposes both applets, GnuPG prefers OpenPGP unless `application-priority piv` is set
+in `scdaemon.conf` -- a global setting on the operator's machine, affecting every other
+GnuPG consumer, set to suit cryptid. [[05-the-piv-route-is-under-test]] measured what it
+actually does, and it is worse than a preference: with it set, `scdaemon` selects PIV and
+never offers the OpenPGP applet at all; without it, PIV is never reached. One setting
+picks exactly one of the operator's two applets, and choosing PIV would put the OpenPGP
+applet their git signing depends on out of `gpg`'s reach. This is the objection the route
+dies on.
 
-**It collides with how cryptid reaches cards.** PC/SC access is isolated in a mount
-namespace because `pcscd`'s socket path is hardcoded. Introducing a second long-lived daemon
-that wants the same reader is a problem this project has already paid to avoid once.
+**It does not, however, collide with how cryptid reaches cards.** An earlier version of
+this note claimed it did, on the grounds that PC/SC access is isolated in a mount namespace
+because `pcscd`'s socket path is hardcoded, and that a second long-lived daemon wanting the
+same reader repeats a problem already paid for. `scdaemon` supports `--pcsc-shared` for
+exactly this, and has since GnuPG 2.2.28/2.3.0. It is a hidden option, absent from both
+`--help` and `gpgconf --list-options scdaemon` and documented only in `man scdaemon`, which
+is why it was missed.
 
 ## The vault already solves the problem this was reaching for
 
