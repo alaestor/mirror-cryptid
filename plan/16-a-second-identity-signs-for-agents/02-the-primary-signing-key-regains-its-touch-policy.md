@@ -15,10 +15,14 @@ the primary's touch policy just breaks signing.
 `touchPolicy = "Off"` and a comment marking it as a deliberate, temporary weakening for
 ergonomics. That comment is the debt this task pays off.
 
-> [!CAUTION]
-> Ordering matters and is not enforceable by the schema: agents must be signing with the
-> delegate *before* the primary's policy tightens. Reversing the order locks the operator
-> out of their own signing key mid-session.
+> [!NOTE]
+> Ordering matters and is not enforceable by the schema: agents should be signing with the
+> delegate *before* the primary's policy tightens. Getting it backwards is an annoyance
+> rather than a lockout -- `On` and `Cached` are both reversible, and a present operator can
+> simply touch the token -- but the failure mode for an *unattended* agent is a block on
+> pinentry until it times out, not a clean refusal. See
+> [[04-the-schema-accepts-an-irreversible-touch-policy]] for the one value that is genuinely
+> one-way.
 
 # Tasks
 - [ ] Land the agent identity in `.production-schema.nix`: the delegate primary, its
