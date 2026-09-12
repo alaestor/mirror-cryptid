@@ -39,3 +39,8 @@ ergonomics. That comment is the debt this task pays off.
       holds
 - [ ] Confirm the `sole-certifier` and `rotation-overdue` diagnostics say something sensible
       about a schema with two certification primaries
+- [ ] The production schema rehearses unmodified -- blocked: its ssh landing sets
+      `verifyRequired = true`, which no harness can answer yet
+      ([[plan/15-simulation-closes-on-hardware/09-the-harness-answers-a-fido2-pin]]).
+      Until then the rehearsal needs that one value flipped by hand, so the landing's PIN
+      behaviour is the only part of the schema going unproven
