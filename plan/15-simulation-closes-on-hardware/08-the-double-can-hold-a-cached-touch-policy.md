@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/nix
-status: doing
+status: done
 blocked-by:
   - "[[plan/15-simulation-closes-on-hardware/04-every-valid-fixture-is-applicable]]"
 ---
@@ -32,5 +32,6 @@ YK4 discovery falls back from the unimplemented Management applet to OTP, then
 requests DeviceInfo with `READ CONFIG` (`1D`). Firmware 4.3 exposed that
 request; the responder now returns the required metadata. The real-tool reader
 test, `landing-age.nix`, `protocol-v0.1.0.nix`, and the direct schema corpus pass.
-The remaining checklist item needs an assertion that reads the generated PIV
-key's touch policy back rather than only observing a successful apply.
+The responder's attestation test reads the generated slot back and checks the encoded PIN
+and touch policies. A successful apply can no longer hide a downgrade from `cached` to
+`always`.

@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/nix
-status: doing
+status: done
 blocked-by:
   - "[[plan/15-simulation-closes-on-hardware/03-the-rehearsal-covers-the-whole-ceremony]]"
   - "[[plan/15-simulation-closes-on-hardware/04-every-valid-fixture-is-applicable]]"
@@ -49,6 +49,6 @@ If the gated sweep proves flaky under the sandbox, that is a defect in the doubl
 fixed there. It is not grounds to un-gate. The first gated run should be watched rather
 than assumed.
 
-The gate is registered but not green. It now reaches the fixtures after `71ee60c` fixed
-nested Nix evaluation. `landing-age.nix` and `protocol-v0.1.0.nix` fail because `ykman`
-cannot open the PIV double. Finish task 08 before marking this task done.
+Both gates now pass in the Nix sandbox. `schema-simulated` runs every applicable schema
+fixture, including `landing-age.nix` and `protocol-v0.1.0.nix` against the PIV double.
+`conformance-simulated` exercises the plugin contract against the same reader.
