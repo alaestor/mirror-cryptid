@@ -17,6 +17,7 @@ import sys
 import unittest
 from pathlib import Path
 
+from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import (
@@ -1090,6 +1091,85 @@ class Deselect(unittest.TestCase):
 
         self.assertFalse(applet.pin_verified)
         self.assertTrue(applet.pin.check(b"111111\xff\xff"))
+
+
+class PIVAttestation(unittest.TestCase):
+    """The path `age-plugin-yubikey` reads a landed slot's PIN and touch policies
+    through. It takes it for every certificate it did not write itself, which is every
+    certificate cryptid lands -- so without ATTEST both policies come back as `None`,
+    print as `Unknown`, and `plugin_age`'s landing refuses the apply as degraded."""
+
+    def _generate(self, applet, slot, body=b"\xac\x03\x80\x01\x11"):
+        encrypted_witness = applet.handle(
+            _c(0x00, 0x87, 0x00, 0x9B, b"\x7c\x02\x80\x00")
+        )[4:12]
+        witness = triple_des_ecb_decrypt(encrypted_witness, applet.management_key)
+        challenge = bytes(range(1, 9))
+        authenticate = (
+            b"\x7c\x16\x80\x08" + witness + b"\x81\x08" + challenge + b"\x82\x00"
+        )
+        applet.handle(_c(0x00, 0x87, 0x00, 0x9B, authenticate))
+        self.assertEqual(applet.handle(_c(0x00, 0x47, 0x00, slot, body))[-2:], SW_OK)
+
+    def _attest(self, applet, slot):
+        attested = applet.handle(_c(0x00, 0xF9, slot, 0x00))
+        self.assertEqual(attested[-2:], SW_OK)
+        return x509.load_der_x509_certificate(attested[:-2])
+
+    def _policies(self, certificate):
+        extension = certificate.extensions.get_extension_for_oid(
+            x509.ObjectIdentifier("1.3.6.1.4.1.41482.3.8")
+        )
+        return extension.value.value
+
+    def test_reports_the_policies_the_slot_was_generated_with(self):
+        applet = PIVApplet()
+        # `AA 01 02` (PIN once) and `AB 01 03` (touch cached), the pair
+        # `ykman piv keys generate --pin-policy once --touch-policy cached` sends.
+        self._generate(applet, 0x82, b"\xac\x09\x80\x01\x11\xaa\x01\x02\xab\x01\x03")
+        certificate = self._attest(applet, 0x82)
+
+        self.assertEqual(self._policies(certificate), b"\x02\x03")
+        self.assertEqual(
+            certificate.public_key().public_bytes(
+                Encoding.X962, PublicFormat.UncompressedPoint
+            ),
+            applet.keys[0x82]
+            .public_key()
+            .public_bytes(Encoding.X962, PublicFormat.UncompressedPoint),
+        )
+
+    def test_reports_the_slot_defaults_when_generate_named_no_policy(self):
+        """ "Default" is never itself an answer: a real applet resolves it to what the
+        firmware programs for the slot, and reports that."""
+        applet = PIVApplet()
+        self._generate(applet, 0x82)
+
+        self.assertEqual(self._policies(self._attest(applet, 0x82)), b"\x02\x01")
+
+    def test_signs_under_a_key_that_survives_a_reset(self):
+        """A real attestation key is installed at the factory and outlives `piv reset`,
+        which is why attestation still answers on a freshly reset token."""
+        applet = PIVApplet()
+        self._generate(applet, 0x82)
+        before = applet.attestation_key.public_key()
+
+        applet.reset()
+        self._generate(applet, 0x82)
+        certificate = self._attest(applet, 0x82)
+
+        before.verify(
+            certificate.signature,
+            certificate.tbs_certificate_bytes,
+            ec.ECDSA(SHA256()),
+        )
+
+    def test_refuses_a_slot_holding_no_key(self):
+        applet = PIVApplet()
+
+        self.assertEqual(
+            applet.handle(_c(0x00, 0xF9, 0x82, 0x00)), SW_INCORRECT_PARAMETERS
+        )
 
 
 if __name__ == "__main__":

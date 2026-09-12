@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 
+from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec, utils
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from cryptography.x509.oid import NameOID
 
 from .apdu import (
     SW_AUTH_METHOD_BLOCKED,
@@ -62,6 +65,35 @@ _PIN_POLICY_DEFAULT = 0x00
 _PIN_POLICY_NEVER = 0x01
 _PIN_POLICY_ONCE = 0x02
 _PIN_POLICY_ALWAYS = 0x03
+_TOUCH_POLICY_DEFAULT = 0x00
+_TOUCH_POLICY_NEVER = 0x01
+
+# A slot whose key was generated without an explicit policy tag takes the default its
+# firmware programs for that slot, which is what an attestation then reports -- "default"
+# is never itself an answer. Every slot defaults to touch never; the PIN default is once
+# per session except for the two slots Yubico singles out, signature ('9C') and card
+# authentication ('9E').
+_SLOT_DEFAULT_PIN_POLICY = {0x9C: _PIN_POLICY_ALWAYS, 0x9E: _PIN_POLICY_NEVER}
+
+# ATTEST (INS 'F9'), proprietary to YubiKey's PIV applet. Slot 'F9' holds a key whose
+# certificate vouches that the key in some other slot was generated on the device rather
+# than imported, and carries that slot's PIN and touch policies in the extension below.
+# This matters to cryptid because it is the only way those policies can be read back:
+# GET METADATA is firmware 5.3 and later, and `age-plugin-yubikey` reads policies from a
+# certificate's own copy of this extension only for certificates it wrote itself
+# (`util.rs::Metadata::extract` keys off the subject organisation), falling back to a
+# live attestation for every foreign one -- which is every certificate cryptid lands,
+# deliberately, since impersonating the plugin's subject would blind drift detection.
+_INS_ATTEST = 0xF9
+# OID 1.3.6.1.4.1.41482.3.8: two bytes, PIN policy then touch policy. Both vocabularies
+# are numbered the same way the GENERATE tags are ('01'/'02'/'03' for PIN
+# never/once/always and touch never/always/cached), less GENERATE's own "default" ('00').
+_POLICY_EXTENSION_OID = "1.3.6.1.4.1.41482.3.8"
+# Fixed rather than computed from the clock: an attestation this double signs proves
+# nothing about provenance anyway, and a stable validity window keeps its output
+# reproducible. The window only has to contain the moment a client parses it.
+_ATTESTATION_NOT_BEFORE = datetime(2020, 1, 1, tzinfo=timezone.utc)
+_ATTESTATION_NOT_AFTER = datetime(2099, 1, 1, tzinfo=timezone.utc)
 
 # GET VERSION (INS 'FD') is proprietary to YubiKey's PIV applet, like reset -- every real
 _REPORTED_VERSION = bytes([4, 3, 0])
@@ -218,6 +250,12 @@ class PIVApplet:
     # The PIN policy each key was generated under (`_TAG_PIN_POLICY`), keyed the same way
     pin_policies: dict[int, int] = field(default_factory=dict)
     touch_policies: dict[int, int] = field(default_factory=dict)
+    # Slot 'F9'. Minted once per card and deliberately absent from `reset()`: a real
+    # applet's attestation key is installed at the factory and survives `piv reset`,
+    # which is why attestation still answers on a freshly reset token.
+    attestation_key: ec.EllipticCurvePrivateKey = field(
+        default_factory=lambda: ec.generate_private_key(ec.SECP256R1())
+    )
     # PUT DATA/GET DATA objects (SP 800-73-4 section 3.1.2), keyed by the raw object ID
     objects: dict[bytes, bytes] = field(default_factory=_default_objects)
     _pending_witness: bytes | None = None
@@ -279,6 +317,8 @@ class PIVApplet:
             return self._put_data(apdu)
         if apdu.ins == 0xFF:
             return self._set_management_key(apdu)
+        if apdu.ins == _INS_ATTEST:
+            return self._attest(apdu)
         return response(b"", SW_INS_NOT_SUPPORTED)
 
     def _verify(self, apdu: CommandAPDU) -> bytes:
@@ -536,3 +576,65 @@ class PIVApplet:
             Encoding.X962, PublicFormat.UncompressedPoint
         )
         return response(tlv(0x7F49, tlv(0x86, point)), SW_OK)
+
+    def _attest(self, apdu: CommandAPDU) -> bytes:
+        """ATTEST (INS 'F9'): P1 names the slot to attest, P2 is '00'. The reply is a
+        bare DER certificate over that slot's public key, signed by the attestation key
+        -- no TLV wrapper, which is why clients test the first byte for '30'. Neither
+        the PIN nor the management key gates it: a real applet attests what it already
+        knows, and the caller learns nothing it could not read from the slot's own
+        certificate. A slot holding no key cannot be attested, and neither can an
+        imported one -- this double only ever generates, so it has no import to refuse.
+        """
+        if apdu.p2 != 0x00 or apdu.p1 not in _KEY_REFERENCES:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+
+        key = self.keys.get(apdu.p1)
+        if key is None:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+
+        return response(self._attestation_certificate(apdu.p1, key), SW_OK)
+
+    def _attestation_certificate(
+        self, slot: int, key: ec.EllipticCurvePrivateKey
+    ) -> bytes:
+        """The statement itself. A real one chains to Yubico's own roots; this one
+        chains to nothing, so it carries provenance no further than the policies it
+        reports -- which is the whole of what any client can read out of it."""
+        pin_policy = self.pin_policies.get(slot, _PIN_POLICY_DEFAULT)
+        if pin_policy == _PIN_POLICY_DEFAULT:
+            pin_policy = _SLOT_DEFAULT_PIN_POLICY.get(slot, _PIN_POLICY_ONCE)
+        touch_policy = self.touch_policies.get(slot, _TOUCH_POLICY_DEFAULT)
+        if touch_policy == _TOUCH_POLICY_DEFAULT:
+            touch_policy = _TOUCH_POLICY_NEVER
+
+        return (
+            x509.CertificateBuilder()
+            .subject_name(
+                x509.Name(
+                    [
+                        x509.NameAttribute(
+                            NameOID.COMMON_NAME, f"YubiKey PIV Attestation {slot:02X}"
+                        )
+                    ]
+                )
+            )
+            .issuer_name(
+                x509.Name(
+                    [x509.NameAttribute(NameOID.COMMON_NAME, "YubiKey PIV Attestation")]
+                )
+            )
+            .public_key(key.public_key())
+            .serial_number(slot)
+            .not_valid_before(_ATTESTATION_NOT_BEFORE)
+            .not_valid_after(_ATTESTATION_NOT_AFTER)
+            .add_extension(
+                x509.UnrecognizedExtension(
+                    x509.ObjectIdentifier(_POLICY_EXTENSION_OID),
+                    bytes([pin_policy, touch_policy]),
+                ),
+                critical=False,
+            )
+            .sign(self.attestation_key, SHA256())
+            .public_bytes(Encoding.DER)
+        )

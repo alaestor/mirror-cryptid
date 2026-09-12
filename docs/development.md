@@ -17,7 +17,9 @@ nix flake check
 The hardware double runs Cryptid against simulated applets in an isolated namespace. It
 tests Cryptid's commands, plugin dispatch, and the protocol it sends to the applets. It
 does not test a real token's firmware, touch enforcement, attestation, entropy, or
-interoperability.
+interoperability. The PIV applet answers attestation requests, because that is how a
+client reads a slot's PIN and touch policies back, but the statements it signs chain to
+nothing and prove no provenance.
 
 Run one schema fixture, the whole applicable schema corpus, or a conformance fixture:
 
