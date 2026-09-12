@@ -25,6 +25,9 @@
   output-unpublished-mechanism = "no installed plugin publishes";
   pgp-certified-by-generate-on-card-encrypt = "mints the whole keyset";
   pgp-certified-by-generate-on-card-sign = "co-resident";
+  pgp-certify-certifier-is-not-a-certification-primary = "only a certification primary";
+  pgp-certify-certifies-a-subkey = "wears the identities";
+  pgp-certify-certifies-itself = "with itself";
   pgp-sig-slot-collision = "SIG slot";
   settings-unknown-diagnostic = "does not have";
   ssh-group-mutually-encryptable = "does not publish";

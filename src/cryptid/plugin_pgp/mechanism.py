@@ -7,10 +7,11 @@ invocations and its own idea of proof.
 
 from typing import Any
 
-from . import revoke
+from . import certify, revoke
 from .errors import Refused
 
 MECHANISMS = {
+    "pgp-certify": certify,
     "pgp-revoke": revoke,
 }
 

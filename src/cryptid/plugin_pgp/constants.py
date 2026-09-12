@@ -38,6 +38,7 @@ KEY = "key.pgp"
 CERT = "cert.pgp"
 
 REVOCATION = "revocation.pgp"
+CERTIFICATION = "certification.pgp"
 INPUTS = "inputs.json"
 
 REVOKE_REASON = "unspecified"

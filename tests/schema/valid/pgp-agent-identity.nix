@@ -81,4 +81,18 @@
       };
     };
   };
+
+  # The link between the two identities: `alice/primary` vouches publicly for the user ID
+  # `alice/agent-primary` carries. Nothing requires this -- a forge matches a signature's
+  # key ID against keys registered on the account and never consults a web of trust -- but
+  # it makes the delegation verifiable offline and independent of any one forge's registry,
+  # which is what makes revoking the delegate meaningful rather than administrative.
+  outputs."agent-certified" = {
+    mechanism = "pgp-certify";
+    class = "public";
+    config = {
+      material = "alice/agent-primary";
+      certifier = "alice/primary";
+    };
+  };
 }

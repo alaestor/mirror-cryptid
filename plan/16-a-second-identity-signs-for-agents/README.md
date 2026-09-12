@@ -43,7 +43,7 @@ a key whose entire purpose is to be usable without a human present.
    under it. **Already true** -- see `tests/schema/valid/pgp-agent-identity.nix`, which
    evaluates against the schema as it stands today.
 2. The operator can declare the certification that links the two identities, and cryptid
-   mints it as a public artifact. **This is the new work**, and it is task 01.
+   mints it as a public artifact. **Done** -- `pgp-certify`, task 01.
 3. The production schema carries the arrangement, and the primary's own signing landing
    takes a strict touch policy.
 
@@ -78,5 +78,12 @@ administrative.
 
 **The delegate is a full identity with its own user ID, not an anonymous key.** The point is
 that a verifier can tell the two actors apart; an unnamed key would defeat that.
+
+**A certification is proved by authenticating its binding, not by the tool's exit code.**
+`sq` reports a certificate's certifications without verifying them, and exits zero when
+there are none, so proof runs `sq pki authenticate` against a keyring holding only the
+certifier and the certification, with the certifier as the sole trust root. Anything weaker
+would pass against the delegate's own uncertified certificate, which differs from a real
+certification only by the signature.
 
 # Associated Tasks

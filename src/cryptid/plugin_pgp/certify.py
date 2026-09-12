@@ -1,0 +1,494 @@
+"""`pgp-certify`: one certification primary vouching for another's user IDs.
+
+`certifiedBy` binds a subkey to its own primary. This is the other relation -- a primary
+making a public statement about a *separate* primary's user ID, which is what makes a
+delegated signing identity verifiable offline rather than merely asserted (ADR-0010).
+"""
+
+import json
+import tempfile
+from pathlib import Path
+from typing import Any
+
+from .. import generations
+from ..home import Home
+from ..manual import Command, Step
+from . import outputs, tool
+from .constants import CERTIFICATION, INPUTS, PURPOSE
+from .errors import Refused
+
+FINDING = "pgp-certify-currency"
+
+
+def _declared(request: dict[str, Any], name: str) -> dict[str, Any]:
+    credential = request["schema"].get("credentials", {}).get(name)
+
+    if credential is None:
+        raise Refused(f"'{name}' is not a declared credential")
+
+    return credential
+
+
+def _userids(request: dict[str, Any], config: dict[str, Any]) -> list[str]:
+    """The user IDs this certification would bind, with every refusal this mechanism owns
+    made before anything is minted.
+
+    A certification says "this user ID belongs to the entity holding this certificate", so
+    all three refusals here are about there being a real, separate entity to say it about.
+    """
+    material, certifier = config["material"], config["certifier"]
+
+    if material == certifier:
+        raise Refused(
+            f"'{material}' is both the material and the certifier; a certificate "
+            "certifying its own user ID states nothing a self-signature does not"
+        )
+
+    declared_certifier = _declared(request, certifier)
+
+    if declared_certifier["purpose"] != PURPOSE:
+        raise Refused(
+            f"certifier '{certifier}' is a {declared_certifier['purpose']} credential; "
+            f"only a {PURPOSE} primary can make a certification"
+        )
+
+    declared_material = _declared(request, material)
+    certified_by = declared_material.get("config", {}).get("certifiedBy")
+
+    if certified_by:
+        raise Refused(
+            f"'{material}' is a subkey certified by '{certified_by}'; a third-party "
+            "certification binds a user ID on a primary, and a subkey wears the "
+            "identities its own primary already carries"
+        )
+
+    userids = declared_material.get("config", {}).get("userids") or []
+
+    if not userids:
+        raise Refused(
+            f"'{material}' declares no user IDs, so there is no binding to certify"
+        )
+
+    return userids
+
+
+def _wanted(home: Home, config: dict[str, Any]) -> dict[str, str] | None:
+    """The input generations certifying right now would record, or `None` while either
+    side has yet to be minted.
+
+    The material's *public* generation and the certifier's *secret* one, because those are
+    the two things a fresh certification is actually made from: reissuing the material's
+    certificate or rotating the certifier both leave the statement stale.
+    """
+    material = outputs.current_public_generation(home, config["material"])
+    certifier = outputs.current_secret_generation(home, config["certifier"])
+
+    if material is None or certifier is None:
+        return None
+
+    return {"material": material, "certifier": certifier}
+
+
+def plan(request: dict[str, Any]) -> dict[str, Any]:
+    """What certifying would do. Never destructive: a certification only ever adds a
+    signature to a copy of the material's certificate."""
+    target = request["target"]
+    config = target["attributes"]["config"]
+    home = outputs.home_of(request)
+
+    userids = _userids(request, config)
+
+    current = generations.current(outputs.box(home, target))
+    wanted = _wanted(home, config)
+
+    if (
+        current is not None
+        and wanted is not None
+        and outputs.recorded(current) == wanted
+    ):
+        return {"requires": [], "actions": []}
+
+    return {
+        "requires": ["vault-unlocked"],
+        "actions": [
+            {
+                "kind": "generative",
+                "summary": (
+                    f"certify {', '.join(repr(userid) for userid in userids)} on "
+                    f"'{config['material']}' with '{config['certifier']}' as "
+                    f"{CERTIFICATION}, proved by authenticating the binding against the "
+                    "certifier before it commits"
+                ),
+            }
+        ],
+    }
+
+
+def apply(request: dict[str, Any]) -> dict[str, Any]:
+    """Vouch for `material`'s declared user IDs with `certifier`'s key, prove the binding
+    reads back, then commit."""
+    target = request["target"]
+    attributes = target["attributes"]
+    config = attributes["config"]
+    home = outputs.home_of(request)
+
+    userids = _userids(request, config)
+
+    if not home.vault_is_open:
+        raise Refused(
+            "the vault is closed; certifying has nothing to read the certifier's key from"
+        )
+
+    certifier_key, certifier_generation = outputs.current_secret_key(
+        home, config["certifier"], "there is nothing to certify with"
+    )
+    material_certificate = outputs.current_certificate(
+        home, config["material"], "there is nothing to certify"
+    )
+    wanted = {
+        "material": outputs.current_public_generation(home, config["material"]),
+        "certifier": certifier_generation,
+    }
+
+    certified_box = home.artifact(attributes["class"], target["type"], target["name"])
+    existing = generations.current(certified_box)
+
+    if existing is not None and outputs.recorded(existing) == wanted:
+        return {
+            "requires": [],
+            "actions": [],
+            "summary": (
+                f"{target['name']} already certifies {wanted['material']} as "
+                f"{existing.name}"
+            ),
+        }
+
+    with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
+        tool_home = Path(scratch) / "sq-home"
+        tool_home.mkdir()
+
+        with generations.stage(certified_box) as staged:
+            certification = staged.path / CERTIFICATION
+
+            tool.run(
+                tool.invocation(
+                    tool_home,
+                    "pki",
+                    "vouch",
+                    "add",
+                    f"--certifier-file={certifier_key}",
+                    f"--cert-file={material_certificate}",
+                    *(f"--userid={userid}" for userid in userids),
+                    f"--output={certification}",
+                )
+            )
+
+            if b"PRIVATE KEY" in certification.read_bytes():
+                raise Refused("the certification carries secret key material")
+
+            proved, reason, fingerprint = _proof(certification, home, request, config)
+            if not proved:
+                raise Refused(f"the certification failed its own proof: {reason}")
+
+            (staged.path / INPUTS).write_text(json.dumps(wanted))
+            committed = staged.commit()
+
+    return {
+        "requires": [],
+        "actions": [
+            {
+                "kind": "generative",
+                "summary": (
+                    f"certified {len(userids)} user ID(s) on '{config['material']}' as "
+                    f"{committed.name}/{CERTIFICATION}, proved against certifier "
+                    f"fingerprint {fingerprint}"
+                ),
+            }
+        ],
+        "observed": wanted,
+    }
+
+
+def probe(request: dict[str, Any]) -> dict[str, Any]:
+    """Observed reality: whether the certification still names the current inputs."""
+    target = request["target"]
+    config = target["attributes"]["config"]
+    home = outputs.home_of(request)
+
+    current = generations.current(outputs.box(home, target))
+    wanted = _wanted(home, config)
+
+    observed: dict[str, Any] = {
+        "generation": current.name if current else None,
+        "recorded": outputs.recorded(current) if current else None,
+        "wanted": wanted,
+    }
+
+    findings: list[dict[str, str]] = []
+
+    if current is not None:
+        if wanted is None:
+            findings.append(
+                {
+                    "level": "warning",
+                    "message": (
+                        f"'{target['name']}' holds a certification, but "
+                        f"'{config['material']}' or '{config['certifier']}' no longer "
+                        "exists to compare against"
+                    ),
+                    "name": FINDING,
+                }
+            )
+        elif observed["recorded"] != wanted:
+            findings.append(
+                {
+                    "level": "problem",
+                    "message": (
+                        f"{current.name} certifies a stale certificate, or was made by a "
+                        "rotated certifier; this needs a plan and an apply, and verify "
+                        "will not heal it"
+                    ),
+                    "name": FINDING,
+                }
+            )
+        else:
+            findings.append(
+                {
+                    "level": "ok",
+                    "message": f"{current.name} certifies the current certificate",
+                    "name": FINDING,
+                }
+            )
+
+    return {
+        "requires": [],
+        "actions": [],
+        "observed": observed,
+        "facts": {"exists": current is not None},
+        "findings": findings,
+    }
+
+
+def _proof(
+    certification: Path, home: Home, request: dict[str, Any], config: dict[str, Any]
+) -> tuple[bool, str, str]:
+    """Read the certification back and confirm it binds the expected user IDs to the
+    expected certifier.
+
+    `sq pki vouch add` exiting zero proves nothing about the file it wrote, and neither
+    does listing certifications: `sq pki vouch list` exits zero on a certificate carrying
+    none, and `sq inspect --certifications` prints them with "Certifications have NOT been
+    verified!" against them. So the check is an authentication instead, with the certifier
+    as the sole trust root and a keyring holding nothing but the certifier and the
+    certification itself. That fails unless a real, verifiable certification path exists
+    from that root to that user ID -- which is the statement this artifact exists to make.
+
+    Touchless: the certifier's certificate and the certification are both public.
+    """
+    try:
+        userids = _userids(request, config)
+        certifier_certificate = outputs.current_certificate(
+            home,
+            config["certifier"],
+            "there is nothing to prove the certification against",
+        )
+        material_certificate = outputs.current_certificate(
+            home,
+            config["material"],
+            "there is nothing to prove the certification against",
+        )
+    except Refused as error:
+        return False, str(error), ""
+
+    certifier = outputs.inspect(certifier_certificate)
+    material = outputs.inspect(material_certificate)
+    observed = outputs.inspect(certification)
+
+    if observed.get("fingerprint") != material.get("fingerprint"):
+        return (
+            False,
+            (
+                f"the certification's fingerprint ({observed.get('fingerprint')}) does "
+                f"not match '{config['material']}' ({material.get('fingerprint')})"
+            ),
+            "",
+        )
+
+    with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
+        work = Path(scratch)
+        tool_home = work / "sq-home"
+        tool_home.mkdir()
+
+        keyring = work / "keyring.pgp"
+        keyring.write_bytes(
+            certifier_certificate.read_bytes() + certification.read_bytes()
+        )
+
+        for userid in userids:
+            try:
+                tool.run(
+                    tool.invocation(
+                        tool_home,
+                        "--keyring",
+                        str(keyring),
+                        "--trust-root",
+                        certifier["fingerprint"],
+                        "pki",
+                        "authenticate",
+                        "--cert",
+                        material["fingerprint"],
+                        "--userid",
+                        userid,
+                    )
+                )
+            except Refused:
+                return (
+                    False,
+                    (
+                        f"'{userid}' is not authenticated for "
+                        f"'{config['material']}' by '{config['certifier']}'"
+                    ),
+                    "",
+                )
+
+    return (
+        True,
+        f"{len(userids)} user ID(s) authenticate under the certifier",
+        certifier["fingerprint"],
+    )
+
+
+def proof(request: dict[str, Any]) -> dict[str, Any]:
+    """Prove the certification by authenticating its binding under the certifier."""
+    target = request["target"]
+    config = target["attributes"]["config"]
+    home = outputs.home_of(request)
+
+    current = generations.current(outputs.box(home, target))
+
+    if current is None or not (current.path / CERTIFICATION).is_file():
+        return {
+            "result": "failed",
+            "reason": (
+                f"'{target['name']}' has not certified anything yet; there is nothing "
+                "to prove"
+            ),
+        }
+
+    proved, reason, fingerprint = _proof(
+        current.path / CERTIFICATION, home, request, config
+    )
+
+    if proved:
+        return {"result": "proved", "reason": f"{reason}, for {fingerprint}"}
+
+    return {"result": "failed", "reason": reason}
+
+
+def export(request: dict[str, Any]) -> dict[str, Any]:
+    """Emit the certification itself. Unlike a revocation, this artifact exists precisely
+    to be published -- a delegation nobody can read is a delegation nobody can verify --
+    and it is a certificate with a signature added, carrying no secret material."""
+    target = request["target"]
+    config = target["attributes"]["config"]
+    home = outputs.home_of(request)
+
+    current = generations.current(outputs.box(home, target))
+
+    if current is None or not (current.path / CERTIFICATION).is_file():
+        raise Refused(f"'{target['name']}' has no certification to export")
+
+    certification = current.path / CERTIFICATION
+
+    return {
+        "requires": [],
+        "actions": [
+            {
+                "kind": "derived",
+                "summary": (
+                    f"exported {CERTIFICATION} from {current.name}, certifying "
+                    f"'{config['material']}' under '{config['certifier']}'"
+                ),
+            }
+        ],
+        "material": config["material"],
+        "certifier": config["certifier"],
+        "generation": current.name,
+        "path": str(certification),
+        "certificate": certification.read_text(),
+    }
+
+
+def recover(request: dict[str, Any]) -> dict[str, Any]:
+    """How to use and verify this certification with cryptid gone."""
+    target = request["target"]
+    config = target["attributes"]["config"]
+    home = outputs.home_of(request)
+    name = target["name"]
+
+    box = outputs.box(home, target)
+    current = generations.current(box)
+
+    if current is None:
+        return {
+            "steps": [
+                Step(
+                    title=f"{name}: nothing has been certified yet",
+                    body=(
+                        "This output is declared but has never been certified, so there "
+                        "is nothing here to recover."
+                    ),
+                ).emit()
+            ]
+        }
+
+    where = Step(
+        title=f"{name}: where the certification is",
+        body=(
+            f"Every version is a directory named `<when>@<n>`, newest last, under {box}. "
+            f"`{CERTIFICATION}` is '{config['material']}'s own certificate with a "
+            f"third-party signature from '{config['certifier']}' added to it -- public, "
+            f"never encrypted, and safe to hand anyone. `{INPUTS}` records which "
+            "generation of each side it was made from and carries no secret material."
+        ),
+        commands=(
+            Command(("ls", "-1", str(box)), "the versions of this certification"),
+        ),
+    )
+
+    read = Step(
+        title=f"{name}: read the statement it makes",
+        body=(
+            "The certification is a signature over a user ID, so it appears under that "
+            "user ID rather than as a file of its own."
+        ),
+        commands=(
+            Command(
+                (
+                    "sq",
+                    "inspect",
+                    "--certifications",
+                    str(current.path / CERTIFICATION),
+                ),
+                "the certifications on the certificate",
+            ),
+        ),
+    )
+
+    use = Step(
+        title=f"{name}: publish it, so the delegation is verifiable",
+        body=(
+            "A certification is only useful where a verifier can find it. Publishing it "
+            "lets anyone holding the certifier's certificate confirm the link without "
+            "trusting any one forge's key registry -- which is what makes revoking the "
+            "certified identity meaningful rather than administrative."
+        ),
+        commands=(
+            Command(
+                ("gpg", "--import", str(current.path / CERTIFICATION)),
+                "into GnuPG, merging the signature onto the certificate",
+            ),
+        ),
+    )
+
+    return {"steps": [step.emit() for step in (where, read, use)]}

@@ -85,6 +85,30 @@
     references = [ [ "material" ] ];
   };
 
+  mechanisms.pgp-certify = {
+    config =
+      { lib, ... }:
+      {
+        options.material = lib.mkOption {
+          type = lib.types.str;
+          description = "The primary whose user IDs this certification vouches for.";
+        };
+
+        options.certifier = lib.mkOption {
+          type = lib.types.str;
+          description = ''
+            The certification primary making the statement. A third-party certification
+            is a different relation from `certifiedBy`, which binds a subkey to its own
+            primary: this one is one primary vouching publicly for another's identity.
+          '';
+        };
+      };
+    references = [
+      [ "material" ]
+      [ "certifier" ]
+    ];
+  };
+
   landingRecipes = [
     "generate-on-card"
     "copy-to-card"
@@ -178,6 +202,41 @@
         ) (landedOn name)
       ) (lib.filter (name: credentials.${name}.purpose == "certification") pgpCredentialNames);
 
+      # A certification is a statement about a separate entity's identity, so each of
+      # these is a declaration where no such statement exists to be made. Refused at
+      # evaluation rather than at `apply`, where it would cost an unlocked vault to
+      # discover.
+      certifyAssertions = lib.concatLists (
+        lib.mapAttrsToList (
+          name: output:
+          let
+            material = output.config.material;
+            certifier = output.config.certifier;
+          in
+          [
+            {
+              assertion = material != certifier;
+              message = "output '${name}' certifies '${material}' with itself, which states nothing a self-signature in that certificate does not already say. Name a different `certifier`.";
+            }
+            {
+              assertion = !(credentials ? ${certifier}) || credentials.${certifier}.purpose == "certification";
+              message = "output '${name}' names certifier '${certifier}', which is a ${
+                credentials.${certifier}.purpose
+              } credential; only a certification primary carries the key flag that makes a certification verifiable.";
+            }
+            {
+              assertion =
+                !(credentials ? ${material}) || (credentials.${material}.config.certifiedBy or null) == null;
+              message = "output '${name}' certifies '${material}', which is a subkey certified by '${
+                toString (credentials.${material}.config.certifiedBy or null)
+              }'. A third-party certification binds a user ID on a primary, and a subkey wears the identities its own primary already carries -- certify '${
+                toString (credentials.${material}.config.certifiedBy or null)
+              }' instead.";
+            }
+          ]
+        ) (lib.filterAttrs (_: output: output.mechanism == "pgp-certify") config.outputs)
+      );
+
       unmintableOnCard = lib.concatMap (
         name:
         if credentials.${name}.purpose == "certification" then
@@ -225,6 +284,7 @@
         ++ map (collision: {
           assertion = false;
           message = "credential '${collision.name}' carries a `generate-on-card` landing on device '${collision.deviceName}', but no certification primary is landed there with `generate-on-card`. On-card material appears only when a primary's landing mints the whole keyset (ADR-0076), so that slot has nothing to fill it. Land the primary on '${collision.deviceName}' with `generate-on-card`, or land '${collision.name}' with `copy-to-card`.";
-        }) unmintableOnCard;
+        }) unmintableOnCard
+        ++ certifyAssertions;
     };
 }

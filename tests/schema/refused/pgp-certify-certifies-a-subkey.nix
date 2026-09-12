@@ -1,0 +1,45 @@
+# A third-party certification binds a user ID on a primary. A subkey carries no user IDs
+# of its own -- it wears the identities its `certifiedBy` primary already carries -- so
+# certifying one names a binding that does not exist.
+{
+  schemaVersion = 1;
+  vault.provider = "luks";
+  credentials."alice/primary" = {
+    type = "pgp";
+    purpose = "certification";
+    exposure = "offline";
+    rotationCadence = "13mo";
+    config = {
+      algorithm = "ed25519";
+      userids = [ "Alice Adams <alice@example.org>" ];
+    };
+  };
+  credentials."alice/agent-primary" = {
+    type = "pgp";
+    purpose = "certification";
+    exposure = "offline";
+    rotationCadence = "13mo";
+    config = {
+      algorithm = "ed25519";
+      userids = [ "Alice Adams (agents) <alice+agents@example.org>" ];
+    };
+  };
+  credentials."alice/agent-sign" = {
+    type = "pgp";
+    purpose = "signing";
+    exposure = "offline";
+    rotationCadence = "3mo";
+    config = {
+      algorithm = "ed25519";
+      certifiedBy = "alice/agent-primary";
+    };
+  };
+  outputs."agent-certified" = {
+    mechanism = "pgp-certify";
+    class = "public";
+    config = {
+      material = "alice/agent-sign";
+      certifier = "alice/primary";
+    };
+  };
+}

@@ -1240,6 +1240,256 @@ class Mechanism(Plugin):
         self.assertIn("vault is closed", str(refusal.exception))
 
 
+CERTIFIER = "alice/primary"
+DELEGATE = "alice/agent-primary"
+DELEGATE_USERID = "Alice Adams (agents) <alice+agents@example.org>"
+
+
+def certify_schema() -> dict:
+    """Two separate certification primaries, and the `pgp-certify` output linking them --
+    the arrangement `tests/schema/valid/pgp-agent-identity.nix` declares, reduced to the
+    two credentials the certification itself is made from."""
+    return {
+        "schemaVersion": 1,
+        "vault": {"provider": "age-tarball"},
+        "identities": {},
+        "credentials": {
+            CERTIFIER: credential("Alice Adams <alice@example.org>"),
+            DELEGATE: credential(DELEGATE_USERID),
+        },
+        "outputs": {
+            "agent-certified": {
+                "mechanism": "pgp-certify",
+                "plugin": "pgp",
+                "type": "pgp",
+                "class": "public",
+                "config": {"material": DELEGATE, "certifier": CERTIFIER},
+            }
+        },
+    }
+
+
+@unittest.skipUnless(have_sq(), "sq is not on PATH")
+class Certify(Plugin):
+    """`pgp-certify`: one primary vouching for another's user ID, which is the artifact
+    that makes a delegated signing identity verifiable rather than merely asserted."""
+
+    def setUp(self):
+        super().setUp()
+        self.schema = certify_schema()
+        self.manifest = manifest.Manifest(self.schema)
+        self.open_vault()
+
+        self.run_verb("apply", CERTIFIER)
+        self.run_verb("apply", DELEGATE)
+
+    def certified(self):
+        return generations.current(
+            self.home.artifact("public", "pgp", "agent-certified")
+        )
+
+    def certification(self) -> Path:
+        return self.certified().path / plugin_pgp.constants.CERTIFICATION
+
+    def test_plan_before_certifying_is_generative_and_needs_the_vault(self):
+        # The certifier's secret key is what signs, so unlike a merge this cannot be done
+        # with the container shut.
+        planned = self.run_verb("plan", "agent-certified")
+
+        self.assertEqual(planned["requires"], ["vault-unlocked"])
+        self.assertEqual(planned["actions"][0]["kind"], "generative")
+        self.assertIn(DELEGATE_USERID, planned["actions"][0]["summary"])
+
+    def test_apply_writes_a_certification_carrying_no_secret_material(self):
+        applied = self.run_verb("apply", "agent-certified")
+
+        self.assertEqual(applied["actions"][0]["kind"], "generative")
+        self.assertIn(b"BEGIN PGP PUBLIC KEY BLOCK", self.certification().read_bytes())
+        self.assertNotIn(b"PRIVATE KEY", self.certification().read_bytes())
+
+    def test_the_certification_is_the_delegates_certificate_not_the_certifiers(self):
+        # It is the material's own certificate with a third-party signature added, so it
+        # reads back under the material's fingerprint. A file naming the certifier would
+        # mean the two arguments had been transposed.
+        self.run_verb("apply", "agent-certified")
+
+        delegate = self.run_verb("probe", DELEGATE)["observed"]["certificate"]
+        certifier = self.run_verb("probe", CERTIFIER)["observed"]["certificate"]
+        observed = plugin_pgp.outputs.inspect(self.certification())
+
+        self.assertEqual(observed["fingerprint"], delegate["fingerprint"])
+        self.assertNotEqual(observed["fingerprint"], certifier["fingerprint"])
+
+    def test_apply_records_both_input_generations(self):
+        # Either side moving on makes the statement stale: a reissued delegate certificate
+        # is a different certificate, and a rotated certifier is a different signer.
+        self.run_verb("apply", "agent-certified")
+
+        recorded = json.loads(
+            (self.certified().path / plugin_pgp.constants.INPUTS).read_text()
+        )
+
+        self.assertEqual(
+            recorded,
+            {
+                "material": generations.current(
+                    self.home.artifact("public", "pgp", DELEGATE)
+                ).name,
+                "certifier": generations.current(
+                    self.home.artifact("secret", "pgp", CERTIFIER)
+                ).name,
+            },
+        )
+
+    def test_a_re_apply_with_no_change_commits_nothing(self):
+        self.run_verb("apply", "agent-certified")
+        before = self.certified().name
+
+        again = self.run_verb("apply", "agent-certified")
+
+        self.assertEqual(again["actions"], [])
+        self.assertEqual(self.certified().name, before)
+
+    def test_proof_authenticates_the_binding_under_the_certifier(self):
+        self.run_verb("apply", "agent-certified")
+
+        self.assertEqual(self.run_verb("proof", "agent-certified")["result"], "proved")
+
+    def test_proof_fails_before_anything_is_certified(self):
+        self.assertEqual(self.run_verb("proof", "agent-certified")["result"], "failed")
+
+    def test_proof_rejects_the_uncertified_certificate_it_was_made_from(self):
+        """The proof this mechanism owes is that the file *binds* the user ID to the
+        certifier, not that `sq` exited zero writing it.
+
+        Swapping in the delegate's own certificate is the exact near-miss that would pass a
+        weaker check: same fingerprint, same user ID, same armor, one missing third-party
+        signature. A proof reading only the exit code, or only listing certifications,
+        would call this proved.
+        """
+        self.run_verb("apply", "agent-certified")
+        delegate = generations.current(self.home.artifact("public", "pgp", DELEGATE))
+        self.certification().write_bytes(
+            (delegate.path / plugin_pgp.constants.CERT).read_bytes()
+        )
+
+        answered = self.run_verb("proof", "agent-certified")
+
+        self.assertEqual(answered["result"], "failed")
+        self.assertIn(DELEGATE_USERID, answered["reason"])
+
+    def test_probe_before_certifying_reports_absence(self):
+        answered = self.run_verb("probe", "agent-certified")
+
+        self.assertEqual(answered["facts"]["exists"], False)
+
+    def test_probe_after_certifying_reports_currency(self):
+        self.run_verb("apply", "agent-certified")
+        answered = self.run_verb("probe", "agent-certified")
+
+        self.assertEqual(answered["facts"]["exists"], True)
+        self.assertTrue(
+            any(finding["level"] == "ok" for finding in answered["findings"]),
+            answered["findings"],
+        )
+
+    def test_probe_reports_stale_once_an_input_moves_on(self):
+        self.run_verb("apply", "agent-certified")
+
+        stale = json.dumps({"material": "stale-generation", "certifier": "stale"})
+        (self.certified().path / plugin_pgp.constants.INPUTS).write_text(stale)
+
+        findings = self.run_verb("probe", "agent-certified")["findings"]
+
+        self.assertTrue(
+            any(finding["level"] == "problem" for finding in findings), findings
+        )
+
+    def test_a_certifier_that_cannot_certify_is_refused(self):
+        # The schema refuses this at evaluation too, but the plugin is handed JSON it did
+        # not evaluate, so it forms its own judgment rather than trusting the shape.
+        self.schema["credentials"]["alice/sign"] = subkey(CERTIFIER, "signing")
+        self.schema["outputs"]["agent-certified"]["config"]["certifier"] = "alice/sign"
+        self.manifest = manifest.Manifest(self.schema)
+
+        with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
+            self.run_verb("apply", "agent-certified")
+
+        self.assertIn("signing", str(refusal.exception))
+
+    def test_certifying_a_subkey_is_refused(self):
+        # A subkey carries no user IDs of its own, so there is no binding to certify.
+        self.schema["credentials"]["alice/agent-sign"] = subkey(DELEGATE, "signing")
+        self.schema["outputs"]["agent-certified"]["config"]["material"] = (
+            "alice/agent-sign"
+        )
+        self.manifest = manifest.Manifest(self.schema)
+
+        with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
+            self.run_verb("apply", "agent-certified")
+
+        self.assertIn(DELEGATE, str(refusal.exception))
+
+    def test_certifying_itself_is_refused(self):
+        self.schema["outputs"]["agent-certified"]["config"]["certifier"] = DELEGATE
+        self.manifest = manifest.Manifest(self.schema)
+
+        with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
+            self.run_verb("apply", "agent-certified")
+
+        self.assertIn("self-signature", str(refusal.exception))
+
+    def test_export_emits_the_certification_itself(self):
+        # Unlike a revocation, this artifact exists to be published: a delegation nobody
+        # can read is a delegation nobody can verify.
+        self.run_verb("apply", "agent-certified")
+        exported = self.run_verb("export", "agent-certified")
+
+        self.assertEqual(exported["material"], DELEGATE)
+        self.assertEqual(exported["certifier"], CERTIFIER)
+        self.assertIn("BEGIN PGP PUBLIC KEY BLOCK", exported["certificate"])
+        self.assertNotIn("PRIVATE KEY", exported["certificate"])
+
+    def test_recover_describes_the_certification_without_naming_cryptid(self):
+        self.run_verb("apply", "agent-certified")
+        steps = self.run_verb("recover", "agent-certified")["steps"]
+        document = "\n".join(
+            step["title"]
+            + " "
+            + step["body"]
+            + " ".join(shlex.join(command["argv"]) for command in step["commands"])
+            for step in steps
+        )
+
+        self.assertIn(plugin_pgp.constants.CERTIFICATION, document)
+        self.assertNotIn("cryptid", document)
+
+    def test_apply_refuses_with_the_vault_closed(self):
+        shutil.rmtree(self.home.private)
+
+        with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
+            self.run_verb("apply", "agent-certified")
+
+        self.assertIn("vault is closed", str(refusal.exception))
+
+
+class MechanismDispatch(Plugin):
+    """Two mechanisms are siblings, not one plus a default: an output naming neither is
+    refused by name rather than silently answered by whichever came first."""
+
+    def test_an_unpublished_mechanism_is_refused_by_name(self):
+        self.schema = certify_schema()
+        self.schema["outputs"]["agent-certified"]["mechanism"] = "pgp-notarize"
+        self.manifest = manifest.Manifest(self.schema)
+
+        with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
+            self.run_verb("plan", "agent-certified")
+
+        self.assertIn("pgp-notarize", str(refusal.exception))
+        self.assertIn("pgp-certify", str(refusal.exception))
+        self.assertIn("pgp-revoke", str(refusal.exception))
+
+
 LANDING_DEVICE = "yubikey-primary"
 LANDING_SERIAL = "4660"
 LANDING_SERIAL_HEX = "00001234"

@@ -43,7 +43,7 @@ top@{ inputs, ... }:
 
       checks.conformance = pkgs.runCommandLocal "check-conformance" { } ''
         status=0
-        for fixture in pgp pgp-landing pgp-revoke age age-landing age-encrypt ssh ssh-landing; do
+        for fixture in pgp pgp-landing pgp-revoke pgp-certify age age-landing age-encrypt ssh ssh-landing; do
           echo "== $fixture =="
           ${lib.getExe config.packages.cryptid} conformance \
             ${../../tests/conformance}/"$fixture".json || status=1
