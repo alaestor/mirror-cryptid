@@ -17,7 +17,7 @@
     recipe = "generate-on-card";
     config.discoverable = true;
     config.application = "ssh:alice";
-    config.verifyRequired = false;
+    config.verifyRequired = true;
     config.touchRequired = true;
   };
 }

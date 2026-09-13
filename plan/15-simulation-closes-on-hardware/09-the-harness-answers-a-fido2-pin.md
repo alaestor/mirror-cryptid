@@ -2,7 +2,7 @@
 tags:
   - type/plan/task
   - scope/plugin/ssh
-status: todo
+status: done
 blocked-by: []
 ---
 
@@ -31,12 +31,12 @@ to the harness that stands in for the operator.
 > meaning, so a wrong PIN has to be seen to fail.
 
 # Tasks
-- [ ] Answer the double's simulated PIN from the `schema-simulated` harness, via
+- [x] Answer the double's simulated PIN from the `schema-simulated` harness, via
       `SSH_ASKPASS` and `SSH_ASKPASS_REQUIRE=force`
-- [ ] Raise `verifyRequired` to `true` in `tests/schema/valid/landing-ssh.nix`, which exists
+- [x] Raise `verifyRequired` to `true` in `tests/schema/valid/landing-ssh.nix`, which exists
       to exercise the landing vocabulary, and confirm it applies
-- [ ] Prove the refusal: a wrong PIN fails the apply rather than passing unnoticed
-- [ ] Confirm `.production-schema.nix` rehearses against the double with no hand-edit to its
+- [x] Prove the refusal: a wrong PIN fails the apply rather than passing unnoticed
+- [x] Confirm `.production-schema.nix` rehearses against the double with no hand-edit to its
       ssh landing
 
 > [!NOTE]

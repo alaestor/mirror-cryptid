@@ -11,6 +11,12 @@ top@{ inputs, ... }:
     {
       checks.schema-simulated = pkgs.runCommandLocal "check-schema-simulated" { } ''
         ${lib.getExe config.packages.schema-simulated-corpus}
+        if CRYPTID_SIMULATED_FIDO2_PIN=000000 \
+          ${lib.getExe' config.packages.schema-simulated-wrapped "schema-simulated"} \
+          ${../../tests/schema/valid/landing-ssh.nix}; then
+          echo 'schema-simulated: SSH landing accepted the wrong FIDO2 PIN' >&2
+          exit 1
+        fi
         touch $out
       '';
 

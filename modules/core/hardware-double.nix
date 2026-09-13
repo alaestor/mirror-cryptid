@@ -8,6 +8,14 @@
       config,
       ...
     }:
+    let
+      simulatedSshAskpass = pkgs.writeShellApplication {
+        name = "cryptid-simulated-ssh-askpass";
+        text = ''
+          printf '%s\n' "''${CRYPTID_SIMULATED_FIDO2_PIN:-123456}"
+        '';
+      };
+    in
     {
       # `checks.conformance` (modules/core/checks.nix) never registers `simulated`, so a
       packages.conformance-simulated = pkgs.writeShellApplication {
@@ -199,14 +207,16 @@
             nativeBuildInputs = [ pkgs.makeWrapper ];
           }
           ''
-            makeWrapper ${lib.getExe config.packages.schema-simulated} \
-              "$out/bin/schema-simulated" \
-              --set HARNESS_RUN \
-                ${lib.getExe' config.packages.hardware-double-harness "hardware-double-harness"} \
-              --set READER_RUN \
-                ${lib.getExe' config.packages.hardware-double-reader "hardware-double-reader"} \
-              --set CRYPTID_RUN ${lib.getExe config.packages.cryptid} \
-              --set CRYPTID_SCHEMA_EVALUATOR ${config.cryptid.schemaEvaluator}
+              makeWrapper ${lib.getExe config.packages.schema-simulated} \
+                "$out/bin/schema-simulated" \
+                --set HARNESS_RUN \
+                  ${lib.getExe' config.packages.hardware-double-harness "hardware-double-harness"} \
+            --set READER_RUN \
+              ${lib.getExe' config.packages.hardware-double-reader "hardware-double-reader"} \
+            --set CRYPTID_RUN ${lib.getExe config.packages.cryptid} \
+            --set CRYPTID_SCHEMA_EVALUATOR ${config.cryptid.schemaEvaluator} \
+            --set SSH_ASKPASS ${lib.getExe simulatedSshAskpass} \
+            --set SSH_ASKPASS_REQUIRE force
           '';
 
       packages.schema-simulated-corpus =
