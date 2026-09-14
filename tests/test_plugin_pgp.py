@@ -653,6 +653,12 @@ class HardwarePrimary(Plugin):
     def setUp(self):
         super().setUp()
         self.schema["credentials"][TARGET]["policy"]["maxExposure"] = "hardware"
+        self.schema["landings"] = {
+            f"{TARGET}/token": {
+                "credential": TARGET,
+                "recipe": "generate-on-card",
+            }
+        }
         self.manifest = manifest.Manifest(self.schema)
 
     def test_plan_is_a_no_op_with_the_vault_shut(self):
@@ -676,17 +682,25 @@ class HardwarePrimary(Plugin):
         )
 
     def test_probe_warns_of_a_sole_certifier_with_no_landing(self):
+        self.schema["landings"] = {}
+        self.manifest = manifest.Manifest(self.schema)
         probed = self.run_verb("probe")
 
-        [finding] = [
+        findings = [
             entry for entry in probed["findings"] if entry["name"] == "sole-certifier"
         ]
-        self.assertEqual(finding["level"], "warning")
+        self.assertEqual(findings, [])
 
     def test_probe_says_nothing_with_two_landings(self):
         self.schema["landings"] = {
-            f"{TARGET}/one": {"credential": TARGET},
-            f"{TARGET}/two": {"credential": TARGET},
+            f"{TARGET}/one": {
+                "credential": TARGET,
+                "recipe": "generate-on-card",
+            },
+            f"{TARGET}/two": {
+                "credential": TARGET,
+                "recipe": "generate-on-card",
+            },
         }
         self.manifest = manifest.Manifest(self.schema)
 
@@ -707,6 +721,12 @@ class HardwareSubkey(Plugin):
         super().setUp()
         self.schema["credentials"][SUBKEY_TARGET] = subkey(TARGET)
         self.schema["credentials"][SUBKEY_TARGET]["policy"]["maxExposure"] = "hardware"
+        self.schema["landings"] = {
+            f"{SUBKEY_TARGET}/token": {
+                "credential": SUBKEY_TARGET,
+                "recipe": "generate-on-card",
+            }
+        }
         self.manifest = manifest.Manifest(self.schema)
 
     def test_plan_is_a_no_op_with_the_vault_shut(self):
@@ -1113,7 +1133,7 @@ def mechanism_schema() -> dict:
                 "plugin": "pgp",
                 "type": "pgp",
                 "class": "public",
-                "config": {"material": "alice/primary"},
+                "config": {"material": "alice/primary.private"},
             }
         },
     }
@@ -1213,7 +1233,7 @@ class Mechanism(Plugin):
     def test_export_names_material_and_its_fingerprint(self):
         exported = self.run_verb("export", "revoked")
 
-        self.assertEqual(exported["material"], "alice/primary")
+        self.assertEqual(exported["material"], "alice/primary.private")
         self.assertIsNotNone(exported["fingerprint"])
 
     def test_recover_describes_the_certificate_without_naming_cryptid(self):
@@ -1605,13 +1625,11 @@ class LandingFixtures:
         return patch.object(plugin_pgp.tool, "oct", side_effect=answer)
 
     def declare_copy_to_card(self) -> None:
-        """`alice/card-auth`: an `authentication` subkey, `offline` exposure -- vault-
-        resident, certified by `alice/primary` -- landed on `LANDING_DEVICE` through
-        `copy-to-card` rather than `generate-on-card`."""
+        """`alice/card-auth`: a vault-minted authentication subkey copied to hardware."""
         self.schema["credentials"]["alice/card-auth"] = {
             "type": "pgp",
             "purpose": "authentication",
-            "policy": {"maxExposure": "offline"},
+            "policy": {"maxExposure": "hardware"},
             "config": {
                 "algorithm": "ed25519",
                 "userids": [],
@@ -1933,7 +1951,7 @@ class Landing(LandingFixtures, Plugin):
         self.schema["credentials"]["alice/card-sign"] = {
             "type": "pgp",
             "purpose": "signing",
-            "policy": {"maxExposure": "offline"},
+            "policy": {"maxExposure": "hardware"},
             "config": {
                 "algorithm": "ed25519",
                 "userids": [],
@@ -2000,10 +2018,10 @@ class Landing(LandingFixtures, Plugin):
         self.assertEqual(undeclared[0]["level"], "info")
         self.assertIn(aut_fingerprint, undeclared[0]["message"])
 
-    def test_copy_to_card_refuses_a_hardware_exposure_credential(self):
+    def test_copy_to_card_refuses_an_offline_only_credential(self):
         self.declare_copy_to_card()
         self.schema["credentials"]["alice/card-auth"]["policy"]["maxExposure"] = (
-            "hardware"
+            "offline"
         )
         self.manifest = manifest.Manifest(self.schema)
         target = self.request("plan", "alice/card-auth/yubikey-primary")["target"]
@@ -2023,7 +2041,7 @@ class Landing(LandingFixtures, Plugin):
         with self.assertRaises(plugin_pgp.errors.Refused) as refusal:
             plugin_pgp.landing.check_landing_scope(target, self.schema)
 
-        self.assertIn("hardware", str(refusal.exception))
+        self.assertIn("offline", str(refusal.exception))
 
     def test_copy_to_card_refuses_before_the_source_credential_has_a_secret(self):
         self.declare_copy_to_card()

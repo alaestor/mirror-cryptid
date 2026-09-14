@@ -77,7 +77,7 @@
       config = {
         algorithm = "ed25519";
         expiry = "3mo";
-        certifiedBy = "alice/agent-primary";
+        certifiedBy = "alice/agent-primary.private";
       };
     };
   };
@@ -91,8 +91,8 @@
     mechanism = "pgp-certify";
     class = "public";
     config = {
-      material = "alice/agent-primary";
-      certifier = "alice/primary";
+      material = "alice/agent-primary.public";
+      certifier = "alice/primary.private";
     };
   };
 }

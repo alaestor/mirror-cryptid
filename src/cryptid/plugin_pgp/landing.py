@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import generations
+from .. import artifact, generations
 from ..home import Home
 from ..manual import Command, Step
 from . import scope, tool
@@ -103,17 +103,11 @@ def check_landing_scope(
             f"{', '.join(PURPOSE_SLOT)}"
         )
 
-    # `generate-on-card` mints on the token itself, so its credential wears no vault
-    # `copy-to-card` stages a copy of material that already exists, so its credential must
-    required_exposure = "hardware" if recipe == GENERATE_ON_CARD else "offline"
-
-    if credential["policy"]["maxExposure"] != required_exposure:
+    if credential["policy"]["maxExposure"] == "offline":
         raise Refused(
-            f"'{target['name']}' selects '{recipe}' on a credential of exposure "
-            f"'{credential['policy']['maxExposure']}'; that recipe applies only to a "
-            f"'{required_exposure}'-exposure credential"
+            f"'{target['name']}' selects '{recipe}', but credential policy permits only "
+            "offline private material"
         )
-
     if credential["config"]["algorithm"] not in OCT_ALGORITHMS:
         known = ", ".join(sorted(OCT_ALGORITHMS))
         raise Refused(
@@ -135,7 +129,10 @@ def check_landing_scope(
         "purpose": purpose,
         "algorithm": credential["config"]["algorithm"],
         "userids": credential["config"]["userids"],
-        "certified_by": credential["config"].get("certifiedBy"),
+        "certified_by": artifact.credential_name(
+            credential["config"].get("certifiedBy") or ""
+        )
+        or None,
         "touch_policy": attributes["config"]["touchPolicy"],
     }
 
@@ -160,7 +157,10 @@ def keyset_members(schema: dict[str, Any], primary: str, device: str) -> dict[st
         ):
             continue
 
-        if credential["config"].get("certifiedBy") != primary:
+        if (
+            artifact.credential_name(credential["config"].get("certifiedBy") or "")
+            or None
+        ) != primary:
             continue
 
         found[credential["purpose"]] = landing["credential"]
@@ -187,7 +187,11 @@ def keyset_touch_policies(
             continue
         if (
             landing["credential"] != primary
-            and credential["config"].get("certifiedBy") != primary
+            and (
+                artifact.credential_name(credential["config"].get("certifiedBy") or "")
+                or None
+            )
+            != primary
         ):
             continue
 

@@ -21,7 +21,7 @@
     config.algorithm = "x25519";
   };
   groups."host-only" = {
-    members = [ "builder-key" ];
+    members = [ "builder-key.public" ];
     output = "recipients.txt";
     class = "public";
     recipe = "mutually-encryptable";

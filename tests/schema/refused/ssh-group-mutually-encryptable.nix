@@ -26,8 +26,8 @@
   };
   groups.builders = {
     members = [
-      "alice/laptop-ssh"
-      "alice/desktop-ssh"
+      "alice/laptop-ssh.public"
+      "alice/desktop-ssh.public"
     ];
     output = "authorized_keys";
     class = "public";

@@ -22,7 +22,7 @@
     policy.rotationCadence = "3mo";
     config = {
       algorithm = "ed25519";
-      certifiedBy = "alice/primary";
+      certifiedBy = "alice/primary.private";
     };
   };
   credentials."alice/agent-primary" = {
@@ -39,8 +39,8 @@
     mechanism = "pgp-certify";
     class = "public";
     config = {
-      material = "alice/agent-primary";
-      certifier = "alice/sign";
+      material = "alice/agent-primary.public";
+      certifier = "alice/sign.private";
     };
   };
 }

@@ -1,20 +1,15 @@
 """`cascade`: the downstream closure `apply` re-derives alongside what was named."""
 
+from . import artifact
 from .manifest import Manifest, Target
 
 
 def _producer(name: str, manifest: Manifest) -> set[str]:
     """The batch target(s) whose apply makes artifact `name` readable."""
-    credential = manifest.data.get("credentials", {}).get(name)
-    if credential and credential.get("policy", {}).get("maxExposure") == "hardware":
-        landings = {
-            landing_name
-            for landing_name, landing in manifest.data.get("landings", {}).items()
-            if landing.get("credential") == name
-        }
-        if landings:
-            return landings
-    return {name}
+    landing = artifact.generated_landing(manifest.data, name)
+    if landing:
+        return {landing}
+    return {artifact.credential_name(name)}
 
 
 def dependencies(target: Target, manifest: Manifest) -> set[str]:
@@ -33,7 +28,7 @@ def dependencies(target: Target, manifest: Manifest) -> set[str]:
         return {attributes["credential"], *device_secrets}
     if target.kind == "credentials":
         certified_by = (attributes.get("config") or {}).get("certifiedBy")
-        return {certified_by} if certified_by else set()
+        return _producer(certified_by, manifest) if certified_by else set()
     if target.kind == "outputs":
         declared = {
             name

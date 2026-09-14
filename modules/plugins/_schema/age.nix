@@ -126,9 +126,19 @@
           lib.mapAttrsToList (
             name: group:
             let
-              members = lib.filter (member: credentials ? ${member.name}) group.members;
-              ageMembers = lib.all (member: credentials.${member.name}.type == "age") members;
-              algorithms = lib.unique (map (member: credentials.${member.name}.config.algorithm) members);
+              members = lib.filter (
+                member: credentials ? ${lib.removeSuffix ".public" (lib.removeSuffix ".private" member.name)}
+              ) group.members;
+              ageMembers = lib.all (
+                member:
+                credentials.${lib.removeSuffix ".public" (lib.removeSuffix ".private" member.name)}.type == "age"
+              ) members;
+              algorithms = lib.unique (
+                map (
+                  member:
+                  credentials.${lib.removeSuffix ".public" (lib.removeSuffix ".private" member.name)}.config.algorithm
+                ) members
+              );
             in
             [
               {
@@ -152,7 +162,10 @@
               openable =
                 if config.groups ? ${recipientsName} then
                   lib.any (
-                    member: (credentials.${member.name}.policy.maxExposure or "host-resident") != "host-resident"
+                    member:
+                    (credentials.${lib.removeSuffix ".public" (lib.removeSuffix ".private" member.name)}.policy.maxExposure
+                    or "host-resident"
+                    ) != "host-resident"
                   ) config.groups.${recipientsName}.members
                 else if credentials ? ${recipientsName} then
                   credentials.${recipientsName}.policy.maxExposure != "host-resident"

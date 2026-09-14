@@ -1,7 +1,10 @@
 # The ssh credential plugin's schema module: what it can do, and what it adds to the
 {
   # An SSH key authenticates. It signs to do it, but `signing` in cryptid's vocabulary is
-  purposes = [ "authentication" ];
+  purposes = [
+    "authentication"
+    "signing"
+  ];
 
   credential =
     { lib, ... }:

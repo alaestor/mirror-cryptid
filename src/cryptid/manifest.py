@@ -28,6 +28,7 @@ KINDS = (
 
 # The attribute that names the plugin a kind dispatches to. A credential declares `type`;
 TYPE_FIELD = {
+    "artifacts": "type",
     "credentials": "type",
     "landings": "type",
     "groups": "materializedBy",
@@ -141,6 +142,17 @@ class Manifest:
                 return Target(name, kind, attributes[TYPE_FIELD[kind]], attributes)
 
         base, dot, side = name.rpartition(".")
+        credentials = self.data.get("credentials", {})
+        if dot and base in credentials and side in ("private", "public"):
+            artifact_class = "secret" if side == "private" else "public"
+            attributes = {
+                **credentials[base],
+                "credential": base,
+                "side": side,
+                "class": artifact_class,
+            }
+            return Target(name, "artifacts", attributes["type"], attributes)
+
         landings = self.data.get("landings", {})
 
         if dot and base in landings and side in landings[base].get("artifacts", {}):

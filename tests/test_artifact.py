@@ -17,6 +17,7 @@ class CredentialArtifactName(unittest.TestCase):
             "landings": {
                 "alice/key/token": {
                     "credential": "alice/key",
+                    "recipe": "generate-on-card",
                     "artifacts": {
                         "public": {"class": "public"},
                         "secret": {"class": "secret"},

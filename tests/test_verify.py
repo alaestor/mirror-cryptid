@@ -197,7 +197,19 @@ class DeclaredExistsTriState(unittest.TestCase):
             attributes={"class": "secret", "policy": {"maxExposure": "hardware"}},
         )
 
-        findings = verify.declared_exists(credential, {"exists": False}, self.home)
+        findings = verify.declared_exists(
+            credential,
+            {"exists": False},
+            self.home,
+            {
+                "landings": {
+                    "alice/key/token": {
+                        "credential": credential.name,
+                        "recipe": "generate-on-card",
+                    }
+                }
+            },
+        )
 
         self.assertEqual([finding.level for finding in findings], [verify.Level.OK])
         self.assertIn("its landing", findings[0].message)

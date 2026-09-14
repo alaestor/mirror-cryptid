@@ -7,7 +7,7 @@
   vault.provider = "luks";
   credentials."alice/laptop-ssh" = {
     type = "ssh";
-    purpose = "signing";
+    purpose = "encryption";
     policy.maxExposure = "offline";
     policy.rotationCadence = "1y";
     config.algorithm = "ed25519";

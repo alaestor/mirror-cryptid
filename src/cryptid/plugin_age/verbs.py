@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import generations, plugins
+from .. import artifact, generations, plugins
 from ..home import Home
 from ..manual import Command, Step
 from . import group, landing, mechanism, mint, roundtrip, scope, tool
@@ -66,7 +66,8 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
     # provisioned schema would otherwise report.
     if (
         target["kind"] == "credentials"
-        and target["attributes"]["policy"]["maxExposure"] == "hardware"
+        and artifact.generated_landing(request.get("schema", {}), target["name"])
+        is not None
     ):
         return {
             "result": "not-applicable",
@@ -117,7 +118,10 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     home = Home(Path(request["home"]["root"]))
 
     # A `hardware`-exposure credential has nothing for this to mint at all: its material
-    if attributes["policy"]["maxExposure"] == "hardware":
+    if (
+        artifact.generated_landing(request.get("schema", {}), target["name"])
+        is not None
+    ):
         return {"requires": [], "actions": []}
 
     if not home.vault_is_open:
@@ -208,7 +212,10 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
 
-    if attributes["policy"]["maxExposure"] == "hardware":
+    if (
+        artifact.generated_landing(request.get("schema", {}), target["name"])
+        is not None
+    ):
         return {
             "requires": [],
             "actions": [],

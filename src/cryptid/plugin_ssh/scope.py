@@ -6,7 +6,7 @@ from typing import Any
 
 from .. import selftest
 from ..home import Home
-from .constants import EXPOSURE, KEYGEN_FLAGS, KEY_TYPES, PURPOSE
+from .constants import EXPOSURE, KEYGEN_FLAGS, KEY_TYPES, PURPOSES
 from .errors import Refused
 
 
@@ -14,10 +14,10 @@ def check_scope(target: dict[str, Any]) -> dict[str, Any]:
     """Refuse the credentials this segment does not implement, before anything happens."""
     attributes = {**target["attributes"], **target["attributes"].get("config", {})}
 
-    if attributes["purpose"] != PURPOSE:
+    if attributes["purpose"] not in PURPOSES:
         raise Refused(
             f"'{target['name']}' is a {attributes['purpose']} credential; this plugin "
-            f"implements only {PURPOSE} so far"
+            f"implements only {', '.join(PURPOSES)}"
         )
 
     if attributes["policy"]["maxExposure"] not in (EXPOSURE, "hardware"):

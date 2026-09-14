@@ -19,6 +19,7 @@ class Scheduling(unittest.TestCase):
                     "alice/key/token": {
                         "type": "ssh",
                         "credential": "alice/key",
+                        "recipe": "generate-on-card",
                     }
                 },
                 "groups": {
@@ -78,6 +79,41 @@ class Scheduling(unittest.TestCase):
         self.assertEqual(
             [target.name for target in ordered],
             ["alice/key", "recipients", "sealed"],
+        )
+
+    def test_a_credential_follows_the_producer_of_its_certifier(self):
+        manifest = Manifest(
+            {
+                "credentials": {
+                    "alice/primary": {"type": "pgp", "config": {}},
+                    "alice/subkey": {
+                        "type": "pgp",
+                        "config": {"certifiedBy": "alice/primary.private"},
+                    },
+                },
+                "landings": {
+                    "alice/primary/token": {
+                        "type": "pgp",
+                        "credential": "alice/primary",
+                        "recipe": "generate-on-card",
+                    }
+                },
+            }
+        )
+        targets = tuple(
+            manifest.resolve(name)
+            for name in (
+                "alice/subkey",
+                "alice/primary/token",
+                "alice/primary",
+            )
+        )
+
+        ordered = cascade.scheduled(targets, manifest)
+
+        self.assertEqual(
+            [target.name for target in ordered],
+            ["alice/primary", "alice/primary/token", "alice/subkey"],
         )
 
     def test_device_materialization_and_landing_follow_device_secrets(self):

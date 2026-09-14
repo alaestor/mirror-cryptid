@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .. import generations
+from .. import artifact, generations
 from ..home import Home
 from ..manual import Command, Step
 from . import tool
@@ -16,8 +16,10 @@ from .errors import Refused
 def _resolve(schema: dict[str, Any], name: str) -> tuple[str, str]:
     """The `(class, artifact-type)` an arbitrary declared name resolves to."""
     credentials = schema.get("credentials", {})
-    if name in credentials:
-        return credentials[name]["class"], credentials[name]["type"]
+    credential = artifact.credential_name(name)
+    if credential in credentials:
+        side = "secret" if name.endswith(".private") else "public"
+        return side, credentials[credential]["type"]
 
     groups = schema.get("groups", {})
     if name in groups:
@@ -34,13 +36,15 @@ def _prospective(home: Home, schema: dict[str, Any], name: str) -> Path:
     """Where `name`'s generations live, printed rather than gated -- readable with the
     vault shut the same way `home.prospective` always is, so `probe`/`plan` stay touchless."""
     artifact_class, artifact_type = _resolve(schema, name)
-    return home.prospective(artifact_class, artifact_type, name)
+    return home.prospective(
+        artifact_class, artifact_type, artifact.credential_name(name)
+    )
 
 
 def _current_file(home: Home, schema: dict[str, Any], name: str) -> tuple[Path, str]:
     """The one file `name`'s current generation holds, and the generation's own name."""
     artifact_class, artifact_type = _resolve(schema, name)
-    box = home.artifact(artifact_class, artifact_type, name)
+    box = home.artifact(artifact_class, artifact_type, artifact.credential_name(name))
     current = generations.current(box)
 
     if current is None:
@@ -237,7 +241,10 @@ def _candidates(schema: dict[str, Any], recipients_name: str) -> list[str]:
     groups = schema.get("groups", {})
 
     if recipients_name in groups:
-        names = [member["name"] for member in groups[recipients_name]["members"]]
+        names = [
+            artifact.credential_name(member["name"])
+            for member in groups[recipients_name]["members"]
+        ]
     elif recipients_name in credentials:
         names = [recipients_name]
     else:

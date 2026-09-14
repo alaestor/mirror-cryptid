@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
-from . import generations, plugins
+from . import artifact, generations, plugins
 from .home import Home, Refused
 from .manifest import Manifest, Target
 
@@ -129,9 +129,14 @@ def heal(target: Target, home: Home) -> list[Finding]:
     return findings
 
 
-def declared_exists(target: Target, facts: dict, home: Home) -> list[Finding]:
+def declared_exists(
+    target: Target, facts: dict, home: Home, schema: dict | None = None
+) -> list[Finding]:
     """Every declared artifact exists, and the secret half is reported rather than assumed."""
-    if target.attributes.get("policy", {}).get("maxExposure") == "hardware":
+    if (
+        schema is not None
+        and artifact.generated_landing(schema, target.name) is not None
+    ):
         # The material was never meant to be here: its landing produces both halves
         # (artifact.py), and that landing is verified in its own right. Probing the
         # credential can only ever report an absence, which is not a finding.
@@ -393,7 +398,7 @@ def check(target: Target, manifest: Manifest, home: Home) -> list[Finding]:
     described = plugins.call("describe", target, manifest, home)
     secret_files = described.get("artifacts", {}).get("secret", [])
 
-    findings += declared_exists(target, facts, home)
+    findings += declared_exists(target, facts, home, manifest.data)
     findings += stale_landing(target, facts, home)
     findings += rotation_overdue(target, home)
     findings += plugin_findings(target, answered)

@@ -196,7 +196,7 @@ class Describe(Plugin):
     def test_reports_only_what_this_segment_implements(self):
         described = plugin_ssh.verbs.describe({})
 
-        self.assertEqual(described["purposes"], ["authentication"])
+        self.assertEqual(described["purposes"], ["authentication", "signing"])
         self.assertEqual(described["exposures"], ["offline", "hardware"])
         self.assertIn("ed25519", described["algorithms"])
         self.assertIn("ecdsa-p256", described["algorithms"])
@@ -311,8 +311,10 @@ class Scope(Plugin):
         return request
 
     def test_a_signing_credential(self):
-        with self.assertRaises(plugin_ssh.errors.Refused):
-            plugin_ssh.verbs.plan(self.edited(purpose="signing"))
+        planned = plugin_ssh.verbs.plan(self.edited(purpose="signing"))
+
+        self.assertEqual(planned["requires"], ["vault-unlocked"])
+        self.assertEqual(planned["actions"][0]["kind"], "generative")
 
     def test_a_hardware_credential(self):
         # `hardware`-exposure is not refused: its landing mints it (`landing.py`'s own
@@ -321,7 +323,8 @@ class Scope(Plugin):
             self.edited(exposure="hardware", device="yubikey-primary")
         )
 
-        self.assertEqual(planned, {"requires": [], "actions": []})
+        self.assertEqual(planned["requires"], ["vault-unlocked"])
+        self.assertEqual(planned["actions"][0]["kind"], "generative")
 
     def test_a_host_resident_credential(self):
         with self.assertRaises(plugin_ssh.errors.Refused):
@@ -582,6 +585,14 @@ class Proof(Plugin):
                     },
                 },
                 "home": {"root": str(self.root)},
+                "schema": {
+                    "landings": {
+                        "alice/card-login/token": {
+                            "credential": "alice/card-login",
+                            "recipe": "generate-on-card",
+                        }
+                    }
+                },
             }
         )
 
@@ -679,6 +690,7 @@ class Group(Plugin):
         self.schema["credentials"][member]["policy"]["maxExposure"] = "hardware"
         self.schema.setdefault("landings", {})[landing] = {
             "credential": member,
+            "recipe": "generate-on-card",
             "artifacts": {"public": ["key.pub"], "secret": ["key"]},
         }
         self.manifest = manifest.Manifest(self.schema)

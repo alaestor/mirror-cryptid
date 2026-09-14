@@ -6,7 +6,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import generations, plugins
+from .. import artifact, generations, plugins
 from ..home import Home
 from ..manual import Command, Step
 from . import group, landing, mint, scope, sign, tool
@@ -17,7 +17,7 @@ from .constants import (
     OPERATIONS,
     PRIVATE,
     PUBLIC,
-    PURPOSE,
+    PURPOSES,
 )
 from .errors import Refused
 
@@ -25,7 +25,7 @@ from .errors import Refused
 def describe(_request: dict[str, Any]) -> dict[str, Any]:
     """What this plugin can do — the answer core can trust without running anything."""
     return {
-        "purposes": [PURPOSE],
+        "purposes": list(PURPOSES),
         "exposures": [EXPOSURE, "hardware"],
         "contract": plugins.CONTRACT_VERSION,
         "algorithms": sorted(KEYGEN_FLAGS),
@@ -74,7 +74,8 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
     # provisioned schema would otherwise report.
     if (
         target["kind"] == "credentials"
-        and target["attributes"]["policy"]["maxExposure"] == "hardware"
+        and artifact.generated_landing(request.get("schema", {}), target["name"])
+        is not None
     ):
         return {
             "result": "not-applicable",
@@ -115,7 +116,10 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
 
-    if attributes["policy"]["maxExposure"] == "hardware":
+    if (
+        artifact.generated_landing(request.get("schema", {}), target["name"])
+        is not None
+    ):
         return {"requires": [], "actions": []}
 
     if not home.vault_is_open:
@@ -165,7 +169,10 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     home = Home(Path(request["home"]["root"]))
     name = target["name"]
 
-    if attributes["policy"]["maxExposure"] == "hardware":
+    if (
+        artifact.generated_landing(request.get("schema", {}), target["name"])
+        is not None
+    ):
         return {
             "requires": [],
             "actions": [],

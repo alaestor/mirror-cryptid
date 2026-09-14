@@ -22,8 +22,8 @@
   };
   groups.recipients = {
     members = [
-      "alice/laptop-age"
-      "alice/desktop-age"
+      "alice/laptop-age.public"
+      "alice/desktop-age.public"
     ];
     output = "recipients.txt";
     class = "public";

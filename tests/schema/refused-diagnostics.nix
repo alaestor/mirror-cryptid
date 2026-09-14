@@ -8,7 +8,7 @@
   devices-empty-provision-block = "empty";
   devices-stranded-transport = "disables every transport";
   devices-unselected-pin-producer = "names no producer";
-  group-dangling-member = "names credentials that are not declared";
+  group-dangling-member = "must name declared credential artifacts";
   group-exposure-policy = "allows at most";
   group-incompatible-algorithms = "incompatible algorithms";
   group-mixed-types = "mix credential types";

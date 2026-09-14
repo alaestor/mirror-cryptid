@@ -10,7 +10,7 @@
   };
   outputs.paper-primary = {
     mechanism = "pgp-paperkey";
-    config.material = "alice/secondary";
+    config.material = "alice/secondary.private";
     class = "secret";
   };
 }

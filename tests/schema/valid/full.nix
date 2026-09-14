@@ -34,7 +34,7 @@
       meta.recovery = "alice/primary";
       config = {
         algorithm = "ed25519";
-        certifiedBy = "alice/primary";
+        certifiedBy = "alice/primary.private";
       };
     };
 
@@ -68,8 +68,8 @@
 
   groups.signers = {
     members = [
-      "alice/primary"
-      "alice/card-sign"
+      "alice/primary.public"
+      "alice/card-sign.public"
     ];
     output = "signers.asc";
     class = "public";
@@ -81,8 +81,8 @@
     # A qualified ingredient entry alongside a bare-name one, so the corpus
     # exercises both shapes at once: the bare name still evaluates unchanged.
     members = [
-      { name = "alice/laptop-age"; }
-      "alice/desktop-age"
+      { name = "alice/laptop-age.public"; }
+      "alice/desktop-age.public"
     ];
     output = "recipients.txt";
     class = "public";
@@ -92,7 +92,7 @@
   outputs = {
     paper-primary = {
       mechanism = "pgp-paperkey";
-      config.material = "alice/primary";
+      config.material = "alice/primary.private";
       class = "secret";
     };
 

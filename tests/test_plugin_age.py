@@ -290,7 +290,8 @@ class Scope(Plugin):
 
         planned = self.run_verb("plan")
 
-        self.assertEqual(planned, {"requires": [], "actions": []})
+        self.assertEqual(planned["requires"], ["vault-unlocked"])
+        self.assertEqual(planned["actions"][0]["kind"], "generative")
 
     def test_a_host_resident_credential(self):
         self.assertIn("offline", self.refuses(exposure="host-resident"))
@@ -625,6 +626,14 @@ class Proof(Plugin):
                     },
                 },
                 "home": {"root": str(self.root)},
+                "schema": {
+                    "landings": {
+                        "alice/laptop-age/token": {
+                            "credential": "alice/laptop-age",
+                            "recipe": "generate-on-card",
+                        }
+                    }
+                },
             }
         )
 
@@ -688,6 +697,7 @@ class Group(Plugin):
         self.schema["credentials"][member]["policy"]["maxExposure"] = "hardware"
         self.schema.setdefault("landings", {})[landing] = {
             "credential": member,
+            "recipe": "generate-on-card",
             "artifacts": {"public": ["recipient.txt"], "secret": ["identity.txt"]},
         }
         self.manifest = manifest.Manifest(self.schema)
@@ -965,7 +975,7 @@ def mechanism_schema() -> dict:
         "groups": {
             "recipients": {
                 "materializedBy": "age",
-                "members": [{"name": "alice/primary"}],
+                "members": [{"name": "alice/primary.public"}],
                 "output": "recipients.txt",
                 "class": "public",
                 "recipe": None,
@@ -978,7 +988,10 @@ def mechanism_schema() -> dict:
                 "plugin": "age",
                 "type": "age",
                 "class": "secret",
-                "config": {"material": "alice/primary", "recipients": "recipients"},
+                "config": {
+                    "material": "alice/primary.private",
+                    "recipients": "recipients",
+                },
             }
         },
     }
@@ -1111,7 +1124,7 @@ class Mechanism(Plugin):
     def test_export_fingerprints_the_material_and_needs_the_vault(self):
         exported = self.run_verb("export", "sealed")
 
-        self.assertEqual(exported["material"], "alice/primary")
+        self.assertEqual(exported["material"], "alice/primary.private")
         self.assertEqual(exported["recipients"], "recipients")
         self.assertEqual(
             exported["fingerprint"],

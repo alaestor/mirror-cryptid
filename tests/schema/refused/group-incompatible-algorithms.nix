@@ -21,8 +21,8 @@
   };
   groups.recipients = {
     members = [
-      "alice/laptop"
-      "alice/laptop-bg"
+      "alice/laptop.public"
+      "alice/laptop-bg.public"
     ];
     output = "recipients.asc";
     class = "public";

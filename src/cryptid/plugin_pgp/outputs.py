@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import generations
+from .. import artifact, generations
 from ..home import Home
 from . import scope
 from .constants import CERT, INPUTS, KEY
@@ -38,7 +38,9 @@ def box(home: Home, target: dict[str, Any]) -> Path:
 
 def current_secret_key(home: Home, name: str, purpose: str) -> tuple[Path, str]:
     """`name`'s current vault-resident secret key, and the generation it came from."""
-    current = generations.current(scope.secret_artifact(home, name))
+    current = generations.current(
+        scope.secret_artifact(home, artifact.credential_name(name))
+    )
 
     if current is None:
         raise Refused(f"'{name}' has not been minted yet; {purpose}")
@@ -49,7 +51,9 @@ def current_secret_key(home: Home, name: str, purpose: str) -> tuple[Path, str]:
 def current_certificate(home: Home, name: str, purpose: str) -> Path:
     """`name`'s current public certificate -- touchless, reads only what a shut vault
     already exposes."""
-    current = generations.current(scope.public_artifact(home, name))
+    current = generations.current(
+        scope.public_artifact(home, artifact.credential_name(name))
+    )
 
     if current is None or not (current.path / CERT).is_file():
         raise Refused(f"'{name}' has not been minted yet; {purpose}")
@@ -73,7 +77,9 @@ def _current_generation(home: Home, artifact_class: str, name: str) -> str | Non
     `secret` path there is nowhere to write to, which is right for `apply` and wrong here.
     A shut vault simply has no generation to find, which is an answer rather than an
     error."""
-    current = generations.current(home.prospective(artifact_class, "pgp", name))
+    current = generations.current(
+        home.prospective(artifact_class, "pgp", artifact.credential_name(name))
+    )
 
     return current.name if current else None
 

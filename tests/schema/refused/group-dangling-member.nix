@@ -10,8 +10,8 @@
   };
   groups.signers = {
     members = [
-      "alice/primary"
-      "alice/card-sign"
+      "alice/primary.public"
+      "alice/card-sign.public"
     ];
     output = "signers.asc";
     class = "public";

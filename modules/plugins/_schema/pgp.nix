@@ -215,12 +215,14 @@
             deviceName: (landings.${deviceName}.recipe or null) == "generate-on-card"
           ) (lib.attrNames landings);
           primaryOnCardDevices =
-            if certifiedBy == null || !(credentials ? ${certifiedBy}) then
+            if certifiedBy == null || !(credentials ? ${lib.removeSuffix ".private" certifiedBy}) then
               [ ]
             else
               lib.filter (
-                deviceName: (landingsByCredential.${certifiedBy}.${deviceName}.recipe or null) == "generate-on-card"
-              ) (lib.attrNames (landingsByCredential.${certifiedBy} or { }));
+                deviceName:
+                (landingsByCredential.${lib.removeSuffix ".private" certifiedBy}.${deviceName}.recipe or null)
+                == "generate-on-card"
+              ) (lib.attrNames (landingsByCredential.${lib.removeSuffix ".private" certifiedBy} or { }));
         in
         if certifiedBy == null || credential.purpose != "signing" then
           [ ]
@@ -253,22 +255,25 @@
           in
           [
             {
-              assertion = material != certifier;
+              assertion = lib.removeSuffix ".public" material != lib.removeSuffix ".private" certifier;
               message = "output '${name}' certifies '${material}' with itself, which states nothing a self-signature in that certificate does not already say. Name a different `certifier`.";
             }
             {
-              assertion = !(credentials ? ${certifier}) || credentials.${certifier}.purpose == "certification";
+              assertion =
+                !(credentials ? ${lib.removeSuffix ".private" certifier})
+                || credentials.${lib.removeSuffix ".private" certifier}.purpose == "certification";
               message = "output '${name}' names certifier '${certifier}', which is a ${
-                credentials.${certifier}.purpose
+                credentials.${lib.removeSuffix ".private" certifier}.purpose
               } credential; only a certification primary carries the key flag that makes a certification verifiable.";
             }
             {
               assertion =
-                !(credentials ? ${material}) || (credentials.${material}.config.certifiedBy or null) == null;
+                !(credentials ? ${lib.removeSuffix ".public" material})
+                || (credentials.${lib.removeSuffix ".public" material}.config.certifiedBy or null) == null;
               message = "output '${name}' certifies '${material}', which is a subkey certified by '${
-                toString (credentials.${material}.config.certifiedBy or null)
+                toString (credentials.${lib.removeSuffix ".public" material}.config.certifiedBy or null)
               }'. A third-party certification binds a user ID on a primary, and a subkey wears the identities its own primary already carries -- certify '${
-                toString (credentials.${material}.config.certifiedBy or null)
+                toString (credentials.${lib.removeSuffix ".public" material}.config.certifiedBy or null)
               }' instead.";
             }
           ]
@@ -295,9 +300,19 @@
           lib.mapAttrsToList (
             name: group:
             let
-              members = lib.filter (member: credentials ? ${member.name}) group.members;
-              pgpMembers = lib.all (member: credentials.${member.name}.type == "pgp") members;
-              algorithms = lib.unique (map (member: credentials.${member.name}.config.algorithm) members);
+              members = lib.filter (
+                member: credentials ? ${lib.removeSuffix ".public" (lib.removeSuffix ".private" member.name)}
+              ) group.members;
+              pgpMembers = lib.all (
+                member:
+                credentials.${lib.removeSuffix ".public" (lib.removeSuffix ".private" member.name)}.type == "pgp"
+              ) members;
+              algorithms = lib.unique (
+                map (
+                  member:
+                  credentials.${lib.removeSuffix ".public" (lib.removeSuffix ".private" member.name)}.config.algorithm
+                ) members
+              );
             in
             [
               {

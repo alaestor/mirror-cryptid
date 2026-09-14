@@ -3,6 +3,7 @@ own public line names itself with. Nothing here does anything; every other modul
 these."""
 
 PURPOSE = "authentication"
+PURPOSES = (PURPOSE, "signing")
 EXPOSURE = "offline"
 
 PRIVATE = "key"

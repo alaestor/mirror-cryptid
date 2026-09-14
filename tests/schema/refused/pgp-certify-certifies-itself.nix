@@ -18,8 +18,8 @@
     mechanism = "pgp-certify";
     class = "public";
     config = {
-      material = "alice/primary";
-      certifier = "alice/primary";
+      material = "alice/primary.public";
+      certifier = "alice/primary.private";
     };
   };
 }

@@ -93,15 +93,13 @@
       type = "pgp";
       identity = "alice";
       purpose = "signing";
-      # Vault-resident until copy-to-card lands it (plugin_pgp.landing's own
-      # check_landing_scope contract: copy-to-card stages a vault-resident secret
-      # onto the card, so its credential must be "offline", not "hardware").
-      policy.maxExposure = "offline";
+      # Minted in the vault, then copied to hardware by the landing below.
+      policy.maxExposure = "hardware";
       policy.rotationCadence = "13mo";
       config = {
         algorithm = "ed25519";
         expiry = "13mo";
-        certifiedBy = "alice/primary";
+        certifiedBy = "alice/primary.private";
       };
     };
 
@@ -109,14 +107,13 @@
       type = "pgp";
       identity = "alice";
       purpose = "encryption";
-      # Vault-resident until copy-to-card lands it -- same contract as
-      # alice/card-sign above.
-      policy.maxExposure = "offline";
+      # Minted in the vault, then copied to hardware by the landing below.
+      policy.maxExposure = "hardware";
       policy.rotationCadence = "13mo";
       config = {
         algorithm = "ed25519";
         expiry = "13mo";
-        certifiedBy = "alice/primary";
+        certifiedBy = "alice/primary.private";
       };
     };
 
@@ -131,7 +128,7 @@
       config = {
         algorithm = "ed25519";
         expiry = "3mo";
-        certifiedBy = "alice/primary";
+        certifiedBy = "alice/primary.private";
       };
     };
 
@@ -225,8 +222,8 @@
   groups = {
     "may-decrypt-my-files" = {
       members = [
-        "alice/laptop-age"
-        "alice/laptop-age-bg"
+        "alice/laptop-age.public"
+        "alice/laptop-age-bg.public"
       ];
       output = "recipients.txt";
       class = "public";
@@ -236,8 +233,8 @@
 
     "may-login-to-hosts" = {
       members = [
-        "alice/card-login"
-        "alice/card-login-bg"
+        "alice/card-login.public"
+        "alice/card-login-bg.public"
       ];
       output = "authorized_keys";
       class = "public";
@@ -267,7 +264,7 @@
     "builder-sign-sealed" = {
       mechanism = "age-encrypt";
       config = {
-        material = "alice/builder-sign";
+        material = "alice/builder-sign.private";
         recipients = "may-decrypt-my-files";
       };
       # Private key material, encrypted at rest. `secret` because a mechanism gives no

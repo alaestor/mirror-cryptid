@@ -63,7 +63,7 @@ def check_landing_scope(
             f"plugin lands only {PURPOSE}"
         )
 
-    if credential["policy"]["maxExposure"] != "hardware":
+    if credential["policy"]["maxExposure"] == "offline":
         raise Refused(
             f"'{target['name']}' names a credential of exposure '{credential['policy']['maxExposure']}'; "
             "a landing only ever applies to a hardware-exposure credential"

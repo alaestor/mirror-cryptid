@@ -141,8 +141,8 @@ let
   # An artifact's directory is cryptid's to decide, so it is derived rather than
   artifactType =
     name:
-    if credentials ? ${name} then
-      credentials.${name}.type
+    if credentials ? ${lib.removeSuffix ".public" (lib.removeSuffix ".private" name)} then
+      credentials.${lib.removeSuffix ".public" (lib.removeSuffix ".private" name)}.type
     else if top.groups ? ${name} then
       artifactType (lib.head top.groups.${name}.members).name
     else

@@ -40,7 +40,12 @@ def generations_of(
     if artifact_class == "secret" and not home.vault_is_open:
         raise Refused(f"'{target.name}' is secret-class and the vault is not open")
 
-    box = home.prospective(artifact_class, target.type, target.name)
+    box_name = (
+        target.attributes["credential"] if target.kind == "artifacts" else target.name
+    )
+    if target.kind == "landings":
+        box_name = target.name.rsplit(".", 1)[0]
+    box = home.prospective(artifact_class, target.type, box_name)
     found = read(box)
 
     if not found:

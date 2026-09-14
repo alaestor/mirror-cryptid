@@ -51,7 +51,7 @@
     policy.rotationCadence = "13mo";
     config = {
       algorithm = "ed25519";
-      certifiedBy = "alice/primary";
+      certifiedBy = "alice/primary.private";
     };
   };
   landings."alice/primary"."yubikey-primary" = {

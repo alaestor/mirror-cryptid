@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .. import generations, plugins
+from .. import artifact, generations, plugins
 from ..home import Home
 from ..manual import Command, Step
 from . import group, landing, mechanism, mint, scope, tool
@@ -96,15 +96,20 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     home = Home(Path(request["home"]["root"]))
 
     if attributes["purpose"] == PURPOSE:
-        return _plan_primary(home, target, attributes)
+        return _plan_primary(home, target, attributes, request.get("schema", {}))
 
-    return _plan_subkey(home, target, attributes, request.get("promised", []))
+    return _plan_subkey(
+        home, target, attributes, request.get("promised", []), request.get("schema", {})
+    )
 
 
 def _plan_primary(
-    home: Home, target: dict[str, Any], attributes: dict[str, Any]
+    home: Home,
+    target: dict[str, Any],
+    attributes: dict[str, Any],
+    schema: dict[str, Any],
 ) -> dict[str, Any]:
-    if attributes["policy"]["maxExposure"] == "hardware":
+    if artifact.generated_landing(schema, target["name"]) is not None:
         return {"requires": [], "actions": []}
 
     identities = attributes["userids"]
@@ -151,12 +156,13 @@ def _plan_subkey(
     target: dict[str, Any],
     attributes: dict[str, Any],
     promised: list[str],
+    schema: dict[str, Any],
 ) -> dict[str, Any]:
     """The `offline` half of : minting a sign/encrypt/authenticate subkey under a."""
-    if attributes["policy"]["maxExposure"] == "hardware":
+    if artifact.generated_landing(schema, target["name"]) is not None:
         return {"requires": [], "actions": []}
 
-    certified_by = attributes["certifiedBy"]
+    certified_by = artifact.credential_name(attributes["certifiedBy"])
 
     if not home.vault_is_open:
         return {
@@ -234,9 +240,9 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     home = Home(Path(request["home"]["root"]))
 
     if attributes["purpose"] == PURPOSE:
-        return _apply_primary(home, target, attributes)
+        return _apply_primary(home, target, attributes, request.get("schema", {}))
 
-    return _apply_subkey(home, target, attributes)
+    return _apply_subkey(home, target, attributes, request.get("schema", {}))
 
 
 def _recover_certificate(
@@ -281,9 +287,12 @@ def _recover_certificate(
 
 
 def _apply_primary(
-    home: Home, target: dict[str, Any], attributes: dict[str, Any]
+    home: Home,
+    target: dict[str, Any],
+    attributes: dict[str, Any],
+    schema: dict[str, Any],
 ) -> dict[str, Any]:
-    if attributes["policy"]["maxExposure"] == "hardware":
+    if artifact.generated_landing(schema, target["name"]) is not None:
         return {
             "requires": [],
             "actions": [],
@@ -362,12 +371,15 @@ def _apply_primary(
 
 
 def _apply_subkey(
-    home: Home, target: dict[str, Any], attributes: dict[str, Any]
+    home: Home,
+    target: dict[str, Any],
+    attributes: dict[str, Any],
+    schema: dict[str, Any],
 ) -> dict[str, Any]:
     """Mint an `offline` sign/encrypt/authenticate subkey under `certifiedBy`'s current
     secret key. No revocation certificate — unlike a primary, a subkey is retired by
     revoking or expiring itself, never by the primary's own."""
-    if attributes["policy"]["maxExposure"] == "hardware":
+    if artifact.generated_landing(schema, target["name"]) is not None:
         return {
             "requires": [],
             "actions": [],
@@ -380,7 +392,7 @@ def _apply_subkey(
     if not home.vault_is_open:
         raise Refused("the vault is closed; secret material has nowhere to go")
 
-    certified_by = attributes["certifiedBy"]
+    certified_by = artifact.credential_name(attributes["certifiedBy"])
     secret = scope.secret_artifact(home, target["name"])
     public = scope.public_artifact(home, target["name"])
 
@@ -505,7 +517,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
             }
         )
 
-    findings += sole_certifier(target, request["schema"])
+    findings += sole_certifier(target, request.get("schema", {}))
 
     return {
         "requires": [],
@@ -520,7 +532,7 @@ def sole_certifier(
     target: dict[str, Any], schema: dict[str, Any]
 ) -> list[dict[str, str]]:
     """A `hardware`-exposure certification primary landed on one token only."""
-    if target["attributes"].get("policy", {}).get("maxExposure") != "hardware":
+    if artifact.generated_landing(schema, target["name"]) is None:
         return []
 
     landed_on = [

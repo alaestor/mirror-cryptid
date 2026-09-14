@@ -10,7 +10,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import generations
+from .. import artifact, generations
 from ..home import Home
 from ..manual import Command, Step
 from . import outputs, tool
@@ -21,7 +21,9 @@ FINDING = "pgp-certify-currency"
 
 
 def _declared(request: dict[str, Any], name: str) -> dict[str, Any]:
-    credential = request["schema"].get("credentials", {}).get(name)
+    credential = (
+        request["schema"].get("credentials", {}).get(artifact.credential_name(name))
+    )
 
     if credential is None:
         raise Refused(f"'{name}' is not a declared credential")

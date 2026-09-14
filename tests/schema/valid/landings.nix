@@ -18,7 +18,7 @@
     config.algorithm = "ed25519";
   };
   landings."alice/card-sign"."yubikey-primary" = {
-    recipe = "generate-on-card";
+    recipe = "copy-to-card";
     config.slot = "SIG";
   };
   landings."alice/card-sign"."yubikey-backup" = {

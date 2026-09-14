@@ -109,14 +109,25 @@ let
     ) config.devices
   );
 
-  memberTypes = group: lib.unique (map (member: credentials.${member.name}.type) group.members);
+  credentialOf =
+    name:
+    let
+      public = lib.removeSuffix ".public" name;
+      private = lib.removeSuffix ".private" name;
+    in
+    if credentials ? ${public} then public else private;
+
+  isCredentialArtifact = name: credentials ? ${credentialOf name} && credentialOf name != name;
+
+  memberTypes =
+    group: lib.unique (map (member: credentials.${credentialOf member.name}.type) group.members);
 
   # The one type a group's declared members agree on, or `null` when they are undeclared
   ownerType =
     group:
     let
-      declared = lib.filter (member: credentials ? ${member.name}) group.members;
-      types = lib.unique (map (member: credentials.${member.name}.type) declared);
+      declared = lib.filter (member: isCredentialArtifact member.name) group.members;
+      types = lib.unique (map (member: credentials.${credentialOf member.name}.type) declared);
     in
     if declared == [ ] || lib.length types != 1 then null else lib.head types;
 
@@ -161,7 +172,7 @@ let
     else
       throw "mechanism reference resolved to a value of unsupported shape: ${toString value}";
 
-  declared = name: credentials ? ${name} || config.groups ? ${name} || config.outputs ? ${name};
+  declared = name: isCredentialArtifact name || config.groups ? ${name} || config.outputs ? ${name};
 
   # An output's edges are its declared inputs; a credential's are whatever its plugin's
   edgesOf =
@@ -185,26 +196,26 @@ let
   groupAssertions = lib.concatLists (
     lib.mapAttrsToList (name: group: [
       {
-        assertion = lib.all (member: credentials ? ${member.name}) group.members;
-        message = "group '${name}' names credentials that are not declared: ${
+        assertion = lib.all (member: isCredentialArtifact member.name) group.members;
+        message = "group '${name}' must name declared credential artifacts: ${
           toString (
-            map (member: member.name) (lib.filter (member: !(credentials ? ${member.name})) group.members)
+            map (member: member.name) (lib.filter (member: !(isCredentialArtifact member.name)) group.members)
           )
         }";
       }
       {
         assertion =
-          !(lib.all (member: credentials ? ${member.name}) group.members)
+          !(lib.all (member: isCredentialArtifact member.name) group.members)
           || lib.length (memberTypes group) <= 1;
         message = "group '${name}' has no unambiguous materializer: its members mix credential types: ${toString (memberTypes group)}";
       }
       {
         assertion =
-          !(lib.all (member: credentials ? ${member.name}) group.members)
+          !(lib.all (member: isCredentialArtifact member.name) group.members)
           || group.policy.max-exposure == null
           || lib.all (
             member:
-            exposureRank.${credentials.${member.name}.policy.maxExposure}
+            exposureRank.${credentials.${credentialOf member.name}.policy.maxExposure}
             <= exposureRank.${group.policy.max-exposure}
           ) group.members;
         message = "group '${name}' allows at most '${toString group.policy.max-exposure}' exposure, but a member exceeds it";
@@ -273,7 +284,17 @@ let
           }
           {
             assertion = landing.recipe != "generate-on-card" || generateOnCardCount <= 1;
-            message = "landing '${credentialName}'.'${deviceName}' selects `generate-on-card`, but another landing of '${credentialName}' already does; material cannot leave a token it was generated on, so it cannot be on two -- use `copy-to-card` instead, and note that a vault copy makes '${credentialName}' `offline` rather than `hardware`";
+            message = "landing '${credentialName}'.'${deviceName}' selects `generate-on-card`, but another landing of '${credentialName}' already does";
+          }
+
+          {
+            assertion = generateOnCardCount == 0 || lib.length (lib.attrNames perDevice) == 1;
+            message = "credential '${credentialName}' is generated on card and cannot have another landing because its private material is not extractable";
+          }
+
+          {
+            assertion = !declared || credentials.${credentialName}.policy.maxExposure != "offline";
+            message = "landing '${credentialName}'.'${deviceName}' reaches hardware, but credential policy permits only offline private material";
           }
         ]) perDevice
       )

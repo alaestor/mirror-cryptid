@@ -173,12 +173,17 @@ def request(
     guessing. The manifest is public by design (manifest.py), so this widens what a plugin
     can read about the schema and nothing about what it can read of the secrets.
     """
+    plugin_name = (
+        target.attributes["credential"] if target.kind == "artifacts" else target.name
+    )
+    plugin_kind = "credentials" if target.kind == "artifacts" else target.kind
+
     return json.dumps(
         {
             "verb": verb,
             "target": {
-                "name": target.name,
-                "kind": target.kind,
+                "name": plugin_name,
+                "kind": plugin_kind,
                 "type": target.type,
                 "attributes": target.attributes,
             },

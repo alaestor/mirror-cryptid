@@ -31,15 +31,15 @@
     policy.rotationCadence = "3mo";
     config = {
       algorithm = "ed25519";
-      certifiedBy = "alice/agent-primary";
+      certifiedBy = "alice/agent-primary.private";
     };
   };
   outputs."agent-certified" = {
     mechanism = "pgp-certify";
     class = "public";
     config = {
-      material = "alice/agent-sign";
-      certifier = "alice/primary";
+      material = "alice/agent-sign.public";
+      certifier = "alice/primary.private";
     };
   };
 }
