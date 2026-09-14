@@ -5,8 +5,8 @@
   credentials."ci/token" = {
     type = "signing-only";
     purpose = "encryption";
-    exposure = "offline";
-    rotationCadence = "1y";
+    policy.maxExposure = "offline";
+    policy.rotationCadence = "1y";
     config.algorithm = "test";
   };
 }

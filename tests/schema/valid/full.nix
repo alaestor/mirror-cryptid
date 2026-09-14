@@ -17,8 +17,8 @@
       type = "pgp";
       identity = "alice";
       purpose = "certification";
-      exposure = "offline";
-      rotationCadence = "13mo";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "13mo";
       config = {
         algorithm = "ed25519";
         userids = [ "Alice Adams <alice@example.org>" ];
@@ -29,8 +29,8 @@
       type = "pgp";
       identity = "alice";
       purpose = "signing";
-      exposure = "hardware";
-      rotationCadence = "13mo";
+      policy.maxExposure = "hardware";
+      policy.rotationCadence = "13mo";
       meta.recovery = "alice/primary";
       config = {
         algorithm = "ed25519";
@@ -42,8 +42,8 @@
       type = "age";
       identity = "alice";
       purpose = "encryption";
-      exposure = "offline";
-      rotationCadence = "1y";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "1y";
       config.algorithm = "x25519";
     };
 
@@ -51,8 +51,8 @@
       type = "age";
       identity = "alice";
       purpose = "encryption";
-      exposure = "offline";
-      rotationCadence = "1y";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "1y";
       config.algorithm = "x25519";
     };
 
@@ -60,8 +60,8 @@
       type = "ssh";
       identity = "alice";
       purpose = "authentication";
-      exposure = "offline";
-      rotationCadence = "1y";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "1y";
       config.algorithm = "ed25519";
     };
   };

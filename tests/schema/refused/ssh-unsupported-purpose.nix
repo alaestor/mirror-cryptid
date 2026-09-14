@@ -8,8 +8,8 @@
   credentials."alice/laptop-ssh" = {
     type = "ssh";
     purpose = "signing";
-    exposure = "offline";
-    rotationCadence = "1y";
+    policy.maxExposure = "offline";
+    policy.rotationCadence = "1y";
     config.algorithm = "ed25519";
   };
 }

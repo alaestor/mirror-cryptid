@@ -74,7 +74,7 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
     # provisioned schema would otherwise report.
     if (
         target["kind"] == "credentials"
-        and target["attributes"]["exposure"] == "hardware"
+        and target["attributes"]["policy"]["maxExposure"] == "hardware"
     ):
         return {
             "result": "not-applicable",
@@ -115,7 +115,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
 
-    if attributes["exposure"] == "hardware":
+    if attributes["policy"]["maxExposure"] == "hardware":
         return {"requires": [], "actions": []}
 
     if not home.vault_is_open:
@@ -165,7 +165,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     home = Home(Path(request["home"]["root"]))
     name = target["name"]
 
-    if attributes["exposure"] == "hardware":
+    if attributes["policy"]["maxExposure"] == "hardware":
         return {
             "requires": [],
             "actions": [],

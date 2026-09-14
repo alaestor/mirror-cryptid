@@ -262,7 +262,7 @@ def _proof(
     candidates = sorted(
         _candidates(schema, config["recipients"]),
         key=lambda name: exposure_rank.get(
-            credentials.get(name, {}).get("exposure"), 99
+            credentials.get(name, {}).get("policy", {}).get("maxExposure"), 99
         ),
     )
 

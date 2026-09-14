@@ -41,8 +41,8 @@
   credentials."alice/card-encrypt" = {
     type = "age";
     purpose = "encryption";
-    exposure = "hardware";
-    rotationCadence = "13mo";
+    policy.maxExposure = "hardware";
+    policy.rotationCadence = "13mo";
     config.algorithm = "x25519";
   };
   landings."alice/card-encrypt"."yubikey-primary" = {

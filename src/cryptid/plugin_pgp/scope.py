@@ -46,18 +46,22 @@ def check_scope(target: dict[str, Any]) -> dict[str, Any]:
     purpose = attributes["purpose"]
 
     if purpose == PURPOSE:
-        if attributes["exposure"] not in (EXPOSURE, "hardware"):
+        if attributes["policy"]["maxExposure"] not in (EXPOSURE, "hardware"):
             raise Refused(
-                f"'{target['name']}' is {attributes['exposure']}-exposure; a "
+                f"'{target['name']}' is {attributes['policy']['maxExposure']}-exposure; a "
                 f"{PURPOSE} primary is either {EXPOSURE} or hardware"
             )
 
         if not attributes["userids"]:
             raise Refused(f"'{target['name']}' declares no user IDs to mint under")
     elif purpose in SUBKEY_PURPOSES:
-        if attributes["exposure"] not in (EXPOSURE, "hardware", "host-resident"):
+        if attributes["policy"]["maxExposure"] not in (
+            EXPOSURE,
+            "hardware",
+            "host-resident",
+        ):
             raise Refused(
-                f"'{target['name']}' is {attributes['exposure']}-exposure; a "
+                f"'{target['name']}' is {attributes['policy']['maxExposure']}-exposure; a "
                 f"{purpose} subkey is {EXPOSURE}, hardware, or host-resident"
             )
 

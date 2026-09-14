@@ -51,9 +51,8 @@ FALLBACK = {
             "type": "ssh",
             "class": "secret",
             "purpose": "authentication",
-            "exposure": "offline",
+            "policy": {"maxExposure": "offline", "rotationCadence": "1y"},
             "identity": "alice",
-            "rotationCadence": "1y",
             "device": None,
             "host": None,
             "recovery": None,
@@ -95,9 +94,8 @@ def credential() -> dict:
         "type": "ssh",
         "class": "secret",
         "purpose": "authentication",
-        "exposure": "offline",
+        "policy": {"maxExposure": "offline", "rotationCadence": "1y"},
         "identity": None,
-        "rotationCadence": "1y",
         "device": None,
         "host": None,
         "recovery": None,
@@ -303,7 +301,9 @@ class Scope(Plugin):
         attributes = request["target"]["attributes"]
 
         for key, value in changes.items():
-            if key in attributes.get("config", {}):
+            if key == "exposure":
+                attributes["policy"]["maxExposure"] = value
+            elif key in attributes.get("config", {}):
                 attributes["config"][key] = value
             else:
                 attributes[key] = value
@@ -576,7 +576,10 @@ class Proof(Plugin):
                 "target": {
                     "kind": "credentials",
                     "name": "alice/card-login",
-                    "attributes": {"class": "secret", "exposure": "hardware"},
+                    "attributes": {
+                        "class": "secret",
+                        "policy": {"maxExposure": "hardware"},
+                    },
                 },
                 "home": {"root": str(self.root)},
             }
@@ -673,7 +676,7 @@ class Group(Plugin):
         return generations.current(self.home.artifact("public", "ssh", "builders"))
 
     def move_member_artifacts_to_landing(self, member: str, landing: str) -> None:
-        self.schema["credentials"][member]["exposure"] = "hardware"
+        self.schema["credentials"][member]["policy"]["maxExposure"] = "hardware"
         self.schema.setdefault("landings", {})[landing] = {
             "credential": member,
             "artifacts": {"public": ["key.pub"], "secret": ["key"]},
@@ -961,7 +964,7 @@ def landing_schema(**config_overrides) -> dict:
             LANDING_CREDENTIAL: {
                 "type": "ssh",
                 "purpose": "authentication",
-                "exposure": "hardware",
+                "policy": {"maxExposure": "hardware"},
                 "config": {"algorithm": "ed25519"},
             }
         },
@@ -1076,7 +1079,7 @@ class LandingScope(Landing):
 
     def test_a_credential_of_the_wrong_exposure(self):
         schema = copy.deepcopy(self.schema)
-        schema["credentials"][LANDING_CREDENTIAL]["exposure"] = "offline"
+        schema["credentials"][LANDING_CREDENTIAL]["policy"]["maxExposure"] = "offline"
         self.manifest = manifest.Manifest(schema)
         request = self.request("plan")
 

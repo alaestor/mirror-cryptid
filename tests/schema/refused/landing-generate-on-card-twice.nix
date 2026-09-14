@@ -8,8 +8,8 @@
   credentials."alice/card-sign" = {
     type = "signing-only";
     purpose = "signing";
-    exposure = "hardware";
-    rotationCadence = "13mo";
+    policy.maxExposure = "hardware";
+    policy.rotationCadence = "13mo";
     config.algorithm = "ed25519";
   };
   landings."alice/card-sign"."yubikey-primary" = {

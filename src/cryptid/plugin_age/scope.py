@@ -20,9 +20,9 @@ def check_scope(target: dict[str, Any]) -> dict[str, Any]:
             f"implements only {PURPOSE} so far"
         )
 
-    if attributes["exposure"] not in (EXPOSURE, "hardware"):
+    if attributes["policy"]["maxExposure"] not in (EXPOSURE, "hardware"):
         raise Refused(
-            f"'{target['name']}' is {attributes['exposure']}-exposure; this plugin "
+            f"'{target['name']}' is {attributes['policy']['maxExposure']}-exposure; this plugin "
             f"implements only {EXPOSURE} (minted here) or hardware (minted by a landing)"
         )
 

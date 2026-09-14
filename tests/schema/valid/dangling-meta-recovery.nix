@@ -6,8 +6,8 @@
   credentials."alice/primary" = {
     type = "pgp";
     purpose = "certification";
-    exposure = "offline";
-    rotationCadence = "13mo";
+    policy.maxExposure = "offline";
+    policy.rotationCadence = "13mo";
     meta.recovery = "alice/primary-bg";
     config = {
       algorithm = "ed25519";

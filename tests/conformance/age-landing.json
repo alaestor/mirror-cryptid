@@ -32,8 +32,8 @@
         "type": "age",
         "identity": "alice",
         "purpose": "encryption",
-        "exposure": "hardware",
-        "rotationCadence": "1y",
+        "policy": {"maxExposure": "hardware", "rotationCadence": "1y"},
+
         "config": {
           "algorithm": "x25519"
         }

@@ -10,8 +10,8 @@
     type = "pgp";
     identity = "alice";
     purpose = "certification";
-    exposure = "offline";
-    rotationCadence = "13mo";
+    policy.maxExposure = "offline";
+    policy.rotationCadence = "13mo";
     meta.description = "Offline certification primary. Never leaves the vault.";
     config = {
       algorithm = "ed25519";

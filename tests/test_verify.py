@@ -194,7 +194,7 @@ class DeclaredExistsTriState(unittest.TestCase):
             name="alice/card-login",
             kind="credentials",
             type="fake",
-            attributes={"class": "secret", "exposure": "hardware"},
+            attributes={"class": "secret", "policy": {"maxExposure": "hardware"}},
         )
 
         findings = verify.declared_exists(credential, {"exists": False}, self.home)
@@ -344,7 +344,7 @@ class RotationOverdue(unittest.TestCase):
             name="alice/primary",
             kind="credentials",
             type="fake",
-            attributes={"class": "public", "rotationCadence": cadence},
+            attributes={"class": "public", "policy": {"rotationCadence": cadence}},
         )
 
     def create(self, created: str, artifact_class: str = "public"):

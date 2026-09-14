@@ -78,8 +78,8 @@
       type = "pgp";
       identity = "alice";
       purpose = "certification";
-      exposure = "offline";
-      rotationCadence = "never";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "never";
       meta.description = "Eternal offline certification primary.";
       config = {
         algorithm = "ed25519";
@@ -96,8 +96,8 @@
       # Vault-resident until copy-to-card lands it (plugin_pgp.landing's own
       # check_landing_scope contract: copy-to-card stages a vault-resident secret
       # onto the card, so its credential must be "offline", not "hardware").
-      exposure = "offline";
-      rotationCadence = "13mo";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "13mo";
       config = {
         algorithm = "ed25519";
         expiry = "13mo";
@@ -111,8 +111,8 @@
       purpose = "encryption";
       # Vault-resident until copy-to-card lands it -- same contract as
       # alice/card-sign above.
-      exposure = "offline";
-      rotationCadence = "13mo";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "13mo";
       config = {
         algorithm = "ed25519";
         expiry = "13mo";
@@ -125,9 +125,9 @@
       type = "pgp";
       identity = "alice";
       purpose = "signing";
-      exposure = "host-resident";
+      policy.maxExposure = "host-resident";
       host = "builder";
-      rotationCadence = "3mo";
+      policy.rotationCadence = "3mo";
       config = {
         algorithm = "ed25519";
         expiry = "3mo";
@@ -140,8 +140,8 @@
       type = "age";
       identity = "alice";
       purpose = "encryption";
-      exposure = "hardware";
-      rotationCadence = "1y";
+      policy.maxExposure = "hardware";
+      policy.rotationCadence = "1y";
       meta.recovery = "alice/laptop-age-bg";
       config.algorithm = "x25519";
     };
@@ -150,8 +150,8 @@
       type = "age";
       identity = "alice";
       purpose = "encryption";
-      exposure = "offline";
-      rotationCadence = "1y";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "1y";
       meta.description = "Offline recovery pair for alice/laptop-age.";
       config.algorithm = "x25519";
     };
@@ -161,8 +161,8 @@
       type = "ssh";
       identity = "alice";
       purpose = "authentication";
-      exposure = "hardware";
-      rotationCadence = "13mo";
+      policy.maxExposure = "hardware";
+      policy.rotationCadence = "13mo";
       meta.recovery = "alice/card-login-bg";
       config.algorithm = "ed25519";
     };
@@ -171,8 +171,8 @@
       type = "ssh";
       identity = "alice";
       purpose = "authentication";
-      exposure = "offline";
-      rotationCadence = "13mo";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "13mo";
       meta.description = "Offline recovery pair for alice/card-login.";
       config.algorithm = "ed25519";
     };

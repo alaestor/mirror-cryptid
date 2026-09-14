@@ -107,10 +107,10 @@ def check_landing_scope(
     # `copy-to-card` stages a copy of material that already exists, so its credential must
     required_exposure = "hardware" if recipe == GENERATE_ON_CARD else "offline"
 
-    if credential["exposure"] != required_exposure:
+    if credential["policy"]["maxExposure"] != required_exposure:
         raise Refused(
             f"'{target['name']}' selects '{recipe}' on a credential of exposure "
-            f"'{credential['exposure']}'; that recipe applies only to a "
+            f"'{credential['policy']['maxExposure']}'; that recipe applies only to a "
             f"'{required_exposure}'-exposure credential"
         )
 

@@ -152,10 +152,10 @@
               openable =
                 if config.groups ? ${recipientsName} then
                   lib.any (
-                    member: (credentials.${member.name}.exposure or "host-resident") != "host-resident"
+                    member: (credentials.${member.name}.policy.maxExposure or "host-resident") != "host-resident"
                   ) config.groups.${recipientsName}.members
                 else if credentials ? ${recipientsName} then
-                  credentials.${recipientsName}.exposure != "host-resident"
+                  credentials.${recipientsName}.policy.maxExposure != "host-resident"
                 else
                   # Names nothing declared -- `outputAssertions`' own "config names an
                   true;

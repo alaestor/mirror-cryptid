@@ -12,16 +12,16 @@
   credentials."alice/card-login" = {
     type = "ssh";
     purpose = "authentication";
-    exposure = "hardware";
-    rotationCadence = "13mo";
+    policy.maxExposure = "hardware";
+    policy.rotationCadence = "13mo";
     meta.recovery = "alice/card-login-bg";
     config.algorithm = "ed25519";
   };
   credentials."alice/card-login-bg" = {
     type = "ssh";
     purpose = "authentication";
-    exposure = "offline";
-    rotationCadence = "13mo";
+    policy.maxExposure = "offline";
+    policy.rotationCadence = "13mo";
     config.algorithm = "ed25519";
   };
   landings."alice/card-login"."yubikey-primary" = {

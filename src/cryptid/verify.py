@@ -131,7 +131,7 @@ def heal(target: Target, home: Home) -> list[Finding]:
 
 def declared_exists(target: Target, facts: dict, home: Home) -> list[Finding]:
     """Every declared artifact exists, and the secret half is reported rather than assumed."""
-    if target.attributes.get("exposure") == "hardware":
+    if target.attributes.get("policy", {}).get("maxExposure") == "hardware":
         # The material was never meant to be here: its landing produces both halves
         # (artifact.py), and that landing is verified in its own right. Probing the
         # credential can only ever report an absence, which is not a finding.
@@ -312,7 +312,7 @@ def rotation_overdue(target: Target, home: Home) -> list[Finding]:
     if target.kind != "credentials":
         return []
 
-    cadence = parse_cadence(target.attributes["rotationCadence"])
+    cadence = parse_cadence(target.attributes["policy"]["rotationCadence"])
     if cadence is None:
         return []
 
@@ -341,7 +341,7 @@ def rotation_overdue(target: Target, home: Home) -> list[Finding]:
         )
 
     age = datetime.now(UTC) - created
-    cadence_text = target.attributes["rotationCadence"]
+    cadence_text = target.attributes["policy"]["rotationCadence"]
 
     if age <= cadence:
         return [

@@ -6,8 +6,8 @@
   credentials."alice/primary" = {
     type = "pgp";
     purpose = "certification";
-    exposure = "offline";
-    rotationCadence = "13mo";
+    policy.maxExposure = "offline";
+    policy.rotationCadence = "13mo";
     extension.audit-tag = "quarterly";
     config.algorithm = "ed25519";
   };

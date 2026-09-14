@@ -48,9 +48,8 @@ FALLBACK = {
             "type": "age",
             "class": "secret",
             "purpose": "encryption",
-            "exposure": "offline",
+            "policy": {"maxExposure": "offline", "rotationCadence": "1y"},
             "identity": "alice",
-            "rotationCadence": "1y",
             "device": None,
             "host": None,
             "recovery": None,
@@ -95,9 +94,8 @@ def credential() -> dict:
         "type": "age",
         "class": "secret",
         "purpose": "encryption",
-        "exposure": "offline",
+        "policy": {"maxExposure": "offline", "rotationCadence": "1y"},
         "identity": None,
-        "rotationCadence": "1y",
         "device": None,
         "host": None,
         "recovery": None,
@@ -266,6 +264,8 @@ class Scope(Plugin):
         for key, value in overrides.items():
             if key == "algorithm":
                 credential["config"][key] = value
+            elif key == "exposure":
+                credential["policy"]["maxExposure"] = value
             else:
                 credential[key] = value
 
@@ -285,7 +285,7 @@ class Scope(Plugin):
         # has nothing to do.
         self.open_vault()
         credential = self.schema["credentials"][TARGET]
-        credential["exposure"] = "hardware"
+        credential["policy"]["maxExposure"] = "hardware"
         self.manifest = manifest.Manifest(self.schema)
 
         planned = self.run_verb("plan")
@@ -619,7 +619,10 @@ class Proof(Plugin):
                 "target": {
                     "kind": "credentials",
                     "name": "alice/laptop-age",
-                    "attributes": {"class": "secret", "exposure": "hardware"},
+                    "attributes": {
+                        "class": "secret",
+                        "policy": {"maxExposure": "hardware"},
+                    },
                 },
                 "home": {"root": str(self.root)},
             }
@@ -682,7 +685,7 @@ class Group(Plugin):
         return generations.current(self.home.artifact("public", "age", "recipients"))
 
     def move_member_artifacts_to_landing(self, member: str, landing: str) -> None:
-        self.schema["credentials"][member]["exposure"] = "hardware"
+        self.schema["credentials"][member]["policy"]["maxExposure"] = "hardware"
         self.schema.setdefault("landings", {})[landing] = {
             "credential": member,
             "artifacts": {"public": ["recipient.txt"], "secret": ["identity.txt"]},
@@ -1330,7 +1333,7 @@ def landing_schema() -> dict:
             LANDING_CREDENTIAL: {
                 "type": "age",
                 "purpose": "encryption",
-                "exposure": "hardware",
+                "policy": {"maxExposure": "hardware"},
                 "config": {"algorithm": "x25519"},
             }
         },

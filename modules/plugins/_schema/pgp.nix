@@ -162,7 +162,9 @@
       landedOn = name: lib.attrNames (landingsByCredential.${name} or { });
 
       primaries = lib.filter (
-        name: credentials.${name}.purpose == "certification" && credentials.${name}.exposure == "hardware"
+        name:
+        credentials.${name}.purpose == "certification"
+        && credentials.${name}.policy.maxExposure == "hardware"
       ) pgpCredentialNames;
 
       signers = lib.filter (name: credentials.${name}.purpose == "signing") pgpCredentialNames;

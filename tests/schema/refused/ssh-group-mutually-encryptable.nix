@@ -12,15 +12,15 @@
     "alice/laptop-ssh" = {
       type = "ssh";
       purpose = "authentication";
-      exposure = "offline";
-      rotationCadence = "1y";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "1y";
       config.algorithm = "ed25519";
     };
     "alice/desktop-ssh" = {
       type = "ssh";
       purpose = "authentication";
-      exposure = "offline";
-      rotationCadence = "1y";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "1y";
       config.algorithm = "ed25519";
     };
   };

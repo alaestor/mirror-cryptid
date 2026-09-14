@@ -32,8 +32,8 @@
         "type": "ssh",
         "identity": "alice",
         "purpose": "authentication",
-        "exposure": "hardware",
-        "rotationCadence": "1y",
+        "policy": {"maxExposure": "hardware", "rotationCadence": "1y"},
+
         "config": {
           "algorithm": "ed25519"
         }

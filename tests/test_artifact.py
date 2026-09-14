@@ -5,7 +5,7 @@ from cryptid.artifact import credential_artifact_name
 
 class CredentialArtifactName(unittest.TestCase):
     def test_ordinary_credential_owns_its_artifacts(self):
-        schema = {"credentials": {"alice/key": {"exposure": "offline"}}}
+        schema = {"credentials": {"alice/key": {"policy": {"maxExposure": "offline"}}}}
 
         self.assertEqual(
             credential_artifact_name(schema, "alice/key", "public"), "alice/key"
@@ -13,7 +13,7 @@ class CredentialArtifactName(unittest.TestCase):
 
     def test_hardware_credential_artifacts_are_owned_by_its_landing(self):
         schema = {
-            "credentials": {"alice/key": {"exposure": "hardware"}},
+            "credentials": {"alice/key": {"policy": {"maxExposure": "hardware"}}},
             "landings": {
                 "alice/key/token": {
                     "credential": "alice/key",
@@ -35,7 +35,7 @@ class CredentialArtifactName(unittest.TestCase):
         )
 
     def test_unlanded_hardware_credential_stays_unresolved(self):
-        schema = {"credentials": {"alice/key": {"exposure": "hardware"}}}
+        schema = {"credentials": {"alice/key": {"policy": {"maxExposure": "hardware"}}}}
 
         self.assertEqual(
             credential_artifact_name(schema, "alice/key", "public"), "alice/key"

@@ -6,9 +6,9 @@
     "attributes": {
       "class": "secret",
       "purpose": "encryption",
-      "exposure": "offline",
+      "policy": {"maxExposure": "offline", "rotationCadence": "1y"},
       "identity": "alice",
-      "rotationCadence": "1y",
+
       "device": null,
       "host": null,
       "recovery": null,

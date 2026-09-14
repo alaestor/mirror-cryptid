@@ -9,7 +9,11 @@ class Scheduling(unittest.TestCase):
         manifest = Manifest(
             {
                 "credentials": {
-                    "alice/key": {"type": "ssh", "exposure": "hardware", "config": {}}
+                    "alice/key": {
+                        "type": "ssh",
+                        "policy": {"maxExposure": "hardware"},
+                        "config": {},
+                    }
                 },
                 "landings": {
                     "alice/key/token": {
@@ -41,7 +45,11 @@ class Scheduling(unittest.TestCase):
         manifest = Manifest(
             {
                 "credentials": {
-                    "alice/key": {"type": "age", "exposure": "offline", "config": {}}
+                    "alice/key": {
+                        "type": "age",
+                        "policy": {"maxExposure": "offline"},
+                        "config": {},
+                    }
                 },
                 "groups": {
                     "recipients": {
@@ -76,7 +84,11 @@ class Scheduling(unittest.TestCase):
         manifest = Manifest(
             {
                 "credentials": {
-                    "alice/key": {"type": "age", "exposure": "hardware", "config": {}}
+                    "alice/key": {
+                        "type": "age",
+                        "policy": {"maxExposure": "hardware"},
+                        "config": {},
+                    }
                 },
                 "deviceSecrets": {
                     "token.piv": {"type": "yubikey", "device": "token", "applet": "piv"}

@@ -8,8 +8,8 @@
   credentials."alice/primary" = {
     type = "pgp";
     purpose = "certification";
-    exposure = "offline";
-    rotationCadence = "13mo";
+    policy.maxExposure = "offline";
+    policy.rotationCadence = "13mo";
     config = {
       algorithm = "ed25519";
       userids = [ "Alice Adams <alice@example.org>" ];
@@ -18,8 +18,8 @@
   credentials."alice/sign" = {
     type = "pgp";
     purpose = "signing";
-    exposure = "offline";
-    rotationCadence = "3mo";
+    policy.maxExposure = "offline";
+    policy.rotationCadence = "3mo";
     config = {
       algorithm = "ed25519";
       certifiedBy = "alice/primary";
@@ -28,8 +28,8 @@
   credentials."alice/agent-primary" = {
     type = "pgp";
     purpose = "certification";
-    exposure = "offline";
-    rotationCadence = "13mo";
+    policy.maxExposure = "offline";
+    policy.rotationCadence = "13mo";
     config = {
       algorithm = "ed25519";
       userids = [ "Alice Adams (agents) <alice+agents@example.org>" ];

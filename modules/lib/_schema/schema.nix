@@ -204,7 +204,8 @@ let
           || group.policy.max-exposure == null
           || lib.all (
             member:
-            exposureRank.${credentials.${member.name}.exposure} <= exposureRank.${group.policy.max-exposure}
+            exposureRank.${credentials.${member.name}.policy.maxExposure}
+            <= exposureRank.${group.policy.max-exposure}
           ) group.members;
         message = "group '${name}' allows at most '${toString group.policy.max-exposure}' exposure, but a member exceeds it";
       }

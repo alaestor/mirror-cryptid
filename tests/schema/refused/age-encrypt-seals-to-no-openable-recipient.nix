@@ -8,16 +8,16 @@
   credentials."alice/primary" = {
     type = "age";
     purpose = "encryption";
-    exposure = "offline";
-    rotationCadence = "1y";
+    policy.maxExposure = "offline";
+    policy.rotationCadence = "1y";
     config.algorithm = "x25519";
   };
   credentials."builder-key" = {
     type = "age";
     purpose = "encryption";
-    exposure = "host-resident";
+    policy.maxExposure = "host-resident";
     host = "builder";
-    rotationCadence = "1y";
+    policy.rotationCadence = "1y";
     config.algorithm = "x25519";
   };
   groups."host-only" = {

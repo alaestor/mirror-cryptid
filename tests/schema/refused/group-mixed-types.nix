@@ -6,15 +6,15 @@
     "alice/primary" = {
       type = "pgp";
       purpose = "certification";
-      exposure = "offline";
-      rotationCadence = "13mo";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "13mo";
       config.algorithm = "ed25519";
     };
     "ci/token" = {
       type = "signing-only";
       purpose = "signing";
-      exposure = "offline";
-      rotationCadence = "1y";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "1y";
       config.algorithm = "test";
     };
   };

@@ -8,15 +8,15 @@
     "alice/one" = {
       type = "linking";
       purpose = "signing";
-      exposure = "offline";
-      rotationCadence = "13mo";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "13mo";
       config.next = "alice/two";
     };
     "alice/two" = {
       type = "linking";
       purpose = "signing";
-      exposure = "offline";
-      rotationCadence = "13mo";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "13mo";
       config.next = "alice/one";
     };
   };

@@ -7,8 +7,8 @@
   credentials."alice/primary" = {
     type = "pgp";
     purpose = "certification";
-    exposure = "offline";
-    rotationCadence = "13mo";
+    policy.maxExposure = "offline";
+    policy.rotationCadence = "13mo";
     config = {
       algorithm = "ed25519";
       userids = [ "Alice Adams <alice@example.org>" ];

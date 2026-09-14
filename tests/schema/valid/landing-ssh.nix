@@ -9,8 +9,8 @@
   credentials."alice/card-login" = {
     type = "ssh";
     purpose = "authentication";
-    exposure = "hardware";
-    rotationCadence = "13mo";
+    policy.maxExposure = "hardware";
+    policy.rotationCadence = "13mo";
     config.algorithm = "ed25519";
   };
   landings."alice/card-login"."yubikey-primary" = {

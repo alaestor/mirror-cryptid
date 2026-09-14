@@ -33,8 +33,8 @@
       type = "pgp";
       identity = "alice";
       purpose = "certification";
-      exposure = "offline";
-      rotationCadence = "never";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "never";
       meta.description = "Eternal offline certification primary.";
       config = {
         algorithm = "ed25519";
@@ -51,8 +51,8 @@
       type = "pgp";
       identity = "alice";
       purpose = "certification";
-      exposure = "offline";
-      rotationCadence = "13mo";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "13mo";
       meta.description = "Certifying identity for work agents do on alice's behalf.";
       config = {
         algorithm = "ed25519";
@@ -70,9 +70,9 @@
       type = "pgp";
       identity = "alice";
       purpose = "signing";
-      exposure = "host-resident";
+      policy.maxExposure = "host-resident";
       host = "workstation";
-      rotationCadence = "3mo";
+      policy.rotationCadence = "3mo";
       meta.description = "Agent commit-signing subkey; rotated frequently.";
       config = {
         algorithm = "ed25519";

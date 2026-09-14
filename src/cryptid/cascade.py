@@ -6,7 +6,7 @@ from .manifest import Manifest, Target
 def _producer(name: str, manifest: Manifest) -> set[str]:
     """The batch target(s) whose apply makes artifact `name` readable."""
     credential = manifest.data.get("credentials", {}).get(name)
-    if credential and credential.get("exposure") == "hardware":
+    if credential and credential.get("policy", {}).get("maxExposure") == "hardware":
         landings = {
             landing_name
             for landing_name, landing in manifest.data.get("landings", {}).items()

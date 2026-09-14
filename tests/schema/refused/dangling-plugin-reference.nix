@@ -6,8 +6,8 @@
   credentials."alice/primary" = {
     type = "linking";
     purpose = "signing";
-    exposure = "offline";
-    rotationCadence = "13mo";
+    policy.maxExposure = "offline";
+    policy.rotationCadence = "13mo";
     config.next = "alice/secondary";
   };
 }

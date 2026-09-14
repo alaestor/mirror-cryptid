@@ -8,15 +8,15 @@
     "alice/laptop-age" = {
       type = "age";
       purpose = "encryption";
-      exposure = "offline";
-      rotationCadence = "1y";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "1y";
       config.algorithm = "x25519";
     };
     "alice/desktop-age" = {
       type = "age";
       purpose = "encryption";
-      exposure = "offline";
-      rotationCadence = "1y";
+      policy.maxExposure = "offline";
+      policy.rotationCadence = "1y";
       config.algorithm = "x25519";
     };
   };

@@ -28,7 +28,7 @@
       description = "The capability, never the mechanism.";
     };
 
-    exposure = lib.mkOption {
+    policy.maxExposure = lib.mkOption {
       type = lib.types.enum [
         "offline"
         "hardware"
@@ -80,7 +80,7 @@
       '';
     };
 
-    rotationCadence = lib.mkOption {
+    policy.rotationCadence = lib.mkOption {
       type = lib.types.str;
       description = ''
         How often this credential is rotated: a bare duration, e.g. `"13mo"`. Mandatory
@@ -120,7 +120,7 @@
       message = "credential '${name}' declares purpose '${config.purpose}', which the '${config.type}' plugin does not implement";
     }
     {
-      assertion = config.exposure != "host-resident" || config.host != null;
+      assertion = config.policy.maxExposure != "host-resident" || config.host != null;
       message = "credential '${name}' is host-resident but names no host";
     }
     {

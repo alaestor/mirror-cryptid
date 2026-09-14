@@ -10,8 +10,8 @@
   credentials."alice/primary" = {
     type = "pgp";
     purpose = "certification";
-    exposure = "hardware";
-    rotationCadence = "13mo";
+    policy.maxExposure = "hardware";
+    policy.rotationCadence = "13mo";
     config = {
       algorithm = "ed25519";
       userids = [ "Alice Adams <alice@example.org>" ];
@@ -20,8 +20,8 @@
   credentials."alice/card-sign" = {
     type = "pgp";
     purpose = "signing";
-    exposure = "hardware";
-    rotationCadence = "13mo";
+    policy.maxExposure = "hardware";
+    policy.rotationCadence = "13mo";
     config.algorithm = "ed25519";
   };
   landings."alice/primary"."yubikey-primary" = {

@@ -15,8 +15,8 @@ This declaration creates an offline PGP certification key:
     type = "pgp";
     identity = "alice";
     purpose = "certification";
-    exposure = "offline";
-    rotationCadence = "13mo";
+    policy.maxExposure = "offline";
+    policy.rotationCadence = "13mo";
     meta.description = "Offline certification primary.";
     config = {
       algorithm = "ed25519";

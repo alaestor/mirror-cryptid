@@ -6,8 +6,8 @@
     type = "pgp";
     identity = "alice";
     purpose = "signing";
-    exposure = "offline";
-    rotationCadence = "13mo";
+    policy.maxExposure = "offline";
+    policy.rotationCadence = "13mo";
     config.algorithm = "ed25519";
   };
 }

@@ -7,16 +7,16 @@
     "alice/card-sign" = {
       type = "pgp";
       purpose = "signing";
-      exposure = "hardware";
-      rotationCadence = "13mo";
+      policy.maxExposure = "hardware";
+      policy.rotationCadence = "13mo";
       config.algorithm = "ed25519";
     };
     "builder/sign" = {
       type = "pgp";
       purpose = "signing";
-      exposure = "host-resident";
+      policy.maxExposure = "host-resident";
       host = "builder";
-      rotationCadence = "3mo";
+      policy.rotationCadence = "3mo";
       config.algorithm = "ed25519";
     };
   };

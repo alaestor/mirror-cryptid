@@ -104,7 +104,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
 def _plan_primary(
     home: Home, target: dict[str, Any], attributes: dict[str, Any]
 ) -> dict[str, Any]:
-    if attributes["exposure"] == "hardware":
+    if attributes["policy"]["maxExposure"] == "hardware":
         return {"requires": [], "actions": []}
 
     identities = attributes["userids"]
@@ -153,7 +153,7 @@ def _plan_subkey(
     promised: list[str],
 ) -> dict[str, Any]:
     """The `offline` half of : minting a sign/encrypt/authenticate subkey under a."""
-    if attributes["exposure"] == "hardware":
+    if attributes["policy"]["maxExposure"] == "hardware":
         return {"requires": [], "actions": []}
 
     certified_by = attributes["certifiedBy"]
@@ -283,7 +283,7 @@ def _recover_certificate(
 def _apply_primary(
     home: Home, target: dict[str, Any], attributes: dict[str, Any]
 ) -> dict[str, Any]:
-    if attributes["exposure"] == "hardware":
+    if attributes["policy"]["maxExposure"] == "hardware":
         return {
             "requires": [],
             "actions": [],
@@ -367,7 +367,7 @@ def _apply_subkey(
     """Mint an `offline` sign/encrypt/authenticate subkey under `certifiedBy`'s current
     secret key. No revocation certificate — unlike a primary, a subkey is retired by
     revoking or expiring itself, never by the primary's own."""
-    if attributes["exposure"] == "hardware":
+    if attributes["policy"]["maxExposure"] == "hardware":
         return {
             "requires": [],
             "actions": [],
@@ -520,7 +520,7 @@ def sole_certifier(
     target: dict[str, Any], schema: dict[str, Any]
 ) -> list[dict[str, str]]:
     """A `hardware`-exposure certification primary landed on one token only."""
-    if target["attributes"].get("exposure") != "hardware":
+    if target["attributes"].get("policy", {}).get("maxExposure") != "hardware":
         return []
 
     landed_on = [

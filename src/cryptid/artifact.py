@@ -6,7 +6,7 @@ from typing import Any
 def credential_artifact_name(schema: dict[str, Any], credential: str, side: str) -> str:
     """Return the credential or its unique landing that produces ``side``."""
     attributes = schema.get("credentials", {}).get(credential, {})
-    if attributes.get("exposure") != "hardware":
+    if attributes.get("policy", {}).get("maxExposure") != "hardware":
         return credential
 
     producers = [

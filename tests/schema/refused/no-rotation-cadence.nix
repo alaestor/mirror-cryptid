@@ -5,7 +5,7 @@
   credentials."alice/primary" = {
     type = "pgp";
     purpose = "certification";
-    exposure = "offline";
+    policy.maxExposure = "offline";
     config = {
       algorithm = "ed25519";
       expiry = "13mo";

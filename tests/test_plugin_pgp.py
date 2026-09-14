@@ -41,9 +41,8 @@ FALLBACK = {
             "type": "pgp",
             "class": "secret",
             "purpose": "certification",
-            "exposure": "offline",
+            "policy": {"maxExposure": "offline", "rotationCadence": "13mo"},
             "identity": "alice",
-            "rotationCadence": "13mo",
             "device": None,
             "host": None,
             "recovery": None,
@@ -87,9 +86,8 @@ def credential(userid: str) -> dict:
         "type": "pgp",
         "class": "secret",
         "purpose": "certification",
-        "exposure": "offline",
+        "policy": {"maxExposure": "offline", "rotationCadence": "13mo"},
         "identity": None,
-        "rotationCadence": "13mo",
         "device": None,
         "host": None,
         "recovery": None,
@@ -112,9 +110,8 @@ def subkey(certified_by: str, purpose: str = "encryption") -> dict:
         "type": "pgp",
         "class": "secret",
         "purpose": purpose,
-        "exposure": "offline",
+        "policy": {"maxExposure": "offline", "rotationCadence": "13mo"},
         "identity": None,
-        "rotationCadence": "13mo",
         "device": None,
         "host": None,
         "recovery": None,
@@ -322,6 +319,8 @@ class Scope(Plugin):
         for key, value in overrides.items():
             if key in ("algorithm", "expiry", "userids"):
                 credential["config"][key] = value
+            elif key == "exposure":
+                credential["policy"]["maxExposure"] = value
             else:
                 credential[key] = value
 
@@ -620,7 +619,9 @@ class HostResidentSubkey(Plugin):
     def setUp(self):
         super().setUp()
         self.schema["credentials"][SUBKEY_TARGET] = subkey(TARGET)
-        self.schema["credentials"][SUBKEY_TARGET]["exposure"] = "host-resident"
+        self.schema["credentials"][SUBKEY_TARGET]["policy"]["maxExposure"] = (
+            "host-resident"
+        )
         self.schema["credentials"][SUBKEY_TARGET]["host"] = "builder"
         self.manifest = manifest.Manifest(self.schema)
 
@@ -651,7 +652,7 @@ class HardwarePrimary(Plugin):
 
     def setUp(self):
         super().setUp()
-        self.schema["credentials"][TARGET]["exposure"] = "hardware"
+        self.schema["credentials"][TARGET]["policy"]["maxExposure"] = "hardware"
         self.manifest = manifest.Manifest(self.schema)
 
     def test_plan_is_a_no_op_with_the_vault_shut(self):
@@ -705,7 +706,7 @@ class HardwareSubkey(Plugin):
     def setUp(self):
         super().setUp()
         self.schema["credentials"][SUBKEY_TARGET] = subkey(TARGET)
-        self.schema["credentials"][SUBKEY_TARGET]["exposure"] = "hardware"
+        self.schema["credentials"][SUBKEY_TARGET]["policy"]["maxExposure"] = "hardware"
         self.manifest = manifest.Manifest(self.schema)
 
     def test_plan_is_a_no_op_with_the_vault_shut(self):
@@ -1507,13 +1508,13 @@ def landing_schema() -> dict:
         "alice/primary": {
             "type": "pgp",
             "purpose": "certification",
-            "exposure": "hardware",
+            "policy": {"maxExposure": "hardware"},
             "config": {"algorithm": "ed25519", "userids": LANDING_USERIDS},
         },
         "alice/card-decrypt": {
             "type": "pgp",
             "purpose": "encryption",
-            "exposure": "hardware",
+            "policy": {"maxExposure": "hardware"},
             "config": {
                 "algorithm": "ed25519",
                 "userids": [],
@@ -1610,7 +1611,7 @@ class LandingFixtures:
         self.schema["credentials"]["alice/card-auth"] = {
             "type": "pgp",
             "purpose": "authentication",
-            "exposure": "offline",
+            "policy": {"maxExposure": "offline"},
             "config": {
                 "algorithm": "ed25519",
                 "userids": [],
@@ -1905,7 +1906,7 @@ class Landing(LandingFixtures, Plugin):
         self.schema["credentials"]["alice/card-sign"] = {
             "type": "pgp",
             "purpose": "signing",
-            "exposure": "hardware",
+            "policy": {"maxExposure": "hardware"},
             "config": {"algorithm": "ed25519", "userids": LANDING_USERIDS},
         }
         self.schema["landings"]["alice/card-sign/yubikey-primary"] = {
@@ -1932,7 +1933,7 @@ class Landing(LandingFixtures, Plugin):
         self.schema["credentials"]["alice/card-sign"] = {
             "type": "pgp",
             "purpose": "signing",
-            "exposure": "offline",
+            "policy": {"maxExposure": "offline"},
             "config": {
                 "algorithm": "ed25519",
                 "userids": [],
@@ -2001,7 +2002,9 @@ class Landing(LandingFixtures, Plugin):
 
     def test_copy_to_card_refuses_a_hardware_exposure_credential(self):
         self.declare_copy_to_card()
-        self.schema["credentials"]["alice/card-auth"]["exposure"] = "hardware"
+        self.schema["credentials"]["alice/card-auth"]["policy"]["maxExposure"] = (
+            "hardware"
+        )
         self.manifest = manifest.Manifest(self.schema)
         target = self.request("plan", "alice/card-auth/yubikey-primary")["target"]
 
@@ -2011,7 +2014,9 @@ class Landing(LandingFixtures, Plugin):
         self.assertIn("offline", str(refusal.exception))
 
     def test_generate_on_card_refuses_an_offline_exposure_credential(self):
-        self.schema["credentials"]["alice/card-decrypt"]["exposure"] = "offline"
+        self.schema["credentials"]["alice/card-decrypt"]["policy"]["maxExposure"] = (
+            "offline"
+        )
         self.manifest = manifest.Manifest(self.schema)
         target = self.request("plan", "alice/card-decrypt/yubikey-primary")["target"]
 

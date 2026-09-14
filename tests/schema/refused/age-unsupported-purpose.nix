@@ -7,8 +7,8 @@
   credentials."alice/laptop-age" = {
     type = "age";
     purpose = "signing";
-    exposure = "offline";
-    rotationCadence = "1y";
+    policy.maxExposure = "offline";
+    policy.rotationCadence = "1y";
     config.algorithm = "x25519";
   };
 }

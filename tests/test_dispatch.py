@@ -32,13 +32,13 @@ MANIFEST = {
             "type": "fake",
             "class": "secret",
             "identity": "alice",
-            "rotationCadence": "never",
+            "policy": {"rotationCadence": "never"},
         },
         "alice/laptop": {
             "type": "fake",
             "class": "secret",
             "identity": "alice",
-            "rotationCadence": "never",
+            "policy": {"rotationCadence": "never"},
         },
     },
 }
