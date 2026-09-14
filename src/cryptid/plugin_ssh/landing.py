@@ -7,7 +7,7 @@ from typing import Any
 from .. import generations
 from ..home import Home
 from ..manual import Command, Step
-from . import scope, sign, tool
+from . import piv, scope, sign, tool
 from .constants import (
     GENERATE_ON_CARD,
     LANDING_RECORD,
@@ -26,6 +26,8 @@ def check_landing_scope(
     together with the credential's, the way `plugin_pgp.landing`/`plugin_age.landing` do."""
     attributes = target["attributes"]
 
+    if attributes["recipe"] == piv.RECIPE:
+        return piv.check(target, schema)
     if attributes["recipe"] != GENERATE_ON_CARD:
         raise Refused(
             f"'{target['name']}' selects an unknown recipe '{attributes['recipe']}'"
@@ -121,6 +123,8 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     """What `apply` would do. Like the lone credential's own `plan`, this reports the
     generative case whenever nothing is recorded yet -- there is no PIN-less read to check
     against first (this module's own docstring)."""
+    if request["target"]["attributes"]["recipe"] == piv.RECIPE:
+        return piv.landing_plan(request)
     target = request["target"]
     schema = request["schema"]
     scoped = check_landing_scope(target, schema)
@@ -151,6 +155,8 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
     """Mint the resident credential, prove it signs, then commit -- or report it already
     exists. Never `destructive` (module docstring): a fresh landing never overwrites an
     older one."""
+    if request["target"]["attributes"]["recipe"] == piv.RECIPE:
+        return piv.landing_apply(request)
     target = request["target"]
     schema = request["schema"]
     scoped = check_landing_scope(target, schema)
@@ -234,6 +240,8 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 
 def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
     """How to reach a landed resident credential with cryptid gone."""
+    if request["target"]["attributes"]["recipe"] == piv.RECIPE:
+        return {"steps": []}
     target = request["target"]
     schema = request["schema"]
     scoped = check_landing_scope(target, schema)
@@ -356,6 +364,8 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
     PIN-less way to ask the authenticator whether the credential still exists (module
     docstring). `exists` is `null` while a record exists but cannot be reconfirmed, and
     `False` only when nothing was ever landed -- that absence needs no prompt to know."""
+    if request["target"]["attributes"]["recipe"] == piv.RECIPE:
+        return piv.landing_probe(request)
     target = request["target"]
     schema = request["schema"]
     scoped = check_landing_scope(target, schema)
@@ -433,6 +443,8 @@ def landing_proof(request: dict[str, Any]) -> dict[str, Any]:
     handle file is `ssh-keygen -Y sign`'s `-f` argument exactly the way a software private
     key is. Spends a real touch (and the FIDO2 PIN, if `verifyRequired`), at the terminal
     this runs in, every time it is asked -- there is no cheaper question to ask instead."""
+    if request["target"]["attributes"]["recipe"] == piv.RECIPE:
+        return piv.landing_proof(request)
     target = request["target"]
     home = Home(Path(request["home"]["root"]))
     name = target["name"]

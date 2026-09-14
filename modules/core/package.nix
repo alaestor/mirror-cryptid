@@ -81,6 +81,7 @@ top@{ ... }:
           tar = pkgs.gnutar;
           ssh-keygen = pkgs.openssh;
           ykman = pkgs.yubikey-manager;
+          yubico-piv-tool = pkgs.yubico-piv-tool;
           paperkey = pkgs.paperkey;
           qrencode = pkgs.qrencode;
         };
@@ -128,6 +129,9 @@ top@{ ... }:
             "--set"
             "CRYPTID_SCHEMA_EVALUATOR"
             "${evaluator}"
+            "--set"
+            "CRYPTID_YKCS11_MODULE"
+            "${pkgs.yubico-piv-tool}/lib/libykcs11.so"
           ];
 
           pythonImportsCheck = [ "cryptid" ];

@@ -30,15 +30,19 @@
   recipes.grant-usable = { };
 
   # FIDO2 cannot import (there is no "write this exact private key" operation `ssh-keygen
-  # -sk` exposes), so unlike `pgp`, only the one origin exists to publish.
-  landingRecipes = [ "generate-on-card" ];
+  # -sk` exposes). PIV can import, under its own concrete recipe.
+  landingRecipes = [
+    "generate-on-card"
+    "copy-to-piv"
+  ];
 
   # `ssh-keygen -sk`'s own flag vocabulary: `-O resident`, `-O application=`, `-O
   landing =
     { lib, ... }:
     {
       options.discoverable = lib.mkOption {
-        type = lib.types.bool;
+        type = lib.types.nullOr lib.types.bool;
+        default = null;
         description = ''
           Whether the credential handle is stored on the authenticator (`-O resident`).
           Mandatory, no default: with it, `ssh-keygen -K` can regenerate the stub from the
@@ -48,7 +52,8 @@
       };
 
       options.application = lib.mkOption {
-        type = lib.types.strMatching "ssh:.*";
+        type = lib.types.nullOr (lib.types.strMatching "ssh:.*");
+        default = null;
         description = ''
           The FIDO2 application string. Must begin with `ssh:` -- what lets `ssh-keygen -K`
           keep multiple resident credentials distinct. Mandatory, no default.
@@ -56,7 +61,8 @@
       };
 
       options.verifyRequired = lib.mkOption {
-        type = lib.types.bool;
+        type = lib.types.nullOr lib.types.bool;
+        default = null;
         description = ''
           `-O verify-required`: a PIN per signature, not a touch. Kept distinct from
           `touchRequired` -- conflating the two would make the drumbeat's announcement lie
@@ -65,13 +71,111 @@
       };
 
       options.touchRequired = lib.mkOption {
-        type = lib.types.bool;
+        type = lib.types.nullOr lib.types.bool;
+        default = null;
         description = ''
           Whether a touch is required per signature. Mandatory, no default, and distinct
           from `verifyRequired` for the same reason that option's description gives.
         '';
       };
+
+      options.slot = lib.mkOption {
+        type = lib.types.nullOr (
+          lib.types.enum [
+            "9a"
+            "9c"
+            "9d"
+            "9e"
+            "82"
+            "83"
+            "84"
+            "85"
+            "86"
+            "87"
+            "88"
+            "89"
+            "8a"
+            "8b"
+            "8c"
+            "8d"
+            "8e"
+            "8f"
+            "90"
+            "91"
+            "92"
+            "93"
+            "94"
+            "95"
+          ]
+        );
+        default = null;
+      };
+      options.pinPolicy = lib.mkOption {
+        type = lib.types.nullOr (
+          lib.types.enum [
+            "once"
+            "always"
+            "never"
+          ]
+        );
+        default = null;
+      };
+      options.touchPolicy = lib.mkOption {
+        type = lib.types.nullOr (
+          lib.types.enum [
+            "off"
+            "on"
+            "cached"
+          ]
+        );
+        default = null;
+      };
     };
 
-  schema = { };
+  schema =
+    {
+      lib,
+      credentials,
+      landingsByCredential,
+      ...
+    }:
+    {
+      config.assertions = lib.concatLists (
+        lib.mapAttrsToList (
+          credential: landings:
+          if !(credentials ? ${credential}) || credentials.${credential}.type != "ssh" then
+            [ ]
+          else
+            lib.concatLists (
+              lib.mapAttrsToList (
+                device: landing:
+                let
+                  config = landing.config;
+                  fidoComplete = lib.all (value: value != null) [
+                    config.discoverable
+                    config.application
+                    config.verifyRequired
+                    config.touchRequired
+                  ];
+                  pivComplete = lib.all (value: value != null) [
+                    config.slot
+                    config.pinPolicy
+                    config.touchPolicy
+                  ];
+                in
+                [
+                  {
+                    assertion = landing.recipe != "generate-on-card" || (fidoComplete && !pivComplete);
+                    message = "SSH FIDO2 landing '${credential}'.'${device}' requires only discoverable, application, verifyRequired, and touchRequired";
+                  }
+                  {
+                    assertion = landing.recipe != "copy-to-piv" || (pivComplete && !fidoComplete);
+                    message = "SSH PIV landing '${credential}'.'${device}' requires only slot, pinPolicy, and touchPolicy";
+                  }
+                ]
+              ) landings
+            )
+        ) landingsByCredential
+      );
+    };
 }

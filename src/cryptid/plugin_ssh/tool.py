@@ -11,6 +11,14 @@ from typing import Iterator
 from .errors import Refused
 
 
+def ykman_invocation(*args: str) -> list[str]:
+    return ["ykman", *args]
+
+
+def run_stdin(argv: list[str], lines: list[str]) -> bytes:
+    return run(argv, stdin="".join(f"{line}\n" for line in lines).encode())
+
+
 def run(
     argv: list[str], stdin: bytes | None = None, pass_fds: tuple[int, ...] = ()
 ) -> bytes:
