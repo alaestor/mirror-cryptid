@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR-0041
 ---
 
 # `pgp` accepts `hardware` exposure for a primary

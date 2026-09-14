@@ -45,3 +45,5 @@ Every ADR carries YAML frontmatter with a `status` of `proposed`, `accepted`, `d
 | [0037](0037-pgp-accepts-hardware-exposure-for-a-primary.md) | `pgp` accepts `hardware` exposure for a primary |
 | [0038](0038-host-material-sealing-is-an-age-mechanism.md) | Host material sealing is a mechanism the `age` plugin publishes |
 | [0039](0039-irreversible-hardware-policy-requires-local-opt-in.md) | Irreversible hardware policy requires local opt-in |
+| [0040](0040-credential-artifacts-are-addressed-per-side.md) | Credential artifacts are addressed per side |
+| [0041](0041-max-exposure-is-policy-not-origin.md) | Maximum exposure is policy, not origin |

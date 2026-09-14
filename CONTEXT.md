@@ -11,8 +11,8 @@ instructions.
 _Avoid_: App dir, workspace
 
 **Artifact**:
-A file or other result Cryptid produces. Every artifact has a `secret` or `public`
-confidentiality class.
+An independently addressable result Cryptid produces. An artifact owns its generations,
+dependencies, path, proof, and `secret` or `public` confidentiality class.
 _Avoid_: Output, product
 
 **Credential**:
