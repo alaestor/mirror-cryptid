@@ -38,8 +38,8 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
         },
         # `apply` is touchless for a lone credential (`ssh-keygen -t ed25519`, no `-sk`
         "requires": {
-            "plan": ["vault-unlocked"],
-            "apply": ["vault-unlocked", {"touch": True}],
+            "plan": ["vault-unlocked", {"pin": True}],
+            "apply": ["vault-unlocked", {"pin": True}, {"touch": True}],
             "proof": ["vault-unlocked"],
         },
         "applet": APPLET,

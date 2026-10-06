@@ -35,8 +35,136 @@ from cryptid import generations, manifest, plugin_ssh, plugins
 from cryptid.home import Home
 from cryptid.home import Refused as HomeRefused
 from cryptid.manual import Command
+from cryptid.plugin_ssh import piv
 
 import hardware_fakes
+
+
+class PIVScope(unittest.TestCase):
+    def setUp(self):
+        self.target = {
+            "name": "alice/ca/yubikey-test",
+            "attributes": {
+                "credential": "alice/ca",
+                "device": "yubikey-test",
+                "serial": "33205814",
+                "config": {
+                    "slot": "9c",
+                    "pinPolicy": "once",
+                    "touchPolicy": "off",
+                },
+            },
+        }
+        self.schema = {
+            "credentials": {
+                "alice/ca": {
+                    "purpose": "signing",
+                    "policy": {"maxExposure": "hardware"},
+                    "config": {"algorithm": "ecdsa-p256"},
+                }
+            }
+        }
+
+    def test_copy_to_piv_accepts_hardware_exposure(self):
+        self.assertEqual(piv.check(self.target, self.schema)["serial"], "33205814")
+        ceiling = plugin_ssh.verbs.describe({})["requires"]
+        self.assertIn({"pin": True}, ceiling["plan"])
+        self.assertIn({"pin": True}, ceiling["apply"])
+
+    def test_copy_to_piv_refuses_offline_exposure(self):
+        self.schema["credentials"]["alice/ca"]["policy"]["maxExposure"] = "offline"
+
+        with self.assertRaises(plugin_ssh.errors.Refused):
+            piv.check(self.target, self.schema)
+
+    def test_copy_to_piv_translates_the_schema_touch_policy_for_ykman(self):
+        scoped = piv.check(self.target, self.schema)
+        command = piv._command(scoped, Path("/tmp/test-key"))
+
+        self.assertEqual(command[command.index("--touch-policy") + 1], "never")
+
+    def test_copy_to_piv_probe_names_its_finding(self):
+        result = piv.landing_probe({"target": self.target, "schema": self.schema})
+        self.assertEqual(result["findings"][0]["name"], "ssh-piv-landing-unconfirmed")
+        self.assertEqual(result["findings"][0]["level"], "warning")
+
+    def test_copy_to_piv_plan_marks_an_existing_key_import_as_destructive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.private.mkdir()
+            with generations.stage(
+                home.artifact("secret", "ssh", "alice/ca")
+            ) as staged:
+                (staged.path / "key").write_text("test key")
+                staged.commit()
+
+            planned = piv.landing_plan(
+                {
+                    "target": self.target,
+                    "schema": self.schema,
+                    "home": {"root": directory},
+                }
+            )
+
+        action = plugins.Action.parse(planned["actions"][0])
+        self.assertTrue(action.destructive)
+        self.assertEqual(action.kind, "generative")
+
+    def test_copy_to_piv_imports_a_disposable_pem_copy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.private.mkdir()
+            minted = Path(directory) / "minted"
+            subprocess.run(
+                [
+                    "ssh-keygen",
+                    "-q",
+                    "-t",
+                    "ecdsa",
+                    "-b",
+                    "256",
+                    "-N",
+                    "",
+                    "-f",
+                    str(minted),
+                ],
+                check=True,
+                capture_output=True,
+            )
+            with generations.stage(
+                home.artifact("secret", "ssh", "alice/ca")
+            ) as staged:
+                shutil.copyfile(minted, staged.path / "key")
+                staged.commit()
+            source = (
+                generations.current(home.artifact("secret", "ssh", "alice/ca")).path
+                / "key"
+            )
+
+            imported = []
+
+            def inspect_import(command, secrets):
+                converted = Path(command[-1])
+                self.assertIn("BEGIN EC PRIVATE KEY", converted.read_text())
+                self.assertEqual(secrets, ["management-key", "pin"])
+                imported.append(converted)
+
+            with (
+                patch.object(piv, "_secret", side_effect=["management-key", "pin"]),
+                patch.object(piv.tool, "run_stdin", side_effect=inspect_import),
+            ):
+                piv.landing_apply(
+                    {
+                        "target": self.target,
+                        "schema": self.schema,
+                        "home": {"root": directory},
+                    }
+                )
+
+            self.assertEqual(len(imported), 1)
+            self.assertFalse(imported[0].exists())
+            self.assertIn("BEGIN OPENSSH PRIVATE KEY", source.read_text())
+
 
 TARGET = "alice/laptop-ssh"
 

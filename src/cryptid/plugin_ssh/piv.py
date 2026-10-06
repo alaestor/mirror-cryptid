@@ -1,6 +1,8 @@
 """Import a vault-minted ECDSA SSH signing key into a YubiKey PIV slot."""
 
 import os
+import shutil
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -12,6 +14,7 @@ from .errors import Refused
 
 RECIPE = "copy-to-piv"
 APPLET = "piv"
+YKMAN_TOUCH_POLICY = {"off": "never", "on": "always", "cached": "cached"}
 
 
 def check(target: dict[str, Any], schema: dict[str, Any]) -> dict[str, str]:
@@ -22,9 +25,9 @@ def check(target: dict[str, Any], schema: dict[str, Any]) -> dict[str, str]:
         raise Refused(f"'{target['name']}' names undeclared credential")
     if credential["purpose"] != "signing":
         raise Refused(f"'{target['name']}' PIV landing requires a signing credential")
-    if credential["policy"]["maxExposure"] != "offline":
+    if credential["policy"]["maxExposure"] != "hardware":
         raise Refused(
-            f"'{target['name']}' PIV import requires vault-resident private material"
+            f"'{target['name']}' PIV import requires hardware-exposure policy"
         )
     if credential["config"]["algorithm"] != "ecdsa-p256":
         raise Refused(f"'{target['name']}' PIV import supports only ecdsa-p256")
@@ -63,7 +66,7 @@ def _command(scoped: dict[str, str], private: Path) -> list[str]:
         "--pin-policy",
         scoped["pin_policy"],
         "--touch-policy",
-        scoped["touch_policy"],
+        YKMAN_TOUCH_POLICY[scoped["touch_policy"]],
         scoped["slot"],
         str(private),
     )
@@ -81,7 +84,8 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
             ],
             "actions": [
                 {
-                    "kind": "destructive",
+                    "kind": "generative",
+                    "destructive": True,
                     "summary": f"import SSH CA into PIV slot {scoped['slot']} on {scoped['device']}",
                 }
             ],
@@ -113,18 +117,40 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         raise Refused(
             f"'{scoped['credential']}' has no vault private artifact; apply it first"
         )
-    tool.run_stdin(
-        _command(scoped, source.path / PRIVATE),
-        [
-            _secret(request, scoped["device"], "management-key"),
-            _secret(request, scoped["device"], "pin"),
-        ],
-    )
+    # `ssh-keygen` mints OpenSSH private-key format; ykman imports PEM. Convert a
+    # disposable copy inside the unlocked vault, never the stored source generation.
+    with tempfile.TemporaryDirectory(dir=home.private) as scratch:
+        converted = Path(scratch) / PRIVATE
+        shutil.copyfile(source.path / PRIVATE, converted)
+        converted.chmod(0o600)
+        tool.run(
+            [
+                "ssh-keygen",
+                "-p",
+                "-q",
+                "-m",
+                "PEM",
+                "-P",
+                "",
+                "-N",
+                "",
+                "-f",
+                str(converted),
+            ]
+        )
+        tool.run_stdin(
+            _command(scoped, converted),
+            [
+                _secret(request, scoped["device"], "management-key"),
+                _secret(request, scoped["device"], "pin"),
+            ],
+        )
     return {
         "requires": [],
         "actions": [
             {
-                "kind": "destructive",
+                "kind": "generative",
+                "destructive": True,
                 "summary": f"imported SSH CA into PIV slot {scoped['slot']} on {scoped['device']}",
             }
         ],
@@ -136,8 +162,12 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
     return {
         "findings": [
             {
-                "level": "ok",
-                "message": f"PIV SSH CA landing declared for slot {scoped['slot']}",
+                "level": "warning",
+                "name": "ssh-piv-landing-unconfirmed",
+                "message": (
+                    f"PIV SSH CA import in slot {scoped['slot']} cannot be confirmed "
+                    "by this plugin"
+                ),
             }
         ]
     }
