@@ -25,15 +25,17 @@ from cryptid.plugin_yubikey import cli, provision, scope, tool, verbs
 from cryptid.plugin_yubikey.errors import Refused
 
 
-def oct_card_answers(ident: str = "card-1", serial_hex: str = "00000001") -> list[str]:
+def oct_card_answers(
+    ident: str = "card-1", serial_digits: str = "00000001"
+) -> list[str]:
     """The two `tool.oct` answers `resolve_identifier`'s OpenPGP path reads in order:
     `list --idents-only` (idents only, no serial anywhere in it), then `info --card`
     (the application ID a serial is parsed out of, second-to-last space-separated group,
-    as hex) -- the shape confirmed against a live card, see `provision.py`'s own
+    as decimal digits) -- the shape confirmed against a live card, see `provision.py`'s own
     docstring."""
     return [
         json.dumps({"idents": [ident]}),
-        json.dumps({"application_id": f"D276000124 01 0304 0006 {serial_hex} 0000"}),
+        json.dumps({"application_id": f"D276000124 01 0304 0006 {serial_digits} 0000"}),
     ]
 
 
@@ -241,13 +243,13 @@ class Provision(unittest.TestCase):
     def test_resolve_identifier_matches_an_oct_card_by_serial(self):
         # `list --idents-only` names idents only, never a serial (`oct`'s own JSON
         # carries none there); `info --card` is what reports the application ID a serial
-        # is parsed out of, second-to-last space-separated group, as hex.
+        # is parsed out of, second-to-last space-separated group, as decimal digits.
         ident = "D2760001240103040006deadbeef0000"
         listing = json.dumps({"idents": [ident]})
-        info = json.dumps({"application_id": "D276000124 01 0304 0006 00000001 0000"})
+        info = json.dumps({"application_id": "D276000124 01 0304 0006 33205814 0000"})
 
         with patch.object(tool, "oct", side_effect=[listing, info]):
-            self.assertEqual(provision.resolve_identifier("openpgp", "1"), ident)
+            self.assertEqual(provision.resolve_identifier("openpgp", "33205814"), ident)
 
     def test_resolve_identifier_refuses_an_unmatched_serial(self):
         listing = json.dumps({"idents": []})

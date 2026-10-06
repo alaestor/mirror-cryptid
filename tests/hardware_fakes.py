@@ -172,9 +172,8 @@ if "info" in argv:
     card = card_for(ident)
     # A real card's own application ID, space-separated (`RID AID version manufacturer
     # serial RFU`) -- `resolve_identifier` reads the serial out of the second-to-last
-    # group, as hex, the same integer as the decimal serial this fake was seeded with
-    # (a YubiKey's OpenPGP serial is its USB serial, encoded as four big-endian bytes).
-    application_id = f"D276000124 01 0304 0006 {int(card['serial']):08x} 0000"
+    # group, as decimal digits, padded to eight places on the cards checked live.
+    application_id = f"D276000124 01 0304 0006 {int(card['serial']):08d} 0000"
     print(json.dumps({"application_id": application_id}))
     log({"stdin": "", "descriptors": {}, "outcome": "ok"})
     raise SystemExit(0)

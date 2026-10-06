@@ -116,8 +116,10 @@ _PW_STATUS_VALIDITY = bytes([0x01])
 _PW_MAX_LENGTHS = bytes([0x7F, 0x00, 0x7F])
 
 # Section 4.2.1: RID 'D2 76 00 01 24' + application '01', a version, a manufacturer, a
+# decimal-digit serial encoded as four BCD bytes, and RFU. Real YubiKeys report the
+# same serial digits in `oct info` and `ykman list --serials`.
 _AID = (
-    bytes.fromhex("D276000124") + bytes([0x01]) + bytes.fromhex("0304F5F500BC614E0000")
+    bytes.fromhex("D276000124") + bytes([0x01]) + bytes.fromhex("0304F5F5123456780000")
 )
 
 

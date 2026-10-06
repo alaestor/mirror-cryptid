@@ -383,7 +383,7 @@ class AppletSelection(unittest.TestCase):
 
         self.assertEqual(reply[-2:], SW_OK)
         self.assertEqual(reply[0], 0x6E)
-        self.assertIn(bytes.fromhex("D276000124010304F5F500BC614E0000"), reply)
+        self.assertIn(bytes.fromhex("D276000124010304F5F5123456780000"), reply)
 
 
 class BerLength(unittest.TestCase):

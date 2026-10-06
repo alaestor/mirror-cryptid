@@ -36,16 +36,10 @@ def resolve_identifier(serial: str) -> str:
     JSON, with or without `--idents-only` -- so this asks `oct info` once per ident and
     reads the serial out of the application ID it reports, printed space-separated as
     `RID AID version manufacturer serial RFU`; the serial is the second-to-last group. A
-    YubiKey's OpenPGP serial is the same integer as its USB serial, encoded there as four
-    big-endian bytes -- unverified against a live card, the same caveat
-    `plugin_yubikey.provision.resolve_identifier`'s own version carries, and for the same
-    reason: none has been available to test against.
+    YubiKey reports the same decimal digits as its USB serial, with leading zeroes in
+    the application ID. This was checked against two attached cards.
 
-    `--output-format` is a flag on `oct` itself, before the subcommand, not one `list` or
-    `info` accept on their own (confirmed the same way, against the same source) --
-    `plugin_yubikey.provision.resolve_identifier` places it the other way and is wrong to;
-    not fixed here, since this plugin owns no line of that file, but worth fixing there
-    too.
+    `--output-format` is a flag on `oct` itself, before the subcommand.
     """
     listing = json.loads(tool.oct("--output-format", "json", "list", "--idents-only"))
 
@@ -53,7 +47,11 @@ def resolve_identifier(serial: str) -> str:
         info = json.loads(tool.oct("--output-format", "json", "info", "--card", ident))
         groups = str(info.get("application_id", "")).split()
 
-        if len(groups) >= 2 and str(int(groups[-2], 16)) == str(serial):
+        if (
+            len(groups) >= 2
+            and groups[-2].isdigit()
+            and str(int(groups[-2])) == str(serial)
+        ):
             return ident
 
     raise Refused(f"no oct card found with serial '{serial}'")

@@ -29,7 +29,9 @@ def resolve_identifier(applet: str, serial: str) -> str:
     reports a serial at all -- its JSON is only `{"idents": [...]}`, bare strings -- so
     this asks `oct info` once per ident and reads the serial out of the application ID it
     reports, printed space-separated as `RID AID version manufacturer serial RFU`; the
-    serial is the second-to-last group, as hex. `--output-format` is a flag on `oct`
+    serial is the second-to-last group, decimal digits with leading zeroes. Both
+    attached YubiKeys report the same digits as `ykman list --serials`, not a hex
+    integer. `--output-format` is a flag on `oct`
     itself, before the subcommand (`oct --output-format json list`), not one `list`/
     `info` accept on their own -- both confirmed against `openpgp-card-tools`' own
     source, and against a live card (the hardware double), rather than `--help`, which
@@ -50,7 +52,11 @@ def resolve_identifier(applet: str, serial: str) -> str:
             )
             groups = str(info.get("application_id", "")).split()
 
-            if len(groups) >= 2 and str(int(groups[-2], 16)) == str(serial):
+            if (
+                len(groups) >= 2
+                and groups[-2].isdigit()
+                and str(int(groups[-2])) == str(serial)
+            ):
                 return ident
 
         raise Refused(f"no oct card found with serial '{serial}'")

@@ -1512,8 +1512,8 @@ class MechanismDispatch(Plugin):
 
 LANDING_DEVICE = "yubikey-primary"
 LANDING_SERIAL = "4660"
-LANDING_SERIAL_HEX = "00001234"
-LANDING_IDENT = "D276000124010304F5F500001234"
+LANDING_SERIAL_AID = "00004660"
+LANDING_IDENT = "D276000124010304F5F500004660"
 LANDING_USERIDS = ["Alice Adams <alice@example.org>"]
 
 
@@ -1612,7 +1612,7 @@ class LandingFixtures:
                 return json.dumps(
                     {
                         "application_id": (
-                            f"D276000124 01 0304 F5F5 {LANDING_SERIAL_HEX} 0000"
+                            f"D276000124 01 0304 F5F5 {LANDING_SERIAL_AID} 0000"
                         )
                     }
                 )
