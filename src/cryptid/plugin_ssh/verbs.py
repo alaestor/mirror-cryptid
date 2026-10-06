@@ -9,7 +9,7 @@ from typing import Any
 from .. import artifact, generations, plugins
 from ..home import Home
 from ..manual import Command, Step
-from . import group, landing, mint, scope, sign, tool
+from . import group, landing, mint, piv, scope, sign, tool
 from .constants import (
     APPLET,
     EXPOSURE,
@@ -40,7 +40,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
         "requires": {
             "plan": ["vault-unlocked", {"pin": True}],
             "apply": ["vault-unlocked", {"pin": True}, {"touch": True}],
-            "proof-plan": ["vault-unlocked"],
+            "proof-plan": ["vault-unlocked", {"pin": True}],
             "proof": ["vault-unlocked"],
         },
         "applet": APPLET,
@@ -102,6 +102,13 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
     proved, reason = sign.round_trip(secret.path / PRIVATE, line)
 
     return {"result": "proved" if proved else "failed", "reason": reason}
+
+
+def proof_plan(request: dict[str, Any]) -> dict[str, Any]:
+    target = request["target"]
+    if target["kind"] == "landings" and target["attributes"]["recipe"] == piv.RECIPE:
+        return piv.landing_proof_plan(request)
+    return {"requires": ["vault-unlocked"]}
 
 
 def plan(request: dict[str, Any]) -> dict[str, Any]:
@@ -475,5 +482,5 @@ VERBS = {
     "export": export,
     "recover": recover,
     "proof": proof,
-    "proof-plan": lambda _request: {"requires": ["vault-unlocked"]},
+    "proof-plan": proof_plan,
 }

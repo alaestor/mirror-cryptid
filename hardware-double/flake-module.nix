@@ -6,6 +6,7 @@
       responderPython = pkgs.python3.withPackages (ps: [
         ps.cbor2
         ps.cryptography
+        pkgs.yubikey-manager
       ]);
       # Exposed so `checks.unit` (modules/core/checks.nix) can run
       # `tests/test_hardware_double_responder.py` -- which imports `hardware-double/

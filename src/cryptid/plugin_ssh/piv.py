@@ -1,6 +1,8 @@
 """Import a vault-minted ECDSA SSH signing key into a YubiKey PIV slot."""
 
+import json
 import os
+import secrets
 import shutil
 import tempfile
 from pathlib import Path
@@ -9,7 +11,7 @@ from typing import Any
 from .. import generations
 from ..home import Home
 from . import scope, tool
-from .constants import PRIVATE
+from .constants import LANDING_RECORD, PRIVATE, PUBLIC
 from .errors import Refused
 
 RECIPE = "copy-to-piv"
@@ -72,10 +74,105 @@ def _command(scoped: dict[str, str], private: Path) -> list[str]:
     )
 
 
+def _record(
+    home: Home, name: str
+) -> tuple[generations.Generation | None, dict[str, str] | None]:
+    current = generations.current(scope.public_artifact(home, name))
+    if current is None or not (current.path / LANDING_RECORD).is_file():
+        return current, None
+    return current, json.loads((current.path / LANDING_RECORD).read_text())
+
+
+def _source_line(home: Home, credential: str) -> str | None:
+    source = generations.current(scope.public_artifact(home, credential))
+    if source is None or not (source.path / PUBLIC).is_file():
+        return None
+    return (source.path / PUBLIC).read_text().strip()
+
+
+def _matches(
+    record: dict[str, str] | None, scoped: dict[str, str], line: str | None
+) -> bool:
+    return bool(
+        record
+        and line
+        and record.get("line") == line
+        and all(
+            record.get(key) == scoped[key]
+            for key in ("serial", "slot", "pin_policy", "touch_policy")
+        )
+    )
+
+
+def _challenge(scoped: dict[str, str], pin: str, line: str) -> tuple[bool, str]:
+    """Sign with exactly the declared token and compare against the expected public key."""
+    # Other plugin packages carry this module but never use PIV. Import the driver only
+    # for an SSH PIV proof, so those packages need no unrelated hardware dependency.
+    from cryptography.exceptions import InvalidSignature
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import load_ssh_public_key
+    from ykman.device import list_all_devices
+    from yubikit.core import InvalidPinError, NotSupportedError
+    from yubikit.core.smartcard import ApduError, SmartCardConnection
+    from yubikit.piv import KEY_TYPE, PivSession, SLOT
+
+    try:
+        public = load_ssh_public_key(line.encode())
+    except ValueError:
+        return False, "the recorded SSH public key cannot be parsed"
+    if (
+        not isinstance(public, ec.EllipticCurvePublicKey)
+        or public.curve.name != "secp256r1"
+    ):
+        return False, "the recorded public key is not ECDSA P-256"
+
+    matches = [
+        device
+        for device, info in list_all_devices((SmartCardConnection,))
+        if str(info.serial) == str(scoped["serial"])
+    ]
+    if len(matches) != 1:
+        return (
+            False,
+            f"expected one connected YubiKey with serial {scoped['serial']}; found {len(matches)}",
+        )
+
+    try:
+        with matches[0].open_connection(SmartCardConnection) as connection:
+            session = PivSession(connection)
+            session.verify_pin(pin)
+            challenge = secrets.token_bytes(32)
+            signature = session.sign(
+                SLOT(int(scoped["slot"], 16)),
+                KEY_TYPE.ECCP256,
+                challenge,
+                hashes.SHA256(),
+            )
+            public.verify(signature, challenge, ec.ECDSA(hashes.SHA256()))
+    except InvalidSignature:
+        return False, "the PIV slot signed with a different key"
+    except (
+        ApduError,
+        InvalidPinError,
+        NotSupportedError,
+        OSError,
+        ValueError,
+    ) as error:
+        return False, f"PIV signature check failed: {error}"
+
+    return (
+        True,
+        f"PIV slot {scoped['slot']} on serial {scoped['serial']} signed a challenge",
+    )
+
+
 def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     scoped = check(request["target"], request["schema"])
     home = Home(Path(request["home"]["root"]))
-    source = generations.current(scope.secret_artifact(home, scoped["credential"]))
+    source = generations.current(
+        home.prospective("secret", "ssh", scoped["credential"])
+    )
     if source is not None:
         return {
             "requires": [
@@ -98,7 +195,8 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         ],
         "actions": [
             {
-                "kind": "derived",
+                "kind": "generative",
+                "destructive": True,
                 "summary": f"import SSH CA into PIV slot {scoped['slot']} after minting its vault artifact",
             }
         ],
@@ -117,6 +215,11 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         raise Refused(
             f"'{scoped['credential']}' has no vault private artifact; apply it first"
         )
+    line = _source_line(home, scoped["credential"])
+    if line is None:
+        raise Refused(f"'{scoped['credential']}' has no public SSH key; apply it first")
+    management_key = _secret(request, scoped["device"], "management-key")
+    pin = _secret(request, scoped["device"], "pin")
     # `ssh-keygen` mints OpenSSH private-key format; ykman imports PEM. Convert a
     # disposable copy inside the unlocked vault, never the stored source generation.
     with tempfile.TemporaryDirectory(dir=home.private) as scratch:
@@ -140,42 +243,101 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         )
         tool.run_stdin(
             _command(scoped, converted),
-            [
-                _secret(request, scoped["device"], "management-key"),
-                _secret(request, scoped["device"], "pin"),
-            ],
+            [management_key, pin],
         )
+
+    proved, reason = _challenge(scoped, pin, line)
+    if not proved:
+        raise Refused(f"PIV import completed but proof failed: {reason}")
+
+    record = {**scoped, "line": line}
+    with generations.stage(
+        scope.public_artifact(home, request["target"]["name"])
+    ) as staged:
+        (staged.path / LANDING_RECORD).write_text(json.dumps(record))
+        current = staged.commit()
     return {
         "requires": [],
         "actions": [
             {
                 "kind": "generative",
                 "destructive": True,
-                "summary": f"imported SSH CA into PIV slot {scoped['slot']} on {scoped['device']}",
+                "summary": f"imported SSH CA into PIV slot {scoped['slot']} on {scoped['device']} as {current.name}",
             }
         ],
+        "observed": {"generation": current.name, "line": line},
     }
 
 
 def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
     scoped = check(request["target"], request["schema"])
-    return {
-        "findings": [
+    home = Home(Path(request["home"]["root"]))
+    current, recorded = _record(home, request["target"]["name"])
+    if recorded is None:
+        return {
+            "requires": [],
+            "actions": [],
+            "observed": {"generation": current.name if current else None},
+            "facts": {"exists": False},
+            "findings": [
+                {
+                    "level": "ok",
+                    "name": "ssh-piv-landing-nothing-recorded",
+                    "message": "nothing has been imported here yet",
+                }
+            ],
+        }
+
+    findings = []
+    if not _matches(recorded, scoped, _source_line(home, scoped["credential"])):
+        findings.append(
             {
-                "level": "warning",
-                "name": "ssh-piv-landing-unconfirmed",
-                "message": (
-                    f"PIV SSH CA import in slot {scoped['slot']} cannot be confirmed "
-                    "by this plugin"
-                ),
+                "level": "problem",
+                "name": "ssh-piv-landing-drift",
+                "message": "the recorded PIV import no longer matches the source key or declared slot policy",
             }
-        ]
+        )
+    findings.append(
+        {
+            "level": "warning",
+            "name": "ssh-piv-landing-unconfirmed",
+            "message": f"{current.name} records PIV slot {scoped['slot']} on serial {scoped['serial']}, but only proof can confirm it still signs",
+        }
+    )
+    return {
+        "requires": [],
+        "actions": [],
+        "observed": {"generation": current.name, "line": recorded.get("line")},
+        "facts": {"exists": None},
+        "findings": findings,
     }
 
 
 def landing_proof(request: dict[str, Any]) -> dict[str, Any]:
-    check(request["target"], request["schema"])
-    return {
-        "result": "not-applicable",
-        "reason": "PIV key use is delegated to YKCS11 and the SSH agent",
-    }
+    scoped = check(request["target"], request["schema"])
+    home = Home(Path(request["home"]["root"]))
+    _, recorded = _record(home, request["target"]["name"])
+    if recorded is None:
+        return {
+            "result": "failed",
+            "reason": "the PIV import has no recorded generation",
+        }
+    if not _matches(recorded, scoped, _source_line(home, scoped["credential"])):
+        return {
+            "result": "failed",
+            "reason": "the PIV import record differs from its source key or declared slot policy",
+        }
+
+    pin = _secret(request, scoped["device"], "pin")
+    proved, reason = _challenge(scoped, pin, recorded["line"])
+    return {"result": "proved" if proved else "failed", "reason": reason}
+
+
+def landing_proof_plan(request: dict[str, Any]) -> dict[str, Any]:
+    scoped = check(request["target"], request["schema"])
+    home = Home(Path(request["home"]["root"]))
+    _, recorded = _record(home, request["target"]["name"])
+    requires: list[Any] = ["vault-unlocked"]
+    if _matches(recorded, scoped, _source_line(home, scoped["credential"])):
+        requires.append({"pin": f"{scoped['device']}.piv.pin"})
+    return {"requires": requires}

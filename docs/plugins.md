@@ -6,7 +6,7 @@ Cryptid ships these plugins:
 | --- | --- |
 | `pgp` | PGP primary keys, subkeys, certificates, and token landings |
 | `age` | age identities, recipient groups, sealed artifacts, and PIV landings |
-| `ssh` | SSH keys, authorized-key groups, and FIDO2 landings |
+| `ssh` | SSH keys, authorized-key groups, and FIDO2 and PIV landings |
 | `yubikey` | YubiKey applet provisioning and device presence |
 | `qrencode` | QR-code outputs |
 
@@ -15,3 +15,5 @@ Credential plugins declare their own algorithms, purposes, recipes, and validati
 Third-party plugins are Nix packages that install an executable named `cryptid-plugin-<name>` and `share/cryptid/<name>/plugin.nix`. The package supplies the schema module and the executable together. Cryptid discovers the executable on `PATH` and uses the plugin contract described in [ADR-0002](adr/0002-plugin-boundary.md).
 
 Contract version 2 requires `proof-plan` as well as `proof`. `proof-plan` declares only the requirements of checking a target. It cannot request actions or a replacement PIN. If the current PIN is not stored, bare `proof` asks the operator for it rather than running its configured producer; without a terminal, it refuses.
+
+An SSH `copy-to-piv` landing records a generation only after the declared token signs a challenge that verifies against the vault-minted key. `verify` remains touchless and cannot confirm that the key is still on the token; run `proof` for that check.

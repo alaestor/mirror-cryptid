@@ -28,7 +28,15 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from cryptography.hazmat.primitives import serialization
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.asymmetric import ec
+from ykman import device as ykman_device
+from yubikit import piv as yubikit_piv
+from yubikit.core.smartcard import SmartCardConnection
 
 import cryptid
 from cryptid import generations, manifest, plugin_ssh, plugins
@@ -71,6 +79,21 @@ class PIVScope(unittest.TestCase):
         self.assertIn({"pin": True}, ceiling["plan"])
         self.assertIn({"pin": True}, ceiling["apply"])
 
+    def test_copy_to_piv_proof_plan_does_not_prompt_before_import(self):
+        target = {
+            **self.target,
+            "kind": "landings",
+            "attributes": {**self.target["attributes"], "recipe": "copy-to-piv"},
+        }
+
+        with tempfile.TemporaryDirectory() as directory:
+            planned = plugin_ssh.verbs.proof_plan(
+                {"target": target, "schema": self.schema, "home": {"root": directory}}
+            )
+
+        self.assertEqual(planned["requires"], ["vault-unlocked"])
+        self.assertNotIn("actions", planned)
+
     def test_copy_to_piv_refuses_offline_exposure(self):
         self.schema["credentials"]["alice/ca"]["policy"]["maxExposure"] = "offline"
 
@@ -84,9 +107,18 @@ class PIVScope(unittest.TestCase):
         self.assertEqual(command[command.index("--touch-policy") + 1], "never")
 
     def test_copy_to_piv_probe_names_its_finding(self):
-        result = piv.landing_probe({"target": self.target, "schema": self.schema})
-        self.assertEqual(result["findings"][0]["name"], "ssh-piv-landing-unconfirmed")
-        self.assertEqual(result["findings"][0]["level"], "warning")
+        with tempfile.TemporaryDirectory() as directory:
+            result = piv.landing_probe(
+                {
+                    "target": self.target,
+                    "schema": self.schema,
+                    "home": {"root": directory},
+                }
+            )
+        self.assertEqual(result["facts"]["exists"], False)
+        self.assertEqual(
+            result["findings"][0]["name"], "ssh-piv-landing-nothing-recorded"
+        )
 
     def test_copy_to_piv_plan_marks_an_existing_key_import_as_destructive(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -98,6 +130,20 @@ class PIVScope(unittest.TestCase):
                 (staged.path / "key").write_text("test key")
                 staged.commit()
 
+            planned = piv.landing_plan(
+                {
+                    "target": self.target,
+                    "schema": self.schema,
+                    "home": {"root": directory},
+                }
+            )
+
+        action = plugins.Action.parse(planned["actions"][0])
+        self.assertTrue(action.destructive)
+        self.assertEqual(action.kind, "generative")
+
+    def test_copy_to_piv_plan_marks_a_batched_import_as_destructive(self):
+        with tempfile.TemporaryDirectory() as directory:
             planned = piv.landing_plan(
                 {
                     "target": self.target,
@@ -136,6 +182,11 @@ class PIVScope(unittest.TestCase):
             ) as staged:
                 shutil.copyfile(minted, staged.path / "key")
                 staged.commit()
+            with generations.stage(
+                home.artifact("public", "ssh", "alice/ca")
+            ) as staged:
+                shutil.copyfile(minted.with_suffix(".pub"), staged.path / "key.pub")
+                staged.commit()
             source = (
                 generations.current(home.artifact("secret", "ssh", "alice/ca")).path
                 / "key"
@@ -152,8 +203,11 @@ class PIVScope(unittest.TestCase):
             with (
                 patch.object(piv, "_secret", side_effect=["management-key", "pin"]),
                 patch.object(piv.tool, "run_stdin", side_effect=inspect_import),
+                patch.object(
+                    piv, "_challenge", return_value=(True, "signed")
+                ) as challenge,
             ):
-                piv.landing_apply(
+                applied = piv.landing_apply(
                     {
                         "target": self.target,
                         "schema": self.schema,
@@ -161,9 +215,164 @@ class PIVScope(unittest.TestCase):
                     }
                 )
 
+            current = generations.current(
+                home.artifact("public", "ssh", self.target["name"])
+            )
+            self.assertIsNotNone(current)
+            record = json.loads((current.path / "landing.json").read_text())
+            self.assertEqual(
+                record["line"], minted.with_suffix(".pub").read_text().strip()
+            )
+            self.assertEqual(applied["observed"]["generation"], current.name)
+            challenge.assert_called_once_with(
+                piv.check(self.target, self.schema), "pin", record["line"]
+            )
+            request = {
+                "target": self.target,
+                "schema": self.schema,
+                "home": {"root": directory},
+            }
+            self.assertTrue(piv.landing_plan(request)["actions"][0]["destructive"])
+            self.assertEqual(
+                piv.landing_proof_plan(request)["requires"],
+                ["vault-unlocked", {"pin": "yubikey-test.piv.pin"}],
+            )
+            self.assertEqual(piv.landing_probe(request)["facts"]["exists"], None)
+            with (
+                patch.object(piv, "_secret", return_value="pin"),
+                patch.object(piv, "_challenge", return_value=(True, "signed")),
+            ):
+                self.assertEqual(piv.landing_proof(request)["result"], "proved")
+            with (
+                patch.object(piv, "_secret", return_value="pin"),
+                patch.object(piv, "_challenge", return_value=(False, "wrong key")),
+            ):
+                self.assertEqual(piv.landing_proof(request)["result"], "failed")
+
             self.assertEqual(len(imported), 1)
             self.assertFalse(imported[0].exists())
             self.assertIn("BEGIN OPENSSH PRIVATE KEY", source.read_text())
+
+    def test_copy_to_piv_does_not_record_an_unproved_import(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.private.mkdir()
+            with generations.stage(
+                home.artifact("secret", "ssh", "alice/ca")
+            ) as staged:
+                (staged.path / "key").write_text("private placeholder")
+                staged.commit()
+            with generations.stage(
+                home.artifact("public", "ssh", "alice/ca")
+            ) as staged:
+                (staged.path / "key.pub").write_text("public placeholder")
+                staged.commit()
+
+            request = {
+                "target": self.target,
+                "schema": self.schema,
+                "home": {"root": directory},
+            }
+            with (
+                patch.object(piv, "_secret", side_effect=["management-key", "pin"]),
+                patch.object(piv.tool, "run"),
+                patch.object(piv.tool, "run_stdin") as imported,
+                patch.object(piv, "_challenge", return_value=(False, "wrong key")),
+            ):
+                with self.assertRaisesRegex(plugin_ssh.errors.Refused, "proof failed"):
+                    piv.landing_apply(request)
+
+            imported.assert_called_once()
+            self.assertIsNone(
+                generations.current(home.artifact("public", "ssh", self.target["name"]))
+            )
+
+    def test_piv_challenge_uses_only_the_declared_serial(self):
+        private = ec.generate_private_key(ec.SECP256R1())
+        line = (
+            private.public_key()
+            .public_bytes(
+                serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH
+            )
+            .decode()
+        )
+        wrong = MagicMock()
+        right = MagicMock()
+        scoped = piv.check(self.target, self.schema)
+        with (
+            patch.object(
+                ykman_device,
+                "list_all_devices",
+                return_value=[
+                    (wrong, SimpleNamespace(serial=27413718)),
+                    (right, SimpleNamespace(serial=33205814)),
+                ],
+            ),
+            patch.object(yubikit_piv, "PivSession") as session,
+        ):
+            session.return_value.sign.side_effect = lambda _slot, _kind, data, _hash: (
+                private.sign(data, ec.ECDSA(hashes.SHA256()))
+            )
+            proved, _ = piv._challenge(scoped, "123456", line)
+
+        self.assertTrue(proved)
+        wrong.open_connection.assert_not_called()
+        right.open_connection.assert_called_once_with(SmartCardConnection)
+        session.return_value.verify_pin.assert_called_once_with("123456")
+        self.assertEqual(
+            session.return_value.sign.call_args.args[0], yubikit_piv.SLOT.SIGNATURE
+        )
+        self.assertEqual(
+            session.return_value.sign.call_args.args[1], yubikit_piv.KEY_TYPE.ECCP256
+        )
+        self.assertEqual(len(session.return_value.sign.call_args.args[2]), 32)
+
+    def test_piv_challenge_rejects_a_different_key_in_the_slot(self):
+        expected = ec.generate_private_key(ec.SECP256R1()).public_key()
+        actual = ec.generate_private_key(ec.SECP256R1())
+        line = expected.public_bytes(
+            serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH
+        ).decode()
+        device = MagicMock()
+        with (
+            patch.object(
+                ykman_device,
+                "list_all_devices",
+                return_value=[(device, SimpleNamespace(serial=33205814))],
+            ),
+            patch.object(yubikit_piv, "PivSession") as session,
+        ):
+            session.return_value.sign.side_effect = lambda _slot, _kind, data, _hash: (
+                actual.sign(data, ec.ECDSA(hashes.SHA256()))
+            )
+            proved, _ = piv._challenge(
+                piv.check(self.target, self.schema), "123456", line
+            )
+
+        self.assertFalse(proved)
+
+    def test_piv_challenge_refuses_if_the_declared_serial_is_absent(self):
+        line = (
+            ec.generate_private_key(ec.SECP256R1())
+            .public_key()
+            .public_bytes(
+                serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH
+            )
+            .decode()
+        )
+        wrong = MagicMock()
+        with patch.object(
+            ykman_device,
+            "list_all_devices",
+            return_value=[(wrong, SimpleNamespace(serial=27413718))],
+        ):
+            proved, reason = piv._challenge(
+                piv.check(self.target, self.schema), "123456", line
+            )
+
+        self.assertFalse(proved)
+        self.assertIn("33205814", reason)
+        wrong.open_connection.assert_not_called()
 
 
 TARGET = "alice/laptop-ssh"

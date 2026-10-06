@@ -2,9 +2,6 @@ This is a stack. Items are taken from the top and deleted from the list when the
 
 # Tasks
 
-- Record a generation for `copy-to-piv` landings and add a PIV-backed proof of the
-  imported key. The current verification warning cannot confirm the import.
-
 - Replace the production prototype's PGP agent identity with an SSH signing CA. Mint the CA key
   as vault-backed material and copy it into PIV slot 9c with PIN policy `once` and touch policy
   `off`, so agents can request certificates without unattended access to the vault or a touch per

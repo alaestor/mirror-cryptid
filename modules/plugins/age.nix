@@ -31,9 +31,12 @@ top@{ ... }:
 
               dependencies = [ ];
 
-              # The shared pyproject.toml declares `cryptid`'s own script too, since the
+              # The shared pyproject.toml declares every script; export only this plugin.
               postInstall = ''
                 rm -f "$out/bin/cryptid"
+                rm -f "$out/bin/cryptid-plugin-pgp"
+                rm -f "$out/bin/cryptid-plugin-ssh"
+                rm -f "$out/bin/cryptid-plugin-yubikey"
               '';
 
               pythonImportsCheck = [ "cryptid.plugin_age" ];
