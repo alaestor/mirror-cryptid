@@ -2,13 +2,6 @@ This is a stack. Items are taken from the top and deleted from the list when the
 
 # Tasks
 
-- Replace the production prototype's PGP agent identity with an SSH signing CA. Mint the CA key
-  as vault-backed material and copy it into PIV slot 9c with PIN policy `once` and touch policy
-  `off`, so agents can request certificates without unattended access to the vault or a touch per
-  issuance. Keep certificate validity, principals, renewal, and enrollment outside Cryptid. Once
-  the agent no longer uses the primary PGP signing subkey, require touch for that subkey's landing.
-  Remove the delegate PGP identity, its certification output, and its sealed private-key output.
-
 - Record the artifact-identity decision in an ADR before changing code. Public and private
   material produced from one credential need independently addressable artifact names,
   generations, dependencies, paths, and proofs. Preserve ADR 0008's rule that `path` returns one
