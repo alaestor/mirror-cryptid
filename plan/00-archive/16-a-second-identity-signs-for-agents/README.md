@@ -7,6 +7,9 @@ blocked-by: []
 
 # A second identity signs for agents
 
+This segment records the PGP delegate proposal and the experiments behind it. The operator
+chose an SSH signing CA on PIV instead. Task 02 was dropped; its checklist is historical.
+
 ## The problem
 
 Git signing currently happens through the OpenPGP applet's SIG slot, holding a subkey of

@@ -2,14 +2,18 @@
 tags:
   - type/plan/segment
   - scope/core
-blocked-by:
-  - "[[plan/00-archive/13-the-path-query]]"
+blocked-by: []
 ---
 
-The release gate. v0.1.0 is not "every task checked off" -- it is **the operator's real
-protocol, provisioned onto a real YubiKey, with nothing surprising them**. Everything else on
-the milestone is a prerequisite to this segment.
+# Live hardware acceptance
 
-Two acceptances, in order: the schema fixture evaluates, then the hardware run happens.
+The simulated protocol run is complete. It does not establish that Cryptid behaves as
+declared on a physical YubiKey. The remaining run uses the secondary token and a disposable
+vault, not the production vault or primary token.
+
+Passing means the observed operations, PIN and touch interactions, artifact proofs, and
+recovery instructions agree with the reviewed plan. Record the evidence and any deviations.
+One successful token run supports a narrower claim than general production readiness;
+migration remains a separate decision.
 
 # Associated Tasks

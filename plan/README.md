@@ -165,27 +165,12 @@ benefit (`scope/core/schema`), while commit scopes stay flat (`schema`). See AGE
 the rule connecting them. A tag whose segments contain no valid scope is a mistake in one
 place or the other.
 
-## The v0.1.0 milestone
+## Current work
 
-v0.1.0 is a **working product**: the `pgp`, `age`, and `ssh` plugins, YubiKey support, a
-vault backend, enough schema expressiveness to state an operator's real policy, and a way
-to get artifacts out of the app home and into a deployment. Its acceptance criterion is not
-a checklist -- it is
-[[plan/14-v0-1-0-acceptance/02-live-fire-on-real-hardware]]: the operator's own protocol,
-provisioned onto a real token, with nothing surprising them. Every segment below is a
-prerequisite to that.
+[todo.md](../todo.md) is the ordered work stack. It covers the remaining artifact-model
+changes, a controlled run on the secondary YubiKey, and a later migration decision.
 
-The protocol itself is written down, in the schema's own language, at
-`tests/schema/valid/protocol-v0.1.0.nix`. It evaluates, and `nix run .#schema-simulated`
-applies it end to end against the hardware double -- YubiKey provisioning of both applets
-included. Every prerequisite segment is archived under `plan/00-archive/`.
-
-What is left:
-
-| Segment | What it owes v0.1.0 |
-| --- | --- |
-| [[plan/15-simulation-closes-on-hardware]] | The rehearsal: the whole ceremony runnable against the double, not just `apply`; a cryptid that refuses rather than hangs; a corpus that notices its own regressions |
-| [[plan/14-v0-1-0-acceptance]] | The gate itself -- the live-fire run on a real token |
-
-`15` is not a hard blocker on `14`; it is what makes the live-fire run boring rather than
-exploratory, which is the whole premise of the gate.
+This directory retains one active segment, [live hardware acceptance](14-v0-1-0-acceptance/README.md).
+The protocol fixture evaluates and runs against the hardware double. The physical-token
+run has not been completed or recorded. Completed work and the abandoned PGP delegate
+proposal are in [the archive](00-archive/).

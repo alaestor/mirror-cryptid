@@ -2,10 +2,15 @@
 tags:
   - type/plan/task
   - scope/plugin/pgp
-status: todo
+status: dropped
 blocked-by:
   - "[[plan/16-a-second-identity-signs-for-agents/01-pgp-publishes-a-certification-mechanism]]"
 ---
+
+The PGP delegate route was abandoned in favor of an SSH signing CA on PIV. The production
+prototype no longer declares the delegate or its certification output, and its primary PGP
+signing landing now requires touch. The unchecked delegate steps below are historical, not
+work awaiting execution.
 
 The segment exists to buy back a security posture, and this is the task where the operator
 actually collects it. Until the agent identity is minted and in use for commits, tightening
