@@ -15,7 +15,16 @@ from .manual import Command, Step
 EXECUTABLE = "cryptid-plugin-{type}"
 
 # What core may ask of a plugin. `probe` is mandatory, since `verify` depends on it; so is
-VERBS = ("describe", "plan", "apply", "probe", "export", "recover", "proof")
+VERBS = (
+    "describe",
+    "plan",
+    "apply",
+    "probe",
+    "export",
+    "recover",
+    "proof-plan",
+    "proof",
+)
 
 CARD_PRESENT = "card-present"
 
@@ -25,8 +34,8 @@ UNABLE_TO_LOOK = "unable-to-look"
 PRESENCE_STATES = (PRESENT, ABSENT, UNABLE_TO_LOOK)
 
 # `KNOWN` is every version this core can still speak; an answer outside it is refused
-CONTRACT_VERSION = 1
-KNOWN_CONTRACTS = (1,)
+CONTRACT_VERSION = 2
+KNOWN_CONTRACTS = (2,)
 
 # Work a plan may contain. The split is what `plan` output exists to surface: routine
 DERIVED = "derived"

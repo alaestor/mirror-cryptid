@@ -103,6 +103,9 @@ def _requires_actions(
         named = ", ".join(requirement.describe() for requirement in exceeded)
         raise Nonconformant(f"requires beyond its own describe ceiling: {named}")
 
+    if verb == "proof-plan" and (actions or any(r.kind == "new-pin" for r in requires)):
+        raise Nonconformant("proof-plan cannot announce actions or replacement PINs")
+
     if (
         verb == "plan"
         and not vault_open
@@ -172,6 +175,9 @@ SHAPE_CHECKS: dict[
     ),
     "apply": lambda answered, ceiling, vault_open: _requires_actions(
         answered, ceiling, vault_open, "apply"
+    ),
+    "proof-plan": lambda answered, ceiling, vault_open: _requires_actions(
+        answered, ceiling, vault_open, "proof-plan"
     ),
     "probe": _probe,
     "proof": _proof,

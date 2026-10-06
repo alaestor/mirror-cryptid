@@ -113,6 +113,7 @@ class Session:
     manifest: Manifest
     prompt: Callable[[str], str] = getpass.getpass
     interactive: bool = True
+    allow_producers: bool = True
     secrets: dict[str, bytes] = field(default_factory=dict)
 
     def prepare(self, budget: Budget) -> None:
@@ -198,6 +199,12 @@ class Session:
                     self.hold(requirement, replacement.decode())
                     continue
 
+                if not self.allow_producers:
+                    deferred.append(
+                        (requirement, f"current {role} for {requirement.value}")
+                    )
+                    continue
+
             producer = secret.get("pins", {}).get(role)
 
             if producer is None:
@@ -220,7 +227,9 @@ class Session:
         if deferred and not self.interactive:
             raise unpromptable(
                 ", ".join(requirement.describe() for requirement, _ in deferred),
-                "declare a producer for the applet, or run interactively",
+                "run interactively"
+                if not self.allow_producers
+                else "declare a producer for the applet, or run interactively",
             )
 
         for requirement, text in deferred:

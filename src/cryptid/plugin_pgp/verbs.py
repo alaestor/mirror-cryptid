@@ -52,6 +52,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
         "requires": {
             "plan": ["vault-unlocked", {"pin": True}],
             "apply": ["vault-unlocked", {"pin": True}],
+            "proof-plan": ["vault-unlocked", {"pin": True}],
             "proof": ["vault-unlocked", {"pin": True}],
             "probe": [{"card-present": True}],
         },
@@ -76,6 +77,18 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
             "and a group is a merge of certificates rather than a joint operation; proof "
             "runs only for card subkeys landed on an applet"
         ),
+    }
+
+
+def proof_plan(request: dict[str, Any]) -> dict[str, Any]:
+    """A landed PGP key may authenticate to the card during proof."""
+    target = request["target"]
+    if target["kind"] != "landings":
+        return {"requires": ["vault-unlocked"]}
+
+    scoped = landing.check_landing_scope(target, request["schema"])
+    return {
+        "requires": ["vault-unlocked", {"pin": f"{scoped['device']}.{APPLET}.user"}]
     }
 
 
@@ -777,4 +790,5 @@ VERBS = {
     "export": export,
     "recover": recover,
     "proof": proof,
+    "proof-plan": proof_plan,
 }

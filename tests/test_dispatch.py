@@ -950,10 +950,11 @@ class Prove(Plugged):
 
         called = [call["verb"] for call in self.calls()]
 
-        self.assertEqual(called[:3], ["plan", "plan", "plan"])
-        self.assertEqual(called[3:], ["proof", "proof", "proof"])
+        self.assertEqual(called[:3], ["proof-plan", "proof-plan", "proof-plan"])
+        self.assertEqual(called[3], "describe")
+        self.assertEqual(called[4:], ["proof", "proof", "proof"])
 
-    def test_proof_does_not_produce_a_new_pin_requested_by_apply_plan(self):
+    def test_proof_does_not_use_apply_requirements(self):
         self.answers(
             proof="not-applicable",
             reason="no non-destructive PIN check",
@@ -963,7 +964,47 @@ class Prove(Plugged):
         code, _ = self.invoke("proof", "alice/one")
 
         self.assertEqual(code, 0)
-        self.assertEqual([call["verb"] for call in self.calls()], ["plan", "proof"])
+        self.assertEqual(
+            [call["verb"] for call in self.calls()], ["proof-plan", "describe", "proof"]
+        )
+
+    def test_missing_current_pin_refuses_without_running_its_producer(self):
+        self.answers(proof="proved", reason="ok", requires=[{"pin": "token.piv.pin"}])
+        with (
+            patch.object(
+                session.Session,
+                "producer",
+                return_value=({"pins": {"pin": {"command": ["false"]}}}, "pin"),
+            ),
+            patch.object(session.Session, "stored", return_value=None),
+            patch.object(
+                session.Session, "run", side_effect=AssertionError("producer ran")
+            ),
+        ):
+            code, _ = self.invoke("proof", "alice/one")
+
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            [call["verb"] for call in self.calls()], ["proof-plan", "describe"]
+        )
+
+    def test_stored_current_pin_is_delivered_to_proof(self):
+        self.answers(proof="proved", reason="ok", requires=[{"pin": "token.piv.pin"}])
+        with (
+            patch.object(
+                session.Session,
+                "producer",
+                return_value=({"pins": {"pin": {"command": ["false"]}}}, "pin"),
+            ),
+            patch.object(session.Session, "stored", return_value="123456"),
+            patch.object(
+                session.Session, "run", side_effect=AssertionError("producer ran")
+            ),
+        ):
+            code, _ = self.invoke("proof", "alice/one")
+
+        self.assertEqual(code, 0)
+        self.assertEqual(self.calls()[-1]["secrets"], {"pin:token.piv.pin": "123456"})
 
     def test_not_applicable_does_not_fail_the_invocation(self):
         self.answers(proof="not-applicable", reason="nothing to prove")

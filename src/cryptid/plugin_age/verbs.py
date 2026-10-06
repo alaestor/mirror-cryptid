@@ -40,6 +40,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
         "requires": {
             "plan": ["vault-unlocked", {"pin": True}],
             "apply": ["vault-unlocked", {"pin": True}],
+            "proof-plan": ["vault-unlocked"],
             "proof": ["vault-unlocked", {"pin": True}],
             "probe": [{"card-present": True}],
             "export": ["vault-unlocked"],
@@ -515,4 +516,5 @@ VERBS = {
     "export": export,
     "recover": recover,
     "proof": proof,
+    "proof-plan": lambda _request: {"requires": ["vault-unlocked"]},
 }

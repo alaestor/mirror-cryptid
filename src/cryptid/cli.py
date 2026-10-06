@@ -510,7 +510,7 @@ def run_verify(home: Home, targets: list[str], werror: bool | None) -> int:
 
 
 def run_proof(home: Home, targets: list[str]) -> int:
-    """`plan` first for the budget, then a `Session` — never `--yes`, since nothing mutates.
+    """Plan proof's budget, then a `Session` — never `--yes`, since nothing mutates.
 
     A member is proved before the group that names it (proof.walk), and `not-applicable`
     is not a failure: only a plugin that actually answered `failed` makes the exit non-zero.
@@ -520,22 +520,20 @@ def run_proof(home: Home, targets: list[str]) -> int:
         proof.walk(whole_schema(manifest, targets), manifest), home
     )
 
-    answers = [plugins.ask("plan", target, manifest, home) for target in resolved]
-    # A proof cannot provision an applet. Plans for unprovisioned device secrets may
-    # request replacement PINs, but producing one during proof would be both pointless
-    # and dangerous: it is not the PIN currently set on the card.
-    budget = session.Budget(
-        tuple(
-            requirement
-            for requirement in session.Budget.of(answers).requirements
-            if requirement.kind != session.NEW_PIN
-        )
-    )
+    answers = [plugins.ask("proof-plan", target, manifest, home) for target in resolved]
+    for answer in answers:
+        plugins.precheck("proof-plan", answer, answer.target.plugin, home)
+        if answer.actions or any(r.kind == session.NEW_PIN for r in answer.requires):
+            raise plugins.PluginError(
+                f"{answer.target.plugin} proof-plan for '{answer.target.name}' "
+                "must not plan actions or replacement PINs"
+            )
+    budget = session.Budget.of(answers)
 
     container = open_vault(home)
 
     with session.Session(
-        home, container, manifest, interactive=sys.stdin.isatty()
+        home, container, manifest, interactive=sys.stdin.isatty(), allow_producers=False
     ) as interaction:
         interaction.prepare(budget)
 

@@ -665,5 +665,6 @@ VERBS = {
     "export": export,
     "recover": recover,
     "proof": proof,
+    "proof-plan": lambda _request: {"requires": []},
     "card-present": card_present,
 }

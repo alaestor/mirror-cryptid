@@ -39,20 +39,25 @@ if os.environ.get("FAKE_GIBBERISH") == verb:
     raise SystemExit(0)
 
 requires = json.loads(os.environ.get("FAKE_REQUIRES", "[]"))
+proof_requires = json.loads(os.environ.get("FAKE_PROOF_REQUIRES", "null"))
+if proof_requires is None:
+    proof_requires = [item for item in requires if not (isinstance(item, dict) and "new-pin" in item)]
 
 # `describe`'s `requires` is a per-verb ceiling, shaped as a dict rather than
 # the flat list every other verb's answer carries. Whatever this run is told to require,
 # the fake declares as the ceiling for every verb, so core's precheck against it never
 # trips over a fixture that never claimed otherwise.
-VERBS = ("describe", "plan", "apply", "probe", "export", "recover", "proof")
+VERBS = ("describe", "plan", "apply", "probe", "export", "recover", "proof-plan", "proof")
 
 print(json.dumps({
-    "contract": json.loads(os.environ.get("FAKE_CONTRACT", "1")),
+    "contract": json.loads(os.environ.get("FAKE_CONTRACT", "2")),
     "requires": (
-        {verb: requires for verb in VERBS} if verb == "describe" else requires
+        {verb: requires if verb != "proof-plan" else proof_requires for verb in VERBS} if verb == "describe" else
+        proof_requires if verb == "proof-plan" else
+        requires
     ),
     "applet": os.environ.get("FAKE_APPLET"),
-    "actions": json.loads(os.environ.get("FAKE_ACTIONS", "[]")),
+    "actions": [] if verb == "proof-plan" else json.loads(os.environ.get("FAKE_ACTIONS", "[]")),
     "steps": json.loads(os.environ.get("FAKE_STEPS", "[]")),
     "operations": json.loads(os.environ.get("FAKE_OPERATIONS", "[]")),
     "result": os.environ.get("FAKE_PROOF_RESULT"),

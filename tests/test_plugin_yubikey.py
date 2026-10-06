@@ -760,6 +760,7 @@ class DescribeAndProof(unittest.TestCase):
                 "export",
                 "recover",
                 "proof",
+                "proof-plan",
                 "card-present",
             },
         )

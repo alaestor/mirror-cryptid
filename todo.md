@@ -2,10 +2,6 @@ This is a stack. Items are taken from the top and deleted from the list when the
 
 # Tasks
 
-- Give bare `proof` a proof-specific requirement contract. It must not run a PIN producer
-  when the current PIN is absent from stored state; the existing `new-pin` filter only
-  prevents replacement-PIN production.
-
 - Record a generation for `copy-to-piv` landings and add a PIV-backed proof of the
   imported key. The current verification warning cannot confirm the import.
 
