@@ -2,6 +2,7 @@
 
 import os
 import tempfile
+from collections.abc import Sequence
 
 from . import plugins
 from .home import Home
@@ -20,7 +21,21 @@ or copied elsewhere, substitute the new location throughout.
 """
 
 
-def render(manifest: Manifest, home: Home, container: Vault) -> str:
+def steps(manifest: Manifest, home: Home) -> list[Step]:
+    """Capture artifact recovery while the private tree is available."""
+    return [
+        step
+        for target in manifest.declared()
+        for step in plugins.steps(target, manifest, home)
+    ]
+
+
+def render(
+    manifest: Manifest,
+    home: Home,
+    container: Vault,
+    artifact_steps: Sequence[Step] | None = None,
+) -> str:
     """The whole document, as text.
 
     The backend is handed in rather than looked up, because the caller already has the one
@@ -33,8 +48,8 @@ def render(manifest: Manifest, home: Home, container: Vault) -> str:
     sections += [section(step) for step in plan.opening]
     sections.append("## What is inside\n")
 
-    for target in manifest.declared():
-        sections += [section(step) for step in plugins.steps(target, manifest, home)]
+    contents = artifact_steps if artifact_steps is not None else steps(manifest, home)
+    sections += [section(step) for step in contents]
 
     # `closing` is deliberately last: a plugin above may still need the container open
     # (e.g. importing a secret key out of `private/`), so the backend's own teardown
@@ -64,7 +79,12 @@ def section(step: Step) -> str:
     return "\n".join(lines)
 
 
-def write(manifest: Manifest, home: Home, container: Vault) -> None:
+def write(
+    manifest: Manifest,
+    home: Home,
+    container: Vault,
+    artifact_steps: Sequence[Step] | None = None,
+) -> None:
     """Put it beside the container it opens, in the clear, where it survives the vault."""
     home.recovery.parent.mkdir(parents=True, exist_ok=True)
     descriptor, temporary = tempfile.mkstemp(
@@ -72,7 +92,7 @@ def write(manifest: Manifest, home: Home, container: Vault) -> None:
     )
     try:
         with os.fdopen(descriptor, "w") as output:
-            output.write(render(manifest, home, container))
+            output.write(render(manifest, home, container, artifact_steps))
             output.flush()
             os.fsync(output.fileno())
         os.replace(temporary, home.recovery)

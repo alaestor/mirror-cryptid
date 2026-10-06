@@ -25,6 +25,7 @@ from . import (
 )
 from .home import Home, Refused
 from .manifest import Manifest, SchemaError, Target
+from .manual import Step
 from .plugins import GENERATIVE, PluginError
 
 FAILURES = (
@@ -43,7 +44,7 @@ DEFAULT_OPERATION = "apply"
 # The verbs that read "everything declared" when given no target. Both are touchless.
 WHOLE_SCHEMA = ("verify", "proof")
 
-# The verbs after which `RECOVERY.md` is rewritten. `close` is deliberately not among them:
+# The other vault verbs that rewrite `RECOVERY.md`. `close` needs a pre-close snapshot.
 REGENERATES = ("init", "open", "rekey")
 
 
@@ -177,10 +178,12 @@ def open_vault(home: Home) -> vault.Vault:
     return vault.backend(manifest.provider, home, retain=manifest.retain)
 
 
-def refresh(home: Home, container: vault.Vault) -> None:
+def refresh(
+    home: Home, container: vault.Vault, artifact_steps: list[Step] | None = None
+) -> None:
     """Rewrite `RECOVERY.md`, because something that it describes has just changed."""
     try:
-        recovery.write(Manifest.read(home), home, container)
+        recovery.write(Manifest.read(home), home, container, artifact_steps)
     except (*FAILURES, OSError) as failure:
         print(
             f"cryptid: {home.recovery} was not regenerated: {failure}", file=sys.stderr
@@ -208,9 +211,19 @@ def run_vault(home: Home, verb: str, assume_yes: bool = False) -> int:
             vault.record_lineage(home, container)
             print(container.status().describe())
         case "close":
+            artifact_steps = None
             if home.vault_is_open:
                 vault.validate_lineage(home, container)
+                try:
+                    artifact_steps = recovery.steps(Manifest.read(home), home)
+                except (*FAILURES, OSError) as failure:
+                    print(
+                        f"cryptid: {home.recovery} was not regenerated: {failure}",
+                        file=sys.stderr,
+                    )
             container.close()
+            if artifact_steps is not None:
+                refresh(home, container, artifact_steps)
             print(container.status().describe())
         case "rekey":
             replacement = getpass.getpass("replacement passphrase: ")

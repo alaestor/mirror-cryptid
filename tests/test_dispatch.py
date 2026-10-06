@@ -838,6 +838,58 @@ class Surface(Plugged):
         self.assertEqual(code, 0)
         self.assertFalse(self.home.recovery.exists())
 
+    def test_close_uses_new_vault_generation_and_open_vault_recovery_steps(self):
+        class RotatingContainer(Container):
+            generation = "old"
+
+            @property
+            def container(self):
+                return self.home.vault_directory / self.generation / self.filename
+
+            def close(self):
+                self.home.private.rmdir()
+                self.generation = "new"
+                super().close()
+
+        self.vault = RotatingContainer(self.home, is_open=True)
+        self.home.private.mkdir()
+        observed = []
+
+        def recover(target, manifest, home):
+            observed.append(home.vault_is_open)
+            return [Step(title=f"{target.name}: private artifact is available")]
+
+        with (
+            patch.object(vault, "validate_lineage"),
+            patch.object(plugins, "steps", side_effect=recover),
+        ):
+            code, _ = self.invoke("vault", "close")
+
+        written = self.home.recovery.read_text()
+        self.assertEqual(code, 0)
+        self.assertEqual(observed, [True, True])
+        self.assertIn("/vault/new/vault.fake", written)
+        self.assertNotIn("/vault/old/vault.fake", written)
+        self.assertIn("alice/primary: private artifact is available", written)
+        self.assertFalse(self.home.vault_is_open)
+
+    def test_failed_close_keeps_the_existing_runbook(self):
+        class FailedContainer(Container):
+            def close(self):
+                raise VaultError("seal failed")
+
+        self.vault = FailedContainer(self.home, is_open=True)
+        self.home.private.mkdir()
+        self.home.recovery.write_text("previous recovery instructions\n")
+
+        with patch.object(vault, "validate_lineage"):
+            code, _ = self.invoke("vault", "close")
+
+        self.assertEqual(code, 1)
+        self.assertEqual(
+            self.home.recovery.read_text(), "previous recovery instructions\n"
+        )
+
 
 class Prove(Plugged):
     def setUp(self):
