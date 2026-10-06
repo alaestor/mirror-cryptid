@@ -2,12 +2,6 @@ This is a stack. Items are taken from the top and deleted from the list when the
 
 # Tasks
 
-- Record the artifact-identity decision in an ADR before changing code. Public and private
-  material produced from one credential need independently addressable artifact names,
-  generations, dependencies, paths, and proofs. Preserve ADR 0008's rule that `path` returns one
-  file and ADR 0033's per-side addressing for landings; extend the same explicit addressing to
-  credential artifacts rather than hiding their public side behind a secret-class target.
-
 - Implement independently addressable public and private credential artifacts. Groups and
   outputs must name the public or private artifact they consume. Preserve atomic generation
   commits and ADR 0022's dependency closure; deriving a public half from private material must
