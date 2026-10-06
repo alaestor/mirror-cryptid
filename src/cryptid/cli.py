@@ -508,7 +508,16 @@ def run_proof(home: Home, targets: list[str]) -> int:
     )
 
     answers = [plugins.ask("plan", target, manifest, home) for target in resolved]
-    budget = session.Budget.of(answers)
+    # A proof cannot provision an applet. Plans for unprovisioned device secrets may
+    # request replacement PINs, but producing one during proof would be both pointless
+    # and dangerous: it is not the PIN currently set on the card.
+    budget = session.Budget(
+        tuple(
+            requirement
+            for requirement in session.Budget.of(answers).requirements
+            if requirement.kind != session.NEW_PIN
+        )
+    )
 
     container = open_vault(home)
 

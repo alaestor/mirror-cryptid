@@ -901,6 +901,18 @@ class Prove(Plugged):
         self.assertEqual(called[:3], ["plan", "plan", "plan"])
         self.assertEqual(called[3:], ["proof", "proof", "proof"])
 
+    def test_proof_does_not_produce_a_new_pin_requested_by_apply_plan(self):
+        self.answers(
+            proof="not-applicable",
+            reason="no non-destructive PIN check",
+            requires=[{"new-pin": "yubikey-primary.openpgp.admin"}],
+        )
+
+        code, _ = self.invoke("proof", "alice/one")
+
+        self.assertEqual(code, 0)
+        self.assertEqual([call["verb"] for call in self.calls()], ["plan", "proof"])
+
     def test_not_applicable_does_not_fail_the_invocation(self):
         self.answers(proof="not-applicable", reason="nothing to prove")
 
