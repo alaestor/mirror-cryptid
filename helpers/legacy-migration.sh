@@ -22,6 +22,10 @@ legacy_persist=$4
   echo 'Cryptid home must have an open vault and public directory' >&2
   exit 1
 }
+mountpoint -q -- "$home/private" || {
+  echo 'Cryptid private directory is not a mounted vault; refusing to write secrets' >&2
+  exit 1
+}
 latest() {
   local prefix=$1 candidate selected=
   shopt -s nullglob

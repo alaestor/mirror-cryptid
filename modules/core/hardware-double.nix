@@ -76,6 +76,9 @@
           # `protocol-v0.1.0.nix`'s PIV `management-key` producer -- its own constraint
           # (`PIN_CONSTRAINTS`, plugin_yubikey/constants.py) is 24 bytes hex-encoded, a
           pkgs.openssl
+          pkgs.gnupg
+          pkgs.sequoia-sq
+          pkgs.openssh
         ];
         text = ''
             if [ "$#" -ne 1 ]; then
@@ -100,16 +103,23 @@
             mkdir -p "$CRYPTID_HOME/schema" "$CRYPTID_HOME/public" "$CRYPTID_HOME/private"
             cp "$schema" "$CRYPTID_HOME/schema/original.nix"
 
-            # Every fixture declares `luks`, whose `status` insists on a real
-            # `/dev/mapper` node this has no business standing up. `default.nix` is a
-            # thin override forcing `age-tarball` instead; SCHEMA.nix is untouched on
-            # disk. Which backend a fixture names is not what this proves.
-            printf '%s\n' \
-              'let' \
-              '  original = import ./original.nix;' \
-              'in' \
-              'original // { vault = original.vault // { provider = "age-tarball"; }; }' \
-              > "$CRYPTID_HOME/schema/default.nix"
+            # Fixtures can declare `luks`, whose `status` insists on a real
+            # `/dev/mapper` node this has no business standing up. `default.nix`
+            # forces `age-tarball`; SCHEMA.nix is untouched on disk. Backend choice
+            # is not what this simulator proves.
+            if [ "''${CRYPTID_SIMULATION_USE_DOUBLE_SERIAL:-}" = 1 ]; then
+              printf '%s\n' \
+                'let original = import ./original.nix; in' \
+                'original // {' \
+                '  vault = original.vault // { provider = "age-tarball"; };' \
+                '  devices = builtins.mapAttrs (_: device: device // { serial = "12345678"; }) original.devices;' \
+                '}' > "$CRYPTID_HOME/schema/default.nix"
+            else
+              printf '%s\n' \
+                'let original = import ./original.nix; in' \
+                'original // { vault = original.vault // { provider = "age-tarball"; }; }' \
+                > "$CRYPTID_HOME/schema/default.nix"
+            fi
 
             # A real vault, not a bare `private/` posing as one: `run_apply` validates
             # the private tree's lineage against the current generation, so the marker
@@ -157,11 +167,22 @@
 
               "$CRYPTID_RUN" vault init >/dev/null
 
+              if [ -n "''${CRYPTID_SIMULATION_SEED:-}" ]; then
+                echo "== seed synthetic migration"
+                "$CRYPTID_SIMULATION_SEED"
+              fi
+
               # `adopt` regenerates `RECOVERY.md`, which asks the card what it holds. Its
               # stderr is deliberately not swallowed: a warning here means the runbook
               # could not be written, which is a finding rather than noise.
               echo "== vault adopt"
               "$CRYPTID_RUN" vault adopt --yes >/dev/null
+
+              if [ -n "''${CRYPTID_SIMULATION_PREAPPLY:-}" ]; then
+                echo "== preapply recovery"
+                "$CRYPTID_RUN" plan "$CRYPTID_SIMULATION_PREAPPLY"
+                "$CRYPTID_RUN" apply --yes "$CRYPTID_SIMULATION_PREAPPLY"
+              fi
 
               echo "== plan"
               "$CRYPTID_RUN" plan "$@"
@@ -176,6 +197,11 @@
 
               echo "== verify"
               "$CRYPTID_RUN" verify
+
+              if [ -n "''${CRYPTID_SIMULATION_CHECK:-}" ]; then
+                echo "== check synthetic migration"
+                "$CRYPTID_SIMULATION_CHECK"
+              fi
 
               # The runbook stands alone or it is not one. A file that exists
               # but says almost nothing would pass an `-f` test and fail an operator. A
@@ -218,6 +244,72 @@
             --set SSH_ASKPASS ${lib.getExe simulatedSshAskpass} \
             --set SSH_ASKPASS_REQUIRE force
           '';
+
+      packages.migration-simulated =
+        let
+          importer = pkgs.writeShellScript "cryptid-synthetic-migration-importer" (
+            builtins.readFile ../../helpers/legacy-migration.sh
+          );
+          seed = pkgs.writeShellScript "cryptid-synthetic-migration-seed" (
+            builtins.readFile ../../helpers/seed-synthetic-migration.sh
+          );
+          check = pkgs.writeShellScript "cryptid-synthetic-migration-check" (
+            builtins.readFile ../../helpers/check-synthetic-migration.sh
+          );
+          syntheticMountpoint = pkgs.writeShellScriptBin "mountpoint" ''
+            if [ "''${CRYPTID_SIMULATION_SYNTHETIC:-}" = 1 ] &&
+              [ "$1" = -q ] && [ "$2" = -- ] &&
+              [ "$3" = "$CRYPTID_HOME/private" ]; then
+              exit 0
+            fi
+            exec ${lib.getExe' pkgs.util-linux "mountpoint"} "$@"
+          '';
+        in
+        pkgs.writeShellApplication {
+          name = "migration-simulated";
+          runtimeInputs = [
+            pkgs.coreutils
+            pkgs.jq
+            pkgs.nix
+          ];
+          text = ''
+            if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
+              echo 'usage: migration-simulated PRODUCTION-SCHEMA.nix' >&2
+              exit 2
+            fi
+            production=$(realpath -- "$1")
+            production_literal=$(printf '%s' "$production" | jq -Rs .)
+            scope=$(nix-instantiate --eval --strict --json --expr \
+              "let s = import (builtins.toPath $production_literal); in {
+                vault = s.vault.provider;
+                devices = builtins.mapAttrs (_: d: d.serial) s.devices;
+                landings = builtins.mapAttrs (_: builtins.attrNames) s.landings;
+              }")
+            if ! jq -e '
+              .vault == "luks"
+              and .devices == {"yubikey-primary": "33205814"}
+              and (.landings | length) == 5
+              and ([.landings[] | .[]] | all(. == "yubikey-primary"))
+            ' >/dev/null <<<"$scope"; then
+              echo 'migration-simulated: expected one new-primary device and five landings' >&2
+              exit 1
+            fi
+            export CRYPTID_SIMULATION_SYNTHETIC=1
+            export CRYPTID_SIMULATION_USE_DOUBLE_SERIAL=1
+            export CRYPTID_SIMULATION_SEED=${seed}
+            export CRYPTID_SIMULATION_CHECK=${check}
+            export CRYPTID_SIMULATION_PREAPPLY=Alaestor/age-resident-bg
+            export CRYPTID_MIGRATION_IMPORTER=${importer}
+            export CRYPTID_MIGRATION_MOUNTPOINT_BIN=${syntheticMountpoint}/bin
+            ${lib.getExe' config.packages.schema-simulated-wrapped "schema-simulated"} "$production"
+          '';
+        };
+
+      apps.migration-simulated = {
+        type = "app";
+        program = "${lib.getExe config.packages.migration-simulated}";
+        meta.description = "Rehearse imported legacy generations on the isolated hardware double.";
+      };
 
       packages.schema-simulated-corpus =
         let

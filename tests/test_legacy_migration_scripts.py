@@ -13,6 +13,24 @@ IMPORTER = ROOT / "helpers/legacy-migration.sh"
 RESET = ROOT / "helpers/reset-secondary-applets.sh"
 
 
+def synthetic_mountpoint(root, private):
+    """Permit only the test home's fake mount, never a host mount."""
+    bindir = root / "bin"
+    bindir.mkdir()
+    script = bindir / "mountpoint"
+    script.write_text(
+        "#!/bin/sh\n"
+        '[ "$1" = -q ] && [ "$2" = -- ] && [ "$3" = "$TEST_PRIVATE" ] '
+        '&& [ "${TEST_MOUNTED:-1}" = 1 ]\n'
+    )
+    script.chmod(0o755)
+    return {
+        **os.environ,
+        "PATH": f"{bindir}:{os.environ['PATH']}",
+        "TEST_PRIVATE": str(private),
+    }
+
+
 class LegacySshImport(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -23,6 +41,7 @@ class LegacySshImport(unittest.TestCase):
         self.persist = self.root / "persist"
         (self.home / "private").mkdir(parents=True)
         (self.home / "public").mkdir()
+        self.env = synthetic_mountpoint(self.root, self.home / "private")
         (self.vault / "breakglass").mkdir(parents=True)
         (self.persist / "breakglass").mkdir(parents=True)
         self.private = self.vault / "breakglass/breakglass-ssh.20260101T000000"
@@ -33,7 +52,7 @@ class LegacySshImport(unittest.TestCase):
         )
         self.private.with_name(self.private.name + ".pub").replace(self.public)
 
-    def run_import(self):
+    def run_import(self, env=None):
         return subprocess.run(
             [
                 "bash",
@@ -45,6 +64,7 @@ class LegacySshImport(unittest.TestCase):
             ],
             text=True,
             capture_output=True,
+            env=env or self.env,
         )
 
     def test_imports_matching_pair_once(self):
@@ -85,6 +105,11 @@ class LegacySshImport(unittest.TestCase):
         (self.home / "private").rmdir()
         self.assertNotEqual(self.run_import().returncode, 0)
 
+    def test_refuses_unmounted_private_directory(self):
+        result = self.run_import({**self.env, "TEST_MOUNTED": "0"})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("not a mounted vault", result.stderr)
+
 
 @unittest.skipUnless(
     shutil.which("gpg") and shutil.which("sq"), "PGP tools unavailable"
@@ -106,6 +131,7 @@ class LegacyPgpImport(unittest.TestCase):
             self.gnupg,
         ):
             directory.mkdir(parents=True)
+        self.env = synthetic_mountpoint(self.root, self.home / "private")
         self.gnupg.chmod(0o700)
         env = {**os.environ, "GNUPGHOME": str(self.gnupg)}
         subprocess.run(
@@ -185,6 +211,7 @@ class LegacyPgpImport(unittest.TestCase):
             ],
             text=True,
             capture_output=True,
+            env=self.env,
         )
 
     def test_preserves_primary_fingerprint_and_strips_old_subkeys(self):
