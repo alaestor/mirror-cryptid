@@ -1068,6 +1068,7 @@ def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
     scoped = check_landing_scope(target, schema)
     name = target["name"]
     credential = schema.get("credentials", {}).get(scoped["credential"], {})
+    home = Home(Path(request["home"]["root"]))
 
     identifier = resolve_identifier(scoped["serial"])
     observed_status = status(identifier)
@@ -1088,11 +1089,20 @@ def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
             ]
         }
 
+    source = (
+        f" The vault source is under {home.prospective('secret', 'pgp', scoped['credential'])}."
+        if scoped["recipe"] == COPY_TO_CARD
+        else ""
+    )
+    location = (
+        f"{identifier}'s {scoped['purpose']} slot holds a copy."
+        if scoped["recipe"] == COPY_TO_CARD
+        else f"{identifier}'s {scoped['purpose']} slot is the only copy."
+    )
     where = Step(
         title=f"{name}: where the material is",
         body=(
-            f"This credential wears no vault artifact of its own -- {identifier}'s "
-            f"{scoped['purpose']} slot is the only copy. `oct status` reads its "
+            f"{location}{source} `oct status` reads its "
             "fingerprint, algorithm, and touch policy without a PIN."
         ),
         commands=(Command(("oct", "status", "--card", identifier)),),
@@ -1121,7 +1131,7 @@ def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
         ),
     )
 
-    if scoped["purpose"] == "certification":
+    if scoped["purpose"] in ("certification", "signing"):
         use = Step(
             title=f"{name}: use it",
             body=(
@@ -1164,7 +1174,24 @@ def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
 
     recovery_name = credential.get("meta", {}).get("recovery")
 
-    if recovery_name:
+    if scoped["recipe"] == COPY_TO_CARD:
+        fallback = (
+            f" If the vault source is also lost, '{recovery_name}' is the declared "
+            "break-glass pair; follow its recovery instructions."
+            if recovery_name
+            else ""
+        )
+        steps.append(
+            Step(
+                title=f"{name}: if {identifier} is gone",
+                body=(
+                    f"The vault source '{scoped['credential']}' still holds this key. "
+                    "Follow its recovery instructions and copy it to a replacement card."
+                    f"{fallback}"
+                ),
+            )
+        )
+    elif recovery_name:
         steps.append(
             Step(
                 title=f"{name}: if {identifier} is gone",

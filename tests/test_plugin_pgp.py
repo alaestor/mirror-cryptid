@@ -567,6 +567,26 @@ class Subkey(Plugin):
         # expiring itself, never through the primary's.
         self.assertFalse((self.public().path / "revocation.pgp").is_file())
 
+    def test_recovery_describes_the_encryption_subkey(self):
+        self.run_verb("apply", TARGET)
+        self.run_verb("apply", SUBKEY_TARGET)
+
+        use = self.run_verb("recover", SUBKEY_TARGET)["steps"][-1]["body"]
+
+        self.assertIn("decrypts", use)
+        self.assertNotIn("certifies", use)
+
+    def test_recovery_describes_the_signing_subkey(self):
+        self.schema["credentials"][SUBKEY_TARGET]["purpose"] = "signing"
+        self.manifest = manifest.Manifest(self.schema)
+        self.run_verb("apply", TARGET)
+        self.run_verb("apply", SUBKEY_TARGET)
+
+        use = self.run_verb("recover", SUBKEY_TARGET)["steps"][-1]["body"]
+
+        self.assertIn("signs documents", use)
+        self.assertNotIn("certifies", use)
+
     def test_the_subkey_carries_the_primarys_fingerprint(self):
         # `sq key subkey add` writes a subkey onto the primary's own certificate, so the
         # certificate `inspect` reads back names the primary, not a fresh identity.
@@ -2434,6 +2454,26 @@ class LandingRecover(LandingFixtures, Plugin):
             )
 
         self.assertIn("decrypt", rendered)
+
+    def test_a_copied_signing_subkey_names_its_vault_source_and_sig_slot(self):
+        self.declare_copy_to_card()
+        self.schema["credentials"]["alice/card-auth"]["purpose"] = "signing"
+        self.manifest = manifest.Manifest(self.schema)
+        fingerprint = "SIG0000000000000000000000000000000000AA"
+
+        with self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}):
+            steps = self.run_verb("recover", "alice/card-auth/yubikey-primary")["steps"]
+
+        self.assertIn("holds a copy", steps[0]["body"])
+        self.assertIn("private/pgp/alice/card-auth", steps[0]["body"])
+        self.assertNotIn("only copy", steps[0]["body"])
+        self.assertIn("SIG slot", steps[2]["body"])
+        self.assertEqual(
+            steps[2]["commands"][0]["argv"][:4],
+            ["oct", "sign", "--card", LANDING_IDENT],
+        )
+        self.assertIn("vault source 'alice/card-auth'", steps[3]["body"])
+        self.assertIn("replacement card", steps[3]["body"])
 
     def test_a_certification_primary_with_no_recovery_pair_is_not_recoverable(self):
         fingerprint = "SIG0000000000000000000000000000000000AA"

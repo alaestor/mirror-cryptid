@@ -791,12 +791,18 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
         commands=(Command(("sq", "inspect", str(certificate))),),
     )
 
+    purpose = target["attributes"]["purpose"]
+    use_description = {
+        "certification": "It certifies other keys and user IDs, not documents.",
+        "signing": "It signs documents and messages.",
+        "encryption": "It decrypts material encrypted to its public key.",
+        "authentication": "It authenticates as this key.",
+    }[purpose]
     use = Step(
         title=f"{name}: use it",
         body=(
             "The secret key file is a transferable secret key in the standard OpenPGP "
-            "format, so any implementation takes it. This one certifies — it signs other "
-            "keys and user IDs, and it is not a key for signing documents or encrypting."
+            f"format, so any implementation takes it. {use_description}"
         ),
         commands=(
             (Command(("gpg", "--import", str(secret.path / KEY)), "into GnuPG"),)
