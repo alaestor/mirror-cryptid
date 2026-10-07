@@ -27,8 +27,9 @@ may have left useful state on it.
 - [ ] Record the code revision, current secondary-token applet and slot state, and which
       operations the prior sessions actually exercised. Do not count an unrecorded run as
       acceptance evidence.
-- [ ] Derive a test schema that names only the secondary serial. Use a disposable vault and
-      state directory. Run the simulated ceremony against that schema first.
+- [x] Derive a test schema that names only the secondary serial. The serial-only variant
+      passed the full simulated ceremony in a disposable home and vault. The live home
+      has not been created.
 - [ ] Review the complete live `plan`, including every prompt, touch, reset, slot import,
       and key generation. Record expected behavior and obtain approval for exact destructive
       steps before `apply`.

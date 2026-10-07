@@ -85,8 +85,14 @@ one successful run does not prove production readiness or legacy migration.
 
 At revision `568b07e9935174745402f0c62afd914970e090ec`, the simulated variant
 planned all targets and applied through PIV slot 82 generation. It stopped at the SSH
-CA's `copy-to-piv` import with `SW=0x6d00 (INVALID_INSTRUCTION)`. The PIV double only
-models generation, not key import. This is a simulation coverage gap, not evidence
-about the real token. Do not begin the live run by excluding the CA. Either add the
-missing import behavior and pass the full rehearsal, or make an explicit, reviewed
-decision to accept this untested path before asking for destructive approval.
+CA's `copy-to-piv` import with `SW=0x6d00 (INVALID_INSTRUCTION)`. The PIV double did
+not yet model key import. This was a simulation coverage gap, not evidence about the
+real token. The gap is closed at revision `9ec1743eac31bea673e2ee20cfd0023eaefa4ea4`:
+the double now imports the CA, and the SSH plugin writes its restoration instructions
+into `RECOVERY.md`.
+
+The full simulated ceremony then passed with the serial-only variant. It applied all
+targets, proved the PIV CA by a signature, passed bare `proof` and `verify`, and checked
+the recovery document. `verify` still warns that it cannot confirm the PIV CA and FIDO2
+SSH credential without a PIN or touch; the separate `proof` succeeded for both. This
+does not replace a fresh live `plan`, a real touch observation, or destructive approval.

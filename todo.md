@@ -2,11 +2,6 @@ This is a stack. Items are taken from the top and deleted from the list when the
 
 # Tasks
 
-- Close the secondary-token rehearsal gap before live execution. The production-derived schema
-  reaches SSH CA import, but the PIV double rejects the import APDU. Model and test that import,
-  then pass the full simulated ceremony without omitting the CA. Review the recorded run design
-  and live schema again before requesting approval for destructive operations.
-
 - Conduct and record that run after approving its exact destructive steps. Capture the code
   revision, schema, token serial, sanitized plan and outcomes, whole-schema `proof` and `verify`,
   observed PIN and touch behavior, and recovery instructions. If it passes, update the live-fire
