@@ -241,7 +241,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
     """How to reach a landed resident credential with cryptid gone."""
     if request["target"]["attributes"]["recipe"] == piv.RECIPE:
-        return {"steps": []}
+        return piv.landing_recover(request)
     target = request["target"]
     schema = request["schema"]
     scoped = check_landing_scope(target, schema)

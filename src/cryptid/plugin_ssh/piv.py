@@ -10,6 +10,7 @@ from typing import Any
 
 from .. import generations
 from ..home import Home
+from ..manual import Command, Step
 from . import scope, tool
 from .constants import LANDING_RECORD, PRIVATE, PUBLIC
 from .errors import Refused
@@ -341,3 +342,53 @@ def landing_proof_plan(request: dict[str, Any]) -> dict[str, Any]:
     if _matches(recorded, scoped, _source_line(home, scoped["credential"])):
         requires.append({"pin": f"{scoped['device']}.piv.pin"})
     return {"requires": requires}
+
+
+def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
+    scoped = check(request["target"], request["schema"])
+    home = Home(Path(request["home"]["root"]))
+    name = request["target"]["name"]
+    source_box = home.prospective("secret", "ssh", scoped["credential"])
+    public_box = home.prospective("public", "ssh", scoped["credential"])
+    source = generations.current(source_box) if home.vault_is_open else None
+    public = generations.current(public_box)
+    if source is None or public is None:
+        return {
+            "steps": [
+                Step(
+                    title=f"{name}: no vault source is available",
+                    body=(
+                        "This PIV landing is a copy of a vault-minted SSH key. Open the "
+                        "vault and locate its source credential before attempting to "
+                        "restore the card. The card's private key cannot be exported."
+                    ),
+                ).emit()
+            ]
+        }
+
+    return {
+        "steps": [
+            Step(
+                title=f"{name}: restore the PIV copy",
+                body=(
+                    f"The vault source is `{source.path / PRIVATE}`; its public line is "
+                    f"`{public.path / PUBLIC}`. Check serial {scoped['serial']} and "
+                    f"slot {scoped['slot']} before continuing. Import replaces any key "
+                    "already in that slot. Make a disposable copy of the private key "
+                    "inside the open vault, convert that copy with `ssh-keygen -p -m PEM "
+                    "-P '' -N '' -f COPY`, and import it with `ykman --device "
+                    f"{scoped['serial']} piv keys import --pin-policy "
+                    f"{scoped['pin_policy']} --touch-policy "
+                    f"{YKMAN_TOUCH_POLICY[scoped['touch_policy']]} {scoped['slot']} "
+                    "COPY`. Supply the PIV management key when prompted. Delete COPY "
+                    "before closing the vault. Then make the token sign a challenge "
+                    "and verify it against the public line; a successful import "
+                    "command alone does not prove the right key is in the slot."
+                ),
+                commands=(
+                    Command(("ls", "-1", str(source_box)), "private key generations"),
+                    Command(("ls", "-1", str(public_box)), "public key generations"),
+                ),
+            ).emit()
+        ]
+    }

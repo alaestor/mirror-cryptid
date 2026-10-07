@@ -94,6 +94,37 @@ class PIVScope(unittest.TestCase):
         self.assertEqual(planned["requires"], ["vault-unlocked"])
         self.assertNotIn("actions", planned)
 
+    def test_copy_to_piv_recovery_names_the_landing_and_vault_source(self):
+        target = {
+            **self.target,
+            "kind": "landings",
+            "attributes": {**self.target["attributes"], "recipe": "copy-to-piv"},
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.private.mkdir()
+            with generations.stage(
+                home.artifact("secret", "ssh", "alice/ca")
+            ) as staged:
+                (staged.path / "key").write_text("private placeholder")
+                staged.commit()
+            with generations.stage(
+                home.artifact("public", "ssh", "alice/ca")
+            ) as staged:
+                (staged.path / "key.pub").write_text("public placeholder")
+                staged.commit()
+            recovered = plugin_ssh.landing.landing_recover(
+                {"target": target, "schema": self.schema, "home": {"root": directory}}
+            )
+
+        rendered = json.dumps(recovered)
+        self.assertIn(target["name"], rendered)
+        self.assertIn("piv keys import", rendered)
+        self.assertIn("serial 33205814", rendered)
+        self.assertIn("slot 9c", rendered)
+        self.assertIn("Delete COPY", rendered)
+        self.assertNotIn("cryptid", rendered)
+
     def test_copy_to_piv_refuses_offline_exposure(self):
         self.schema["credentials"]["alice/ca"]["policy"]["maxExposure"] = "offline"
 
