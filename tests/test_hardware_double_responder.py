@@ -914,6 +914,64 @@ class PIVSignPinPolicy(unittest.TestCase):
         self.assertEqual(self._sign(applet, 0x82)[-2:], SW_OK)
 
 
+class PIVImport(unittest.TestCase):
+    def _import(self, applet, key, data=None):
+        scalar = key.private_numbers().private_value.to_bytes(32, "big")
+        body = data if data is not None else tlv(0x06, scalar) + tlv(0xAA, b"\x02")
+        return applet.handle(_c(0x00, 0xFE, 0x11, 0x9C, body))
+
+    def test_import_requires_management_authentication(self):
+        applet = PIVApplet()
+        key = ec.generate_private_key(ec.SECP256R1())
+
+        self.assertEqual(self._import(applet, key), b"\x69\x82")
+        self.assertEqual(applet.keys, {})
+
+    def test_imported_key_signs_but_cannot_be_attested(self):
+        applet = PIVApplet()
+        applet.management_key_authenticated = True
+        key = ec.generate_private_key(ec.SECP256R1())
+        self.assertEqual(self._import(applet, key), SW_OK)
+        self.assertEqual(
+            applet.handle(_c(0x00, 0xF9, 0x9C, 0x00)), SW_INCORRECT_PARAMETERS
+        )
+
+        digest = bytes(range(32))
+        body = b"\x7c\x26\x82\x00\x81\x20" + digest
+        self.assertEqual(applet.handle(_c(0x00, 0x87, 0x11, 0x9C, body)), b"\x69\x82")
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"123456\xff\xff")), SW_OK
+        )
+        signed = applet.handle(_c(0x00, 0x87, 0x11, 0x9C, body))
+        self.assertEqual(signed[-2:], SW_OK)
+        [(_, outer)] = decode_tlv(signed[:-2])
+        [(_, signature)] = decode_tlv(outer)
+        key.public_key().verify(signature, digest, ec.ECDSA(utils.Prehashed(SHA256())))
+
+        applet.reset()
+        self.assertEqual(applet.keys, {})
+        self.assertEqual(applet.imported_slots, set())
+
+    def test_invalid_import_does_not_replace_slot(self):
+        applet = PIVApplet()
+        applet.management_key_authenticated = True
+        original = ec.generate_private_key(ec.SECP256R1())
+        self.assertEqual(self._import(applet, original), SW_OK)
+        replacement = ec.generate_private_key(ec.SECP256R1())
+
+        self.assertEqual(
+            self._import(applet, replacement, tlv(0x06, b"\x00" * 32)),
+            SW_INCORRECT_PARAMETERS,
+        )
+        self.assertEqual(
+            self._import(applet, replacement, tlv(0x06, b"\x01")),
+            SW_INCORRECT_PARAMETERS,
+        )
+        self.assertEqual(
+            applet.keys[0x9C].private_numbers(), original.private_numbers()
+        )
+
+
 class PIVKeyAgreement(unittest.TestCase):
     """`age`'s decrypt path against a PIV-landed `age-plugin-yubikey` identity: ECDH
     key agreement over GENERAL AUTHENTICATE's ECCP256 P1, distinguished from `_sign`'s

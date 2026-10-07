@@ -22,6 +22,7 @@ from .apdu import (
     SW_WRONG_P1P2,
     CommandAPDU,
     decode_ber_length,
+    decode_tlv,
     response,
     sw_retries_remaining,
     tlv,
@@ -51,6 +52,7 @@ _KEY_REFERENCES = frozenset(
 _ALGORITHM_TDES = 0x03
 
 _ALGORITHM_ECCP256 = 0x11
+_INS_IMPORT_KEY = 0xFE
 
 # SET MANAGEMENT KEY (INS 'FF', proprietary to YubiKey's PIV applet -- not SP 800-73-4,
 _TAG_MANAGEMENT_KEY = 0x9B
@@ -247,6 +249,7 @@ class PIVApplet:
     management_key_authenticated: bool = False
     # GENERATE and GENERAL AUTHENTICATE's sign shape -- `_KEY_REFERENCES`, the four
     keys: dict[int, ec.EllipticCurvePrivateKey] = field(default_factory=dict)
+    imported_slots: set[int] = field(default_factory=set)
     # The PIN policy each key was generated under (`_TAG_PIN_POLICY`), keyed the same way
     pin_policies: dict[int, int] = field(default_factory=dict)
     touch_policies: dict[int, int] = field(default_factory=dict)
@@ -267,6 +270,7 @@ class PIVApplet:
         self.pin_verified = False
         self.management_key_authenticated = False
         self.keys = {}
+        self.imported_slots = set()
         self.pin_policies = {}
         self.touch_policies = {}
         self.objects = _default_objects()
@@ -311,6 +315,8 @@ class PIVApplet:
             return self._get_version(apdu)
         if apdu.ins == 0x47:
             return self._generate_asymmetric_key_pair(apdu)
+        if apdu.ins == _INS_IMPORT_KEY:
+            return self._import_key(apdu)
         if apdu.ins == 0xCB:
             return self._get_data(apdu)
         if apdu.ins == 0xDB:
@@ -570,12 +576,48 @@ class PIVApplet:
 
         private_key = ec.generate_private_key(ec.SECP256R1())
         self.keys[apdu.p2] = private_key
+        self.imported_slots.discard(apdu.p2)
         self.pin_policies[apdu.p2] = _unpack_generate_pin_policy(apdu.data)
         self.touch_policies[apdu.p2] = _unpack_generate_touch_policy(apdu.data)
         point = private_key.public_key().public_bytes(
             Encoding.X962, PublicFormat.UncompressedPoint
         )
         return response(tlv(0x7F49, tlv(0x86, point)), SW_OK)
+
+    def _import_key(self, apdu: CommandAPDU) -> bytes:
+        # Yubico's IMPORT KEY uses P1 for the algorithm, P2 for the slot, and a
+        # '06'-tagged P-256 scalar. The optional 'AA'/'AB' tags carry PIN/touch policy.
+        if apdu.p1 != _ALGORITHM_ECCP256 or apdu.p2 not in _KEY_REFERENCES:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        if not self.management_key_authenticated:
+            return response(b"", SW_SECURITY_NOT_SATISFIED)
+        try:
+            entries = decode_tlv(apdu.data)
+        except ValueError:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        fields = dict(entries)
+        if (
+            len(fields) != len(entries)
+            or set(fields) - {0x06, _TAG_PIN_POLICY, _TAG_TOUCH_POLICY}
+            or len(fields.get(0x06, b"")) != 32
+            or any(
+                len(fields[tag]) != 1
+                for tag in (_TAG_PIN_POLICY, _TAG_TOUCH_POLICY)
+                if tag in fields
+            )
+        ):
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        try:
+            private_key = ec.derive_private_key(
+                int.from_bytes(fields[0x06], "big"), ec.SECP256R1()
+            )
+        except ValueError:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        self.keys[apdu.p2] = private_key
+        self.imported_slots.add(apdu.p2)
+        self.pin_policies[apdu.p2] = fields.get(_TAG_PIN_POLICY, b"\x00")[0]
+        self.touch_policies[apdu.p2] = fields.get(_TAG_TOUCH_POLICY, b"\x00")[0]
+        return response(b"", SW_OK)
 
     def _attest(self, apdu: CommandAPDU) -> bytes:
         """ATTEST (INS 'F9'): P1 names the slot to attest, P2 is '00'. The reply is a
@@ -584,13 +626,13 @@ class PIVApplet:
         the PIN nor the management key gates it: a real applet attests what it already
         knows, and the caller learns nothing it could not read from the slot's own
         certificate. A slot holding no key cannot be attested, and neither can an
-        imported one -- this double only ever generates, so it has no import to refuse.
+        imported one.
         """
         if apdu.p2 != 0x00 or apdu.p1 not in _KEY_REFERENCES:
             return response(b"", SW_INCORRECT_PARAMETERS)
 
         key = self.keys.get(apdu.p1)
-        if key is None:
+        if key is None or apdu.p1 in self.imported_slots:
             return response(b"", SW_INCORRECT_PARAMETERS)
 
         return response(self._attestation_certificate(apdu.p1, key), SW_OK)
