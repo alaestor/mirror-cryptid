@@ -172,6 +172,7 @@ def request(
     home: Home,
     secrets: dict[str, int],
     promised: tuple[str, ...] = (),
+    prior_destructive: tuple[str, ...] = (),
 ) -> bytes:
     """The message a plugin is handed. Paths, never file contents; fds, never secrets.
 
@@ -203,6 +204,7 @@ def request(
                 "private": str(home.private) if home.vault_is_open else None,
             },
             "promised": list(promised),
+            "prior_destructive": list(prior_destructive),
             "secrets": secrets,
         }
     ).encode()
@@ -234,6 +236,7 @@ def call(
     home: Home,
     secrets: dict[str, bytes] | None = None,
     promised: tuple[str, ...] = (),
+    prior_destructive: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Invoke one plugin verb for one target, and hand back what it said."""
     if verb not in VERBS and verb != CARD_PRESENT:
@@ -245,7 +248,9 @@ def call(
     try:
         completed = subprocess.run(
             [executable, verb],
-            input=request(verb, target, manifest, home, named, promised),
+            input=request(
+                verb, target, manifest, home, named, promised, prior_destructive
+            ),
             capture_output=True,
             pass_fds=descriptors,
         )
@@ -350,10 +355,13 @@ def ask(
     home: Home,
     *,
     promised: tuple[str, ...] = (),
+    prior_destructive: tuple[str, ...] = (),
     **secrets: bytes,
 ) -> Answer:
     """Call a verb and read the parts of the answer core acts on."""
-    answered = call(verb, target, manifest, home, secrets or None, promised)
+    answered = call(
+        verb, target, manifest, home, secrets or None, promised, prior_destructive
+    )
 
     return Answer(
         target=target,

@@ -111,6 +111,22 @@ class Invocation(Plugged):
             self.calls()[0]["request"]["promised"], ["alice/root", "recipients"]
         )
 
+    def test_plan_receives_preceding_destructive_targets(self):
+        self.answers()
+
+        plugins.ask(
+            "plan",
+            target(),
+            SCHEMA,
+            self.home,
+            prior_destructive=("yubikey-test.piv",),
+        )
+
+        self.assertEqual(
+            self.calls()[0]["request"]["prior_destructive"],
+            ["yubikey-test.piv"],
+        )
+
     def test_a_secret_reaches_the_plugin_as_a_descriptor_and_nowhere_else(self):
         self.answers()
 

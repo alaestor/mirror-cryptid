@@ -1488,6 +1488,18 @@ class Landing(unittest.TestCase):
         )
         self.assertIn({"pin": f"{LANDING_DEVICE}.piv.pin"}, planned["requires"])
 
+    def test_a_prior_applet_reset_prevents_adopting_the_key_it_wipes(self):
+        stub, recipient = landing_expected()
+        request = self.request("plan")
+        request["prior_destructive"] = [f"{LANDING_DEVICE}.piv"]
+
+        with self.mock_identity(present=True, stub=stub, recipient=recipient):
+            planned = plugin_age.landing.landing_plan(request)
+
+        self.assertEqual(planned["actions"][0]["kind"], "generative")
+        self.assertIn("generate", planned["actions"][0]["summary"])
+        self.assertIn({"pin": f"{LANDING_DEVICE}.piv.pin"}, planned["requires"])
+
     def test_a_slot_already_recorded_and_matching_is_a_noop(self):
         stub, recipient = landing_expected()
         self.seed_record(stub, recipient)

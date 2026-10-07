@@ -237,6 +237,10 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     """What `apply` would do, from the same read-only decision `apply` makes -- like."""
     decision = _decide(request)
     scoped = decision["scoped"]
+    if f"{scoped['device']}.{APPLET}" in request.get("prior_destructive", []):
+        # The earlier device-secret action resets this applet. Its current slot
+        # cannot be adopted or treated as a no-op after that reset.
+        decision["shape"] = "generate"
 
     if decision["shape"] == "noop":
         return {"requires": [], "actions": []}
@@ -277,7 +281,6 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
                     f"generate a P-256 identity in slot {scoped['slot']} of "
                     f"{device} (serial {scoped['serial']})"
                 ),
-                # `_decide` only reaches this shape when `observed is None` -- the slot is
             }
         ],
     }

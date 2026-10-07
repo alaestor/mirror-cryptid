@@ -314,11 +314,19 @@ def planned(
     """Ask and validate every non-mutating plan answer before proceeding."""
     answers: list[plugins.Answer] = []
     promised: set[str] = set()
+    prior_destructive: set[str] = set()
     for target in targets:
         answer = plugins.ask(
-            "plan", target, manifest, home, promised=tuple(sorted(promised))
+            "plan",
+            target,
+            manifest,
+            home,
+            promised=tuple(sorted(promised)),
+            prior_destructive=tuple(sorted(prior_destructive)),
         )
         answers.append(answer)
+        if answer.is_destructive:
+            prior_destructive.add(target.name)
         if answer.actions:
             promised.add(target.name)
             promised.update(cascade.produced(target, manifest))
