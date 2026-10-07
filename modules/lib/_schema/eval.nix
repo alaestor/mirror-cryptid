@@ -74,6 +74,12 @@ let
     ) perDevice
   ) (raw.landings or { });
 
+  generatedOnCard =
+    name:
+    lib.any (landing: landing.recipe == "generate-on-card") (
+      lib.attrValues (landingsByCredential.${name} or { })
+    );
+
   # Credential type -> the recipe names that type's plugin publishes for a landing
   landingRecipes = lib.mapAttrs (_: plugin: plugin.landingRecipes) composed;
 
@@ -174,21 +180,16 @@ let
         lib.concatLists (
           lib.mapAttrsToList (
             name: credential:
-            map
-              (side: {
-                name = "${name}.${side}";
-                value = {
-                  inherit side;
-                  credential = name;
-                  type = credential.type;
-                  class = if side == "private" then "secret" else "public";
-                  directory = "${if side == "private" then "private" else "public"}/${credential.type}";
-                };
-              })
-              [
-                "private"
-                "public"
-              ]
+            map (side: {
+              name = "${name}.${side}";
+              value = {
+                inherit side;
+                credential = name;
+                type = credential.type;
+                class = if side == "private" then "secret" else "public";
+                directory = "${if side == "private" then "private" else "public"}/${credential.type}";
+              };
+            }) (lib.optional (!generatedOnCard name) "private" ++ [ "public" ])
           ) credentials
         )
       );

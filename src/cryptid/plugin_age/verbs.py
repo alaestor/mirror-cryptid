@@ -72,7 +72,7 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
     ):
         return {
             "result": "not-applicable",
-            "reason": f"{name} is hardware-exposure; its landing holds the identity and proves it",
+            "reason": f"{name} is generated on card; its landing holds the identity and proves it",
         }
 
     secret = generations.current(scope.secret_artifact(home, name))
@@ -118,7 +118,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     attributes = scope.check_scope(target)
     home = Home(Path(request["home"]["root"]))
 
-    # A `hardware`-exposure credential has nothing for this to mint at all: its material
+    # A card-generated credential has nothing for this to mint in the vault.
     if (
         artifact.generated_landing(request.get("schema", {}), target["name"])
         is not None
@@ -234,7 +234,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
             "requires": [],
             "actions": [],
             "summary": (
-                f"{target['name']} is hardware-exposure; its landing mints the "
+                f"{target['name']} is generated on card; its landing mints the "
                 "identity, not this apply"
             ),
         }

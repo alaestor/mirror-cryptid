@@ -137,14 +137,14 @@ def declared_exists(
         schema is not None
         and artifact.generated_landing(schema, target.name) is not None
     ):
-        # The material was never meant to be here: its landing produces both halves
-        # (artifact.py), and that landing is verified in its own right. Probing the
+        # The material was never meant to be here: its generating landing produces
+        # the public artifact and is verified in its own right. Probing the
         # credential can only ever report an absence, which is not a finding.
         return [
             Finding(
                 Level.OK,
                 target.name,
-                "hardware-exposure, so its landing is what holds the material",
+                "generated on card, so its landing holds the material",
                 "declared-exists",
             )
         ]

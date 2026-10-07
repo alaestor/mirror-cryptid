@@ -1,6 +1,9 @@
 import unittest
+from pathlib import Path
 
 from cryptid.artifact import credential_artifact_name
+from cryptid.home import Home
+from cryptid.plugin_age import mechanism
 
 
 class CredentialArtifactName(unittest.TestCase):
@@ -40,4 +43,36 @@ class CredentialArtifactName(unittest.TestCase):
 
         self.assertEqual(
             credential_artifact_name(schema, "alice/key", "public"), "alice/key"
+        )
+
+    def test_generated_landing_does_not_imply_an_unpublished_secret_side(self):
+        schema = {
+            "credentials": {"alice/key": {}},
+            "landings": {
+                "alice/key/token": {
+                    "credential": "alice/key",
+                    "recipe": "generate-on-card",
+                    "artifacts": {"public": {"class": "public"}},
+                }
+            },
+        }
+
+        with self.assertRaisesRegex(ValueError, "has no secret artifact"):
+            credential_artifact_name(schema, "alice/key", "secret")
+
+    def test_age_public_artifact_resolves_to_its_generating_landing(self):
+        schema = {
+            "credentials": {"alice/key": {"type": "age"}},
+            "landings": {
+                "alice/key/token": {
+                    "credential": "alice/key",
+                    "recipe": "generate-on-card",
+                    "artifacts": {"public": {"class": "public"}},
+                }
+            },
+        }
+
+        self.assertEqual(
+            mechanism._prospective(Home(Path("/unused")), schema, "alice/key.public"),
+            Path("/unused/public/age/alice/key/token"),
         )

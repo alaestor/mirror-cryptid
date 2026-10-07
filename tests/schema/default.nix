@@ -38,7 +38,37 @@ let
     lib.filter (fixture: fixture.evaluated.success) refused
   );
 
-  failures = wronglyRefused ++ wronglyAccepted;
+  generated = evalSchema {
+    file = ./valid/landing-age.nix;
+    plugins = testPlugins;
+    inherit backends;
+  };
+  copied = evalSchema {
+    file = ./valid/landings.nix;
+    plugins = testPlugins;
+    inherit backends;
+  };
+  pivImported = evalSchema {
+    file = ./valid/landing-ssh-piv.nix;
+    plugins = testPlugins;
+    inherit backends;
+  };
+
+  originFailures =
+    lib.optional (
+      generated.artifacts ? "alice/card-encrypt.private"
+    ) "generated credential declares a vault private artifact"
+    ++ lib.optional (
+      !(generated.artifacts ? "alice/card-encrypt.public")
+    ) "generated credential lacks a public artifact"
+    ++ lib.optional (
+      !(copied.artifacts ? "alice/card-sign.private")
+    ) "copied credential lacks a vault private artifact"
+    ++ lib.optional (
+      !(pivImported.artifacts ? "alice/piv-sign.private")
+    ) "PIV-imported credential lacks a vault private artifact";
+
+  failures = wronglyRefused ++ wronglyAccepted ++ originFailures;
 in
 if failures == [ ] then
   "${toString (lib.length accepted)} accepted, ${toString (lib.length refused)} refused"

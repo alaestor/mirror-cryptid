@@ -1,6 +1,6 @@
 # A hardware credential names no device of its own -- its residence is a `landing`,
-# declared separately. Zero landings is not an error; it is the ordinary
-# unminted state, since `apply` on the credential alone has nothing to do.
+# declared separately. Zero landings is valid. Without a generating landing,
+# `apply` mints the credential in the vault even under a hardware exposure ceiling.
 {
   schemaVersion = 1;
   vault.provider = "luks";

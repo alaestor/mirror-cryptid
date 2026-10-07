@@ -117,7 +117,17 @@ let
     in
     if credentials ? ${public} then public else private;
 
-  isCredentialArtifact = name: credentials ? ${credentialOf name} && credentialOf name != name;
+  generatedOnCard =
+    credential:
+    lib.any (landing: landing.recipe == "generate-on-card") (
+      lib.attrValues (landingsByCredential.${credential} or { })
+    );
+
+  isCredentialArtifact =
+    name:
+    credentials ? ${credentialOf name}
+    && credentialOf name != name
+    && (lib.hasSuffix ".public" name || !generatedOnCard (credentialOf name));
 
   landingNames = lib.concatMap (
     credential:
@@ -362,7 +372,18 @@ let
   referenceAssertions = lib.concatLists (
     lib.mapAttrsToList (name: edges: [
       {
-        assertion = lib.all declared edges;
+        # A generated PGP subkey's `certifiedBy` names its co-resident primary as
+        # a dependency, not a vault artifact. The PGP plugin checks co-residency.
+        assertion = lib.all (
+          edge:
+          declared edge
+          || (
+            generatedOnCard name
+            && lib.hasSuffix ".private" edge
+            && credentials ? ${credentialOf edge}
+            && generatedOnCard (credentialOf edge)
+          )
+        ) edges;
         message = "credential '${name}' has a reference naming an artifact that is not declared: ${
           toString (lib.filter (edge: !declared edge) edges)
         }";

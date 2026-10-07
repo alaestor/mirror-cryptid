@@ -654,8 +654,8 @@ class Scope(Plugin):
         self.assertEqual(planned["actions"][0]["kind"], "generative")
 
     def test_a_hardware_credential(self):
-        # `hardware`-exposure is not refused: its landing mints it (`landing.py`'s own
-        # `generate-on-card`), so a lone credential's own `plan` has nothing to do.
+        # Hardware exposure permits a landing but does not imply one. Without a
+        # generating recipe, the credential is minted in the vault.
         planned = plugin_ssh.verbs.plan(
             self.edited(exposure="hardware", device="yubikey-primary")
         )

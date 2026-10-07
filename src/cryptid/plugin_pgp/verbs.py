@@ -336,7 +336,7 @@ def _apply_primary(
             "requires": [],
             "actions": [],
             "summary": (
-                f"{target['name']} is hardware-exposure; its landing mints the key, "
+                f"{target['name']} is generated on card; its landing mints the key, "
                 "not this apply"
             ),
         }
@@ -423,7 +423,7 @@ def _apply_subkey(
             "requires": [],
             "actions": [],
             "summary": (
-                f"{target['name']} is hardware-exposure; its landing mints the key, "
+                f"{target['name']} is generated on card; its landing mints the key, "
                 "not this apply"
             ),
         }

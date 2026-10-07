@@ -73,10 +73,10 @@
       ];
       default = "secret";
       description = ''
-        Which half of the app home this credential's own artifacts live in. A `hardware`
-        credential has no artifacts of its own here -- both halves belong to its
-        landings, each carrying the class its producing plugin declares, so there is no
-        `hardware` => `public` default to give this field.
+        Which half of the app home this credential's own artifacts live in. The
+        landing recipe, not exposure policy, decides whether the private artifact
+        is minted in the vault or on a device. A card-generated credential's public
+        material belongs to its landing.
       '';
     };
 

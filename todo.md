@@ -2,14 +2,6 @@ This is a stack. Items are taken from the top and deleted from the list when the
 
 # Tasks
 
-- Make the landing recipe the sole declaration of private-material origin, as required by ADR
-  0029. A vault-minted credential has a private vault artifact. A `generate-on-card` landing has
-  no vault private artifact. A `copy-to-card` landing consumes a vault private artifact. Remove
-  dispatch and artifact-resolution branches that infer origin from `maxExposure`; reject
-  ambiguous combinations at evaluation. Treat policy as a constraint, not a dispatch input,
-  in accordance with ADR 0011 and ADR 0041. Correct ADR 0029's outdated claim that SSH only
-  publishes `generate-on-card`: PIV import is a distinct `copy-to-piv` recipe, not FIDO2 import.
-
 - Devise a controlled live-hardware acceptance run on the secondary YubiKey, serial `33205814`.
   Inventory its current applet state first. Use a disposable vault and an isolated schema that
   cannot target the primary token, serial `27413718`. Define the operations, destructive effects,

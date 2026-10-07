@@ -37,14 +37,23 @@ def _prospective(home: Home, schema: dict[str, Any], name: str) -> Path:
     vault shut the same way `home.prospective` always is, so `probe`/`plan` stay touchless."""
     artifact_class, artifact_type = _resolve(schema, name)
     return home.prospective(
-        artifact_class, artifact_type, artifact.credential_name(name)
+        artifact_class, artifact_type, _owner(schema, name, artifact_class)
     )
+
+
+def _owner(schema: dict[str, Any], name: str, artifact_class: str) -> str:
+    credential = artifact.credential_name(name)
+    if credential in schema.get("credentials", {}):
+        return artifact.credential_artifact_name(schema, credential, artifact_class)
+    return name
 
 
 def _current_file(home: Home, schema: dict[str, Any], name: str) -> tuple[Path, str]:
     """The one file `name`'s current generation holds, and the generation's own name."""
     artifact_class, artifact_type = _resolve(schema, name)
-    box = home.artifact(artifact_class, artifact_type, artifact.credential_name(name))
+    box = home.artifact(
+        artifact_class, artifact_type, _owner(schema, name, artifact_class)
+    )
     current = generations.current(box)
 
     if current is None:
@@ -258,19 +267,12 @@ def _proof(
 ) -> tuple[bool, str, str]:
     """Decrypt `sealed` with the cheapest openable candidate, compare against `material`.
 
-    Cheapest first: exposure-ranked ascending, so a vault-resident identity is tried
-    before a hardware one (a touch on every `apply`/`proof` is a feature people work
-    around -- the mechanism task's own note). Only offline identities are usable in
-    practice today (`scope.check_scope` refuses minting any other age exposure), but the
-    ordering holds once hardware age arrives.
+    Try vault-minted identities before card-generated ones to avoid an unnecessary
+    touch. Policy does not tell us which one was minted where.
     """
-    credentials = schema.get("credentials", {})
-    exposure_rank = {"offline": 0, "hardware": 1, "host-resident": 2}
     candidates = sorted(
         _candidates(schema, config["recipients"]),
-        key=lambda name: exposure_rank.get(
-            credentials.get(name, {}).get("policy", {}).get("maxExposure"), 99
-        ),
+        key=lambda name: artifact.generated_landing(schema, name) is not None,
     )
 
     if not candidates:
@@ -287,7 +289,8 @@ def _proof(
         return False, str(error), ""
 
     for name in candidates:
-        identity_box = home.artifact("secret", "age", name)
+        owner = artifact.credential_artifact_name(schema, name, "secret")
+        identity_box = home.artifact("secret", "age", owner)
         identity = generations.current(identity_box)
 
         if identity is None or not (identity.path / IDENTITY).is_file():

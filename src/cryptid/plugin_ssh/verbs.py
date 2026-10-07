@@ -80,7 +80,7 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
     ):
         return {
             "result": "not-applicable",
-            "reason": f"{name} is hardware-exposure; its landing holds the key and proves it",
+            "reason": f"{name} is generated on card; its landing holds the key and proves it",
         }
 
     line = public_line(home, name)
@@ -231,7 +231,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         return {
             "requires": [],
             "actions": [],
-            "summary": f"{name} is hardware-exposure; its landing mints the key, not this apply",
+            "summary": f"{name} is generated on card; its landing mints the key, not this apply",
         }
 
     if not home.vault_is_open:

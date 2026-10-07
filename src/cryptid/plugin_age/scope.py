@@ -23,7 +23,7 @@ def check_scope(target: dict[str, Any]) -> dict[str, Any]:
     if attributes["policy"]["maxExposure"] not in (EXPOSURE, "hardware"):
         raise Refused(
             f"'{target['name']}' is {attributes['policy']['maxExposure']}-exposure; this plugin "
-            f"implements only {EXPOSURE} (minted here) or hardware (minted by a landing)"
+            f"implements only {EXPOSURE} or hardware exposure policy"
         )
 
     if attributes["algorithm"] not in KEYGEN_FLAG:

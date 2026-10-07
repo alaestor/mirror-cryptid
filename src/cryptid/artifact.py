@@ -27,6 +27,10 @@ def credential_artifact_name(schema: dict[str, Any], credential: str, side: str)
     """Return the declaration whose recipe produces one credential side."""
     credential = credential_name(credential)
     landing = generated_landing(schema, credential)
-    if landing and side in schema["landings"][landing].get("artifacts", {}):
-        return landing
+    if landing:
+        if side in schema["landings"][landing].get("artifacts", {}):
+            return landing
+        raise ValueError(
+            f"'{credential}' has no {side} artifact; its landing mints on card"
+        )
     return credential

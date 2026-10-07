@@ -280,9 +280,8 @@ class Scope(Plugin):
         self.assertIn("encryption", self.refuses(purpose="signing"))
 
     def test_a_hardware_credential(self):
-        # `hardware`-exposure is not refused: its landing mints it (`landing.py`'s own
-        # `generate-on-card`, via `age-plugin-yubikey`), so a lone credential's own `plan`
-        # has nothing to do.
+        # Exposure permits a later landing, but without one the credential is minted
+        # in the vault. Policy does not choose the producer.
         self.open_vault()
         credential = self.schema["credentials"][TARGET]
         credential["policy"]["maxExposure"] = "hardware"
@@ -1120,6 +1119,38 @@ class Mechanism(Plugin):
 
         self.assertEqual(answered["result"], "proved")
         self.assertIn("alice/primary", answered["reason"])
+
+    def test_proof_uses_origin_for_order_and_landing_identity_location(self):
+        self.run_verb("apply", "sealed")
+        self.schema["credentials"]["alice/card"] = {
+            **credential(),
+            "policy": {"maxExposure": "hardware", "rotationCadence": "1y"},
+        }
+        self.schema["landings"] = {
+            "alice/card/token": {
+                "credential": "alice/card",
+                "recipe": "generate-on-card",
+                "artifacts": {
+                    "secret": {"class": "secret"},
+                    "public": {"class": "public"},
+                },
+            }
+        }
+        source = self.home.artifact("secret", "age", "alice/primary")
+        landing = self.home.artifact("secret", "age", "alice/card/token")
+        landing.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(source, landing, symlinks=True)
+        self.schema["groups"]["recipients"]["members"].insert(
+            0, {"name": "alice/card.public"}
+        )
+
+        vault_first = self.run_verb("proof", "sealed")
+        self.assertIn("alice/primary", vault_first["reason"])
+
+        self.schema["groups"]["recipients"]["members"] = [{"name": "alice/card.public"}]
+        landing_only = self.run_verb("proof", "sealed")
+        self.assertEqual(landing_only["result"], "proved")
+        self.assertIn("alice/card", landing_only["reason"])
 
     def test_proof_fails_cleanly_when_no_recipient_is_age_typed(self):
         self.run_verb("apply", "sealed")

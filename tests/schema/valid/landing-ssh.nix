@@ -1,5 +1,5 @@
 # A real plugin's landing `config`, not the synthetic `signing-only` fixture's: `ssh`
-# publishes only `generate-on-card` (FIDO2 cannot import) and a `landing` module with
+# publishes `generate-on-card` for FIDO2 and `copy-to-piv` for PIV, and a `landing` module with
 # `discoverable`, `application` (must begin `ssh:`), `verifyRequired`, and `touchRequired`,
 # in `ssh-keygen -sk`'s own vocabulary.
 {

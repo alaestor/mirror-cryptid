@@ -161,11 +161,13 @@
 
       landedOn = name: lib.attrNames (landingsByCredential.${name} or { });
 
-      primaries = lib.filter (
+      hasVaultPrivate =
         name:
-        credentials.${name}.purpose == "certification"
-        && credentials.${name}.policy.maxExposure == "hardware"
-      ) pgpCredentialNames;
+        !lib.any (landing: landing.recipe == "generate-on-card") (
+          lib.attrValues (landingsByCredential.${name} or { })
+        );
+
+      primaries = lib.filter (name: credentials.${name}.purpose == "certification") pgpCredentialNames;
 
       signers = lib.filter (name: credentials.${name}.purpose == "signing") pgpCredentialNames;
 
@@ -294,13 +296,17 @@
             {
               assertion =
                 lib.hasSuffix ".${materialSide}" output.config.material
-                && credentials ? ${lib.removeSuffix ".${materialSide}" output.config.material};
+                && credentials ? ${lib.removeSuffix ".${materialSide}" output.config.material}
+                && (
+                  materialSide != "private" || hasVaultPrivate (lib.removeSuffix ".private" output.config.material)
+                );
               message = "output '${name}' using ${mechanism} requires a .${materialSide} material artifact";
             }
           ++ lib.optional (mechanism == "pgp-certify") {
             assertion =
               lib.hasSuffix ".private" output.config.certifier
-              && credentials ? ${lib.removeSuffix ".private" output.config.certifier};
+              && credentials ? ${lib.removeSuffix ".private" output.config.certifier}
+              && hasVaultPrivate (lib.removeSuffix ".private" output.config.certifier);
             message = "output '${name}' using pgp-certify requires a .private certifier artifact";
           }
         ) config.outputs

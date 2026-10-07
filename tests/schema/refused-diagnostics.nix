@@ -17,6 +17,7 @@
   group-private-member = "every member must name a .public artifact";
   group-unpublished-recipe = "does not publish";
   landing-generate-on-card-twice = "but another landing of";
+  landing-generated-and-copied = "cannot have another landing";
   landing-name-collision = "has a name already used";
   landing-undeclared-credential = "not declared";
   landing-undeclared-device = "not declared";
@@ -29,10 +30,11 @@
   output-unpublished-mechanism = "no installed plugin publishes";
   pgp-certified-by-generate-on-card-encrypt = "mints the whole keyset";
   pgp-certified-by-generate-on-card-sign = "co-resident";
-  pgp-certify-certifier-is-not-a-certification-primary = "only a certification primary";
+  pgp-certify-certifier-is-not-a-certification-primary = "not a certification primary";
   pgp-certify-certifies-a-subkey = "wears the identities";
   pgp-certify-certifies-itself = "with itself";
   pgp-paperkey-public-input = "requires a .private material artifact";
+  pgp-paperkey-generated-private = "requires a .private material artifact";
   pgp-fixed-touch-without-acknowledgement = "allowIrreversible";
   pgp-sig-slot-collision = "SIG slot";
   pgp-stale-irreversible-acknowledgement = "stale acknowledgement";
