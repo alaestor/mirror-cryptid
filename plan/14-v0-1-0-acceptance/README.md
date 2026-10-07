@@ -7,13 +7,11 @@ blocked-by: []
 
 # Live hardware acceptance
 
-The simulated protocol run is complete. It does not establish that Cryptid behaves as
-declared on a physical YubiKey. The remaining run uses the secondary token and a disposable
-vault, not the production vault or primary token.
+The full production-derived schema has run on secondary YubiKey `33205814` in a
+disposable `age-tarball` vault. Bare `proof` passed every applicable operation. The
+[run record](02-live-fire-on-real-hardware.md) names the failures, retries, and limits.
 
-Passing means the observed operations, PIN and touch interactions, artifact proofs, and
-recovery instructions agree with the reviewed plan. Record the evidence and any deviations.
-One successful token run supports a narrower claim than general production readiness;
-migration remains a separate decision.
+This establishes one physical-token run, not general production readiness. LUKS and
+strict touch enforcement were not tested, and migration remains a separate decision.
 
 # Associated Tasks

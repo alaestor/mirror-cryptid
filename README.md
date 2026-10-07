@@ -2,7 +2,12 @@
 
 Cryptid declares cryptographic credentials and applies their lifecycle. It keeps private artifacts in an encrypted vault, writes public artifacts to the app home, and records generations so that `verify` can compare the declaration with observed state.
 
-This is pre-release software. The real-hardware acceptance run is still outstanding. Do not use it to provision or reset a token that holds credentials you need.
+This is pre-release software. One production-derived run completed on a disposable
+secondary YubiKey, but it needed manual retries and a test-only PIN helper. It used
+`age-tarball` rather than production LUKS. Do not use Cryptid to provision or reset a
+token that holds credentials you need. See the
+[live-run record](plan/14-v0-1-0-acceptance/02-live-fire-on-real-hardware.md) before
+relying on its hardware behavior.
 
 ## Start here
 
@@ -23,7 +28,7 @@ cryptid --home /path/to/home apply alice/primary
 cryptid --home /path/to/home vault close
 ```
 
-`apply` changes state. It may create private keys, overwrite generations, or reset a declared token applet. Read [operating Cryptid](docs/operation.md) before running it. The simulated hardware checks do not prove behavior on a physical YubiKey.
+`apply` changes state. It may create private keys, overwrite generations, or reset a declared token applet. Read [operating Cryptid](docs/operation.md) before running it. Neither the simulated checks nor one secondary-token run establish general hardware compatibility.
 
 ## Documentation
 
