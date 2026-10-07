@@ -8,6 +8,10 @@ blocked-by: []
 
 # Run the protocol on the secondary token
 
+The proposed scope, read-only inventory, destructive effects, and rehearsal blocker are
+recorded in [the secondary run design](03-secondary-run-design.md). No live `apply` or
+applet reset has been authorized yet.
+
 Use serial `33205814` and an isolated, disposable app home. The production schema names
 the primary token, serial `27413718`, and must not be run unchanged against live hardware.
 Inventory the secondary token before designing any reset or slot replacement. Past sessions

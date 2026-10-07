@@ -2,11 +2,10 @@ This is a stack. Items are taken from the top and deleted from the list when the
 
 # Tasks
 
-- Devise a controlled live-hardware acceptance run on the secondary YubiKey, serial `33205814`.
-  Inventory its current applet state first. Use a disposable vault and an isolated schema that
-  cannot target the primary token, serial `27413718`. Define the operations, destructive effects,
-  expected PIN and touch interactions, proof and recovery checks, and evidence to record before
-  requesting approval for any reset or slot replacement.
+- Close the secondary-token rehearsal gap before live execution. The production-derived schema
+  reaches SSH CA import, but the PIV double rejects the import APDU. Model and test that import,
+  then pass the full simulated ceremony without omitting the CA. Review the recorded run design
+  and live schema again before requesting approval for destructive operations.
 
 - Conduct and record that run after approving its exact destructive steps. Capture the code
   revision, schema, token serial, sanitized plan and outcomes, whole-schema `proof` and `verify`,
