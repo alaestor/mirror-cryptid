@@ -2,11 +2,6 @@ This is a stack. Items are taken from the top and deleted from the list when the
 
 # Tasks
 
-- Implement independently addressable public and private credential artifacts. Groups and
-  outputs must name the public or private artifact they consume. Preserve atomic generation
-  commits and ADR 0022's dependency closure; deriving a public half from private material must
-  not make a generative downstream operation implicit.
-
 - Make the landing recipe the sole declaration of private-material origin, as required by ADR
   0029. A vault-minted credential has a private vault artifact. A `generate-on-card` landing has
   no vault private artifact. A `copy-to-card` landing consumes a vault private artifact. Remove

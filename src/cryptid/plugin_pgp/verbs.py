@@ -144,7 +144,20 @@ def _plan_primary(
             ],
         }
 
-    if generations.current(scope.secret_artifact(home, target["name"])) is not None:
+    secret = scope.secret_artifact(home, target["name"])
+    public = scope.public_artifact(home, target["name"])
+    if generations.orphaned(secret, public) is not None:
+        return {
+            "requires": ["vault-unlocked"],
+            "actions": [
+                {
+                    "kind": "derived",
+                    "summary": "extract the missing certificate from the existing key",
+                }
+            ],
+        }
+
+    if generations.current(secret) is not None:
         return {"requires": [], "actions": []}
 
     return {
@@ -191,7 +204,20 @@ def _plan_subkey(
             ],
         }
 
-    if generations.current(scope.secret_artifact(home, target["name"])) is not None:
+    secret = scope.secret_artifact(home, target["name"])
+    public = scope.public_artifact(home, target["name"])
+    if generations.orphaned(secret, public) is not None:
+        return {
+            "requires": ["vault-unlocked"],
+            "actions": [
+                {
+                    "kind": "derived",
+                    "summary": "extract the missing certificate from the existing key",
+                }
+            ],
+        }
+
+    if generations.current(secret) is not None:
         return {"requires": [], "actions": []}
 
     # The primary may not exist yet because this same batch is about to mint it. A summary

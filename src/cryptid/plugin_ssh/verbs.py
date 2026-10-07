@@ -145,7 +145,20 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
             ],
         }
 
-    if generations.current(scope.secret_artifact(home, target["name"])) is not None:
+    secret = scope.secret_artifact(home, target["name"])
+    public = scope.public_artifact(home, target["name"])
+    if generations.orphaned(secret, public) is not None:
+        return {
+            "requires": ["vault-unlocked"],
+            "actions": [
+                {
+                    "kind": "derived",
+                    "summary": "derive the missing public line from the existing private key",
+                }
+            ],
+        }
+
+    if generations.current(secret) is not None:
         return {"requires": [], "actions": []}
 
     return {
@@ -160,6 +173,40 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                 "commands": mint.mint_commands(home, target["name"], attributes),
             }
         ],
+    }
+
+
+def _recover_public(
+    orphan: generations.Generation, public: Path, name: str, algorithm: str
+) -> dict[str, Any]:
+    """Complete a pair whose private generation committed before its public one."""
+    private = orphan.path / PRIVATE
+
+    with generations.stage(public, written=orphan.written) as staged_public:
+        derived = tool.run(mint.mint(private, algorithm, name)[1]).decode().strip()
+        split = scope.fields(derived)
+        if split is None:
+            raise Refused(f"`ssh-keygen -y` printed something unreadable: {derived}")
+
+        line = f"{split[0]} {split[1]} {name}"
+        (staged_public.path / PUBLIC).write_text(line + "\n")
+        proved, reason = sign.round_trip(private, line)
+        if not proved:
+            raise Refused(f"recovered public key failed its own proof: {reason}")
+        published = staged_public.commit()
+
+    return {
+        "requires": [],
+        "actions": [
+            {
+                "kind": "derived",
+                "summary": (
+                    f"{orphan.name} was minted but its public line never committed; "
+                    f"derived it now as {published.name}, without reminting"
+                ),
+            }
+        ],
+        "observed": {"public": line, "algorithm": algorithm},
     }
 
 
@@ -192,6 +239,9 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 
     secret = scope.secret_artifact(home, name)
     public = scope.public_artifact(home, name)
+
+    if (orphan := generations.orphaned(secret, public)) is not None:
+        return _recover_public(orphan, public, name, attributes["algorithm"])
 
     if (existing := generations.current(secret)) is not None:
         return {

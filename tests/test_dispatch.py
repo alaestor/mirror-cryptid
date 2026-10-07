@@ -1089,6 +1089,25 @@ class Cascade(Plugged):
         self.assertEqual(targets, ["alice/one", "alice/pair"])
         self.assertIn("cascade -> alice/pair", printed)
 
+    def test_side_qualified_member_is_promised_to_the_cascaded_group(self):
+        self.answers(actions=DERIVED)
+        schema = copy.deepcopy(MANIFEST_WITH_GROUP)
+        schema["groups"]["alice/pair"]["members"] = [
+            {"name": "alice/one.public"},
+            {"name": "alice/two.public"},
+        ]
+
+        with patch("cryptid.cli.Manifest.read", lambda _: Manifest(schema)):
+            code, _ = self.invoke("plan", "alice/one")
+
+        self.assertEqual(code, 0)
+        plans = [call for call in self.calls() if call["verb"] == "plan"]
+        self.assertEqual(
+            [call["request"]["target"]["name"] for call in plans],
+            ["alice/one", "alice/pair"],
+        )
+        self.assertIn("alice/one.public", plans[-1]["request"]["promised"])
+
     def test_naming_a_bare_member_cascades_the_group_into_apply(self):
         self.answers(actions=DERIVED)
 

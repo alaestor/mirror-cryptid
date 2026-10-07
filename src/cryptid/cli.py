@@ -321,8 +321,7 @@ def planned(
         answers.append(answer)
         if answer.actions:
             promised.add(target.name)
-            if target.kind == "landings":
-                promised.add(target.attributes["credential"])
+            promised.update(cascade.produced(target, manifest))
     for answer in answers:
         plugins.precheck("plan", answer, answer.target.plugin, home)
     return answers

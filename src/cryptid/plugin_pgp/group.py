@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import generations
+from .. import artifact, generations
 from ..home import Home
 from ..manual import Command, Step
 from . import scope, tool
@@ -18,7 +18,9 @@ def member_names(members: list[dict[str, Any]]) -> list[str]:
     return [member["name"] for member in members]
 
 
-def group_certificates(home: Home, members: list[str]) -> list[Path]:
+def group_certificates(
+    home: Home, members: list[str], schema: dict[str, Any] | None = None
+) -> list[Path]:
     """Each member's current certificate, in declaration order.
 
     Merging reads only the always-public `cert.pgp` half of each member (the file a PGP
@@ -34,7 +36,8 @@ def group_certificates(home: Home, members: list[str]) -> list[Path]:
     certificates = []
 
     for member in members:
-        public = generations.current(scope.public_artifact(home, member))
+        producer = artifact.credential_artifact_name(schema or {}, member, "public")
+        public = generations.current(scope.public_artifact(home, producer))
 
         if public is None:
             raise NotReady(f"group member '{member}' has no certificate yet")
@@ -99,14 +102,14 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
 
     try:
         certificates = group_certificates(
-            home, member_names(target["attributes"]["members"])
+            home, member_names(target["attributes"]["members"]), request["schema"]
         )
     except NotReady as error:
         members = member_names(attributes["members"])
         missing = []
         for member in members:
             try:
-                group_certificates(home, [member])
+                group_certificates(home, [member], request["schema"])
             except NotReady:
                 missing.append(member)
         if missing and set(missing) <= set(request.get("promised", [])):
@@ -156,7 +159,9 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
     home = Home(Path(request["home"]["root"]))
 
     try:
-        certificates = group_certificates(home, member_names(attributes["members"]))
+        certificates = group_certificates(
+            home, member_names(attributes["members"]), request["schema"]
+        )
     except NotReady as error:
         return {
             "requires": [],
@@ -219,7 +224,9 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
 
     if observed["fingerprints"] is not None:
         try:
-            certificates = group_certificates(home, member_names(attributes["members"]))
+            certificates = group_certificates(
+                home, member_names(attributes["members"]), request["schema"]
+            )
         except Refused as error:
             findings.append(
                 {

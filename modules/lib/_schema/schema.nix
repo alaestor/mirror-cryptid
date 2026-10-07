@@ -119,6 +119,39 @@ let
 
   isCredentialArtifact = name: credentials ? ${credentialOf name} && credentialOf name != name;
 
+  landingNames = lib.concatMap (
+    credential:
+    map (device: "${credential}/${device}") (lib.attrNames landingsByCredential.${credential})
+  ) (lib.attrNames landingsByCredential);
+
+  landingSelectors = lib.concatMap (name: [
+    name
+    "${name}.secret"
+    "${name}.public"
+  ]) landingNames;
+
+  artifactNameAssertions = lib.concatMap (
+    credential:
+    map
+      (side: {
+        assertion =
+          let
+            name = "${credential}.${side}";
+          in
+          !(
+            credentials ? ${name}
+            || config.groups ? ${name}
+            || config.outputs ? ${name}
+            || lib.elem name landingNames
+          );
+        message = "credential '${credential}' has an artifact name '${credential}.${side}' already used by another declaration";
+      })
+      [
+        "private"
+        "public"
+      ]
+  ) (lib.attrNames credentials);
+
   memberTypes =
     group: lib.unique (map (member: credentials.${credentialOf member.name}.type) group.members);
 
@@ -204,6 +237,10 @@ let
         }";
       }
       {
+        assertion = lib.all (member: lib.hasSuffix ".public" member.name) group.members;
+        message = "group '${name}' consumes public material; every member must name a .public artifact";
+      }
+      {
         assertion =
           !(lib.all (member: isCredentialArtifact member.name) group.members)
           || lib.length (memberTypes group) <= 1;
@@ -264,6 +301,26 @@ let
       in
       lib.concatLists (
         lib.mapAttrsToList (deviceName: landing: [
+          {
+            assertion =
+              lib.all
+                (
+                  name:
+                  !(
+                    credentials ? ${name}
+                    || isCredentialArtifact name
+                    || config.groups ? ${name}
+                    || config.outputs ? ${name}
+                  )
+                  && lib.length (lib.filter (candidate: candidate == name) landingSelectors) == 1
+                )
+                [
+                  "${credentialName}/${deviceName}"
+                  "${credentialName}/${deviceName}.secret"
+                  "${credentialName}/${deviceName}.public"
+                ];
+            message = "landing '${credentialName}'.'${deviceName}' has a name already used by another declaration";
+          }
           {
             assertion = declared;
             message = "landing '${credentialName}'.'${deviceName}' names credential '${credentialName}', which is not declared";
@@ -645,7 +702,8 @@ in
   };
 
   config.assertions =
-    landingAssertions
+    artifactNameAssertions
+    ++ landingAssertions
     ++ groupAssertions
     ++ outputAssertions
     ++ referenceAssertions

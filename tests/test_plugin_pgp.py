@@ -508,6 +508,9 @@ class Reconciliation(Plugin):
         self.orphan()
         minted = self.secret().name
 
+        planned = self.run_verb("plan", f"{TARGET}.public")
+        self.assertEqual([action["kind"] for action in planned["actions"]], ["derived"])
+
         applied = self.run_verb("apply")
 
         self.assertEqual([action["kind"] for action in applied["actions"]], ["derived"])
@@ -1027,6 +1030,22 @@ class Group(Plugin):
 
         observed = self.run_verb("probe", "signers")["observed"]
         self.assertEqual(len(observed["fingerprints"]), len(GROUP_MEMBERS))
+
+    def test_explicit_public_members_resolve_to_their_certificate_boxes(self):
+        self.schema["groups"]["signers"]["members"] = [
+            {"name": f"{member}.public"} for member in GROUP_MEMBERS
+        ]
+        self.manifest = manifest.Manifest(self.schema)
+
+        planned = self.run_verb("plan", "signers")
+        applied = self.run_verb("apply", "signers")
+
+        self.assertIn("merge 2 member", planned["actions"][0]["summary"])
+        self.assertIn("merged 2 member certificate", applied["actions"][0]["summary"])
+        self.assertEqual(
+            len(self.run_verb("probe", "signers")["observed"]["fingerprints"]),
+            len(GROUP_MEMBERS),
+        )
 
     def test_apply_defers_the_merge_when_a_member_has_no_certificate_yet(self):
         """A group is a DAG a member at a time, not a batch: a member that has

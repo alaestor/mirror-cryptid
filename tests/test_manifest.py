@@ -72,6 +72,39 @@ class Resolution(unittest.TestCase):
         self.assertEqual(target.kind, "credentials")
         self.assertEqual(target.type, "pgp")
 
+    def test_credential_sides_are_separate_declared_artifacts(self):
+        artifacts = self.manifest.data.get("artifacts")
+        if artifacts is None:
+            self.skipTest("the fallback manifest omits evaluated artifact declarations")
+
+        private = self.manifest.resolve("alice/primary.private")
+        public = self.manifest.resolve("alice/primary.public")
+
+        self.assertEqual(
+            (private.kind, private.attributes["class"]), ("artifacts", "secret")
+        )
+        self.assertEqual(
+            (public.kind, public.attributes["class"]), ("artifacts", "public")
+        )
+        self.assertEqual(private.attributes["credential"], "alice/primary")
+        self.assertEqual(public.attributes["credential"], "alice/primary")
+
+    def test_an_evaluated_manifest_cannot_invent_an_undeclared_side(self):
+        data = {
+            **FALLBACK,
+            "artifacts": {
+                "alice/primary.public": {
+                    "type": "pgp",
+                    "credential": "alice/primary",
+                    "side": "public",
+                    "class": "public",
+                }
+            },
+        }
+
+        with self.assertRaises(manifest.SchemaError):
+            manifest.Manifest(data).resolve("alice/primary.private")
+
     def test_a_group_resolves_through_its_derived_materializer(self):
         # A group never declares `type`; the manifest derives `materializedBy` from what
         # its members are made of, so core never walks members itself.

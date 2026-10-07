@@ -430,6 +430,9 @@ class Reconciliation(Plugin):
         self.orphan()
         minted = self.secret().name
 
+        planned = self.run_verb("plan", f"{TARGET}.public")
+        self.assertEqual([action["kind"] for action in planned["actions"]], ["derived"])
+
         applied = self.run_verb("apply")
 
         self.assertEqual([action["kind"] for action in applied["actions"]], ["derived"])
@@ -1043,6 +1046,16 @@ class Mechanism(Plugin):
             ]
         )
         self.assertEqual(opened, self.material_bytes())
+
+    def test_single_public_recipient_proves_with_its_private_artifact(self):
+        self.schema["outputs"]["sealed"]["config"]["recipients"] = (
+            "alice/primary.public"
+        )
+
+        applied = self.run_verb("apply", "sealed")
+
+        self.assertEqual(applied["actions"][0]["kind"], "generative")
+        self.assertEqual(self.run_verb("proof", "sealed")["result"], "proved")
 
     def test_apply_records_the_input_generations_it_sealed(self):
         self.run_verb("apply", "sealed")

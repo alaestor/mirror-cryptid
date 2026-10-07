@@ -5,6 +5,102 @@ from cryptid.manifest import Manifest
 
 
 class Scheduling(unittest.TestCase):
+    def test_public_artifact_cascades_to_derived_group_but_not_generative_output(self):
+        manifest = Manifest(
+            {
+                "credentials": {"alice/key": {"type": "age", "config": {}}},
+                "groups": {
+                    "recipients": {
+                        "materializedBy": "age",
+                        "members": [{"name": "alice/key.public"}],
+                    }
+                },
+                "outputs": {
+                    "sealed": {
+                        "type": "age",
+                        "plugin": "age",
+                        "config": {"recipients": "recipients"},
+                    }
+                },
+            }
+        )
+
+        resolved = cascade.downstream((manifest.resolve("alice/key"),), manifest)
+
+        self.assertEqual(
+            [target.name for target in resolved], ["alice/key", "recipients"]
+        )
+
+    def test_a_card_generated_public_artifact_cascades_from_its_landing(self):
+        manifest = Manifest(
+            {
+                "credentials": {"alice/key": {"type": "age", "config": {}}},
+                "landings": {
+                    "alice/key/token": {
+                        "type": "age",
+                        "credential": "alice/key",
+                        "recipe": "generate-on-card",
+                    }
+                },
+                "groups": {
+                    "recipients": {
+                        "materializedBy": "age",
+                        "members": [{"name": "alice/key.public"}],
+                    }
+                },
+            }
+        )
+
+        credential = cascade.downstream((manifest.resolve("alice/key"),), manifest)
+        landing = cascade.downstream((manifest.resolve("alice/key/token"),), manifest)
+
+        self.assertEqual([target.name for target in credential], ["alice/key"])
+        self.assertEqual(
+            [target.name for target in landing], ["alice/key/token", "recipients"]
+        )
+
+    def test_explicit_output_follows_its_artifact_producer(self):
+        manifest = Manifest(
+            {
+                "credentials": {"alice/key": {"type": "age", "config": {}}},
+                "outputs": {
+                    "sealed": {
+                        "type": "age",
+                        "plugin": "age",
+                        "config": {"material": "alice/key.private"},
+                    }
+                },
+            }
+        )
+        targets = (manifest.resolve("sealed"), manifest.resolve("alice/key"))
+
+        self.assertEqual(
+            [target.name for target in cascade.scheduled(targets, manifest)],
+            ["alice/key", "sealed"],
+        )
+
+    def test_group_follows_an_explicit_public_artifact_selector(self):
+        manifest = Manifest(
+            {
+                "credentials": {"alice/key": {"type": "age", "config": {}}},
+                "groups": {
+                    "recipients": {
+                        "materializedBy": "age",
+                        "members": [{"name": "alice/key.public"}],
+                    }
+                },
+            }
+        )
+        targets = (
+            manifest.resolve("recipients"),
+            manifest.resolve("alice/key.public"),
+        )
+
+        self.assertEqual(
+            [target.name for target in cascade.scheduled(targets, manifest)],
+            ["alice/key.public", "recipients"],
+        )
+
     def test_a_group_follows_the_landing_that_produces_its_hardware_member(self):
         manifest = Manifest(
             {

@@ -794,6 +794,39 @@ class Apply(Plugin):
 
 
 @unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+class Reconciliation(Plugin):
+    def setUp(self):
+        super().setUp()
+        self.open_vault()
+        self.run_verb("apply")
+        shutil.rmtree(self.public().path)
+
+    def test_public_side_is_derived_from_the_committed_private_key(self):
+        minted = self.secret().name
+        planned = self.run_verb("plan", f"{TARGET}.public")
+
+        self.assertEqual([action["kind"] for action in planned["actions"]], ["derived"])
+
+        applied = self.run_verb("apply", f"{TARGET}.public")
+
+        self.assertEqual([action["kind"] for action in applied["actions"]], ["derived"])
+        self.assertEqual(self.secret().name, minted)
+        self.assertEqual(self.public().written, self.secret().written)
+        self.assertEqual(self.run_verb("proof")["result"], "proved")
+        self.assertEqual(self.run_verb("apply")["actions"], [])
+
+    def test_failed_public_proof_leaves_no_public_generation(self):
+        with patch.object(plugin_ssh.sign, "round_trip", return_value=(False, "bad")):
+            with self.assertRaisesRegex(
+                plugin_ssh.errors.Refused, "failed its own proof"
+            ):
+                self.run_verb("apply", f"{TARGET}.public")
+
+        self.assertIsNone(self.public())
+        self.assertIsNotNone(self.secret())
+
+
+@unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
 class Probe(Plugin):
     def test_reports_the_algorithm_off_the_public_line(self):
         self.open_vault()

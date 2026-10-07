@@ -6,10 +6,33 @@ from .manifest import Manifest, Target
 
 def _producer(name: str, manifest: Manifest) -> set[str]:
     """The batch target(s) whose apply makes artifact `name` readable."""
+    if name in manifest.data.get("groups", {}) or name in manifest.data.get(
+        "outputs", {}
+    ):
+        return {name}
     landing = artifact.generated_landing(manifest.data, name)
     if landing:
         return {landing}
-    return {artifact.credential_name(name)}
+    credential = artifact.credential_name(name)
+    # An operator may select either the recipe or a side-qualified artifact. Both
+    # dispatch the same mint, so whichever is in this batch must precede its consumer.
+    return {credential, f"{credential}.private", f"{credential}.public"}
+
+
+def produced(target: Target, manifest: Manifest) -> set[str]:
+    """Artifact names made readable by applying a batch target."""
+    if target.kind == "credentials":
+        if artifact.generated_landing(manifest.data, target.name):
+            return set()
+        # The recipe target remains a name in older in-memory manifests. Evaluated
+        # schemas require the side-qualified names for actual artifact references.
+        return {target.name, f"{target.name}.private", f"{target.name}.public"}
+    if target.kind == "artifacts":
+        # An artifact selector still dispatches to its credential's apply recipe.
+        return produced(manifest.resolve(target.attributes["credential"]), manifest)
+    if target.kind == "landings":
+        return {f"{target.attributes['credential']}.public"}
+    return {target.name}
 
 
 def dependencies(target: Target, manifest: Manifest) -> set[str]:
@@ -26,20 +49,27 @@ def dependencies(target: Target, manifest: Manifest) -> set[str]:
             if secret.get("device") == attributes.get("device")
         }
         return {attributes["credential"], *device_secrets}
-    if target.kind == "credentials":
+    if target.kind in ("credentials", "artifacts"):
         certified_by = (attributes.get("config") or {}).get("certifiedBy")
         return _producer(certified_by, manifest) if certified_by else set()
     if target.kind == "outputs":
         declared = {
             name
-            for kind in ("credentials", "groups", "outputs")
+            for kind in ("groups", "outputs")
             for name in manifest.data.get(kind, {})
         }
-        return {
-            value
-            for value in (attributes.get("config") or {}).values()
-            if isinstance(value, str) and value in declared
-        }
+        declared.update(
+            f"{name}.{side}"
+            for name in manifest.data.get("credentials", {})
+            for side in ("private", "public")
+        )
+        return set().union(
+            *(
+                _producer(value, manifest)
+                for value in (attributes.get("config") or {}).values()
+                if isinstance(value, str) and value in declared
+            )
+        )
     if target.kind == "materializations":
         return {f"{target.name}.{applet}" for applet in attributes.get("members", [])}
     return set()
@@ -74,6 +104,7 @@ def downstream(start: tuple[Target, ...], manifest: Manifest) -> tuple[Target, .
     """The given targets, plus every group one of them feeds — transitively."""
     resolved = list(start)
     seen = {target.name for target in resolved}
+    available = set().union(*(produced(target, manifest) for target in resolved))
     changed = True
 
     while changed:
@@ -83,9 +114,11 @@ def downstream(start: tuple[Target, ...], manifest: Manifest) -> tuple[Target, .
             if name in seen:
                 continue
 
-            if any(member["name"] in seen for member in group["members"]):
-                resolved.append(manifest.resolve(name))
+            if any(member["name"] in available for member in group["members"]):
+                target = manifest.resolve(name)
+                resolved.append(target)
                 seen.add(name)
+                available.update(produced(target, manifest))
                 changed = True
 
     return tuple(resolved)

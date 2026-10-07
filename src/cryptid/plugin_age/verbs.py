@@ -140,7 +140,20 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
             ],
         }
 
-    if generations.current(scope.secret_artifact(home, target["name"])) is not None:
+    secret = scope.secret_artifact(home, target["name"])
+    public = scope.public_artifact(home, target["name"])
+    if generations.orphaned(secret, public) is not None:
+        return {
+            "requires": ["vault-unlocked"],
+            "actions": [
+                {
+                    "kind": "derived",
+                    "summary": "derive the missing recipient from the existing identity",
+                }
+            ],
+        }
+
+    if generations.current(secret) is not None:
         return {"requires": [], "actions": []}
 
     return {

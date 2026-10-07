@@ -168,6 +168,31 @@ let
         }
       ) credentials;
 
+      # Credential recipes and their files have different names. A side has its own
+      # class and generation box even when both sides are built by one apply batch.
+      artifacts = lib.listToAttrs (
+        lib.concatLists (
+          lib.mapAttrsToList (
+            name: credential:
+            map
+              (side: {
+                name = "${name}.${side}";
+                value = {
+                  inherit side;
+                  credential = name;
+                  type = credential.type;
+                  class = if side == "private" then "secret" else "public";
+                  directory = "${if side == "private" then "private" else "public"}/${credential.type}";
+                };
+              })
+              [
+                "private"
+                "public"
+              ]
+          ) credentials
+        )
+      );
+
       groups = lib.mapAttrs (
         name: group:
         group

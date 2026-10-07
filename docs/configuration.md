@@ -29,4 +29,6 @@ This declaration creates an offline PGP certification key:
 
 Run `cryptid explain alice/primary` to inspect the rule before applying it. The schema rejects unknown options and invalid combinations. Plugin-specific options always go in `config`.
 
+The credential is the recipe to apply. Its vault key and public certificate have separate artifact names, `alice/primary.private` and `alice/primary.public`. Use the side-qualified name in a group or output input, and with `cryptid path` when you need one file. Applying the credential also updates derived groups that consume its public artifact. It does not run an output that generates new material; name that output explicitly.
+
 Use `landings.<credential>.<device>` to place a credential on hardware. A landing's recipe and options are plugin-specific. Declare `devices.<name>` separately when Cryptid must provision a token applet. See [plugins](plugins.md) for the supported combinations.

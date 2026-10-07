@@ -156,8 +156,9 @@
           lib.mapAttrsToList (
             name: output:
             let
-              # `config.recipients` names either a declared group or a single credential
+              # `config.recipients` names either a declared group or a public age artifact.
               recipientsName = output.config.recipients or null;
+              recipientCredential = lib.removeSuffix ".public" recipientsName;
 
               openable =
                 if config.groups ? ${recipientsName} then
@@ -167,13 +168,35 @@
                     or "host-resident"
                     ) != "host-resident"
                   ) config.groups.${recipientsName}.members
-                else if credentials ? ${recipientsName} then
-                  credentials.${recipientsName}.policy.maxExposure != "host-resident"
+                else if credentials ? ${recipientCredential} then
+                  credentials.${recipientCredential}.policy.maxExposure != "host-resident"
                 else
                   # Names nothing declared -- `outputAssertions`' own "config names an
                   true;
             in
             [
+              {
+                assertion =
+                  output.mechanism != "age-encrypt"
+                  || (
+                    config.groups ? ${recipientsName}
+                    && config.groups.${recipientsName}.class == "public"
+                    && config.groups.${recipientsName}.members != [ ]
+                    && lib.all (
+                      member:
+                      let
+                        credential = lib.removeSuffix ".public" member.name;
+                      in
+                      credentials ? ${credential} && credentials.${credential}.type == "age"
+                    ) config.groups.${recipientsName}.members
+                  )
+                  || (
+                    lib.hasSuffix ".public" recipientsName
+                    && credentials ? ${recipientCredential}
+                    && credentials.${recipientCredential}.type == "age"
+                  );
+                message = "output '${name}' using age-encrypt requires an age group or .public age recipient artifact";
+              }
               {
                 assertion = output.mechanism != "age-encrypt" || openable;
                 message = "output '${name}' seals to '${toString recipientsName}', which names no recipient the operator can open -- every member is host-resident";

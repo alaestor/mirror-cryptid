@@ -245,8 +245,8 @@ def _candidates(schema: dict[str, Any], recipients_name: str) -> list[str]:
             artifact.credential_name(member["name"])
             for member in groups[recipients_name]["members"]
         ]
-    elif recipients_name in credentials:
-        names = [recipients_name]
+    elif recipients_name.endswith(".public"):
+        names = [artifact.credential_name(recipients_name)]
     else:
         names = []
 

@@ -134,6 +134,15 @@ class Manifest:
 
     def resolve(self, name: str) -> Target:
         """A declared name, and nothing else."""
+        artifacts = self.data.get("artifacts")
+        if artifacts is not None and name in artifacts:
+            declared = artifacts[name]
+            attributes = {
+                **self.data["credentials"][declared["credential"]],
+                **declared,
+            }
+            return Target(name, "artifacts", attributes["type"], attributes)
+
         for kind in KINDS:
             declared = self.data.get(kind, {})
 
@@ -143,7 +152,14 @@ class Manifest:
 
         base, dot, side = name.rpartition(".")
         credentials = self.data.get("credentials", {})
-        if dot and base in credentials and side in ("private", "public"):
+        # Older in-memory test manifests omit `artifacts`. Evaluated manifests carry
+        # exact side declarations, so unknown credential selectors cannot be invented.
+        if (
+            artifacts is None
+            and dot
+            and base in credentials
+            and side in ("private", "public")
+        ):
             artifact_class = "secret" if side == "private" else "public"
             attributes = {
                 **credentials[base],

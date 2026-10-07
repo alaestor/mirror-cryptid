@@ -1,8 +1,10 @@
 {
   age-algorithm-outside-enum = "brainpoolp512";
   age-encrypt-seals-to-no-openable-recipient = "names no recipient";
+  age-encrypt-private-recipient = "requires an age group or .public age recipient artifact";
   age-group-incompatible-algorithms = "incompatible algorithms";
   age-unsupported-purpose = "does not implement";
+  artifact-name-collision = "artifact name 'alice/key.public' already used";
   credential-reference-cycle = "is part of a dependency cycle";
   dangling-plugin-reference = "not declared";
   devices-empty-provision-block = "empty";
@@ -12,8 +14,10 @@
   group-exposure-policy = "allows at most";
   group-incompatible-algorithms = "incompatible algorithms";
   group-mixed-types = "mix credential types";
+  group-private-member = "every member must name a .public artifact";
   group-unpublished-recipe = "does not publish";
   landing-generate-on-card-twice = "but another landing of";
+  landing-name-collision = "has a name already used";
   landing-undeclared-credential = "not declared";
   landing-undeclared-device = "not declared";
   landing-unpublished-recipe = "does not publish";
@@ -28,6 +32,7 @@
   pgp-certify-certifier-is-not-a-certification-primary = "only a certification primary";
   pgp-certify-certifies-a-subkey = "wears the identities";
   pgp-certify-certifies-itself = "with itself";
+  pgp-paperkey-public-input = "requires a .private material artifact";
   pgp-fixed-touch-without-acknowledgement = "allowIrreversible";
   pgp-sig-slot-collision = "SIG slot";
   pgp-stale-irreversible-acknowledgement = "stale acknowledgement";

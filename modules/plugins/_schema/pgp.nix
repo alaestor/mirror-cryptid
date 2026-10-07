@@ -262,9 +262,7 @@
               assertion =
                 !(credentials ? ${lib.removeSuffix ".private" certifier})
                 || credentials.${lib.removeSuffix ".private" certifier}.purpose == "certification";
-              message = "output '${name}' names certifier '${certifier}', which is a ${
-                credentials.${lib.removeSuffix ".private" certifier}.purpose
-              } credential; only a certification primary carries the key flag that makes a certification verifiable.";
+              message = "output '${name}' names certifier '${certifier}', which is not a certification primary";
             }
             {
               assertion =
@@ -278,6 +276,34 @@
             }
           ]
         ) (lib.filterAttrs (_: output: output.mechanism == "pgp-certify") config.outputs)
+      );
+
+      outputSideAssertions = lib.concatLists (
+        lib.mapAttrsToList (
+          name: output:
+          let
+            mechanism = output.mechanism;
+            materialSide = if mechanism == "pgp-certify" then "public" else "private";
+          in
+          lib.optional
+            (lib.elem mechanism [
+              "pgp-paperkey"
+              "pgp-revoke"
+              "pgp-certify"
+            ])
+            {
+              assertion =
+                lib.hasSuffix ".${materialSide}" output.config.material
+                && credentials ? ${lib.removeSuffix ".${materialSide}" output.config.material};
+              message = "output '${name}' using ${mechanism} requires a .${materialSide} material artifact";
+            }
+          ++ lib.optional (mechanism == "pgp-certify") {
+            assertion =
+              lib.hasSuffix ".private" output.config.certifier
+              && credentials ? ${lib.removeSuffix ".private" output.config.certifier};
+            message = "output '${name}' using pgp-certify requires a .private certifier artifact";
+          }
+        ) config.outputs
       );
 
       unmintableOnCard = lib.concatMap (
@@ -296,7 +322,8 @@
     in
     {
       config.assertions =
-        lib.concatLists (
+        outputSideAssertions
+        ++ lib.concatLists (
           lib.mapAttrsToList (
             name: group:
             let
