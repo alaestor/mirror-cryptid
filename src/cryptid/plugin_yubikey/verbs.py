@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import generations, plugins, roles
-from ..home import Home
+from ..home import Home, payload_filename
 from ..manual import Command, Step
 from . import pending, provision, scope, tool
 from .constants import (
@@ -564,6 +564,7 @@ def materialization_apply(request: dict[str, Any]) -> dict[str, Any]:
     """Materialize the device: merge every declared applet's current device secret into."""
     target = request["target"]
     attributes = target["attributes"]
+    payload_filename(attributes["output"])
     device = target["name"]
     members = sorted(attributes["members"])
     home = Home(Path(request["home"]["root"]))

@@ -12,6 +12,15 @@
   devices-unsupported-transport = "transports is unsupported";
   devices-unsupported-retries = "retries";
   devices-unknown-policy = "touchPolicy";
+  devices-empty-command = "command";
+  devices-empty-executable = "command";
+  devices-materialization-path = "single nonreserved filename";
+  group-output-absolute = "output";
+  group-output-relative = "output";
+  group-output-reserved = "output";
+  group-output-empty = "output";
+  group-output-backslash = "output";
+  group-output-dot = "output";
   devices-unselected-pin-producer = "names no producer";
   group-dangling-member = "must name declared credential artifacts";
   group-exposure-policy = "allows at most";

@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import artifact, generations
-from ..home import Home
+from ..home import Home, payload_filename
 from ..manual import Command, Step
 from . import scope, tool
 from .constants import CERT, FINGERPRINT, PRINTED_HOME
@@ -156,6 +156,7 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
     """
     target = request["target"]
     attributes = target["attributes"]
+    payload_filename(attributes["output"])
     home = Home(Path(request["home"]["root"]))
 
     try:

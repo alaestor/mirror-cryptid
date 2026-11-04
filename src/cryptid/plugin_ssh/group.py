@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import artifact, generations
-from ..home import Home
+from ..home import Home, payload_filename
 from ..manual import Command, Step
 from . import scope, sign
 from .constants import PUBLIC
@@ -147,6 +147,7 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
     """Materialize the group: merge every member's current public line into one file."""
     target = request["target"]
     attributes = target["attributes"]
+    payload_filename(attributes["output"])
     home = Home(Path(request["home"]["root"]))
     members = member_names(attributes["members"])
 

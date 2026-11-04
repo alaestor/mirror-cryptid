@@ -13,6 +13,20 @@
   ...
 }:
 let
+  isPayloadFilename =
+    value:
+    value != ""
+    && !(lib.elem value [
+      "."
+      ".."
+      "metadata"
+      ".staging"
+      ".pending"
+      "inputs.json"
+    ])
+    && !(lib.hasInfix "/" value)
+    && !(lib.hasInfix "\\" value);
+
   diagnosticNames = [
     "metadata-healed"
     "landing-not-observable"
@@ -80,6 +94,10 @@ let
         assertion = raw != { };
         message = "device '${device}' declares provision.${applet} empty; say what to provision, or omit it";
       }) (declaration.provision or { })
+      ++ lib.optional ((declaration.provision or { }) != { }) {
+        assertion = isPayloadFilename "${device}.env";
+        message = "device '${device}' materialization output must be a single nonreserved filename";
+      }
     ) rawDevices
   );
 
@@ -476,7 +494,9 @@ in
                             };
 
                             command = lib.mkOption {
-                              type = lib.types.nullOr (lib.types.listOf lib.types.str);
+                              type = lib.types.nullOr (
+                                lib.types.addCheck (lib.types.listOf lib.types.str) (argv: argv != [ ] && builtins.head argv != "")
+                              );
                               default = null;
                               description = ''
                                 Argv, read from a pipe and shown verbatim in `plan`. Never
@@ -564,7 +584,7 @@ in
               };
 
               output = lib.mkOption {
-                type = lib.types.str;
+                type = lib.types.addCheck lib.types.str isPayloadFilename;
                 description = ''
                   The filename the materialization is written as. Only the filename: the
                   directory follows from `class` and the members' type.

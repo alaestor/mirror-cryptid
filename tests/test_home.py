@@ -10,7 +10,38 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from cryptid.home import Home, Refused, artifact_name
+from cryptid.home import Home, Refused, artifact_name, payload_filename
+
+
+class PayloadFilenames(unittest.TestCase):
+    def test_ordinary_payloads_include_json_and_spaces(self):
+        for name in ("recipients.txt", "my keys.json", "token.env"):
+            self.assertEqual(payload_filename(name), name)
+
+    def test_every_materialization_writer_refuses_paths_and_reserved_names(self):
+        from cryptid.plugin_age.group import group_apply as age
+        from cryptid.plugin_pgp.group import group_apply as pgp
+        from cryptid.plugin_ssh.group import group_apply as ssh
+        from cryptid.plugin_yubikey.verbs import materialization_apply as yubikey
+
+        for apply in (age, pgp, ssh, yubikey):
+            for name in (
+                "",
+                ".",
+                "..",
+                "/tmp/escaped",
+                "../escaped",
+                "a/b",
+                "a\\b",
+                "metadata",
+                ".staging",
+                ".pending",
+                "inputs.json",
+                "a\0b",
+            ):
+                with self.subTest(plugin=apply.__module__, name=name):
+                    with self.assertRaisesRegex(Refused, "single nonreserved filename"):
+                        apply({"target": {"attributes": {"output": name}}})
 
 
 def hold_mutation_lock(root, ready, release):

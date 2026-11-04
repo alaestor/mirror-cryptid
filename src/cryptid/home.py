@@ -17,6 +17,17 @@ class Refused(Exception):
     """The layout will not admit what was asked for."""
 
 
+def payload_filename(value: str) -> str:
+    """A declared output is one payload, never a path or a bookkeeping record."""
+    if (
+        not value
+        or value in (".", "..", "metadata", ".staging", ".pending", "inputs.json")
+        or any(character in value for character in ("/", "\\", "\0"))
+    ):
+        raise Refused(f"output {value!r} must be a single nonreserved filename")
+    return value
+
+
 def artifact_name(name: str) -> tuple[str, ...]:
     """Split a logical name into path segments, refusing anything that escapes the box.
 

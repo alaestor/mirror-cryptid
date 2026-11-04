@@ -37,3 +37,8 @@ Applet provisioning supports PIN, PUK, and management-key producers only. Retry
 counters, nonempty transport policies, and other applet-wide policy fields are
 refused rather than silently ignored. Configure those with native tools under a
 separate reviewed procedure. Landing-specific touch policies remain plugin-owned.
+
+Group outputs must be single filenames, not absolute paths or nested paths.
+Bookkeeping names such as `metadata` and `inputs.json` are reserved. Provisioned
+device names must also produce a single `<device>.env` filename. Command producers
+require nonempty argv with a nonempty executable name.

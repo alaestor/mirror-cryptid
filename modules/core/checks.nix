@@ -125,7 +125,7 @@ top@{ inputs, ... }:
           status=0
           ${lib.concatStrings (
             lib.mapAttrsToList (name: expected: ''
-              if message=$(${lib.getExe' pkgs.nix "nix-instantiate"} --eval --strict --argstr file ${../../tests/schema/refused}/${name}.nix ${evaluator} 2>&1 >/dev/null); then
+              if message=$(${lib.getExe' pkgs.nix "nix-instantiate"} --eval --strict --argstr file ${../../tests/schema}/refused/${name}.nix ${evaluator} 2>&1 >/dev/null); then
                 echo "refused/${name}.nix evaluated instead of being refused" >&2
                 status=1
               elif ! grep -qF ${lib.escapeShellArg expected} <<<"$message"; then
