@@ -1850,6 +1850,90 @@ class Fido2StandIn(unittest.TestCase):
         self.assertEqual(applied["actions"], [])
         self.assertEqual(len(self.calls("generate")), 1)
 
+    def test_failed_or_cancelled_proof_retries_the_same_resident_credential(self):
+        for failure in ((False, "cancelled"), KeyboardInterrupt()):
+            with self.subTest(failure=failure):
+                # Separate homes and token inventories for the two interruption modes.
+                if self.state_path.exists():
+                    self.state_path.unlink()
+                if self.log_path.exists():
+                    self.log_path.unlink()
+                for box in ("secret", "public"):
+                    path = self.home.artifact(box, "ssh", LANDING_NAME)
+                    if path.exists():
+                        shutil.rmtree(path)
+                self.seed(fido2_tokens={"default": {"pin_set": True}})
+                kwargs = (
+                    {"side_effect": failure}
+                    if isinstance(failure, BaseException)
+                    else {"return_value": failure}
+                )
+                with patch.object(plugin_ssh.sign, "round_trip", **kwargs):
+                    with self.assertRaises(
+                        (plugin_ssh.errors.Refused, KeyboardInterrupt)
+                    ):
+                        plugin_ssh.landing.landing_apply(self.request("apply"))
+                secret_box = self.home.artifact("secret", "ssh", LANDING_NAME)
+                saved = secret_box / ".pending" / "key"
+                handle = saved.read_bytes()
+                probed = plugin_ssh.landing.landing_probe(self.request("probe"))
+                self.assertIsNone(probed["facts"]["exists"])
+                self.assertEqual(probed["findings"][0]["name"], "ssh-landing-pending")
+                inventory = json.loads(self.state_path.read_text())["fido2_tokens"][
+                    "default"
+                ]["credentials"]
+                self.assertEqual(len(inventory), 1)
+                plugin_ssh.landing.landing_apply(self.request("apply"))
+                self.assertEqual(len(self.calls("generate")), 1)
+                self.assertEqual(
+                    json.loads(self.state_path.read_text())["fido2_tokens"]["default"][
+                        "credentials"
+                    ],
+                    inventory,
+                )
+                self.assertEqual(
+                    (generations.current(secret_box).path / "key").read_bytes(), handle
+                )
+                self.assertFalse(saved.parent.exists())
+
+    def test_interrupted_publication_reuses_the_committed_secret_half(self):
+        self.seed(fido2_tokens={"default": {"pin_set": True}})
+        commit = generations.Staging.commit
+
+        def fail_public(staged):
+            if "public" in staged.path.parts:
+                raise OSError("publication interrupted")
+            return commit(staged)
+
+        with patch.object(generations.Staging, "commit", fail_public):
+            with self.assertRaisesRegex(
+                plugin_ssh.errors.Refused, "Pending enrollment retained"
+            ):
+                plugin_ssh.landing.landing_apply(self.request("apply"))
+        secret_box = self.home.artifact("secret", "ssh", LANDING_NAME)
+        first = generations.current(secret_box)
+        plugin_ssh.landing.landing_apply(self.request("apply"))
+        self.assertEqual(generations.current(secret_box), first)
+        self.assertEqual(len(self.calls("generate")), 1)
+
+    def test_uncertain_generation_never_automatically_enrolls_again(self):
+        self.seed(fido2_tokens={"default": {"pin_set": True}})
+        real = plugin_ssh.tool.run
+
+        def fail_after_enrollment(argv, **kwargs):
+            result = real(argv, **kwargs)
+            if "ed25519-sk" in argv:
+                Path(argv[argv.index("-f") + 1] + ".pub").unlink()
+                raise plugin_ssh.errors.Refused("lost public half")
+            return result
+
+        with patch.object(plugin_ssh.tool, "run", side_effect=fail_after_enrollment):
+            with self.assertRaises(plugin_ssh.errors.Refused):
+                plugin_ssh.landing.landing_apply(self.request("apply"))
+        with self.assertRaisesRegex(plugin_ssh.errors.Refused, "outcome is uncertain"):
+            plugin_ssh.landing.landing_apply(self.request("apply"))
+        self.assertEqual(len(self.calls("generate")), 1)
+
     def test_no_secret_reaches_any_calls_argv_or_environment(self):
         # This plugin's own claim (`landing.py`'s module docstring): no PIN or touch ever
         # travels through this module at all, so the general leak scan has

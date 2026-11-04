@@ -7,7 +7,7 @@ from typing import Any
 from .. import generations
 from ..home import Home
 from ..manual import Command, Step
-from . import binding, piv, scope, sign, tool
+from . import binding, pending, piv, scope, sign, tool
 from .constants import (
     GENERATE_ON_CARD,
     LANDING_RECORD,
@@ -139,9 +139,25 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
 
     public_box = scope.public_artifact(home, target["name"])
 
-    if generations.current(public_box) is not None:
+    if generations.current(public_box) is not None and not (
+        home.vault_is_open
+        and (scope.secret_artifact(home, target["name"]) / pending.DIRECTORY).exists()
+    ):
         return {"requires": [], "actions": []}
 
+    if (
+        home.vault_is_open
+        and (scope.secret_artifact(home, target["name"]) / pending.DIRECTORY).exists()
+    ):
+        return {
+            "requires": ["vault-unlocked"],
+            "actions": [
+                {
+                    "kind": "derived",
+                    "summary": "prove and publish the retained pending FIDO handle; do not enroll again",
+                }
+            ],
+        }
     binding.resolve(scoped["serial"])
 
     return {
@@ -179,66 +195,49 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
     secret_box = scope.secret_artifact(home, name)
     public_box = scope.public_artifact(home, name)
 
-    if (existing := generations.current(public_box)) is not None:
+    if (existing := generations.current(public_box)) is not None and not (
+        secret_box / pending.DIRECTORY
+    ).exists():
         return {
             "requires": [],
             "actions": [],
             "summary": f"{name} already landed as {existing.name}",
         }
 
-    written = generations.now()
     device_path = binding.resolve(scoped["serial"])
-
-    with (
-        generations.stage(
-            secret_box, written=written, operation=generations.operation_id()
-        ) as staged_secret,
-        generations.stage(
-            public_box, written=written, operation=staged_secret.metadata.operation
-        ) as staged_public,
-    ):
-        handle = staged_secret.path / PRIVATE
-        tool.run(
-            generate_command(
-                handle,
-                scoped["algorithm"],
-                name,
-                scoped["application"],
-                scoped["discoverable"],
-                scoped["verify_required"],
-                scoped["touch_required"],
-                device_path,
+    path, intent, fresh = pending.begin(secret_box, scoped)
+    try:
+        handle = path / PRIVATE
+        if fresh:
+            tool.run(
+                generate_command(
+                    handle,
+                    scoped["algorithm"],
+                    name,
+                    scoped["application"],
+                    scoped["discoverable"],
+                    scoped["verify_required"],
+                    scoped["touch_required"],
+                    device_path,
+                )
             )
-        )
-
         pub_path = handle.with_suffix(".pub")
-
-        if not pub_path.is_file():
+        if not handle.is_file() or not pub_path.is_file():
             raise Refused(
-                "ssh-keygen ran, but wrote no public half; nothing was recorded"
+                "enrollment outcome is uncertain: missing handle or public half"
             )
-
         line = pub_path.read_text().strip()
-        pub_path.unlink(missing_ok=True)
-        (staged_public.path / PUBLIC).write_text(line + "\n")
-
+        record = {**scoped, "line": line}
+        (path / LANDING_RECORD).write_text(json.dumps(record))
+        for file in path.iterdir():
+            file.chmod(0o600)
+        pending.sync(path)
         proved, reason = sign.round_trip(handle, line)
         if not proved:
             raise Refused(f"landed material failed its own proof: {reason}")
-
-        record = {
-            "line": line,
-            "serial": scoped["serial"],
-            "algorithm": scoped["algorithm"],
-            "application": scoped["application"],
-            "discoverable": scoped["discoverable"],
-            "verify_required": scoped["verify_required"],
-            "touch_required": scoped["touch_required"],
-        }
-        (staged_public.path / LANDING_RECORD).write_text(json.dumps(record))
-
-        minted = staged_secret.commit()
-        published = staged_public.commit()
+        minted, published = pending.promote(path, intent, public_box)
+    except Exception as error:
+        raise Refused(f"{error}. {pending.guidance(path)}") from error
 
     return {
         "requires": [],
@@ -270,6 +269,23 @@ def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
     public_box = home.prospective("public", "ssh", name)
     public = generations.current(public_box)
     secret = generations.current(secret_box) if home.vault_is_open else None
+
+    pending_path = secret_box / pending.DIRECTORY
+    if home.vault_is_open and pending_path.exists():
+        return {
+            "steps": [
+                Step(
+                    title=f"{name}: enrollment is pending",
+                    body=pending.guidance(pending_path),
+                    commands=(
+                        Command(
+                            ("ls", "-l", str(pending_path)),
+                            "inspect the retained handle and intent",
+                        ),
+                    ),
+                ).emit()
+            ]
+        }
 
     if public is None:
         return {
@@ -400,7 +416,17 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
 
     findings: list[dict[str, str]] = []
 
-    if recorded is None:
+    pending_path = home.prospective("secret", "ssh", target["name"]) / pending.DIRECTORY
+    is_pending = home.vault_is_open and pending_path.exists()
+    if is_pending:
+        findings.append(
+            {
+                "level": "problem",
+                "message": pending.guidance(pending_path),
+                "name": "ssh-landing-pending",
+            }
+        )
+    elif recorded is None:
         findings.append(
             {
                 "level": "ok",
@@ -449,7 +475,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
         "requires": [],
         "actions": [],
         "observed": observed,
-        "facts": {"exists": None if recorded is not None else False},
+        "facts": {"exists": None if recorded is not None or is_pending else False},
         "findings": findings,
     }
 

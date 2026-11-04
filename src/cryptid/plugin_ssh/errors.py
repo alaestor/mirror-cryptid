@@ -1,5 +1,5 @@
 class Refused(Exception):
-    """This plugin will not do what was asked, and has changed nothing."""
+    """The operation stopped; any partial enrollment is reported for recovery."""
 
 
 class NotReady(Refused):
