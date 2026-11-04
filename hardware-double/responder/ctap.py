@@ -1,11 +1,6 @@
-"""Stage-one CTAP2 applet double.
+"""Bounded CTAP2 double: Ed25519 credentials, PIN protocol 1, reset, and retries.
 
-The FIDO Alliance's PC/SC transport identifies an authenticator by selecting
-its registered AID.  This stub deliberately implements no CTAP command: it
-only supplies the version advertisement needed to distinguish an unselected
-card from a CTAP-capable one.  ``NFCCTAP_MSG`` belongs to the later responder
-task, after this transport spike proves that libfido2 and ssh-keygen reach the
-applet through PC/SC.
+Presence outcomes are injected by tests, not a model of physical touch or firmware.
 """
 
 from __future__ import annotations
@@ -14,6 +9,7 @@ from dataclasses import dataclass
 from hashlib import sha256
 from hmac import compare_digest, digest as hmac_digest
 from secrets import token_bytes
+from collections.abc import Callable
 
 import cbor2
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -32,6 +28,7 @@ from .apdu import SW_OK, CommandAPDU, response
 _NFCCTAP_MSG = 0x10
 _CTAP_GET_INFO = 0x04
 _CTAP_CLIENT_PIN = 0x06
+_CTAP_RESET = 0x07
 _CTAP_CREDENTIAL_MANAGEMENT = 0x0A
 _CTAP_MAKE_CREDENTIAL = 0x01
 _CTAP_GET_ASSERTION = 0x02
@@ -41,6 +38,10 @@ _CTAP_ERR_INVALID_PARAMETER = b"\x02"
 _CTAP_ERR_INVALID_CBOR = b"\x12"
 _CTAP_ERR_NO_CREDENTIALS = b"\x2e"
 _CTAP_ERR_PIN_INVALID = b"\x31"
+_CTAP_ERR_PIN_BLOCKED = b"\x32"
+_CTAP_ERR_PIN_AUTH_BLOCKED = b"\x34"
+_CTAP_ERR_PIN_NOT_SET = b"\x35"
+_CTAP_ERR_PIN_POLICY = b"\x37"
 _CTAP_ERR_PIN_AUTH_INVALID = b"\x33"
 _CTAP_ERR_PIN_REQUIRED = b"\x36"
 _AAGUID = b"\x00" * 16
@@ -63,15 +64,31 @@ class Credential:
 class CTAPApplet:
     """A selected CTAP applet that answers GetInfo and MakeCredential."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        *,
+        pin: bytes | None = _SIMULATED_PIN,
+        presence: Callable[[], bytes | None] = lambda: None,
+    ) -> None:
         self.credentials: dict[bytes, Credential] = {}
         self.sign_count = 0
         self._key_agreement = generate_private_key(SECP256R1())
         self._pin_token = token_bytes(32)
         self._enumeration: list[object] = []
+        self.pin = pin
+        self.retries = 8
+        self._consecutive_failures = 0
+        self._authorized = False
+        self.presence = presence
 
     def deselect(self) -> None:
-        """The stage-one applet has no session state to discard."""
+        """Applet switching is not a power cycle and does not restore PIN retries."""
+
+    def power_cycle(self) -> None:
+        self._consecutive_failures = 0
+        self._authorized = False
+        self._pin_token = token_bytes(32)
+        self._enumeration = []
 
     def select_response(self) -> bytes:
         """Return the CTAP2 version string advertised by the applet."""
@@ -99,6 +116,17 @@ class CTAPApplet:
             return self._client_pin(payload)
         if command == _CTAP_CREDENTIAL_MANAGEMENT:
             return self._credential_management(payload)
+        if command == _CTAP_RESET:
+            if payload:
+                return self._ctap_error(_CTAP_ERR_INVALID_PARAMETER)
+            if (error := self.presence()) is not None:
+                return self._ctap_error(error)
+            self.credentials.clear()
+            self.pin = None
+            self.retries = 8
+            self.sign_count = 0
+            self.power_cycle()
+            return self._ctap_ok(b"")
 
         return self._ctap_error(_CTAP_ERR_INVALID_COMMAND)
 
@@ -108,7 +136,12 @@ class CTAPApplet:
                 1: ["FIDO_2_0"],
                 2: ["credProtect"],
                 3: _AAGUID,
-                4: {"rk": True, "up": True, "clientPin": True, "credMgmt": True},
+                4: {
+                    "rk": True,
+                    "up": True,
+                    "clientPin": self.pin is not None,
+                    "credMgmt": True,
+                },
                 6: [1],
             },
             canonical=True,
@@ -154,6 +187,9 @@ class CTAPApplet:
         if protection == 3 and not user_verified:
             return self._ctap_error(_CTAP_ERR_PIN_REQUIRED)
         discoverable = options.get("rk", False) is True
+
+        if (error := self.presence()) is not None:
+            return self._ctap_error(error)
 
         private_key = Ed25519PrivateKey.generate()
         public_key = private_key.public_key().public_bytes(
@@ -225,6 +261,8 @@ class CTAPApplet:
         if credential.protection == 3 and not user_verified:
             return self._ctap_error(_CTAP_ERR_PIN_REQUIRED)
 
+        if (error := self.presence()) is not None:
+            return self._ctap_error(error)
         self.sign_count += 1
         auth_data = (
             sha256(rp_id.encode()).digest()
@@ -250,6 +288,8 @@ class CTAPApplet:
             return self._ctap_error(_CTAP_ERR_INVALID_CBOR)
         if protocol != 1:
             return self._ctap_error(_CTAP_ERR_INVALID_PARAMETER)
+        if subcommand == 1:
+            return self._ctap_ok(cbor2.dumps({3: self.retries}, canonical=True))
         if subcommand == 2:
             public = self._key_agreement.public_key().public_numbers()
             key = {
@@ -260,15 +300,58 @@ class CTAPApplet:
                 -3: public.y.to_bytes(32, "big"),
             }
             return self._ctap_ok(cbor2.dumps({1: key}, canonical=True))
-        if subcommand != 5:
+        if subcommand not in (3, 4, 5):
             return self._ctap_error(_CTAP_ERR_INVALID_COMMAND)
+        if subcommand == 3 and self.pin is not None:
+            return self._ctap_error(_CTAP_ERR_PIN_AUTH_INVALID)
+        if subcommand != 3 and self.pin is None:
+            return self._ctap_error(_CTAP_ERR_PIN_NOT_SET)
+        if self.retries == 0:
+            return self._ctap_error(_CTAP_ERR_PIN_BLOCKED)
+        if self._consecutive_failures >= 3:
+            return self._ctap_error(_CTAP_ERR_PIN_AUTH_BLOCKED)
         try:
             shared = self._shared_secret(request[3])
-            pin_hash = self._crypt(shared, request[6], encrypt=False)
+            if subcommand in (3, 4):
+                message = request[5] + (request[6] if subcommand == 4 else b"")
+                if not compare_digest(
+                    request[4], hmac_digest(shared, message, "sha256")[:16]
+                ):
+                    return self._ctap_error(_CTAP_ERR_PIN_AUTH_INVALID)
+                new_pin = self._crypt(shared, request[5], encrypt=False).rstrip(b"\0")
+                if len(new_pin.decode()) < 4 or len(new_pin) > 63 or b"\0" in new_pin:
+                    return self._ctap_error(_CTAP_ERR_PIN_POLICY)
+            pin_hash = (
+                self._crypt(shared, request[6], encrypt=False)
+                if subcommand != 3
+                else None
+            )
         except (KeyError, TypeError, ValueError):
             return self._ctap_error(_CTAP_ERR_INVALID_PARAMETER)
-        if not compare_digest(pin_hash, sha256(_SIMULATED_PIN).digest()[:16]):
-            return self._ctap_error(_CTAP_ERR_PIN_INVALID)
+        if subcommand != 3 and not compare_digest(
+            pin_hash, sha256(self.pin).digest()[:16]
+        ):
+            self.retries -= 1
+            self._consecutive_failures += 1
+            self._authorized = False
+            self._pin_token = token_bytes(32)
+            error = (
+                _CTAP_ERR_PIN_BLOCKED
+                if self.retries == 0
+                else (
+                    _CTAP_ERR_PIN_AUTH_BLOCKED
+                    if self._consecutive_failures >= 3
+                    else _CTAP_ERR_PIN_INVALID
+                )
+            )
+            return self._ctap_error(error)
+        self.retries = 8
+        self._consecutive_failures = 0
+        if subcommand in (3, 4):
+            self.pin = new_pin
+            self.power_cycle()
+            return self._ctap_ok(b"")
+        self._authorized = True
         token = self._crypt(shared, self._pin_token, encrypt=True)
         return self._ctap_ok(cbor2.dumps({2: token}, canonical=True))
 
@@ -318,7 +401,7 @@ class CTAPApplet:
     def _valid_management_auth(self, request: dict[object, object]) -> bool:
         protocol = request.get(3)
         supplied = request.get(4)
-        if protocol != 1 or not isinstance(supplied, bytes):
+        if not self._authorized or protocol != 1 or not isinstance(supplied, bytes):
             return False
         data = bytes([request[1]])
         if request.get(2) is not None:
@@ -329,7 +412,7 @@ class CTAPApplet:
     def _valid_pin_auth(
         self, protocol: object, supplied: object, client_data_hash: bytes
     ) -> bool:
-        if protocol != 1 or not isinstance(supplied, bytes):
+        if not self._authorized or protocol != 1 or not isinstance(supplied, bytes):
             return False
         expected = hmac_digest(self._pin_token, client_data_hash, "sha256")[:16]
         return compare_digest(supplied, expected)

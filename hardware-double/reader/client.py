@@ -94,7 +94,7 @@ class Card:
         self.openpgp.deselect()
         self.piv.deselect()
         self.otp.deselect()
-        self.ctap.deselect()
+        self.ctap.power_cycle()
         self.selected = None
         self._chain_header = None
         self._chain_data = b""

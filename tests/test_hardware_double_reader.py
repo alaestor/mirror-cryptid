@@ -62,7 +62,7 @@ def _ctap(card, command, request):
     return card.handle(bytes([0x80, 0x10, 0x00, 0x00, len(payload)]) + payload)
 
 
-def _pin_token(card):
+def _pin_request(card, pin=b"123456", subcommand=5, new_pin=None):
     agreement_reply = _ctap(card, 0x06, {1: 1, 2: 2})
     authenticator_key = cbor2.loads(agreement_reply[1:-2])[1]
     client_private = generate_private_key(SECP256R1())
@@ -73,10 +73,10 @@ def _pin_token(card):
     )
     shared = sha256(client_private.exchange(ECDH(), peer)).digest()
     encryptor = Cipher(algorithms.AES(shared), modes.CBC(b"\x00" * 16)).encryptor()
-    pin_hash_enc = encryptor.update(sha256(b"123456").digest()[:16])
+    pin_hash_enc = encryptor.update(sha256(pin).digest()[:16])
     request = {
         1: 1,
-        2: 5,
+        2: subcommand,
         3: {
             1: 2,
             3: -25,
@@ -86,6 +86,20 @@ def _pin_token(card):
         },
         6: pin_hash_enc,
     }
+    if new_pin is not None:
+        encryptor = Cipher(algorithms.AES(shared), modes.CBC(b"\x00" * 16)).encryptor()
+        request[5] = encryptor.update(new_pin.ljust(64, b"\0"))
+        message = request[5]
+        if subcommand == 3:
+            del request[6]
+        else:
+            message += request[6]
+        request[4] = hmac_digest(shared, message, "sha256")[:16]
+    return request, shared
+
+
+def _pin_token(card, pin=b"123456"):
+    request, shared = _pin_request(card, pin)
     token_enc = cbor2.loads(_ctap(card, 0x06, request)[1:-2])[2]
     decryptor = Cipher(algorithms.AES(shared), modes.CBC(b"\x00" * 16)).decryptor()
     return decryptor.update(token_enc)
