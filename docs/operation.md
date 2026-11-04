@@ -24,6 +24,13 @@ artifact. A history with duplicate numbers is refused. Preserve a copy and resol
 intended order before renumbering; do not use timestamps alone to guess that order.
 Numbers in separate artifacts are independent.
 
+Private and public halves carry the same `operation` identity in their metadata.
+Each directory rename is atomic, but publishing the two halves is not one atomic
+operation. If interrupted between them, apply can derive the missing public half
+from the preserved private material without minting another key. Legacy pairs without
+operation identities are matched by timestamp only when that second is unambiguous
+in both histories.
+
 Publication uses an atomic directory rename. It does not promise power-loss durability
 through filesystem synchronization. Keep independent recovery copies.
 

@@ -179,8 +179,12 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
     written = generations.now()
 
     with (
-        generations.stage(secret_box, written=written) as staged_secret,
-        generations.stage(public_box, written=written) as staged_public,
+        generations.stage(
+            secret_box, written=written, operation=generations.operation_id()
+        ) as staged_secret,
+        generations.stage(
+            public_box, written=written, operation=staged_secret.metadata.operation
+        ) as staged_public,
     ):
         handle = staged_secret.path / PRIVATE
         tool.run(

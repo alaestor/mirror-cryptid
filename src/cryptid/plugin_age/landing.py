@@ -327,8 +327,16 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         observed = decision["observed"]
         written = generations.now()
         with (
-            generations.stage(decision["secret_box"], written=written) as staged_secret,
-            generations.stage(decision["public_box"], written=written) as staged_public,
+            generations.stage(
+                decision["secret_box"],
+                written=written,
+                operation=generations.operation_id(),
+            ) as staged_secret,
+            generations.stage(
+                decision["public_box"],
+                written=written,
+                operation=staged_secret.metadata.operation,
+            ) as staged_public,
         ):
             (staged_secret.path / STUB).write_text(observed["identity"] + "\n")
             (staged_public.path / RECIPIENT).write_text(observed["recipient"] + "\n")
@@ -363,7 +371,9 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
     management_key = _secret(request, device, "management-key")
     pin = _secret(request, device, "pin")
 
-    with generations.stage(decision["secret_box"]) as staged_secret:
+    with generations.stage(
+        decision["secret_box"], operation=generations.operation_id()
+    ) as staged_secret:
         pubkey_path = staged_secret.path / "pubkey.pem"
         pem = tool.run_stdin(
             keys_command(
@@ -430,7 +440,9 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         (staged_secret.path / STUB).write_text(stub + "\n")
         minted = staged_secret.commit()
 
-    with generations.stage(decision["public_box"]) as staged_public:
+    with generations.stage(
+        decision["public_box"], operation=minted.metadata().operation
+    ) as staged_public:
         (staged_public.path / RECIPIENT).write_text(observed["recipient"] + "\n")
         published = staged_public.commit()
 

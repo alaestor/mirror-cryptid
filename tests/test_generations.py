@@ -230,6 +230,29 @@ class Orphaned(unittest.TestCase):
     def test_neither_half_existing_is_not_orphaned(self):
         self.assertIsNone(generations.orphaned(self.secret, self.public))
 
+    def test_same_second_split_commit_does_not_match_an_older_pair(self):
+        written = "20250101T000000"
+        for box in (self.secret, self.public):
+            with generations.stage(box, written=written, operation="first"):
+                pass
+        with generations.stage(
+            self.secret, written=written, operation="second"
+        ) as staged:
+            pass
+        self.assertEqual(
+            generations.orphaned(self.secret, self.public), staged.generation
+        )
+        with generations.stage(self.public, written=written, operation="second"):
+            pass
+        self.assertIsNone(generations.orphaned(self.secret, self.public))
+
+    def test_ambiguous_legacy_timestamp_is_not_a_publication_identity(self):
+        written = "20250101T000000"
+        self.stage(self.secret, written)
+        self.stage(self.public, written)
+        newest = self.stage(self.secret, written)
+        self.assertEqual(generations.orphaned(self.secret, self.public), newest)
+
     def test_a_whole_pair_is_not_orphaned(self):
         self.stage(self.secret, "20250101T000000")
         self.stage(self.public, "20250101T000000")

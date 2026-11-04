@@ -182,7 +182,9 @@ def _recover_public(
     """Complete a pair whose private generation committed before its public one."""
     private = orphan.path / PRIVATE
 
-    with generations.stage(public, written=orphan.written) as staged_public:
+    with generations.stage(
+        public, written=orphan.written, operation=orphan.metadata().operation
+    ) as staged_public:
         derived = tool.run(mint.mint(private, algorithm, name)[1]).decode().strip()
         split = scope.fields(derived)
         if split is None:
@@ -256,8 +258,12 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         written = generations.now()
 
         with (
-            generations.stage(secret, written=written) as staged_secret,
-            generations.stage(public, written=written) as staged_public,
+            generations.stage(
+                secret, written=written, operation=generations.operation_id()
+            ) as staged_secret,
+            generations.stage(
+                public, written=written, operation=staged_secret.metadata.operation
+            ) as staged_public,
         ):
             private = staged_secret.path / PRIVATE
             generate, derive, _discard = mint.mint(

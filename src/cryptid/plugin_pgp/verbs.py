@@ -300,7 +300,9 @@ def _recover_certificate(
         tool_home = work / "sq-home"
         tool_home.mkdir()
 
-        with generations.stage(public, written=orphan.written) as staged_public:
+        with generations.stage(
+            public, written=orphan.written, operation=orphan.metadata().operation
+        ) as staged_public:
             certificate = staged_public.path / CERT
             tool.run(mint.strip_secret(tool_home, key, certificate))
 
@@ -370,8 +372,12 @@ def _apply_primary(
         written = generations.now()
 
         with (
-            generations.stage(secret, written=written) as staged_secret,
-            generations.stage(public, written=written) as staged_public,
+            generations.stage(
+                secret, written=written, operation=generations.operation_id()
+            ) as staged_secret,
+            generations.stage(
+                public, written=written, operation=staged_secret.metadata.operation
+            ) as staged_public,
         ):
             key = staged_secret.path / KEY
             certificate = staged_public.path / CERT
@@ -457,8 +463,12 @@ def _apply_subkey(
         written = generations.now()
 
         with (
-            generations.stage(secret, written=written) as staged_secret,
-            generations.stage(public, written=written) as staged_public,
+            generations.stage(
+                secret, written=written, operation=generations.operation_id()
+            ) as staged_secret,
+            generations.stage(
+                public, written=written, operation=staged_secret.metadata.operation
+            ) as staged_public,
         ):
             key = staged_secret.path / KEY
             certificate = staged_public.path / CERT

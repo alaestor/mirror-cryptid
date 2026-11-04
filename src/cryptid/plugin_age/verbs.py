@@ -183,7 +183,9 @@ def _recover_recipient(
     with tempfile.TemporaryDirectory(prefix="cryptid-age.") as scratch:
         scope.gate(Path(scratch))
 
-        with generations.stage(public, written=orphan.written) as staged_public:
+        with generations.stage(
+            public, written=orphan.written, operation=orphan.metadata().operation
+        ) as staged_public:
             recipient_file = staged_public.path / RECIPIENT
             tool.run(mint.mint(identity, recipient_file, attributes["algorithm"])[1])
 
@@ -261,8 +263,12 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         written = generations.now()
 
         with (
-            generations.stage(secret, written=written) as staged_secret,
-            generations.stage(public, written=written) as staged_public,
+            generations.stage(
+                secret, written=written, operation=generations.operation_id()
+            ) as staged_secret,
+            generations.stage(
+                public, written=written, operation=staged_secret.metadata.operation
+            ) as staged_public,
         ):
             identity = staged_secret.path / IDENTITY
             recipient_file = staged_public.path / RECIPIENT

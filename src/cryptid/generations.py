@@ -2,6 +2,7 @@
 
 import re
 import shutil
+import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -26,6 +27,10 @@ def now() -> str:
     return datetime.now(UTC).strftime(TIMESTAMP)
 
 
+def operation_id() -> str:
+    return uuid.uuid4().hex
+
+
 @dataclass(frozen=True)
 class Metadata:
     """What the directory cannot say for itself, and nothing more.
@@ -39,11 +44,14 @@ class Metadata:
 
     created: str
     deployed: str | None = None
+    operation: str | None = None
 
     def render(self) -> str:
         lines = [f"created: {self.created}"]
         if self.deployed is not None:
             lines.append(f"deployed: {self.deployed}")
+        if self.operation is not None:
+            lines.append(f"operation: {self.operation}")
         return "".join(f"{line}\n" for line in lines)
 
     @classmethod
@@ -59,7 +67,7 @@ class Metadata:
                 raise Refused(f"metadata line is not 'key: value': {line!r}")
 
             key = key.strip()
-            if key not in ("created", "deployed"):
+            if key not in ("created", "deployed", "operation"):
                 raise Refused(f"metadata carries an unknown field '{key}'")
 
             fields[key] = value.strip()
@@ -145,19 +153,28 @@ def orphaned(secret: Path, public: Path) -> Generation | None:
     the pair is whole, or when neither half exists yet and a caller's normal generative
     path applies.
 
-    Matched by `written`, the timestamp both halves of one `apply` stage under -- not by
-    number, which each half counts independently.
+    New pairs share an operation identity in metadata. Legacy timestamp pairs are
+    accepted only if neither history contains another generation in that second.
     """
     secret_generation = current(secret)
     if secret_generation is None:
         return None
 
     public_generation = current(public)
-    if (
-        public_generation is not None
-        and public_generation.written == secret_generation.written
-    ):
-        return None
+    if public_generation is not None:
+        secret_id = secret_generation.metadata().operation
+        public_id = public_generation.metadata().operation
+        if secret_id is not None or public_id is not None:
+            return (
+                None
+                if secret_id is not None and secret_id == public_id
+                else secret_generation
+            )
+        if public_generation.written == secret_generation.written and all(
+            sum(item.written == secret_generation.written for item in read(box)) == 1
+            for box in (secret, public)
+        ):
+            return None
 
     return secret_generation
 
@@ -197,6 +214,7 @@ def stage(
     artifact: Path,
     metadata: Metadata | None = None,
     written: str | None = None,
+    operation: str | None = None,
 ) -> Iterator[Staging]:
     """Build a generation in a temporary area beside its destination, then commit it.
 
@@ -210,7 +228,9 @@ def stage(
         path=artifact / f"{written}@{number}{STAGING}",
         written=written,
         number=number,
-        metadata=Metadata(created=written) if metadata is None else metadata,
+        metadata=Metadata(created=written, operation=operation)
+        if metadata is None
+        else metadata,
     )
 
     # `mkdir(parents=True)` may create ancestors that did not exist before this call —
