@@ -12,6 +12,7 @@ file runnable outside that check and is the same shape by construction.
 """
 
 import copy
+import base64
 import json
 import os
 import shlex
@@ -1263,11 +1264,63 @@ class Mechanism(Plugin):
 
         self.assertEqual(answered["result"], "failed")
 
-    def test_proof_proves_the_certificate_by_fingerprint(self):
+    def test_proof_validates_revocation_with_a_public_consumer(self):
         self.run_verb("apply", "revoked")
         answered = self.run_verb("proof", "revoked")
 
         self.assertEqual(answered["result"], "proved")
+
+    def test_ordinary_matching_certificate_is_not_a_revocation(self):
+        self.run_verb("apply", "revoked")
+        certificate = generations.current(
+            self.home.artifact("public", "pgp", "alice/primary")
+        )
+        shutil.copyfile(
+            certificate.path / plugin_pgp.constants.CERT,
+            self.revoked().path / plugin_pgp.constants.REVOCATION,
+        )
+        self.assertEqual(self.run_verb("proof", "revoked")["result"], "failed")
+
+    def test_a_damaged_revocation_signature_does_not_prove(self):
+        self.run_verb("apply", "revoked")
+        candidate = self.revoked().path / plugin_pgp.constants.REVOCATION
+        body = candidate.read_text().split("\n\n", 1)[1].split("-----END", 1)[0]
+        data = bytearray(
+            base64.b64decode(
+                "".join(line for line in body.splitlines() if not line.startswith("="))
+            )
+        )
+        # sq's revocation consists of the primary public packet and its revocation
+        # signature. Alter the signature, keeping the fingerprint and packet framing.
+        data[-1] ^= 1
+        candidate.write_bytes(data)
+        self.assertEqual(self.run_verb("proof", "revoked")["result"], "failed")
+
+    def test_another_keys_genuine_revocation_does_not_prove(self):
+        self.run_verb("apply", "revoked")
+        self.schema["credentials"]["alice/other"] = credential(
+            "Other <other@example.org>"
+        )
+        self.run_verb("apply", "alice/other")
+        key = generations.current(self.home.artifact("secret", "pgp", "alice/other"))
+        candidate = self.revoked().path / plugin_pgp.constants.REVOCATION
+        candidate.unlink()
+        plugin_pgp.tool.run(
+            [
+                "sq",
+                "key",
+                "revoke",
+                "--cert-file",
+                str(key.path / plugin_pgp.constants.KEY),
+                "--reason",
+                "unspecified",
+                "--message",
+                "",
+                "--output",
+                str(candidate),
+            ]
+        )
+        self.assertEqual(self.run_verb("proof", "revoked")["result"], "failed")
 
     def test_export_names_material_and_its_fingerprint(self):
         exported = self.run_verb("export", "revoked")

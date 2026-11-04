@@ -1,6 +1,7 @@
 """`pgp-revoke`: pre-generating a certification primary's revocation."""
 
 import json
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -51,7 +52,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                 "kind": "generative",
                 "summary": (
                     f"revoke '{config['material']}' as {REVOCATION}, proved by "
-                    "inspecting the certificate against its fingerprint before it commits"
+                    "checking its identity and validated revocation in an isolated public keyring"
                 ),
             }
         ],
@@ -183,9 +184,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def _proof(revoked: Path, home: Home, config: dict[str, Any]) -> tuple[bool, str, str]:
-    """Inspect the revocation certificate and compare its fingerprint against `material`'s
-    own certificate -- touchless, since both are public facts and neither needs the vault.
-    """
+    """Require both the intended identity and a consumer-validated primary revocation."""
     try:
         certificate = outputs.current_certificate(
             home, config["material"], "there is nothing to compare against"
@@ -193,10 +192,15 @@ def _proof(revoked: Path, home: Home, config: dict[str, Any]) -> tuple[bool, str
     except Refused as error:
         return False, str(error), ""
 
-    material = outputs.inspect(certificate)
-    observed = outputs.inspect(revoked)
+    try:
+        material = outputs.inspect(certificate)
+        observed = outputs.inspect(revoked)
+    except Refused as error:
+        return False, str(error), ""
 
-    if observed.get("fingerprint") != material.get("fingerprint"):
+    if not material.get("fingerprint") or observed.get("fingerprint") != material.get(
+        "fingerprint"
+    ):
         return (
             False,
             (
@@ -206,11 +210,70 @@ def _proof(revoked: Path, home: Home, config: dict[str, Any]) -> tuple[bool, str
             "",
         )
 
-    return True, "fingerprint matches", material["fingerprint"]
+    fingerprint = material["fingerprint"]
+    try:
+        with tempfile.TemporaryDirectory(prefix="cryptid-revoke.") as scratch:
+            work = Path(scratch)
+            sq_home = work / "sq"
+            sq_home.mkdir(mode=0o700)
+            gpg_home = work / "gpg"
+            gpg_home.mkdir(mode=0o700)
+            flags = ("--no-options", "--no-autostart", "--no-auto-key-retrieve")
+            # The cert store exports public packets only. A bare revocation needs
+            # the original certificate's bindings before a consumer can import it.
+            for index, source in enumerate((certificate, revoked)):
+                tool.sq(sq_home, "cert", "import", str(source))
+                public = work / f"public-{index}.pgp"
+                tool.sq(
+                    sq_home,
+                    "cert",
+                    "export",
+                    "--cert",
+                    fingerprint,
+                    "--output",
+                    str(public),
+                )
+                tool.gpg(gpg_home, *flags, "--import", str(public))
+                if index == 0:
+                    baseline = tool.gpg(
+                        gpg_home, *flags, "--with-colons", "--list-keys", fingerprint
+                    )
+                    if _is_revoked(baseline, fingerprint):
+                        return (
+                            False,
+                            "the reference certificate is already revoked; cannot attribute revocation to the candidate",
+                            fingerprint,
+                        )
+            listed = tool.gpg(
+                gpg_home, *flags, "--with-colons", "--list-keys", fingerprint
+            )
+    except Refused as error:
+        return False, f"revocation consumer check failed: {error}", fingerprint
+
+    if _is_revoked(listed, fingerprint):
+        return True, "GnuPG validates the intended primary key as revoked", fingerprint
+    return (
+        False,
+        "the candidate does not contain a validated revocation of the intended primary key",
+        fingerprint,
+    )
+
+
+def _is_revoked(listed: str, fingerprint: str) -> bool:
+    validity = None
+    for line in listed.splitlines():
+        fields = line.split(":")
+        if fields[0] == "pub":
+            validity = fields[1]
+        elif fields[0] == "sub":
+            validity = None
+        elif fields[0] == "fpr" and len(fields) > 9 and fields[9] == fingerprint:
+            return validity == "r"
+    return False
 
 
 def proof(request: dict[str, Any]) -> dict[str, Any]:
-    """Prove the revocation certificate by fingerprint match against `material`."""
+    """Prove that a public consumer validates the intended primary key as revoked."""
     target = request["target"]
     config = target["attributes"]["config"]
     home = outputs.home_of(request)
