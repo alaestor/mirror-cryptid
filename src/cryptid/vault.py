@@ -174,10 +174,19 @@ class Status:
     is_open: bool
     container: Path | None
     private: Path | None = None
+    attached: bool = False
+    pending: Path | None = None
 
     def describe(self) -> str:
         if self.is_open:
             return f"{self.provider}: open at {self.private}"
+        if self.attached:
+            return f"{self.provider}: attached but unmounted; run vault close"
+        if self.pending is not None:
+            return (
+                f"{self.provider}: pending publication ({self.pending}); "
+                "run vault close"
+            )
         if self.container is None:
             return f"{self.provider}: no vault has been initialized"
         return f"{self.provider}: closed ({self.container})"

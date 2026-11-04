@@ -124,21 +124,36 @@ class Luks(Vault):
         if self.status().is_open:
             raise VaultError("the vault is already open")
 
+        self.require_closed_image()
+
         self.needs_root("open a vault")
 
         # A mutable copy of the current generation, never the generation itself -- see
         # `self.working`.
-        self.working.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(current.path / self.filename, self.working)
+        self.working.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with self.working.open("xb") as destination:
+            with (current.path / self.filename).open("rb") as source:
+                shutil.copyfileobj(source, destination)
 
+        attached = False
         try:
             self.attach(self.working, passphrase)
+            attached = True
             self.home.private.mkdir(mode=0o700, exist_ok=True)
             self.run(["mount", str(self.device), str(self.home.private)])
         except BaseException:
-            self.detach()
-            self.working.unlink(missing_ok=True)
+            if attached:
+                self.detach()
+            # An interrupted attach or mount may have changed the image. Only an
+            # explicit close may publish and remove it, never a subsequent open.
             raise
+
+    def require_closed_image(self) -> None:
+        if self.working.exists() or self.device.exists() or self.is_mounted():
+            raise VaultError(
+                f"vault has pending or attached state; run vault close before opening "
+                f"or rekeying; working image preserved at {self.working}"
+            )
 
     def close(self) -> None:
         """Tear down whatever is actually there, including a half-open vault.
@@ -183,6 +198,8 @@ class Luks(Vault):
             is_open=mounted,
             container=current.path / self.filename if current is not None else None,
             private=self.home.private if mounted else None,
+            attached=self.device.exists(),
+            pending=self.working if self.working.exists() else None,
         )
 
     def is_mounted(self) -> bool:
@@ -210,6 +227,8 @@ class Luks(Vault):
 
         if self.status().is_open:
             raise VaultError("close the vault before changing its passphrase")
+
+        self.require_closed_image()
 
         def seal(destination: Path) -> None:
             shutil.copyfile(current.path / self.filename, destination)

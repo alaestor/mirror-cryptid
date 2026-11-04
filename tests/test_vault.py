@@ -332,6 +332,58 @@ class Lifecycle(Backed):
         self.assertEqual(len(self.vault.generations), before + 1)
         self.assertFalse(self.vault.working.exists())
 
+    def test_failed_close_refuses_open_and_rekey_until_publication_completes(self):
+        self.existing_container(b"old")
+        self.vault.open("hunter2")
+        self.vault.working.write_bytes(b"new secrets")
+        with patch.object(
+            self.vault, "publish", side_effect=vault.VaultError("disk full")
+        ):
+            with self.assertRaises(vault.VaultError):
+                self.vault.close()
+
+        calls = len(self.machine.calls)
+        for action in (
+            lambda: self.vault.open("hunter2"),
+            lambda: self.vault.rekey("hunter2", "replacement"),
+        ):
+            with self.assertRaisesRegex(vault.VaultError, "close"):
+                action()
+            self.assertEqual(self.vault.working.read_bytes(), b"new secrets")
+            self.assertEqual(self.vault.container.read_bytes(), b"old")
+        self.assertEqual(len(self.machine.calls), calls)
+        self.assertIn("pending publication", self.vault.status().describe())
+
+        self.vault.close()
+        self.assertEqual(self.vault.container.read_bytes(), b"new secrets")
+        self.vault.open("hunter2")
+        self.assertEqual(self.vault.working.read_bytes(), b"new secrets")
+
+    def test_failed_mount_preserves_working_image_for_explicit_close(self):
+        self.existing_container(b"old")
+
+        def refuse(argv, input=None, capture_output=False):
+            if argv[0] == "mount":
+                self.vault.working.write_bytes(b"possibly changed")
+                return subprocess.CompletedProcess(argv, 1, b"", b"interrupted")
+            return self.machine.run(argv, input, capture_output)
+
+        with patch("cryptid.luks.subprocess.run", refuse):
+            with self.assertRaises(vault.VaultError):
+                self.vault.open("hunter2")
+        self.assertEqual(self.vault.working.read_bytes(), b"possibly changed")
+        with self.assertRaises(vault.VaultError):
+            self.vault.open("hunter2")
+        self.vault.close()
+        self.assertEqual(self.vault.container.read_bytes(), b"possibly changed")
+
+    def test_attached_unmounted_state_refuses_rekey(self):
+        self.existing_container()
+        self.vault.attach(self.vault.working, "hunter2")
+        self.assertIn("attached but unmounted", self.vault.status().describe())
+        with self.assertRaises(vault.VaultError):
+            self.vault.rekey("hunter2", "replacement")
+
     def test_a_vault_opened_by_one_instance_closes_from_another(self):
         """LUKS needs no remembered secret, so this was never broken — pinned so the age
         backend's catching up has a same-shaped test on both backends."""
