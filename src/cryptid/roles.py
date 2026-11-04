@@ -55,6 +55,10 @@ def current(artifact: Path) -> dict[str, str] | None:
     generation that exists and does not hold the role being asked for. The caller decides
     what to do about each, because the two have different remedies.
     """
+    if (artifact / ".pending").exists():
+        raise Refused(
+            f"pending hardware state at {artifact / '.pending'}; do not authenticate until reconciled"
+        )
     generation = generations.current(artifact)
 
     if generation is None:

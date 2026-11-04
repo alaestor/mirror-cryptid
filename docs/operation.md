@@ -34,6 +34,32 @@ in both histories.
 Publication uses an atomic directory rename. It does not promise power-loss durability
 through filesystem synchronization. Keep independent recovery copies.
 
+## Interrupted applet provisioning
+
+Before changing an applet, Cryptid saves `.pending/current.env`,
+`.pending/candidate.env`, and `.pending/operation.json` in that applet's private
+artifact directory. These are ordinary private files. Saved candidates are not
+confirmed current values. Each reset or role change is recorded as `saved`,
+`attempted`, then `confirmed` only after its command succeeds.
+
+If an operation stops, preserve all three files and the previous generations.
+`attempted` means the device outcome is uncertain, even when a command reported an
+error. Do not retry apply, reset as rollback, or try both PINs. Probe reports pending
+state, and consumers refuse to authenticate with stored values until it is resolved.
+
+Use the record to identify the physical serial, applet, and exact unfinished step.
+For a role never attempted, the previous value remains in force. For a confirmed
+role, the candidate is in force. A confirmed reset establishes only that applet's
+factory state. Establish an attempted step's outcome independently before any
+further authentication; if that is impossible, stop and plan recovery rather than
+spend retry attempts guessing. Complete only the remaining native operations and
+mark their steps confirmed after successful execution. Never mark a saved value
+confirmed merely because its file exists.
+
+When every step is confirmed, a narrow apply of the device-secret target finishes
+local publication without touching the hardware. This also resumes a failed local
+publication after successful hardware changes. It does not rotate the applet again.
+
 ## Rehearse first
 
 Before provisioning a token, rehearse the schema on the hardware double from a checkout:

@@ -10,6 +10,7 @@ its per-device materialization, and `plan`/`apply` for a `deviceSecrets` target'
 provisioning and for a `materializations` target.
 """
 
+import copy
 import io
 import json
 import os
@@ -21,8 +22,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 from cryptid import generations, roles
-from cryptid.home import Home
-from cryptid.plugin_yubikey import cli, provision, scope, tool, verbs
+from cryptid.home import Home, Refused as LayoutRefused
+from cryptid.plugin_yubikey import cli, pending, provision, scope, tool, verbs
 from cryptid.plugin_yubikey.errors import Refused
 
 
@@ -320,6 +321,150 @@ def deliver(text: str) -> int:
 
 
 class PlanAndApply(unittest.TestCase):
+    def test_each_uncertain_step_preserves_candidates_and_blocks_the_next_authentication(
+        self,
+    ):
+        for applet, rotation in (
+            (applet, rotation)
+            for applet in ("openpgp", "piv")
+            for rotation in (False, True)
+        ):
+            old = (
+                {"admin": "12345678", "user": "123456"}
+                if applet == "openpgp"
+                else {"pin": "123456", "puk": "12345678", "management-key": "01" * 24}
+            )
+            new = (
+                {"admin": "87654321", "user": "654321"}
+                if applet == "openpgp"
+                else {"pin": "654321", "puk": "87654321", "management-key": "02" * 24}
+            )
+            for fail_at in range(len(new) + (not rotation)):
+                for changed_before_failure in (False, True):
+                    with (
+                        self.subTest(
+                            rotation=rotation,
+                            fail_at=fail_at,
+                            changed=changed_before_failure,
+                        ),
+                        tempfile.TemporaryDirectory() as directory,
+                    ):
+                        home = Home(Path(directory))
+                        home.create()
+                        home.private.mkdir()
+                        artifact = scope.device_secret_artifact(
+                            home, "yubikey-primary", applet
+                        )
+                        if rotation:
+                            with generations.stage(artifact) as staged:
+                                (staged.path / roles.FILE).write_text(roles.render(old))
+                        previous = generations.current(artifact)
+                        hardware = dict(old)
+                        labels = sorted(new) if rotation else ["reset", *sorted(new)]
+
+                        def make_step(index, label):
+                            def step():
+                                if index == fail_at and not changed_before_failure:
+                                    raise Refused("injected before mutation")
+                                if label == "reset":
+                                    hardware.clear()
+                                else:
+                                    hardware[label] = new[label]
+                                if index == fail_at:
+                                    raise Refused("injected after mutation")
+
+                            return step
+
+                        steps = [make_step(i, label) for i, label in enumerate(labels)]
+                        request = self.request(
+                            **{
+                                f"new-pin:yubikey-primary.{applet}.{role}": deliver(
+                                    value
+                                )
+                                for role, value in new.items()
+                            },
+                            **(
+                                {
+                                    f"pin:yubikey-primary.{applet}.{role}": deliver(
+                                        value
+                                    )
+                                    for role, value in old.items()
+                                }
+                                if rotation
+                                else {}
+                            ),
+                        )
+                        request["target"] = copy.deepcopy(self.target)
+                        request["target"]["attributes"]["applet"] = applet
+                        request["target"]["attributes"]["pins"] = {
+                            role: {"prompt": True} for role in new
+                        }
+                        request["home"]["root"] = str(home.root)
+                        with (
+                            patch.object(
+                                provision, "resolve_identifier", return_value="1"
+                            ),
+                            patch.object(
+                                provision,
+                                "rotation_commands" if rotation else "commands",
+                                return_value=steps,
+                            ) as commands,
+                        ):
+                            with self.assertRaisesRegex(Refused, "uncertain"):
+                                verbs.apply(request)
+                            after = dict(hardware)
+                            self.assertEqual(generations.current(artifact), previous)
+                            self.assertEqual(
+                                roles.parse(
+                                    (artifact / ".pending/candidate.env").read_text()
+                                ),
+                                new,
+                            )
+                            record = json.loads(
+                                (artifact / ".pending/operation.json").read_text()
+                            )
+                            self.assertEqual(
+                                record["steps"][labels[fail_at]], "attempted"
+                            )
+                            for action in (verbs.plan, verbs.apply):
+                                with self.assertRaisesRegex(
+                                    Refused, "stop before authenticating"
+                                ):
+                                    action(request)
+                            self.assertEqual(hardware, after)
+                            commands.assert_called_once()
+                            self.assertIsNone(verbs.probe(request)["facts"]["exists"])
+                            with self.assertRaises(LayoutRefused):
+                                roles.current(artifact)
+
+    def test_confirmed_pending_values_resume_publication_without_repeating_hardware(
+        self,
+    ):
+        self.home.private.mkdir()
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        values = {"admin": "12345678", "user": "123456"}
+        request = self.request(
+            **{
+                f"new-pin:yubikey-primary.openpgp.{role}": deliver(value)
+                for role, value in values.items()
+            }
+        )
+        steps = [lambda: None] * 3
+        with (
+            patch.object(provision, "resolve_identifier", return_value="1"),
+            patch.object(provision, "commands", return_value=steps) as commands,
+        ):
+            with patch.object(pending, "finish", side_effect=OSError("disk full")):
+                with self.assertRaises(OSError):
+                    verbs.apply(request)
+            self.assertEqual(
+                verbs.plan(self.request())["actions"][0]["kind"], "derived"
+            )
+            verbs.apply(self.request())
+            commands.assert_called_once()
+        self.assertEqual(roles.current(artifact), values)
+        self.assertFalse((artifact / ".pending").exists())
+
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)

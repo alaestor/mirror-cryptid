@@ -7,7 +7,7 @@ from typing import Any
 from .. import generations, plugins, roles
 from ..home import Home
 from ..manual import Command, Step
-from . import provision, scope, tool
+from . import pending, provision, scope, tool
 from .constants import APPLETS, MATERIALIZATION_HEADER, OPENPGP, PIV, PIN_CONSTRAINTS
 from .errors import Refused
 
@@ -174,6 +174,18 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     device, applet, attributes = _device_and_applet(request["target"])
     names = sorted(attributes.get("pins", {}))
     home = Home(Path(request["home"]["root"]))
+    _refuse_a_shut_vault(home)
+    artifact = scope.device_secret_artifact(home, device, applet)
+    if pending.load(artifact, attributes.get("serial"), applet) is not None:
+        return {
+            "requires": ["vault-unlocked"],
+            "actions": [
+                {
+                    "kind": "derived",
+                    "summary": f"publish confirmed {device}.{applet} values without hardware changes",
+                }
+            ],
+        }
     identifier = _identifier(applet, attributes)
 
     if _is_rotation(home, device, applet, names):
@@ -228,8 +240,19 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     if not home.vault_is_open:
         raise Refused("the vault is closed; a device secret has nowhere to go")
 
-    rotation = _is_rotation(home, device, applet, names)
     artifact = scope.device_secret_artifact(home, device, applet)
+    if pending.load(artifact, attributes.get("serial"), applet) is not None:
+        minted = pending.finish(artifact)
+        return {
+            "requires": [],
+            "actions": [
+                {
+                    "kind": "derived",
+                    "summary": f"published confirmed {device}.{applet} as {minted.name}; no hardware changes",
+                }
+            ],
+        }
+    rotation = _is_rotation(home, device, applet, names)
     identifier = _identifier(applet, attributes)
     delivered = request.get("secrets", {})
     new_values: dict[str, str] = {}
@@ -264,21 +287,37 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 
             current_values[role] = read_secret(delivered[key])
 
-    with generations.stage(artifact) as staged:
-        (staged.path / roles.FILE).write_text(roles.render(new_values))
-        minted = staged.commit()
-
-    # The generation above is committed -- the token has not been touched yet. Only now
     if rotation:
-        for step in provision.rotation_commands(
+        steps = provision.rotation_commands(
             applet, identifier, current_values, new_values
-        ):
-            step()
-        summary = f"rotated {device}.{applet} as {minted.name}"
+        )
+        labels = names
     else:
-        for step in provision.commands(applet, identifier, new_values):
+        steps = provision.commands(applet, identifier, new_values)
+        labels = ["reset", *names]
+    directory, record = pending.start(
+        artifact,
+        attributes["serial"],
+        applet,
+        labels,
+        roles.current(artifact) or {},
+        new_values,
+    )
+    for label, step in zip(labels, steps, strict=True):
+        record["steps"][label] = "attempted"
+        pending.write(directory, record)
+        try:
             step()
-        summary = f"provisioned {device}.{applet} as {minted.name}"
+        except BaseException as error:
+            raise Refused(
+                f"{device}.{applet} step {label} has an uncertain outcome; preserved current and candidate values at {directory}; do not retry or guess PINs"
+            ) from error
+        record["steps"][label] = "confirmed"
+        pending.write(directory, record)
+    minted = pending.finish(artifact)
+    summary = (
+        f"{'rotated' if rotation else 'provisioned'} {device}.{applet} as {minted.name}"
+    )
 
     return {
         "requires": [],
@@ -299,6 +338,21 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     box = home.prospective("secret", "yubikey", f"{device}/{applet}")
 
     observed: dict[str, Any] = {"generation": None, "roles": None}
+
+    if home.vault_is_open and (box / pending.DIRECTORY).exists():
+        return {
+            "requires": [],
+            "actions": [],
+            "observed": {"pending": str(box / pending.DIRECTORY)},
+            "facts": {"exists": None},
+            "findings": [
+                {
+                    "level": "problem",
+                    "name": "yubikey-provision-matches",
+                    "message": f"{device}.{applet} has pending hardware state; inspect {box / pending.DIRECTORY}; do not guess PINs or retry provisioning",
+                }
+            ],
+        }
 
     if home.vault_is_open:
         current = generations.current(box)
