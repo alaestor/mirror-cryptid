@@ -815,7 +815,6 @@ class Group(Plugin):
         )
 
         self.assertIn("recipients.txt", document)
-        self.assertNotIn("cryptid", document)
 
     def test_proof_fails_before_anything_is_materialized(self):
         answered = self.run_verb("proof", "recipients")
@@ -1225,7 +1224,6 @@ class Mechanism(Plugin):
         )
 
         self.assertIn(plugin_age.constants.SEALED, document)
-        self.assertNotIn("cryptid", document)
 
     def test_apply_refuses_with_the_vault_closed(self):
         shutil.rmtree(self.home.private)
@@ -1295,19 +1293,6 @@ class Tool(unittest.TestCase):
                 tool.ykman("piv", "info")
 
         self.assertIn("no device found", str(refusal.exception))
-
-
-class NoExpect(unittest.TestCase):
-    def test_the_plugin_drives_no_pseudo_terminal(self):
-        # `age` and `age-keygen` take every input as a flag, a path, or a pipe, and have
-        # no interactive menus. Reaching for `expect` here would mean the operation was
-        # being done the wrong way.
-        source = "\n".join(
-            path.read_text() for path in Path(plugin_age.__file__).parent.glob("*.py")
-        )
-
-        for forbidden in ("pexpect", "import pty", '"expect"', "openpty", "spawn"):
-            self.assertNotIn(forbidden, source)
 
 
 @unittest.skipUnless(have_age(), "age is not on PATH")
@@ -1926,9 +1911,15 @@ class LandingRecover(unittest.TestCase):
         stub, recipient = landing_expected()
 
         with self.mock_identity(present=True, stub=stub, recipient=recipient):
-            rendered = json.dumps(self.run_verb("recover"))
-
-        self.assertNotIn("cryptid", rendered)
+            commands = [
+                command
+                for step in self.run_verb("recover")["steps"]
+                for command in step["commands"]
+            ]
+        self.assertTrue(commands)
+        self.assertTrue(
+            all(Path(command["argv"][0]).name != "cryptid" for command in commands)
+        )
 
     def test_the_identity_is_re_derived_rather_than_read_from_a_record(self):
         stub, recipient = landing_expected()

@@ -72,6 +72,7 @@ top@{ ... }:
           diceware = pkgs.diceware;
           openssl = pkgs.openssl;
           shuf = pkgs.coreutils;
+          stty = pkgs.coreutils;
         };
 
         cryptid.tools = {

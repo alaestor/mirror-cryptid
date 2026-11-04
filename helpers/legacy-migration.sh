@@ -118,6 +118,19 @@ import_pgp() {
   prepare pgp Alaestor/pgp-primary
   gpg_home=$secret_stage/gnupg
   mkdir -m 700 "$gpg_home"
+  # Never let this disposable agent probe a connected hardware token.
+  printf '%s\n' disable-scdaemon >"$gpg_home/gpg-agent.conf"
+  local socket
+  socket=$(GNUPGHOME=$gpg_home gpgconf --list-dirs agent-socket)
+  # Linux sockaddr_un.sun_path includes its terminating NUL. Measure bytes.
+  if (($(LC_ALL=C printf '%s' "$socket" | wc -c) >= 108)); then
+    echo 'GPG agent socket path exceeds 107 bytes; no key imported. Choose a shorter mounted vault home; never move private staging outside the vault.' >&2
+    exit 1
+  fi
+  GNUPGHOME=$gpg_home gpgconf --launch gpg-agent || {
+    echo 'GPG agent preflight failed; no key imported' >&2
+    exit 1
+  }
   GNUPGHOME=$gpg_home gpg --quiet --batch --import "$private_source"
   count=$(GNUPGHOME=$gpg_home gpg --batch --with-colons --list-secret-keys 2>/dev/null |
     awk -F: '$1 == "sec" { n++ } END { print n+0 }')
@@ -161,6 +174,7 @@ import_pgp() {
     echo 'filtered PGP primary still contains a subkey' >&2
     exit 1
   fi
+  GNUPGHOME=$gpg_home gpgconf --kill gpg-agent
   rm -r -- "$gpg_home"
   chmod 644 "$public_stage/cert.pgp"
   commit_pair

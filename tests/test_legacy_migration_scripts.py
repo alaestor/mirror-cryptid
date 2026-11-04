@@ -133,6 +133,7 @@ class LegacyPgpImport(unittest.TestCase):
             directory.mkdir(parents=True)
         self.env = synthetic_mountpoint(self.root, self.home / "private")
         self.gnupg.chmod(0o700)
+        (self.gnupg / "gpg-agent.conf").write_text("disable-scdaemon\n")
         env = {**os.environ, "GNUPGHOME": str(self.gnupg)}
         subprocess.run(
             [
@@ -287,6 +288,23 @@ class LegacyPgpImport(unittest.TestCase):
         self.assertFalse(
             list((self.home / "private/pgp/Alaestor/pgp-primary").glob("*@*"))
         )
+
+    def test_long_vault_path_is_preflighted_before_import(self):
+        self.home = self.root / ("long-vault-" * 12)
+        (self.home / "private").mkdir(parents=True)
+        (self.home / "public").mkdir()
+        self.env["TEST_PRIVATE"] = str(self.home / "private")
+        result = self.run_import()
+        if result.returncode:
+            self.assertIn(
+                "GPG agent socket path exceeds 107 bytes; no key imported",
+                result.stderr,
+            )
+            self.assertFalse(list((self.home / "private").rglob("key.pgp")))
+            self.assertFalse(list((self.home / "private").rglob("private-keys-v1.d")))
+        else:
+            # GnuPG may use a short, hashed runtime socket on some hosts.
+            self.assertEqual(len(list((self.home / "private").rglob("key.pgp"))), 1)
 
 
 class SecondaryReset(unittest.TestCase):

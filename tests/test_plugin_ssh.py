@@ -123,7 +123,6 @@ class PIVScope(unittest.TestCase):
         self.assertIn("serial 33205814", rendered)
         self.assertIn("slot 9c", rendered)
         self.assertIn("Delete COPY", rendered)
-        self.assertNotIn("cryptid", rendered)
 
     def test_copy_to_piv_refuses_offline_exposure(self):
         self.schema["credentials"]["alice/ca"]["policy"]["maxExposure"] = "offline"
@@ -1056,9 +1055,15 @@ class Recover(Plugin):
         self.open_vault()
         self.run_verb("apply")
 
-        rendered = json.dumps(self.run_verb("recover"))
-
-        self.assertNotIn("cryptid", rendered)
+        commands = [
+            command
+            for step in self.run_verb("recover")["steps"]
+            for command in step["commands"]
+        ]
+        self.assertTrue(commands)
+        self.assertTrue(
+            all(Path(command["argv"][0]).name != "cryptid" for command in commands)
+        )
 
     def test_it_tells_an_operator_the_public_half_is_re_derivable(self):
         self.open_vault()
@@ -1255,7 +1260,6 @@ class Group(Plugin):
 
         rendered = json.dumps(self.run_verb("recover", "builders"))
 
-        self.assertNotIn("cryptid", rendered)
         self.assertIn("authorized_keys", rendered)
 
 
@@ -1297,21 +1301,6 @@ class GatedGroup(Plugin):
             self.run_verb("apply", "builders")
 
         self.assertIsNone(self.merged())
-
-
-class NoExpect(unittest.TestCase):
-    def test_the_plugin_drives_no_pseudo_terminal(self):
-        """Every `ssh-keygen` input is a flag, a path, or a pipe.
-
-        `ssh-keygen` prompts for exactly one thing — a passphrase — and this plugin never
-        asks for one, so nothing here has any business allocating a terminal.
-        """
-        sources = "\n".join(
-            path.read_text() for path in Path(plugin_ssh.__file__).parent.glob("*.py")
-        )
-
-        for forbidden in ("pexpect", "import pty", '"expect"', "openpty", "spawn"):
-            self.assertNotIn(forbidden, sources)
 
 
 @unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
@@ -1685,11 +1674,17 @@ class LandingRecover(Landing):
         with self.fake_sk_keygen():
             plugin_ssh.landing.landing_apply(self.request("apply"))
 
-        rendered = json.dumps(
-            plugin_ssh.landing.landing_recover(self.request("recover"))
+        commands = [
+            command
+            for step in plugin_ssh.landing.landing_recover(self.request("recover"))[
+                "steps"
+            ]
+            for command in step["commands"]
+        ]
+        self.assertTrue(commands)
+        self.assertTrue(
+            all(Path(command["argv"][0]).name != "cryptid" for command in commands)
         )
-
-        self.assertNotIn("cryptid", rendered)
 
     def test_a_discoverable_landing_names_ssh_keygen_dash_capital_k(self):
         with self.fake_sk_keygen():

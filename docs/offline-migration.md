@@ -7,7 +7,14 @@ intact and available until the retirement checks at the end pass.
 
 ## Before the air-gapped run
 
-Run `nix run .#migration-simulated -- .production-schema.nix` in a development checkout.
+From a pinned checkout, use `nix develop .#cryptid` for the CLI or `nix run . --
+--help` for one invocation. The default `nix develop` shell contains tools, not the
+Cryptid executable. Use `nix develop .#ceremony` for the CLI and declared producer
+tools during an operator ceremony. Do not assume a development shell supplies every
+command used by an external migration script.
+
+
+Run `nix run .#migration-simulated -- reviewed-schema.nix` in a development checkout.
 It uses the one-device production declaration and exercises imported synthetic
 generations through Cryptid's `plan`, `apply`, whole-schema `proof`, and `verify` on
 the hardware double. It substitutes fake serial `12345678` and an `age-tarball` vault.
@@ -40,8 +47,8 @@ working recovery material for the new recipient group.
 ## Prepare the air-gapped machine
 
 On the air-gapped machine, pin and record the Cryptid revision, toolchain, and the
-production declaration's hash. Copy the self-contained, git-ignored
-`.production-schema.nix` to the USB with the reviewed scripts. No Nix import may point
+production declaration's hash. Copy the self-contained declaration, named
+`reviewed-schema.nix` in the examples, to the USB with the reviewed scripts. No Nix import may point
 back to this development checkout. Mount `/persist` and choose a fresh app home there;
 `/persist/cryptid` is the intended location if it does not already hold a Cryptid home.
 The app home stores public artifacts and encrypted LUKS image generations on the
@@ -60,8 +67,8 @@ install -d -m 700 "$CRYPTID_HOME/schema"
 if [ -e "$CRYPTID_HOME/schema/default.nix" ] || [ -L "$CRYPTID_HOME/schema/default.nix" ]; then
   echo 'Stop: Cryptid declaration already exists' >&2
 else
-  install -m 600 /reviewed/.production-schema.nix "$CRYPTID_HOME/schema/default.nix" &&
-    cmp /reviewed/.production-schema.nix "$CRYPTID_HOME/schema/default.nix"
+  install -m 600 /reviewed/reviewed-schema.nix "$CRYPTID_HOME/schema/default.nix" &&
+    cmp /reviewed/reviewed-schema.nix "$CRYPTID_HOME/schema/default.nix"
 fi
 nix-instantiate --eval --strict --json \
   --expr 'let s = import (builtins.toPath (builtins.getEnv "CRYPTID_HOME" + "/schema/default.nix")); in {
@@ -95,7 +102,12 @@ The two migration helpers are plain Bash scripts, not required Cryptid packages.
 directory on `/persist` with the legacy open/close scripts. Use the reviewed Cryptid
 toolchain plus `bash`, `gpg`, `gpgconf`, `sq`, `ssh-keygen`, `ykman`, `mountpoint`,
 `diceware`, and the producer commands in the schema. Test `command -v` for each before
-opening a vault.
+opening a vault. The importer keeps its temporary GPG home inside the mounted vault
+and starts an isolated agent with smartcard support disabled. It checks the actual
+agent socket path before importing a key. If that path exceeds 107 bytes or the
+agent cannot start, stop and choose a shorter app home on the same protected storage.
+Do not move private staging to `/tmp` or outside the vault. Rehearse the importer with
+disposable exports at the intended path before opening production material.
 The `migration-simulated` Nix package is only a development rehearsal; it does not
 package or run the operator's legacy-vault scripts.
 
@@ -224,8 +236,16 @@ particular action. The schema and current state decide what Cryptid will do.
    `cryptid plan "${targets[@]}"` now and record its proposed effects. Obtain
    explicit operator approval to erase the secondary's disposable applets. Only then
    run `"$MIGRATION_HELPERS/reset-secondary-applets.sh" 33205814` and type its
-   confirmation. A partial reset requires inspection before any retry. This document
-   is not approval to run that script during development.
+   confirmation. This does not reset OTP or OATH; touching the token while removing it
+   can still type an OTP into the focused window. Keep focus away from command inputs.
+   A partial reset requires inspection before any retry. This document is not approval
+   to run that script during development.
+
+   FIDO reset removes its PIN. Before resident enrollment, set a **new FIDO PIN** using
+   `ykman --device 33205814 fido access change-pin` and confirm it at the native prompt.
+   Do not supply the PIV PIN: these are independent secret domains. Store the FIDO PIN
+   in the operator's recovery record. If setup fails, stop; do not guess or retry a PIN.
+   PIV and OpenPGP replacement secrets are collected separately by Cryptid.
 5. Run the full `cryptid plan "${targets[@]}"` again after the reset. Confirm the plan
    names only `yubikey-primary` at `33205814`. It should mint the two new PGP subkeys,
    the vault SSH CA, the PIV age key, and the FIDO2 resident SSH key; copy the subkeys
@@ -233,9 +253,26 @@ particular action. The schema and current state decide what Cryptid will do.
    PIV and OpenPGP, resetting those two applets *again* before placing new keys. That
    second reset is expected here, but any reset after landings have begun is not.
    Review every prompt, touch, applet change, slot write, and new key. Ensure
-   `diceware` is available on `PATH`. Establish a reviewed operator-controlled SSH
-   askpass mechanism for FIDO2 PIN prompts. The old test-only shim is not a production
-   mechanism. Only then run `cryptid apply "${targets[@]}"` and accept its prompt.
+   `diceware` is available on `PATH`. Copy the reviewed
+   [`fido-askpass.sh`](../helpers/fido-askpass.sh) alongside the other helpers, then
+   set `SSH_ASKPASS` to its absolute path and `SSH_ASKPASS_REQUIRE=force`. OpenSSH also
+   requires a nonempty `DISPLAY` to invoke askpass; `DISPLAY=cryptid-terminal` is a
+   placeholder, not a display connection. The helper reads silently from `/dev/tty`,
+   labels the current FIDO PIN, and returns it only on OpenSSH's private stdout pipe.
+   It refuses non-PIN requests or the absence of a controlling terminal. Do not run
+   the ceremony under terminal recording, shell tracing, or a wrapper that logs
+   askpass stdout. Never export the PIN itself. For example:
+
+   ```bash
+   export SSH_ASKPASS="$MIGRATION_HELPERS/fido-askpass.sh"
+   export SSH_ASKPASS_REQUIRE=force
+   export DISPLAY=cryptid-terminal
+   test -x "$SSH_ASKPASS"
+   ```
+
+   Generation and its subsequent signing proof can each request the same FIDO PIN
+   and a separate touch. Wrong values consume the token's retry budget. Cancel if
+   the active target or secret domain is unclear. Only then run `cryptid apply "${targets[@]}"` and accept its prompt.
    Do not blindly repeat a whole-schema apply after a partial run; it may rotate
    provisioned secrets. Inspect state and plan only the missing targets.
 

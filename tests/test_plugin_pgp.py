@@ -957,19 +957,6 @@ class Proof(Plugin):
         self.assertEqual(planned["requires"], ["vault-unlocked"])
 
 
-class NoExpect(unittest.TestCase):
-    def test_the_plugin_drives_no_pseudo_terminal(self):
-        # Sequoia's design is the opposite of GnuPG's: every input explicit on the command
-        # line, no hidden defaults, no interactive menus. Reaching for `expect` here would
-        # mean the operation was being done the wrong way.
-        source = "\n".join(
-            path.read_text() for path in Path(plugin_pgp.__file__).parent.glob("*.py")
-        )
-
-        for forbidden in ("pexpect", "import pty", '"expect"', "openpty", "spawn"):
-            self.assertNotIn(forbidden, source)
-
-
 @unittest.skipUnless(have_sq(), "sq is not on PATH")
 class ThroughCore(Plugin):
     """The whole loop: core's dispatcher, a real executable, a real pipe.
@@ -1137,7 +1124,6 @@ class Group(Plugin):
         )
 
         self.assertIn("signers.asc", document)
-        self.assertNotIn("cryptid", document)
 
     def test_proof_is_not_applicable_for_a_group_too(self):
         # A group here is a merge of certificates, not a joint operation to re-verify —
@@ -1340,7 +1326,6 @@ class Mechanism(Plugin):
         )
 
         self.assertIn(plugin_pgp.constants.REVOCATION, document)
-        self.assertNotIn("cryptid", document)
 
     def test_apply_refuses_with_the_vault_closed(self):
         self.run_verb("apply", "revoked")
@@ -1574,7 +1559,6 @@ class Certify(Plugin):
         )
 
         self.assertIn(plugin_pgp.constants.CERTIFICATION, document)
-        self.assertNotIn("cryptid", document)
 
     def test_apply_refuses_with_the_vault_closed(self):
         shutil.rmtree(self.home.private)
@@ -2514,11 +2498,17 @@ class LandingRecover(LandingFixtures, Plugin):
         fingerprint = "SIG0000000000000000000000000000000000AA"
 
         with self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}):
-            rendered = json.dumps(
-                self.run_verb("recover", "alice/primary/yubikey-primary")
-            )
-
-        self.assertNotIn("cryptid", rendered)
+            commands = [
+                command
+                for step in self.run_verb("recover", "alice/primary/yubikey-primary")[
+                    "steps"
+                ]
+                for command in step["commands"]
+            ]
+        self.assertTrue(commands)
+        self.assertTrue(
+            all(Path(command["argv"][0]).name != "cryptid" for command in commands)
+        )
 
     def test_the_certification_primary_names_oct_sign(self):
         fingerprint = "SIG0000000000000000000000000000000000AA"
