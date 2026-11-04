@@ -1,6 +1,4 @@
 {
-%% Error: Cannot create a waypoint in a note that's not the folder note. For more information, check the instructions [here](https://github.com/IdreesInc/Waypoint) %%
-%% Error: Cannot create a landmark in a note that's not the folder note. For more information, check the instructions [here](https://github.com/IdreesInc/Waypoint) %%
   "stopScanAtFolderNotes": false,
   "showFolderNotes": false,
   "showNonMarkdownFiles": true,
