@@ -19,6 +19,8 @@ from unittest.mock import patch
 from cryptid import generations, luks, vault
 from cryptid.home import Home
 
+NATIVE_RUN = subprocess.run
+
 
 class Machine:
     """A fake kernel: what is attached, what is mounted, what the tools were told."""
@@ -249,6 +251,33 @@ class Passphrases(Backed):
 
 
 class Lifecycle(Backed):
+    def test_open_enforces_privacy_even_for_a_legacy_root(self):
+        self.existing_container()
+        self.home.root.chmod(0o755)
+        old = os.umask(0)
+        try:
+            self.vault.open("pass")
+        finally:
+            os.umask(old)
+        self.assertEqual(self.home.root.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.home.private.stat().st_mode & 0o777, 0o700)
+
+    def test_native_ext4_initialization_creates_a_private_filesystem_root(self):
+        # A regular disposable file, never a mapped device or real mount.
+        image = self.root / "ext4.img"
+        with image.open("wb") as stream:
+            stream.truncate(16 * 1024 * 1024)
+        NATIVE_RUN(
+            ["mkfs.ext4", "-q", "-F", "-E", "root_perms=0700", str(image)], check=True
+        )
+        result = NATIVE_RUN(
+            ["debugfs", "-R", "stat /", str(image)],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertRegex(result.stdout, r"Mode:\s+0700")
+
     def test_two_homes_have_distinct_stable_mapper_names(self):
         other = luks.Luks(Home(self.root / "other"))
         self.assertNotEqual(self.vault.mapper, other.mapper)

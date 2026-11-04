@@ -5,6 +5,7 @@ The hand-writable invariant is the acceptance test, not a slogan: a generation b
 write, the layout is wrong, so it is written here in the crudest way available.
 """
 
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -71,6 +72,16 @@ class Naming(Store):
 
 
 class AtomicCommit(Store):
+    def test_generation_modes_are_private_under_permissive_umask(self):
+        old = os.umask(0)
+        try:
+            generation = self.build("20250714T093000")
+        finally:
+            os.umask(old)
+        self.assertEqual(generation.path.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(self.artifact.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((generation.path / "cert.asc").stat().st_mode & 0o777, 0o600)
+
     def test_a_failed_generation_leaves_zero_trace(self):
         class Boom(Exception):
             pass

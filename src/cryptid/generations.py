@@ -174,6 +174,10 @@ class Staging:
 
     def commit(self) -> Generation:
         (self.path / METADATA).write_text(self.metadata.render())
+        for entry in self.path.rglob("*"):
+            if entry.is_symlink():
+                raise Refused("generation payloads must not contain symbolic links")
+            entry.chmod(0o700 if entry.is_dir() else 0o600)
 
         destination = self.path.with_name(f"{self.written}@{self.number}")
         if destination.exists():
@@ -217,7 +221,9 @@ def stage(
         created_ancestors.append(ancestor)
         ancestor = ancestor.parent
 
-    staging.path.mkdir(parents=True)
+    for ancestor in reversed(created_ancestors):
+        ancestor.mkdir(mode=0o700)
+    staging.path.mkdir(mode=0o700)
     try:
         yield staging
         if staging.generation is None:

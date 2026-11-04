@@ -105,7 +105,7 @@ class Luks(Vault):
                 )
                 self.attach(destination, passphrase)
                 attached = True
-                self.run(["mkfs.ext4", "-q", str(self.device)])
+                self.run(["mkfs.ext4", "-q", "-E", "root_perms=0700", str(self.device)])
             finally:
                 # A half-formatted header attached with nowhere mounted is not a mistake
                 # `generations.stage` can see -- it is this call's own to tear down before
@@ -160,6 +160,9 @@ class Luks(Vault):
         self.require_closed_image()
 
         self.needs_root("open a vault")
+        # Protect legacy filesystems too, including the interval before chmod on
+        # the mounted root. The app home is not a deployment directory.
+        self.home.root.chmod(0o700)
 
         # A mutable copy of the current generation, never the generation itself -- see
         # `self.working`.
@@ -174,8 +177,13 @@ class Luks(Vault):
             attached = True
             self.home.private.mkdir(mode=0o700, exist_ok=True)
             self.run(["mount", str(self.device), str(self.home.private)])
+            self.home.private.chmod(0o700)
+            if self.home.private.stat().st_mode & 0o777 != 0o700:
+                raise VaultError("mounted vault root is not private")
         except BaseException:
             if attached:
+                if self.is_mounted():
+                    self.run(["umount", str(self.home.private)])
                 self.detach()
             # An interrupted attach or mount may have changed the image. Only an
             # explicit close may publish and remove it, never a subsequent open.
