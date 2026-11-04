@@ -1,8 +1,7 @@
 """The age plugin, driven against the real `age`/`age-keygen`.
 
-Nothing here is faked, for the same reason `test_plugin_pgp.py` fakes nothing: `age` and
-`age-keygen` are on `$PATH` in `checks.unit`, minting an offline keypair needs no privilege
-and no hardware, and the whole point of this plugin is what the tool actually produces.
+Software-key tests use real native tools. Hardware-boundary tests use explicit
+doubles and do not establish physical-token behavior.
 
 This file deliberately does not import from or subclass `test_plugin_pgp.py`. The two
 plugins' tests look alike on purpose — two similar plugins are not yet evidence of a
@@ -12,7 +11,7 @@ would couple each plugin's tests to the others'.
 The manifest under test is the real one where the check provides it, following
 `test_plugin_pgp.py`'s own pattern: `checks.unit` evaluates `tests/schema/valid/full.nix`
 and hands the result over, since Nix cannot run inside a build sandbox. The fallback keeps
-this file runnable outside that check and is the same shape by construction.
+this file runnable outside that check and is a narrow handwritten fixture, not full-manifest integration.
 """
 
 import base64
@@ -67,11 +66,8 @@ def evaluated() -> dict:
 
     if provided:
         real = json.loads(Path(provided).read_text())
-        # `full.nix` also declares an `outputs` block, to exercise the evaluator's shape
-        # (test_manifest.py wants exactly that). No mechanism plugin exists to answer for
-        # one, and this suite is about a credential plugin's own behaviour -- dropping it
-        # here keeps that unrelated fact from failing every test that walks
-        # `manifest.declared()` (recovery.render, in particular).
+        # Keep these credential-focused cases narrow. The unmodified full manifest
+        # and native output consumers are exercised in test_recipes.py.
         real.pop("outputs", None)
         return real
 

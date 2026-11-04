@@ -20,6 +20,7 @@ from .constants import (
     RECIPIENT,
 )
 from .errors import Refused
+from .recipe import recipe
 
 
 def describe(_request: dict[str, Any]) -> dict[str, Any]:
@@ -528,6 +529,7 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
 
 
 VERBS = {
+    "recipe": recipe,
     "describe": describe,
     "plan": plan,
     "apply": apply,

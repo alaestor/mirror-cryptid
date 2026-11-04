@@ -925,6 +925,7 @@ class DescribeAndProof(unittest.TestCase):
                 "proof",
                 "proof-plan",
                 "card-present",
+                "recipe",
             },
         )
         # `card-present` is this plugin's own dispatch table -- not `plugins.VERBS`,

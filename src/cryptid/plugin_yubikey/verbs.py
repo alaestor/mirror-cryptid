@@ -17,6 +17,7 @@ from .constants import (
     pin_constraints,
 )
 from .errors import Refused
+from .recipe import recipe
 
 
 def materialization_key(applet: str, role: str) -> str:
@@ -28,6 +29,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
     """What this plugin can do -- the answer core can trust without running anything."""
     return {
         "contract": plugins.CONTRACT_VERSION,
+        "operations": ["apply"],
         "applets": list(APPLETS),
         "pins": {
             applet: list(constraints) for applet, constraints in PIN_CONSTRAINTS.items()
@@ -741,6 +743,7 @@ def _dispatch_apply(request: dict[str, Any]) -> dict[str, Any]:
 
 
 VERBS = {
+    "recipe": recipe,
     "describe": describe,
     "plan": _dispatch_plan,
     "apply": _dispatch_apply,

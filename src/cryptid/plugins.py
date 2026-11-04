@@ -253,7 +253,7 @@ def call(
     prior_destructive: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """Invoke one plugin verb for one target, and hand back what it said."""
-    if verb not in VERBS and verb != CARD_PRESENT:
+    if verb not in VERBS and verb not in (CARD_PRESENT, "recipe"):
         raise PluginError(f"'{verb}' is not a plugin verb")
 
     executable = EXECUTABLE.format(type=target.plugin)

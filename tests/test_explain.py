@@ -76,13 +76,12 @@ class Explains(Plugin):
         self.assertIn("Alice Adams <alice@example.org>", printed)
         self.assertIn(str(self.home.private / "pgp" / "alice" / "primary"), printed)
 
-    def test_it_shows_one_sequence_and_never_an_alternative(self):
-        # A rule that resolves rather than decides has one sequence for
-        # the state at hand, so nothing printed here may hedge about which branch was taken.
-        printed = self.printed().lower()
-
-        for hedge in ("depending on", "otherwise", "either", "if the"):
-            self.assertNotIn(hedge, printed)
+    def test_an_applied_target_still_explains_how_to_produce_its_material(self):
+        self.run_verb("apply")
+        printed = self.printed()
+        self.assertIn("key generate", printed)
+        self.assertNotIn("nothing to do", printed)
+        self.assertIn("independent of whether apply", printed)
 
     def test_asking_what_would_happen_does_not_make_it_happen(self):
         self.explained()

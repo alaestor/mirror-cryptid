@@ -1,0 +1,122 @@
+"""Native age recipes. No device observations or secret producers run here."""
+
+import shlex
+
+from .. import artifact
+from ..manual import Command, Step
+from ..recipe import authentication, destination, emitted, input_path, prepare
+from . import landing, mint, scope
+from .constants import IDENTITY, RECIPIENT, SEALED
+
+
+def recipe(request: dict) -> dict:
+    target = request["target"]
+    attrs, schema = target["attributes"], request["schema"]
+    if target["kind"] == "credentials":
+        producer = artifact.generated_landing(schema, target["name"])
+        if producer:
+            return emitted(
+                Step(
+                    "Generated on card",
+                    f"Explain landing {producer}; it owns this credential's recipe.",
+                )
+            )
+        scoped = scope.check_scope(target)
+        secret, public = destination(request, "secret"), destination(request, "public")
+        return emitted(
+            prepare(secret, public),
+            Step(
+                "Mint and derive the public recipient",
+                f"Secret output {secret / IDENTITY}; public output {public / RECIPIENT}.",
+                tuple(
+                    Command(tuple(argv))
+                    for argv in mint.mint(
+                        secret / IDENTITY, public / RECIPIENT, scoped["algorithm"]
+                    )
+                ),
+            ),
+        )
+    if target["kind"] == "outputs":
+        out = destination(request, attrs["class"])
+        config = attrs["config"]
+        material = input_path(request, config["material"], "PAYLOAD")
+        recipients = input_path(request, config["recipients"], RECIPIENT)
+        return emitted(
+            prepare(out),
+            Step(
+                "Seal the declared payload",
+                "age reads the material file and the public recipients file; it writes ciphertext only.",
+                (
+                    Command(
+                        (
+                            "age",
+                            "-R",
+                            str(recipients),
+                            "-o",
+                            str(out / SEALED),
+                            str(material),
+                        )
+                    ),
+                ),
+            ),
+        )
+    if target["kind"] == "groups":
+        out = destination(request, attrs["class"])
+        script = []
+        for member in attrs["members"]:
+            name = member["name"]
+            source = input_path(request, name, RECIPIENT)
+            script += [
+                f"printf '%s\\n' {shlex.quote('# ' + name)}",
+                f"cat {shlex.quote(str(source))}",
+            ]
+        return emitted(
+            prepare(out),
+            Step(
+                "Merge public recipients",
+                "The library concatenates one comment and recipient per member in declaration order. This shell equivalent reads only public files.",
+                (
+                    Command(
+                        ("sh", "-eu", "-c", "; ".join(script)),
+                        capture=str(out / attrs["output"]),
+                    ),
+                ),
+            ),
+        )
+    scoped = landing.check_landing_scope(target, schema)
+    serial, slot = scoped["serial"], scoped["slot"]
+    secret, public = destination(request, "secret"), destination(request, "public")
+    pem = secret / "public.pem"
+    return emitted(
+        authentication(request, scoped["device"], "piv"),
+        prepare(secret, public),
+        Step(
+            "Generate only in a confirmed empty PIV slot",
+            f"Serial {serial}, slot {slot}. Inspect keys info first; an unreadable slot is not empty. "
+            "Confirmed absence also exits nonzero: inspect that diagnostic separately before running generation, not as one unchecked shell sequence. "
+            "Generation changes hardware and has no filesystem rollback. ykman asks for the current "
+            "PIV management key and PIN on stdin, in that order, when omitted from argv. "
+            "The certificate must be installed before identity discovery. The final command prints "
+            f"the nonsecret age identity stub and recipient; save them as {secret / IDENTITY} and {public / RECIPIENT} respectively. "
+            "The private key never leaves PIV. These are not FIDO PIN prompts.",
+            (
+                Command(("ykman", "--device", serial, "piv", "keys", "info", slot)),
+                Command(
+                    tuple(
+                        landing.keys_command(
+                            serial, slot, scoped["pin_policy"], scoped["touch_policy"]
+                        )
+                    ),
+                    capture=str(pem),
+                ),
+                Command(
+                    tuple(
+                        landing.certificates_command(
+                            serial, slot, landing.subject_for(target["name"]), pem
+                        )
+                    )
+                ),
+                Command(tuple(landing.identity_command(serial, slot))),
+            ),
+        ),
+    )

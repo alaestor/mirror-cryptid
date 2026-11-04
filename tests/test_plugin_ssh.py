@@ -1,9 +1,7 @@
 """The ssh plugin, driven against the real `ssh-keygen`.
 
-Nothing here is faked, for the same reason `test_plugin_pgp.py` and `test_plugin_age.py`
-fake nothing: `ssh-keygen` is on `$PATH` in `checks.unit`, minting an offline keypair needs
-no privilege and no hardware, and the whole point of this plugin is what the tool actually
-produces.
+Software-key tests use real native tools. Hardware-boundary tests use explicit
+doubles and do not establish physical-token behavior.
 
 This file deliberately does not import from or subclass either of the other two plugins'
 tests. The three look alike on purpose — the duplication is the evidence
@@ -15,7 +13,7 @@ host) are the findings this plugin was written to produce.
 The manifest under test is the real one where the check provides it, following the other
 two files' pattern: `checks.unit` evaluates `tests/schema/valid/full.nix` and hands the
 result over, since Nix cannot run inside a build sandbox. The fallback keeps this file
-runnable outside that check and is the same shape by construction.
+runnable outside that check and is a narrow handwritten fixture, not full-manifest integration.
 """
 
 import copy
@@ -436,11 +434,8 @@ def evaluated() -> dict:
 
     if provided:
         real = json.loads(Path(provided).read_text())
-        # `full.nix` also declares an `outputs` block, to exercise the evaluator's shape
-        # (test_manifest.py wants exactly that). No mechanism plugin exists to answer for
-        # one, and this suite is about a credential plugin's own behaviour -- dropping it
-        # here keeps that unrelated fact from failing every test that walks
-        # `manifest.declared()` (recovery.render, in particular).
+        # Keep these credential-focused cases narrow. The unmodified full manifest
+        # and native output consumers are exercised in test_recipes.py.
         real.pop("outputs", None)
         return real
 

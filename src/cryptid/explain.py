@@ -3,6 +3,7 @@
 from . import plugins
 from .home import Home
 from .manifest import Manifest, Target
+from .manual import Step
 
 
 class Unexplainable(Exception):
@@ -27,11 +28,40 @@ def explain(
             f"'{target.plugin}' cannot explain '{operation}'; it offers {offered}"
         )
 
-    answer = plugins.ask("plan", target, manifest, home)
-
     lines = [
         f"{target.name}: {operation}",
         f"  declared  {declaration(target)}",
+    ]
+
+    if "recipe" in described.get("verbs", []):
+        answered = plugins.call("recipe", target, manifest, home)
+        try:
+            steps = tuple(Step.parse(entry) for entry in answered["steps"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise plugins.PluginError(
+                f"invalid recipe for {target.name}: {error}"
+            ) from error
+        if not steps:
+            raise plugins.PluginError(f"{target.name} returned an empty recipe")
+        lines += [
+            f"  schema    {home.schema}",
+            "  reproducible recipe; independent of whether apply currently needs work",
+        ]
+        for step in steps:
+            lines += ["", f"  {step.title}"]
+            if step.body:
+                lines.append(f"    {step.body}")
+            for command in step.commands:
+                if command.summary:
+                    lines.append(f"    # {command.summary}")
+                lines.append(f"    {command.render()}")
+        return lines
+
+    # Older external plugins can still explain their current plan, but do not claim
+    # that a convergence answer is a reproducible recipe.
+    answer = plugins.ask("plan", target, manifest, home)
+    lines += [
+        "  legacy plugin: current plan only, no independent recipe available",
         f"  inputs    {inputs(target, home)}",
         f"  outputs   {outputs(described, target, home)}",
     ]

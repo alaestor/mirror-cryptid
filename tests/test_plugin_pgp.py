@@ -1,14 +1,12 @@
 """The PGP plugin, driven against the real `sq`.
 
-Nothing here is faked. `sq` is on `$PATH` in `checks.unit`, minting an offline key needs no
-privilege and no hardware, and the whole point of this plugin is what the tool actually
-produces — a fake would be testing the test. `tests/fakes.py` exists to exercise *core's*
-half of the contract and is deliberately not used here.
+Software-key tests use real native tools. Hardware-boundary tests use explicit
+doubles and do not establish physical-token behavior.
 
 The manifest under test is the real one where the check provides it, following
 `test_manifest.py`'s pattern: `checks.unit` evaluates `tests/schema/valid/full.nix` and
 hands the result over, since Nix cannot run inside a build sandbox. The fallback keeps this
-file runnable outside that check and is the same shape by construction.
+file runnable outside that check and is a narrow handwritten fixture, not full-manifest integration.
 """
 
 import copy
@@ -63,11 +61,8 @@ def evaluated() -> dict:
 
     if provided:
         real = json.loads(Path(provided).read_text())
-        # `full.nix` also declares an `outputs` block, to exercise the evaluator's shape
-        # (test_manifest.py wants exactly that). No mechanism plugin exists to answer for
-        # one, and this suite is about a credential plugin's own behaviour -- dropping it
-        # here keeps that unrelated fact from failing every test that walks
-        # `manifest.declared()` (recovery.render, in particular).
+        # Keep these credential-focused cases narrow. The unmodified full manifest
+        # and native output consumers are exercised in test_recipes.py.
         real.pop("outputs", None)
         return real
 
