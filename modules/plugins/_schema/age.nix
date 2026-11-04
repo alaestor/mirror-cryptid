@@ -1,5 +1,13 @@
 # The age credential plugin's schema module: what it can do, and what it adds to the
 {
+  credentialPayloads = {
+    private = "identity.txt";
+    public = "recipient.txt";
+  };
+  landingPayloads = _: {
+    secret = "identity.txt";
+    public = "recipient.txt";
+  };
   purposes = [ "encryption" ];
 
   credential =
@@ -25,6 +33,7 @@
   recipes.mutually-encryptable = { };
 
   mechanisms.age-encrypt = {
+    payload = "sealed.age";
     config =
       { lib, ... }:
       {

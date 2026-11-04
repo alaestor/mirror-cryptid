@@ -27,6 +27,18 @@
       '';
     };
 
+    credentialPayloads = lib.mkOption {
+      type = lib.types.attrsOf lib.types.str;
+      default = { };
+      description = "Primary payload filenames keyed by private/public credential side.";
+    };
+
+    landingPayloads = lib.mkOption {
+      type = lib.types.functionTo (lib.types.attrsOf lib.types.str);
+      default = _: { };
+      description = "Primary payload filenames keyed by secret/public side for an evaluated landing.";
+    };
+
     references = lib.mkOption {
       type = lib.types.listOf (lib.types.listOf lib.types.str);
       default = [ ];
@@ -71,6 +83,11 @@
       type = lib.types.attrsOf (
         lib.types.submodule {
           options = {
+            payload = lib.mkOption {
+              type = lib.types.nullOr lib.types.str;
+              default = null;
+              description = "The primary output filename, distinct from bookkeeping.";
+            };
             config = lib.mkOption {
               type = lib.types.deferredModule;
               default = { };

@@ -1,5 +1,18 @@
 # The ssh credential plugin's schema module: what it can do, and what it adds to the
 {
+  credentialPayloads = {
+    private = "key";
+    public = "key.pub";
+  };
+  landingPayloads =
+    landing:
+    if landing.recipe == "copy-to-piv" then
+      { public = "landing.json"; }
+    else
+      {
+        secret = "key";
+        public = "key.pub";
+      };
   # An SSH key authenticates. It signs to do it, but `signing` in cryptid's vocabulary is
   purposes = [
     "authentication"

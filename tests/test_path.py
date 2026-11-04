@@ -6,6 +6,7 @@ cryptid to: a generation `mkdir`ed by a person reads back as cryptid's own.
 """
 
 import shutil
+import copy
 import tempfile
 import unittest
 from pathlib import Path
@@ -186,6 +187,56 @@ class Located(unittest.TestCase):
 
         self.assertEqual(located.file, newest.path / "recipient.txt")
         self.assertEqual(located.artifact_class, "public")
+
+    def test_declared_payload_addresses_multifile_artifacts_without_ignoring_json(self):
+        for plugin, payload in (
+            ("age", "sealed.age"),
+            ("pgp", "revocation.pgp"),
+            ("pgp", "certification.pgp"),
+            ("ssh", "key.pub"),
+            ("pgp", "landing.json"),
+        ):
+            with self.subTest(plugin=plugin, payload=payload):
+                schema = {
+                    "outputs": {
+                        "result": {
+                            "type": plugin,
+                            "plugin": plugin,
+                            "class": "public",
+                            "payload": payload,
+                        }
+                    }
+                }
+                box = self.home.prospective("public", plugin, "result")
+                with generations.stage(box) as staged:
+                    (staged.path / payload).write_text("material")
+                    (staged.path / "inputs.json").write_text("{}")
+                located = path.locate(self.home, Manifest(schema), "result")
+                self.assertEqual(located.file, staged.generation.path / payload)
+
+    def test_missing_declared_payload_does_not_fall_back_to_a_sidecar(self):
+        schema = copy.deepcopy(SCHEMA)
+        schema["outputs"]["sealed"]["payload"] = "sealed.age"
+        self.build("secret", "age", "sealed", "inputs.json", "20250101T000000")
+        with self.assertRaisesRegex(Refused, "no regular primary payload"):
+            path.locate(self.home, Manifest(schema), "sealed")
+
+    def test_resolved_landing_names_keep_dots_in_device_names(self):
+        schema = copy.deepcopy(SCHEMA)
+        schema["landings"]["alice/primary/token.with.dots"] = schema["landings"].pop(
+            "alice/primary/token1"
+        )
+        newest = self.build(
+            "public",
+            "pgp",
+            "alice/primary/token.with.dots",
+            "landing.json",
+            "20250101T000000",
+        )
+        located = path.locate(
+            self.home, Manifest(schema), "alice/primary/token.with.dots.public"
+        )
+        self.assertEqual(located.file, newest.path / "landing.json")
 
 
 if __name__ == "__main__":

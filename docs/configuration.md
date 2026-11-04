@@ -42,3 +42,8 @@ Group outputs must be single filenames, not absolute paths or nested paths.
 Bookkeeping names such as `metadata` and `inputs.json` are reserved. Provisioned
 device names must also produce a single `<device>.env` filename. Command producers
 require nonempty argv with a nonempty executable name.
+
+`path` addresses the primary payload declared by the owning plugin, including
+artifacts that also carry provenance or landing records. It never discards JSON
+files by extension. An undeclared legacy payload remains addressable only when its
+generation contains exactly one file besides metadata.

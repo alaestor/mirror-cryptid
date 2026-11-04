@@ -43,8 +43,6 @@ def generations_of(
     box_name = (
         target.attributes["credential"] if target.kind == "artifacts" else target.name
     )
-    if target.kind == "landings":
-        box_name = target.name.rsplit(".", 1)[0]
     box = home.prospective(artifact_class, target.type, box_name)
     found = read(box)
 
@@ -70,12 +68,5 @@ def locate(
 
         chosen = matching[0]
 
-    files = chosen.files()
-
-    if len(files) != 1:
-        raise Refused(
-            f"'{target.name}' at {chosen.name} holds {len(files)} files, not one -- "
-            "'path' only answers for a box holding exactly one"
-        )
-
-    return Location(target, artifact_class, chosen, files[0])
+    payload = target.attributes.get("payload") or target.attributes.get("output")
+    return Location(target, artifact_class, chosen, chosen.primary(payload))

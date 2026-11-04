@@ -1068,6 +1068,43 @@ class Mechanism(Plugin):
             generations.current(self.home.artifact("public", "age", "recipients")).name,
         )
 
+    def test_path_addresses_applied_ciphertext_and_nested_sealing_uses_its_payload(
+        self,
+    ):
+        from cryptid.path import locate
+
+        self.schema["outputs"]["sealed"]["payload"] = plugin_age.constants.SEALED
+        self.run_verb("apply", "sealed")
+        blob = locate(self.home, self.manifest, "sealed").file
+        opened = tool.run(
+            [
+                "age",
+                "-d",
+                "-i",
+                str(self.material().path / plugin_age.constants.IDENTITY),
+                str(blob),
+            ]
+        )
+        self.assertEqual(opened, self.material_bytes())
+        self.schema["outputs"]["nested"] = {
+            **self.schema["outputs"]["sealed"],
+            "config": {"material": "sealed", "recipients": "recipients"},
+        }
+        self.run_verb("apply", "nested")
+        outer = locate(self.home, self.manifest, "nested").file
+        self.assertEqual(
+            tool.run(
+                [
+                    "age",
+                    "-d",
+                    "-i",
+                    str(self.material().path / plugin_age.constants.IDENTITY),
+                    str(outer),
+                ]
+            ),
+            blob.read_bytes(),
+        )
+
     def test_a_re_apply_with_no_change_commits_nothing(self):
         first = self.run_verb("apply", "sealed")
         self.assertEqual(first["actions"][0]["kind"], "generative")

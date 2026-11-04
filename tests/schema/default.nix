@@ -56,6 +56,12 @@ let
 
   originFailures =
     lib.optional (
+      generated.landings."alice/card-encrypt/yubikey-primary".artifacts.public.payload != "recipient.txt"
+    ) "age landing public artifact has no recipient payload"
+    ++ lib.optional (
+      pivImported.artifacts."alice/piv-sign.private".payload != "key"
+    ) "SSH private artifact has no key payload"
+    ++ lib.optional (
       generated.artifacts ? "alice/card-encrypt.private"
     ) "generated credential declares a vault private artifact"
     ++ lib.optional (

@@ -1,5 +1,10 @@
 # The PGP credential plugin's schema module: what it can do, and what it adds to the
 {
+  credentialPayloads = {
+    private = "key.pgp";
+    public = "cert.pgp";
+  };
+  landingPayloads = _: { public = "landing.json"; };
   # An OpenPGP key can carry any of the four capabilities as key flags.
   purposes = [
     "certification"
@@ -74,6 +79,7 @@
   };
 
   mechanisms.pgp-revoke = {
+    payload = "revocation.pgp";
     config =
       { lib, ... }:
       {
@@ -86,6 +92,7 @@
   };
 
   mechanisms.pgp-certify = {
+    payload = "certification.pgp";
     config =
       { lib, ... }:
       {

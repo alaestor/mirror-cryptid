@@ -7,6 +7,7 @@ from typing import Any
 
 from .. import artifact, generations
 from ..home import Home
+from ..manifest import Manifest
 from ..manual import Command, Step
 from . import tool
 from .constants import IDENTITY, INPUTS, SEALED
@@ -59,14 +60,10 @@ def _current_file(home: Home, schema: dict[str, Any], name: str) -> tuple[Path, 
     if current is None:
         raise Refused(f"'{name}' has not been produced yet; there is nothing to seal")
 
-    files = current.files()
-    if len(files) != 1:
-        raise Refused(
-            f"'{name}'s current generation ({current.name}) holds {len(files)} files, "
-            "not the one file this mechanism can address"
-        )
-
-    return files[0], current.name
+    attributes = Manifest(schema).resolve(name).attributes
+    return current.primary(
+        attributes.get("payload") or attributes.get("output")
+    ), current.name
 
 
 def _recorded(sealed: generations.Generation) -> dict[str, Any] | None:

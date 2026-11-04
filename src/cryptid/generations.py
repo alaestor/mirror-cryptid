@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from .home import Refused
+from .home import Refused, payload_filename
 
 # Readable UTC timestamps are metadata; the per-artifact sequence orders publications.
 TIMESTAMP = "%Y%m%dT%H%M%S"
@@ -101,6 +101,21 @@ class Generation:
     def files(self) -> list[Path]:
         """The plugin's own files. Their names are the plugin's business, not cryptid's."""
         return sorted(entry for entry in self.path.iterdir() if entry.name != METADATA)
+
+    def primary(self, payload: str | None = None) -> Path:
+        """Address the declared payload without mistaking sidecars for user material."""
+        if payload is not None:
+            chosen = self.path / payload_filename(payload)
+        else:
+            files = self.files()
+            if len(files) != 1:
+                raise Refused(
+                    f"{self.name} holds {len(files)} files, not one; declare a primary payload"
+                )
+            chosen = files[0]
+        if not chosen.is_file() or chosen.is_symlink():
+            raise Refused(f"{self.name} has no regular primary payload {chosen.name!r}")
+        return chosen
 
 
 def read(artifact: Path) -> list[Generation]:

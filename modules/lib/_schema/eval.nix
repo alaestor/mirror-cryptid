@@ -227,6 +227,7 @@ let
                 credential = name;
                 type = credential.type;
                 class = if side == "private" then "secret" else "public";
+                payload = composed.${credential.type}.credentialPayloads.${side} or null;
                 directory = "${if side == "private" then "private" else "public"}/${credential.type}";
               };
             }) (lib.optional (!generatedOnCard name) "private" ++ [ "public" ])
@@ -240,6 +241,7 @@ let
         // {
           # The owning plugin, derived once here rather than by every reader walking
           materializedBy = artifactType name;
+          payload = group.output;
           path = "${tree group.class}/${artifactType name}/${group.output}";
         }
       ) top.groups;
@@ -249,6 +251,7 @@ let
         output
         // {
           type = artifactType name;
+          payload = mechanisms.${output.plugin}.${output.mechanism}.payload;
           directory = "${tree output.class}/${artifactType name}";
         }
       ) top.outputs;
@@ -274,11 +277,13 @@ let
                   (lib.optionalAttrs hasSecret {
                     secret = {
                       class = "secret";
+                      payload = (composed.${credentials.${credentialName}.type}.landingPayloads landing).secret or null;
                     };
                   })
                   // {
                     public = {
                       class = "public";
+                      payload = (composed.${credentials.${credentialName}.type}.landingPayloads landing).public or null;
                     };
                   };
               };
@@ -304,6 +309,7 @@ let
                 serial = device.serial;
                 # The producers, carried on the target rather than left for a reader to
                 pins = settings.pins;
+                payload = "secrets.env";
               };
             }) device.provision
           ) provisionedDevices
@@ -315,6 +321,7 @@ let
         class = "secret";
         members = lib.attrNames device.provision;
         output = "${name}.env";
+        payload = "${name}.env";
         path = "private/yubikey/${name}.env";
         # See `deviceSecrets.serial` above -- carried for the same reason, even though
         serial = device.serial;
