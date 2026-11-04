@@ -9,9 +9,7 @@ def by(target: Target, manifest: Manifest, home: Home) -> tuple[str, ...]:
     """The credentials landed onto this target's device *and* its applet, each named
     with its `config.slot` where the landing declares one (this module's own docstring).
 
-    Empty is the ordinary answer today and is not a failure: no credential plugin lands on
-    hardware yet, so nothing publishes a `landing` and no reset endangers anything. It
-    stays correct rather than becoming wrong when they do.
+    Only the selected applet is endangered; other applets on the same token survive.
     """
     device = target.attributes.get("device")
     landing = target.attributes.get("applet")
@@ -29,7 +27,7 @@ def by(target: Target, manifest: Manifest, home: Home) -> tuple[str, ...]:
             continue
 
         try:
-            where = applet(entry["type"], home)
+            where = applet(entry["type"], home, entry.get("recipe"))
         except (PluginError, KeyError):
             # A credential whose plugin cannot be asked is not a reason to abandon the
             continue

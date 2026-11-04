@@ -341,9 +341,12 @@ def ceiling(target_type: str, home: Home) -> dict[str, tuple[Requirement, ...]]:
     }
 
 
-def applet(target_type: str, home: Home) -> str | None:
-    """Which applet this credential type lands on, as the plugin itself reports it."""
-    landing = described(target_type, home).get("applet")
+def applet(target_type: str, home: Home, recipe: str | None = None) -> str | None:
+    """The recipe's applet, falling back to the plugin's single-applet declaration."""
+    description = described(target_type, home)
+    landing = description.get("appletsByRecipe", {}).get(
+        recipe, description.get("applet")
+    )
 
     return str(landing) if landing else None
 

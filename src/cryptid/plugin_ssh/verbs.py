@@ -44,6 +44,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
             "proof": ["vault-unlocked"],
         },
         "applet": APPLET,
+        "appletsByRecipe": {"copy-to-piv": "piv", "generate-on-card": "fido2"},
     }
 
 

@@ -16,7 +16,7 @@ def key(target: Target, home: Home) -> tuple[str, str] | None:
     elif target.kind == "landings":
         device = attributes.get("device")
         try:
-            landing = applet(target.type, home)
+            landing = applet(target.type, home, attributes.get("recipe"))
         except (PluginError, KeyError):
             landing = None
     else:
@@ -32,8 +32,8 @@ def by_applet(targets: tuple[Target, ...], home: Home) -> tuple[Target, ...]:
     """`targets`, grouped so every target sharing one (device, applet) is contiguous.
 
     Stable: a group forms at the position its first member already held, and everything
-    without a (device, applet) key — the ordinary case today, since no plugin lands on
-    hardware yet — keeps its own original position, one-element group of its own.
+    without a (device, applet) key keeps its own original position, one-element group
+    of its own. The caller must restore dependency order after grouping.
     """
     order: list[object] = []
     buckets: dict[object, list[Target]] = {}

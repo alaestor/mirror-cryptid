@@ -2,8 +2,9 @@
 being reshuffled otherwise.
 """
 
-from cryptid import manifest, ordering, plugins
+from cryptid import endangered, manifest, ordering, plugins
 from fakes import Plugged
+from unittest.mock import patch
 
 
 def target(name, kind="credentials", type="fake", **attributes):
@@ -60,6 +61,51 @@ class ByApplet(Plugged):
         )
 
         self.assertIsNone(ordering.key(landing, self.home))
+
+    def test_recipe_specific_applets_do_not_merge_ssh_piv_and_fido(self):
+        from cryptid.plugin_ssh.verbs import describe
+
+        piv = target(
+            "alice/ca/token",
+            kind="landings",
+            type="ssh",
+            device="token",
+            recipe="copy-to-piv",
+        )
+        fido = target(
+            "alice/login/token",
+            kind="landings",
+            type="ssh",
+            device="token",
+            recipe="generate-on-card",
+        )
+        provision = self.deviceSecret("token.piv", "token", "piv")
+        with patch.object(plugins, "described", return_value=describe({})):
+            self.assertEqual(ordering.key(piv, self.home), ("token", "piv"))
+            self.assertEqual(ordering.key(fido, self.home), ("token", "fido2"))
+            self.assertEqual(
+                ordering.by_applet((piv, fido, provision), self.home),
+                (piv, provision, fido),
+            )
+            declaration = manifest.Manifest(
+                {
+                    "landings": {
+                        piv.name: {
+                            **piv.attributes,
+                            "type": "ssh",
+                            "credential": "alice/ca",
+                        },
+                        fido.name: {
+                            **fido.attributes,
+                            "type": "ssh",
+                            "credential": "alice/login",
+                        },
+                    }
+                }
+            )
+            self.assertEqual(
+                endangered.by(provision, declaration, self.home), ("alice/ca",)
+            )
 
     def test_later_targets_on_the_same_applet_are_pulled_forward(self):
         self.answers(applet="piv")
