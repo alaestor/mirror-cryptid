@@ -36,11 +36,21 @@ class Machine:
 
         match argv:
             case ["cryptsetup", "open", *rest]:
-                (self.mapper_dir / rest[-1]).write_text("")
+                (self.mapper_dir / rest[-1]).write_text(rest[-2])
             case ["cryptsetup", "close", name]:
                 (self.mapper_dir / name).unlink()
-            case ["mount", _, target]:
-                self.mounts.write_text(f"/dev/loop0 {target} ext4 rw 0 0\n")
+            case ["mount", source, target]:
+
+                def escape(value):
+                    return (
+                        value.replace("\\", r"\134")
+                        .replace(" ", r"\040")
+                        .replace("\t", r"\011")
+                    )
+
+                self.mounts.write_text(
+                    f"{escape(source)} {escape(target)} ext4 rw 0 0\n"
+                )
             case ["umount", _]:
                 self.mounts.write_text("")
 
@@ -70,6 +80,13 @@ class Backed(unittest.TestCase):
 
         self.machine = Machine(self.root)
         self.vault = luks.Luks(self.home)
+        patcher = patch.object(
+            luks.Luks,
+            "mapping_backing",
+            lambda backend: Path(backend.device.read_text()),
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
 
         for target, replacement in (
             ("MAPPER_DIR", self.machine.mapper_dir),
@@ -96,6 +113,22 @@ class Backed(unittest.TestCase):
 
 class Interface(unittest.TestCase):
     VERBS = frozenset({"init", "open", "close", "status", "rekey"})
+
+    def test_kernel_loop_backing_is_required_for_ownership(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            backend = luks.Luks(Home(root / "home"))
+            loop = root / "0:0" / "slaves" / "loop7" / "loop"
+            loop.mkdir(parents=True)
+            (loop / "backing_file").write_text(str(backend.working) + "\n")
+            with (
+                patch.object(luks, "SYS_DEV_BLOCK", root),
+                patch.object(Path, "stat", return_value=SimpleNamespace(st_rdev=0)),
+            ):
+                self.assertEqual(backend.mapping_backing(), backend.working)
+                (loop / "backing_file").unlink()
+                with self.assertRaisesRegex(vault.VaultError, "ownership"):
+                    backend.mapping_backing()
 
     def test_every_backend_answers_exactly_five_verbs(self):
         self.assertEqual(
@@ -216,6 +249,57 @@ class Passphrases(Backed):
 
 
 class Lifecycle(Backed):
+    def test_two_homes_have_distinct_stable_mapper_names(self):
+        other = luks.Luks(Home(self.root / "other"))
+        self.assertNotEqual(self.vault.mapper, other.mapper)
+        self.assertEqual(self.vault.mapper, luks.Luks(self.home).mapper)
+
+    def test_foreign_mapper_is_never_closed_or_formatted(self):
+        self.vault.device.write_text(str(self.root / "foreign.img"))
+        for action in (lambda: self.vault.init("pass"), self.vault.close):
+            with self.assertRaises(vault.VaultError):
+                action()
+        self.assertEqual(self.machine.calls, [])
+        self.existing_container()
+        with self.assertRaises(vault.VaultError):
+            self.vault.open("pass")
+        self.assertEqual(self.machine.calls, [])
+        self.assertTrue(self.vault.device.exists())
+
+    def test_failed_attach_does_not_close_another_mapping(self):
+        self.existing_container()
+
+        def occupied(*args):
+            self.vault.device.write_text(str(self.root / "foreign.img"))
+            raise vault.VaultError("mapping raced with attach")
+
+        with patch.object(self.vault, "attach", side_effect=occupied):
+            with self.assertRaises(vault.VaultError):
+                self.vault.open("pass")
+        self.assertTrue(self.vault.device.exists())
+        self.assertTrue(self.vault.working.exists())
+        self.assertFalse(any("close" in argv for argv, _ in self.machine.calls))
+
+    def test_mount_with_spaces_and_backslashes_is_recognized_and_closed(self):
+        self.home = Home(self.root / "home with spaces\\and-backslash")
+        self.home.create()
+        self.vault = luks.Luks(self.home)
+        self.existing_container()
+        self.vault.open("pass")
+        self.assertTrue(self.vault.status().is_open)
+        self.vault.close()
+        self.assertFalse(self.vault.is_mounted())
+
+    def test_foreign_mount_is_never_unmounted(self):
+        self.existing_container()
+        self.vault.attach(self.vault.working, "pass")
+        foreign = self.root / "foreign"
+        foreign.touch()
+        self.machine.mounts.write_text(f"{foreign} {self.home.private} ext4 rw 0 0\n")
+        with self.assertRaisesRegex(vault.VaultError, "private mount"):
+            self.vault.close()
+        self.assertFalse(any("umount" in argv for argv, _ in self.machine.calls))
+
     def test_init_creates_a_container_and_leaves_it_closed(self):
         self.vault.init("hunter2")
 

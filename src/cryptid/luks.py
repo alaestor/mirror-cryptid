@@ -1,6 +1,8 @@
 """The LUKS file-container backend: the default, for its maturity."""
 
+import hashlib
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -17,6 +19,7 @@ MAPPER = "cryptid-vault"
 # Where the kernel puts the decrypted device and what it says about mounts. Named here so
 MAPPER_DIR = Path("/dev/mapper")
 MOUNTS = Path("/proc/self/mounts")
+SYS_DEV_BLOCK = Path("/sys/dev/block")
 
 # The vault holds hundreds of kilobytes; the ISO leaves roughly 400 MB. This is slack, not
 SIZE = 128 * 1024 * 1024
@@ -27,9 +30,10 @@ class Luks(Vault):
 
     filename = CONTAINER
 
-    def __init__(self, home: Home, mapper: str = MAPPER):
+    def __init__(self, home: Home, mapper: str | None = None):
         super().__init__(home)
-        self.mapper = mapper
+        identity = hashlib.sha256(os.fsencode(home.root.resolve())).hexdigest()[:16]
+        self.mapper = mapper if mapper is not None else f"{MAPPER}-{identity}"
 
     @property
     def device(self) -> Path:
@@ -77,12 +81,14 @@ class Luks(Vault):
             raise VaultError("a vault already exists; nothing was overwritten")
 
         self.needs_root("initialize a vault")
+        self.require_closed_image()
 
         def seal(destination: Path) -> None:
             # Allocate first: luksFormat writes a header into a file that has to be there.
             with destination.open("wb") as container:
                 container.truncate(SIZE)
 
+            attached = False
             try:
                 self.run(
                     [
@@ -98,22 +104,49 @@ class Luks(Vault):
                     passphrase,
                 )
                 self.attach(destination, passphrase)
+                attached = True
                 self.run(["mkfs.ext4", "-q", str(self.device)])
             finally:
                 # A half-formatted header attached with nowhere mounted is not a mistake
                 # `generations.stage` can see -- it is this call's own to tear down before
-                self.detach()
+                if attached:
+                    self.detach(destination)
 
         self.publish(seal)
 
     def attach(self, path: Path, passphrase: str) -> None:
+        if self.device.exists():
+            raise VaultError(
+                f"mapper {self.mapper} already exists; nothing was attached"
+            )
         self.run(
             ["cryptsetup", "open", "--key-file", "-", str(path), self.mapper],
             passphrase,
         )
 
-    def detach(self) -> None:
+    def mapping_backing(self) -> Path:
+        """Resolve the mapping's single loop backing file from the kernel, not a record."""
+        try:
+            device = self.device.stat().st_rdev
+            slaves = SYS_DEV_BLOCK / f"{os.major(device)}:{os.minor(device)}" / "slaves"
+            entries = list(slaves.iterdir())
+            if len(entries) != 1:
+                raise ValueError("expected one loop device")
+            return Path((entries[0] / "loop" / "backing_file").read_text().rstrip("\n"))
+        except (OSError, ValueError) as error:
+            raise VaultError(
+                f"cannot establish ownership of mapper {self.mapper}: {error}"
+            ) from error
+
+    def require_owned(self, expected: Path) -> None:
+        if self.mapping_backing().resolve() != expected.resolve():
+            raise VaultError(
+                f"mapper {self.mapper} belongs to another image; refusing cleanup"
+            )
+
+    def detach(self, expected: Path | None = None) -> None:
         if self.device.exists():
+            self.require_owned(self.working if expected is None else expected)
             self.run(["cryptsetup", "close", self.mapper])
 
     def open(self, passphrase: str) -> None:
@@ -173,7 +206,15 @@ class Luks(Vault):
 
         self.needs_root("close a vault")
 
+        if attached:
+            self.require_owned(self.working)
+
         if mounted:
+            source = self.mounted_source()
+            if not attached or source is None or not Path(source).samefile(self.device):
+                raise VaultError(
+                    "private mount does not belong to this vault; refusing cleanup"
+                )
             self.run(["umount", str(self.home.private)])
 
         self.detach()
@@ -203,6 +244,9 @@ class Luks(Vault):
         )
 
     def is_mounted(self) -> bool:
+        return self.mounted_source() is not None
+
+    def mounted_source(self) -> str | None:
         """Read the kernel's mount table rather than trusting a directory's existence."""
         target = str(self.home.private.resolve())
 
@@ -211,9 +255,14 @@ class Luks(Vault):
         except OSError as error:
             raise VaultError(f"cannot read the mount table: {error}") from error
 
-        return any(
-            line.split(" ")[1] == target for line in mounts.splitlines() if " " in line
-        )
+        def unescape(field: str) -> str:
+            return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), field)
+
+        for line in mounts.splitlines():
+            fields = line.split()
+            if len(fields) >= 2 and unescape(fields[1]) == target:
+                return unescape(fields[0])
+        return None
 
     def rekey(self, passphrase: str, replacement: str) -> None:
         if "\n" in passphrase or "\n" in replacement:
