@@ -126,6 +126,38 @@ def _record(generation: generations.Generation | None) -> dict[str, Any] | None:
     return json.loads(path.read_text())
 
 
+def _record_drift(recorded: dict | None, scoped: dict) -> list[str]:
+    return [
+        key
+        for key, value in scoped.items()
+        if recorded is None or recorded.get(key) != value
+    ]
+
+
+def _refuse_record_drift(recorded: dict | None, scoped: dict) -> None:
+    if changed := _record_drift(recorded, scoped):
+        raise Refused(
+            "recorded FIDO scope/policy differs in "
+            + ", ".join(changed)
+            + "; no reenrollment authorized. Preserve the handle and reconcile the declared token and resident inventory first"
+        )
+
+
+def _check_public_payload(current: generations.Generation, recorded: dict) -> None:
+    try:
+        expected = scope.fields(recorded.get("line", ""))
+        lines = (current.path / PUBLIC).read_text().strip().splitlines()
+        actual = scope.fields(lines[0]) if len(lines) == 1 else None
+    except OSError as error:
+        raise Refused(
+            "recorded FIDO public payload is missing or unreadable; restore the saved files, never reenroll as repair"
+        ) from error
+    if expected is None or actual is None or expected[:2] != actual[:2]:
+        raise Refused(
+            "recorded FIDO public payload does not match the saved enrollment; preserve the handle and restore the correct public line, never reenroll as repair"
+        )
+
+
 def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     """What `apply` would do. Like the lone credential's own `plan`, this reports the
     generative case whenever nothing is recorded yet -- there is no PIN-less read to check
@@ -139,10 +171,13 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
 
     public_box = scope.public_artifact(home, target["name"])
 
-    if generations.current(public_box) is not None and not (
+    if (current := generations.current(public_box)) is not None and not (
         home.vault_is_open
         and (scope.secret_artifact(home, target["name"]) / pending.DIRECTORY).exists()
     ):
+        recorded = _record(current)
+        _refuse_record_drift(recorded, scoped)
+        _check_public_payload(current, recorded)
         return {"requires": [], "actions": []}
 
     if (
@@ -198,6 +233,18 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
     if (existing := generations.current(public_box)) is not None and not (
         secret_box / pending.DIRECTORY
     ).exists():
+        recorded = _record(existing)
+        _refuse_record_drift(recorded, scoped)
+        _check_public_payload(existing, recorded)
+        secret = generations.current(secret_box)
+        if (
+            secret is None
+            or not (secret.path / PRIVATE).is_file()
+            or not (existing.path / PUBLIC).is_file()
+        ):
+            raise Refused(
+                "recorded FIDO enrollment has a missing handle or public payload; restore the saved files or recover resident handles, never enroll again as repair"
+            )
         return {
             "requires": [],
             "actions": [],
@@ -420,6 +467,30 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
 
     findings: list[dict[str, str]] = []
 
+    if recorded is not None:
+        try:
+            _check_public_payload(current, recorded)
+        except Refused as error:
+            findings.append(
+                {
+                    "level": "problem",
+                    "name": "ssh-landing-public-mismatch",
+                    "message": str(error),
+                }
+            )
+
+    changed = _record_drift(recorded, scoped) if recorded is not None else []
+    if changed:
+        findings.append(
+            {
+                "level": "problem",
+                "name": "ssh-landing-scope-mismatch",
+                "message": "recorded FIDO scope/policy differs in "
+                + ", ".join(changed)
+                + "; inspect before any reenrollment",
+            }
+        )
+
     pending_path = home.prospective("secret", "ssh", target["name"]) / pending.DIRECTORY
     is_pending = home.vault_is_open and pending_path.exists()
     if is_pending:
@@ -430,6 +501,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                 "name": "ssh-landing-pending",
             }
         )
+
     elif recorded is None:
         findings.append(
             {
@@ -517,6 +589,8 @@ def landing_proof(request: dict[str, Any]) -> dict[str, Any]:
 
     try:
         scoped = check_landing_scope(target, request["schema"])
+        _refuse_record_drift(recorded, scoped)
+        _check_public_payload(current, recorded)
         binding.resolve(scoped["serial"])
     except Refused as error:
         return {"result": "failed", "reason": str(error)}

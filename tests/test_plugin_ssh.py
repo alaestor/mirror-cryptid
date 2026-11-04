@@ -1536,6 +1536,86 @@ class LandingPlan(Landing):
 
 @unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
 class LandingApply(Landing):
+    def test_missing_or_changed_public_payload_never_authorizes_reenrollment(self):
+        with self.fake_sk_keygen():
+            self.run_verb("apply")
+        public = self.public().path / plugin_ssh.landing.PUBLIC
+        original = public.read_text()
+        for replacement in (
+            None,
+            "ssh-ed25519 AAAAforeign",
+            original + "ssh-ed25519 AAAAforeign\n",
+        ):
+            if replacement is None:
+                public.unlink()
+            else:
+                public.write_text(replacement)
+            with (
+                self.subTest(replacement=replacement),
+                patch.object(
+                    plugin_ssh.tool, "run", side_effect=AssertionError("no token use")
+                ),
+                patch.object(
+                    plugin_ssh.landing.binding,
+                    "resolve",
+                    side_effect=AssertionError("no device inventory"),
+                ),
+            ):
+                for verb in ("plan", "apply"):
+                    with self.assertRaisesRegex(
+                        plugin_ssh.errors.Refused, "public payload"
+                    ):
+                        self.run_verb(verb)
+                self.assertEqual(self.run_verb("proof")["result"], "failed")
+                self.assertIn(
+                    "ssh-landing-public-mismatch",
+                    [f["name"] for f in self.run_verb("probe")["findings"]],
+                )
+            public.write_text(original)
+
+    def test_declared_fido_scope_and_policy_drift_never_reenroll(self):
+        with self.fake_sk_keygen():
+            self.run_verb("apply")
+        attrs = self.schema["landings"][LANDING_NAME]
+        for field, value in (
+            ("serial", "87654321"),
+            ("touchRequired", False),
+            ("verifyRequired", True),
+            ("discoverable", False),
+        ):
+            where = attrs if field == "serial" else attrs["config"]
+            original = where[field]
+            where[field] = value
+            with (
+                self.subTest(field=field),
+                patch.object(
+                    plugin_ssh.tool,
+                    "run",
+                    side_effect=AssertionError("no reenrollment"),
+                ),
+            ):
+                for verb in ("plan", "apply"):
+                    with self.assertRaisesRegex(
+                        plugin_ssh.errors.Refused, "scope/policy"
+                    ):
+                        self.run_verb(verb)
+                answer = self.run_verb("probe")
+                self.assertTrue(
+                    any(
+                        f["name"] == "ssh-landing-scope-mismatch"
+                        for f in answer["findings"]
+                    )
+                )
+                with patch.object(
+                    plugin_ssh.landing.binding,
+                    "resolve",
+                    side_effect=AssertionError("no PIN or inventory after drift"),
+                ):
+                    proof = self.run_verb("proof")
+                self.assertEqual(proof["result"], "failed")
+                self.assertIn("scope/policy", proof["reason"])
+            where[field] = original
+
     def test_a_closed_vault_refuses(self):
         shutil.rmtree(self.home.private)
 
