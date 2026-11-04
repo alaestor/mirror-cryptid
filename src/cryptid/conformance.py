@@ -1,6 +1,7 @@
 """The conformance harness: point it at any plugin executable, and passing is what."""
 
 import json
+import hashlib
 import os
 import sys
 import tempfile
@@ -201,6 +202,23 @@ SHUT_VAULT_OPINIONATED = frozenset({"plan", "probe"})
 # `probe` is deliberately not here: a vault-only target's shut-vault opinion is its own,
 DEPENDS_ON_APPLY = frozenset({"export", "recover", "proof"})
 
+READ_ONLY = frozenset({"plan", "probe", "export", "recover", "proof-plan"})
+
+
+def _snapshot(home: Home) -> dict:
+    """Synthetic app-home contents only; this cannot observe device mutations."""
+    snapshot = {}
+    for path in sorted(home.root.rglob("*")):
+        relative = str(path.relative_to(home.root))
+        mode = path.lstat().st_mode
+        if path.is_symlink():
+            snapshot[relative] = (mode, os.readlink(path))
+        elif path.is_file():
+            snapshot[relative] = (mode, hashlib.sha256(path.read_bytes()).digest())
+        else:
+            snapshot[relative] = (mode,)
+    return snapshot
+
 
 def _check_one(
     verb: str,
@@ -212,10 +230,18 @@ def _check_one(
     secrets: dict[str, bytes],
 ) -> Check:
     checker = SHAPE_CHECKS[verb]
+    before = _snapshot(home) if verb in READ_ONLY else None
 
     try:
         answered = plugins.call(verb, target, manifest, home, secrets)
     except plugins.PluginError as error:
+        if before is not None and _snapshot(home) != before:
+            return Check(
+                verb,
+                label,
+                Status.NONCONFORMANT,
+                "read-only verb changed the synthetic app home before failing",
+            )
         if verb == "plan" and not home.vault_is_open:
             return Check(
                 verb,
@@ -226,11 +252,18 @@ def _check_one(
         return Check(verb, label, Status.NONCONFORMANT, str(error))
 
     try:
+        if before is not None and _snapshot(home) != before:
+            raise Nonconformant("read-only verb changed the synthetic app home")
         checker(answered, ceiling, home.vault_is_open)
     except Nonconformant as error:
         return Check(verb, label, Status.NONCONFORMANT, str(error))
 
-    return Check(verb, label, Status.CONFORMANT, "answered the contract's shape")
+    detail = "answered the contract's shape"
+    if before is not None:
+        detail += "; app home unchanged"
+    if label == "after-apply":
+        detail += "; convergence not asserted"
+    return Check(verb, label, Status.CONFORMANT, detail)
 
 
 def run(
@@ -378,6 +411,10 @@ def load_fixture(
 
 def main(argv: list[str] | None = None) -> int:
     args = list(argv if argv is not None else sys.argv[1:])
+    print(
+        "Conformance checks wire responses and synthetic app-home read-only behavior. "
+        "It does not establish convergence, recovery, cryptographic capability, or physical-token acceptance."
+    )
 
     enabled_tiers = set(tiers_from_env())
     fixtures: list[str] = []

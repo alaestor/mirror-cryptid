@@ -4,6 +4,7 @@ never its vocabulary."""
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from cryptid import conformance, plugins
@@ -40,6 +41,31 @@ class Run(Plugged):
 
     def run_report(self) -> conformance.Report:
         return conformance.run("fake", self.target, self.manifest, Path(self.work.name))
+
+    def test_read_only_mutation_is_a_contract_failure_even_when_the_verb_refuses(self):
+        self.answers(proof="proved")
+        original = plugins.call
+        for fail in (False, True):
+
+            def mutate(verb, target, model, home, secrets=None):
+                if verb == "plan":
+                    (home.public / "unexpected").write_text(f"changed {fail}")
+                    if fail:
+                        raise plugins.PluginError("refused after mutation")
+                return original(verb, target, model, home, secrets)
+
+            with (
+                self.subTest(fail=fail),
+                patch.object(plugins, "call", side_effect=mutate),
+            ):
+                report = self.run_report()
+                self.assertEqual(report.verdict, conformance.Status.NONCONFORMANT)
+                self.assertTrue(
+                    any(
+                        "read-only verb changed" in check.detail
+                        for check in report.checks
+                    )
+                )
 
     def test_a_fake_answering_the_contract_shape_is_conformant(self):
         self.answers(proof="proved")
