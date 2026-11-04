@@ -295,6 +295,11 @@ class Session:
         if not value:
             raise Refused(f"{requirement.describe()} resolved to nothing")
 
+        if len(value.encode()) > plugins.MAX_SECRET_BYTES:
+            raise Refused(
+                f"{requirement.describe()} exceeds the secret transport byte limit"
+            )
+
         self.secrets[requirement.name] = value.encode()
 
     def for_target(self, requirements: Iterable[Requirement]) -> dict[str, bytes]:

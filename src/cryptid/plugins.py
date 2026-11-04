@@ -36,6 +36,7 @@ PRESENCE_STATES = (PRESENT, ABSENT, UNABLE_TO_LOOK)
 # `KNOWN` is every version this core can still speak; an answer outside it is refused
 CONTRACT_VERSION = 2
 KNOWN_CONTRACTS = (2,)
+MAX_SECRET_BYTES = 4096
 
 # Work a plan may contain. The split is what `plan` output exists to surface: routine
 DERIVED = "derived"
@@ -213,18 +214,31 @@ def request(
 def deliver(secrets: dict[str, bytes]) -> tuple[dict[str, int], list[int]]:
     """Put each secret in a pipe and name the read end, which is what the child gets.
 
-    A PIN is small enough to fit a pipe buffer several times over, so this writes before
-    the child exists rather than pumping alongside it. A secret large enough to block here
-    would be a device secret that had stopped being one.
+    Bound each write to an empty pipe's atomic capacity before starting the reader.
     """
     named: dict[str, int] = {}
-
-    for name, material in secrets.items():
-        read, write = os.pipe()
-        os.write(write, material)
-        os.close(write)
-        os.set_inheritable(read, True)
-        named[name] = read
+    if any(len(material) > MAX_SECRET_BYTES for material in secrets.values()):
+        raise PluginError(f"secret delivery exceeds {MAX_SECRET_BYTES} bytes")
+    try:
+        for name, material in secrets.items():
+            read, write = os.pipe()
+            named[name] = read
+            try:
+                if len(material) > os.fpathconf(write, "PC_PIPE_BUF"):
+                    raise PluginError("secret exceeds the pipe's atomic write capacity")
+                offset = 0
+                while offset < len(material):
+                    count = os.write(write, material[offset:])
+                    if count == 0:
+                        raise PluginError("secret delivery made no progress")
+                    offset += count
+            finally:
+                os.close(write)
+            os.set_inheritable(read, True)
+    except BaseException:
+        for descriptor in named.values():
+            os.close(descriptor)
+        raise
 
     return named, list(named.values())
 

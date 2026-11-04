@@ -6,8 +6,10 @@ travels as a file descriptor rather than as text anywhere a process listing or a
 could see it, and that a plugin's failure reaches an operator as words.
 """
 
+import os
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from cryptid import plugins
 from cryptid.home import Home
@@ -20,6 +22,45 @@ PIN = b"471134"
 # beside the point here: the fake plugin only logs it, and what it means to a plugin that
 # reads it is `test_plugin_pgp.py`'s business.
 SCHEMA = Manifest({"schemaVersion": 1, "credentials": {}})
+
+
+class Delivery(unittest.TestCase):
+    def test_oversized_secret_is_refused_before_allocating_pipes(self):
+        with patch.object(os, "pipe") as pipe:
+            with self.assertRaises(plugins.PluginError):
+                plugins.deliver({"pin": b"x" * (plugins.MAX_SECRET_BYTES + 1)})
+        pipe.assert_not_called()
+
+    def test_short_writes_deliver_the_complete_value(self):
+        write = os.write
+        with patch.object(
+            os, "write", side_effect=lambda fd, data: write(fd, data[:2])
+        ):
+            named, descriptors = plugins.deliver({"pin": b"123456"})
+        try:
+            self.assertEqual(os.read(named["pin"], 100), b"123456")
+        finally:
+            for fd in descriptors:
+                os.close(fd)
+
+    def test_setup_failure_closes_every_allocated_descriptor(self):
+        pipe = os.pipe
+        allocated = []
+
+        def allocate():
+            pair = pipe()
+            allocated.extend(pair)
+            return pair
+
+        with (
+            patch.object(os, "pipe", side_effect=allocate),
+            patch.object(os, "write", side_effect=[1, OSError("failure")]),
+        ):
+            with self.assertRaises(OSError):
+                plugins.deliver({"one": b"x", "two": b"y"})
+        for fd in allocated:
+            with self.assertRaises(OSError):
+                os.fstat(fd)
 
 
 def target(name: str = "alice/primary") -> Target:
