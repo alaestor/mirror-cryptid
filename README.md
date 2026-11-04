@@ -11,12 +11,15 @@ relying on its hardware behavior.
 
 ## Start here
 
-Cryptid is a Nix flake. Enter the development shell, then inspect the CLI:
+Cryptid is a Nix flake. Enter the CLI development shell, then inspect the CLI:
 
 ```sh
-nix develop
+nix develop .#cryptid
 cryptid --help
 ```
+
+The default `nix develop` shell contains tools, not the CLI. Use
+`nix develop .#ceremony` for the CLI and shipped producer tools during a ceremony.
 
 Create an app home and put a Nix declaration at `schema/default.nix`. The smallest useful declaration is in [docs/configuration.md](docs/configuration.md). Then review work before making it:
 
