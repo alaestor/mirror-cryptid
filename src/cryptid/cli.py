@@ -282,8 +282,8 @@ def report(
 
     for answer in answers:
         for action in answer.actions:
-            mark = "!" if action.kind == GENERATIVE else "-"
-            mark = mark * 2 if action.destructive else mark
+            mark = "CREATE" if action.kind == GENERATIVE else "DERIVE"
+            mark = "MUTATE" if action.destructive else mark
             print(f"{mark} {answer.target.name}: {action.summary}")
 
             if action.destructive:
@@ -383,17 +383,48 @@ def consequence(answers: list[plugins.Answer], manifest: Manifest, home: Home) -
         }
     )
 
+    operations = [
+        f"{answer.target.name}: {action.summary}"
+        for answer in answers
+        for action in answer.actions
+        if action.kind == GENERATIVE or action.destructive
+    ]
     if threatened:
-        return (
-            "this destroys "
-            + ", ".join(threatened)
-            + ", and creates material that cannot be recovered"
-        )
+        operations.append("this destroys " + ", ".join(threatened))
+    return "confirm these operations:\n  " + "\n  ".join(operations)
 
-    if any(answer.is_destructive for answer in answers):
-        return "this wipes an applet and creates material that cannot be recovered"
 
-    return "this creates material that cannot be recovered"
+def announce(verb: str, target: Target, home: Home) -> None:
+    """Public context only; native stderr can contain secrets and stays captured."""
+    scoped = ordering.key(target, home)
+    context = "local files"
+    if scoped:
+        device, applet = scoped
+        context = f"device {device}, serial {target.attributes.get('serial') or 'undeclared'}, applet {applet}"
+        if applet == "fido2":
+            context += "; use the FIDO PIN, not the PIV PIN; a wrong PIN spends retries; cancel rather than guess"
+            if verb == "apply":
+                context += "; enrollment and its separate signing proof can each require PIN and touch"
+        elif applet == "piv":
+            context += "; use PIV authentication, not the FIDO PIN"
+    print(f"{verb} {target.name}: starting ({context})", file=sys.stderr, flush=True)
+
+
+def stopped(completed: list[str], uncertain: str, pending: list[str]) -> None:
+    """Never infer hardware rollback from a failed subprocess or absent generation."""
+    for label, names in (
+        ("completed", completed),
+        ("uncertain", [uncertain]),
+        ("not attempted", pending),
+    ):
+        print(f"{label}: {', '.join(names) or '(none)'}", file=sys.stderr, flush=True)
+    print(
+        "Stop: do not restart the whole schema. Inspect the uncertain target's saved candidates, "
+        "pending handles, and native state before any authentication or retry. "
+        "Use explicit target names for subsequent apply operations; completed targets may rotate if reapplied.",
+        file=sys.stderr,
+        flush=True,
+    )
 
 
 def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
@@ -409,7 +440,7 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     answers = planned(resolved, manifest, home)
     budget = session.Budget.of(answers)
 
-    applied_any = False
+    completed: list[str] = []
     report(answers, budget, manifest, home)
 
     container = open_vault(home)
@@ -418,7 +449,10 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     )
     interaction.preflight(budget)
 
-    if any(answer.is_generative for answer in answers) and not assume_yes:
+    if (
+        any(answer.is_generative or answer.is_destructive for answer in answers)
+        and not assume_yes
+    ):
         if input(f"{consequence(answers, manifest, home)}; proceed? [y/N] ") not in (
             "y",
             "Y",
@@ -429,14 +463,22 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     was_open = home.vault_is_open
 
     with interaction:
-        interaction.prepare(budget)
+        try:
+            interaction.prepare(budget)
+        except BaseException:
+            print(
+                f"preparation stopped; no targets attempted; vault is {'open' if home.vault_is_open else 'closed'}",
+                file=sys.stderr,
+            )
+            raise
 
         # `prepare` is what may have just opened the vault; either way, whatever
         # `private/` now holds has to be this vault generation's own, not a stale one
         vault.reconcile_open(home, container, was_open)
 
         completed_destructive: set[str] = set()
-        for answer in answers:
+        for index, answer in enumerate(answers):
+            announce("apply", answer.target, home)
             try:
                 applied = plugins.ask(
                     "apply",
@@ -448,14 +490,24 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
                     **interaction.for_target(answer.requires),
                 )
             except BaseException:
-                if applied_any:
+                stopped(
+                    completed,
+                    answer.target.name,
+                    [entry.target.name for entry in answers[index + 1 :]],
+                )
+                try:
                     refresh(home, container)
+                except Exception as error:
+                    print(
+                        f"recovery refresh also failed: {error}; original failure follows",
+                        file=sys.stderr,
+                    )
                 raise
-            applied_any = True
+            completed.append(answer.target.name)
             if applied.is_destructive:
                 completed_destructive.add(answer.target.name)
             for action in applied.actions:
-                print(f"{answer.target.name}: {action.summary}")
+                print(f"{answer.target.name}: {action.summary}", flush=True)
 
         # Inside the session, while the vault is still open: that is what lets the runbook
         refresh(home, container)
@@ -512,6 +564,11 @@ def run_verify(home: Home, targets: list[str], werror: bool | None) -> int:
     for finding in findings:
         print(finding.describe())
 
+    counts = {level: sum(f.level == level for f in findings) for level in verify.Level}
+    print(
+        f"observation: {counts[verify.Level.PROBLEM]} problems, {counts[verify.Level.WARNING]} warnings; no functional challenges performed"
+    )
+
     warnings_as_errors = (
         manifest.settings["warnings-as-errors"] if werror is None else werror
     )
@@ -551,11 +608,7 @@ def run_proof(home: Home, targets: list[str]) -> int:
 
         proved = []
         for answer in answers:
-            print(
-                f"proof {answer.target.name}: starting; follow the declared PIN/touch requirements",
-                file=sys.stderr,
-                flush=True,
-            )
+            announce("proof", answer.target, home)
             result = plugins.prove(
                 answer.target,
                 manifest,
@@ -565,6 +618,13 @@ def run_proof(home: Home, targets: list[str]) -> int:
             proved.append(result)
             print(result.describe(), flush=True)
 
+    counts = {
+        kind: sum(result.result == kind for result in proved)
+        for kind in ("proved", "failed", "not-applicable")
+    }
+    print(
+        f"functional proof: {counts['proved']} proved, {counts['failed']} failed, {counts['not-applicable']} not applicable; observation warnings remain separate"
+    )
     return 1 if any(result.failed for result in proved) else 0
 
 

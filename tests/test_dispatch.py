@@ -698,10 +698,12 @@ class Surface(Plugged):
 
     def invoke(self, *argv, answer="y"):
         output = io.StringIO()
+        errors = io.StringIO()
         with patch("builtins.input", lambda _: answer):
-            with redirect_stdout(output), redirect_stderr(io.StringIO()):
+            with redirect_stdout(output), redirect_stderr(errors):
                 code = cli.main(["--home", str(self.home.root), *argv])
 
+        self.errors = errors.getvalue()
         return code, output.getvalue()
 
     def test_plan_calls_no_verb_that_could_mutate(self):
@@ -717,12 +719,12 @@ class Surface(Plugged):
         self.answers(actions=DERIVED)
         _, routine = self.invoke("plan", "alice/primary")
 
-        self.assertTrue(routine.startswith("- "))
+        self.assertTrue(routine.startswith("DERIVE "))
 
         self.answers(actions=GENERATIVE)
         _, consequential = self.invoke("plan", "alice/primary")
 
-        self.assertTrue(consequential.startswith("! "))
+        self.assertTrue(consequential.startswith("CREATE "))
 
     def test_verify_with_no_target_checks_the_whole_schema(self):
         """Touchless verbs read a bare invocation as the schema itself."""
@@ -778,6 +780,50 @@ class Surface(Plugged):
             code, _ = self.invoke("apply", "alice/primary", "alice/laptop")
         self.assertEqual(code, 1)
         self.assertEqual([call["verb"] for call in self.calls()].count("recover"), 2)
+        self.assertIn("completed: alice/primary", self.errors)
+        self.assertIn("uncertain: alice/laptop", self.errors)
+        self.assertIn("not attempted: (none)", self.errors)
+        self.assertIn("do not restart the whole schema", self.errors)
+
+    def test_first_target_failure_is_uncertain_even_if_recovery_refresh_fails(self):
+        self.answers(actions=DERIVED)
+        with (
+            patch.dict(os.environ, {"FAKE_FAIL_TARGET": "apply:alice/primary"}),
+            patch.object(
+                cli, "refresh", side_effect=RuntimeError("secondary refresh failure")
+            ),
+        ):
+            code, _ = self.invoke("apply", "alice/primary", "alice/laptop")
+        self.assertEqual(code, 1)
+        self.assertIn("completed: (none)", self.errors)
+        self.assertIn("uncertain: alice/primary", self.errors)
+        self.assertIn("not attempted: alice/laptop", self.errors)
+        self.assertIn("secondary refresh failure", self.errors)
+        self.assertIn("cryptid-plugin-fake apply alice/primary", self.errors)
+
+    def test_fido_context_identifies_the_pin_domain_before_interaction(self):
+        from cryptid.plugin_ssh.verbs import describe
+
+        target = Target(
+            "alice/login/token",
+            "landings",
+            "ssh",
+            {"device": "token", "serial": "12345678", "recipe": "generate-on-card"},
+        )
+        output = io.StringIO()
+        with (
+            patch.object(plugins, "described", return_value=describe({})),
+            redirect_stderr(output),
+        ):
+            cli.announce("apply", target, self.home)
+        for expected in (
+            target.name,
+            "12345678",
+            "FIDO PIN, not the PIV PIN",
+            "wrong PIN spends retries",
+            "separate signing proof",
+        ):
+            self.assertIn(expected, output.getvalue())
 
     def test_generative_work_is_not_applied_without_an_answer(self):
         self.answers(actions=GENERATIVE)
@@ -1318,7 +1364,7 @@ class Destruction(Plugged):
         code, printed = self.invoke("plan", "yubikey-primary.openpgp")
 
         self.assertEqual(code, 0)
-        self.assertIn("!! yubikey-primary.openpgp:", printed)
+        self.assertIn("MUTATE yubikey-primary.openpgp:", printed)
 
     def test_a_reset_names_the_credentials_it_endangers(self):
         self.answers(actions=DESTRUCTIVE, applet="openpgp")
@@ -1347,7 +1393,7 @@ class Destruction(Plugged):
 
         _, printed = self.invoke("plan", "yubikey-primary.openpgp")
 
-        self.assertIn("!! yubikey-primary.openpgp:", printed)
+        self.assertIn("MUTATE yubikey-primary.openpgp:", printed)
         self.assertNotIn("endangers", printed)
 
     def test_a_merely_generative_step_endangers_nothing_and_is_marked_once(self):
@@ -1355,8 +1401,8 @@ class Destruction(Plugged):
 
         _, printed = self.invoke("plan", "yubikey-primary.openpgp")
 
-        self.assertIn("! yubikey-primary.openpgp:", printed)
-        self.assertNotIn("!!", printed)
+        self.assertIn("CREATE yubikey-primary.openpgp:", printed)
+        self.assertNotIn("MUTATE", printed)
         self.assertNotIn("endangers", printed)
 
     def test_the_confirmation_names_what_it_destroys(self):
@@ -1382,12 +1428,14 @@ class Destruction(Plugged):
         self.assertEqual(self.prompts, [])
         self.assertNotIn("apply", [call["verb"] for call in self.calls()])
 
-    def test_the_ordinary_confirmation_is_unchanged_without_a_destructive_step(self):
+    def test_the_confirmation_names_the_actual_generative_operation(self):
         self.answers(actions=GENERATIVE, applet="openpgp")
 
         self.invoke("apply", "yubikey-primary.openpgp")
 
-        self.assertIn("cannot be recovered", self.prompts[0])
+        self.assertIn("mint a new key", self.prompts[0])
+        self.assertNotIn("wipes an applet", self.prompts[0])
+        self.assertNotIn("cannot be recovered", self.prompts[0])
         self.assertNotIn("destroys", self.prompts[0])
 
     def test_planning_with_the_vault_shut_says_so_once(self):
