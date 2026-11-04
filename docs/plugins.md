@@ -15,6 +15,19 @@ Third-party plugins are Nix packages that install an executable named `cryptid-p
 
 Contract version 2 requires `proof-plan` as well as `proof`. `proof-plan` declares only the requirements of checking a target. It cannot request actions or a replacement PIN. If the current PIN is not stored, bare `proof` asks the operator for it rather than running its configured producer; without a terminal, it refuses.
 
+Plugins may advertise the optional `recipe` verb in `describe.verbs`. It returns
+`steps` in the same format as `recover`, describing how to produce the target with
+native tools even when its plan is a no-op. It must not probe hardware, authenticate,
+run secret producers, or mutate state. Shipped plugins support it; older plugins
+fall back to an explanation explicitly labeled as the current plan only.
+
+An `apply` or `proof` request may include `progress`, an inherited writable file
+descriptor. Plugins may write public target and interaction-phase notices there.
+Keep stdout reserved for the JSON response. Do not forward arbitrary native output
+or secret values to this channel. If the descriptor is absent or closed, continue
+without notices; display failure must not turn completed hardware mutation into a
+new operation failure.
+
 Device plugins publish `pinConstraints` in `describe`, keyed by applet and role.
 Each entry has a full-match regular expression `pattern`, an encoded UTF-8
 `maxBytes` limit, and a human-readable `description`. Core validates stored,

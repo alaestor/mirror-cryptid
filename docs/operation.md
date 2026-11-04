@@ -19,6 +19,26 @@ not execute producers until input preparation.
 
 `proof TARGET` tests a declared joint operation, such as encrypting to every member of a group. `verify` and `proof` take no target to mean every name the schema declares; `plan` and `apply` always require an explicit list. `explain TARGET` prints the declared rule, inputs, outputs, and commands. `path TARGET` prints an applied artifact's current path. `path` never copies or deploys it.
 
+## Native recipes and proof results
+
+For shipped plugins, `explain TARGET` describes a native recipe independently of
+whether apply has work to do. It does not run PIN producers or inspect a token.
+Replace marked input generations, card identifiers, and device paths only after
+checking their identities. Authentication instructions distinguish current values
+from replacements and identify the private input channels.
+
+Recipe destinations are fresh directories; never substitute an existing generation.
+The commands reproduce payloads, not publication metadata or operation records.
+They do not automatically perform every proof gate used by apply. Follow each
+inspection gate before proceeding to a destructive command; these recipes are not
+unattended scripts.
+
+Proof prints each target's result as it completes, including non-applicable checks.
+If interrupted, it summarizes completed results, the uncertain target, and work not
+attempted. A successful functional challenge does not resolve a PIN-gated observation
+warning or establish a token's complete policy. FIDO enrollment and its separate
+signing proof announce their phases and may each require the FIDO PIN and touch.
+
 ## Generation order and retention
 
 Within each artifact's history, the number in `<timestamp>@<number>` defines publication
@@ -78,6 +98,11 @@ nix run .#schema-simulated -- path/to/schema.nix
 The rehearsal runs Cryptid and its plugins against simulated applets. It catches mistakes
 in Cryptid's plan and apply paths before a reset touches a token. A fake we wrote proves
 our tools behave, not that a real YubiKey does.
+
+Conformance checks response shape and read-only behavior in a synthetic app home.
+It does not establish convergence, recovery, cryptographic capability, or physical
+token acceptance. Those need separate workflow and native-consumer checks, with an
+explicitly authorized physical rehearsal when hardware behavior matters.
 
 ## Hardware warning
 
