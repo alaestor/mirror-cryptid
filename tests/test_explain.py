@@ -215,8 +215,15 @@ class Runbook(Plugin):
         self.assertIn(str(public.path / plugin_pgp.constants.CERT), self.document)
 
     def test_every_instruction_is_an_ordinary_tool(self):
-        for command in self.commands(self.document):
-            self.assertIn(command.split()[0], ORDINARY, command)
+        plan = self.container.recovery()
+        steps = [
+            *plan.opening,
+            *recovery.steps(self.manifest, self.home),
+            *plan.closing,
+        ]
+        for step in steps:
+            for command in step.commands:
+                self.assertIn(command.argv[0], ORDINARY | {"sh"}, command.argv)
 
     def test_it_never_tells_anyone_to_run_cryptid(self):
         # A recovery document that assumes the thing it is

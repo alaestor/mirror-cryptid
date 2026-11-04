@@ -8,7 +8,8 @@ import subprocess
 from pathlib import Path
 
 from .home import Home
-from .manual import Command, Step
+from . import vault_manual
+from .manual import Step
 from .vault import Recovery, Status, Vault, VaultError
 
 CONTAINER = "vault.img"
@@ -318,40 +319,16 @@ class Luks(Vault):
                 Step(
                     title="Copy the container and open it",
                     body=(
-                        f"{self.container} is a LUKS2 container in a plain file, "
-                        "attached and mounted directly by nothing else -- copying it "
-                        "first is what keeps it exactly as it was if this attempt is "
-                        "abandoned partway. Attaching and mounting the copy needs root, "
-                        "and asks for the vault passphrase at the prompt; nothing else "
-                        "unlocks it, and there is no key file to find."
+                        "Run this block as one command. It creates private working "
+                        "directories and opens a copy, never the immutable container. "
+                        "cryptsetup asks for the passphrase. Existing working data or a "
+                        "mapper collision stops it before replacement. On failure, preserve "
+                        "the working image and inspect attachment state before retrying. "
+                        "Native requirements: cryptsetup, util-linux, coreutils, awk, sudo."
                     ),
                     commands=(
-                        Command(
-                            ("cp", str(self.container), str(self.working)),
-                            "a copy to attach, never the container itself",
-                        ),
-                        Command(
-                            (
-                                "sudo",
-                                "cryptsetup",
-                                "open",
-                                str(self.working),
-                                self.mapper,
-                            ),
-                            "attach the copy, typing the passphrase when asked",
-                        ),
-                        Command(
-                            ("sudo", "mkdir", "-p", str(self.home.private)),
-                            "somewhere to mount it",
-                        ),
-                        Command(
-                            (
-                                "sudo",
-                                "mount",
-                                str(self.device),
-                                str(self.home.private),
-                            ),
-                            "mount the decrypted filesystem",
+                        vault_manual.luks_open(
+                            self.home.root, self.container, self.mapper
                         ),
                     ),
                 ),
@@ -360,16 +337,15 @@ class Luks(Vault):
                 Step(
                     title="Put it away again",
                     body=(
-                        "Unmount before detaching, or the filesystem is torn out from "
-                        "under itself. Neither step asks for the passphrase. Do this only "
-                        "once whatever is inside no longer needs the container open, and "
-                        "keep the copy afterwards -- it is the new container, to be filed "
-                        "away as the next generation under vault/ by hand."
+                        "Stop all users of the mounted filesystem, then run this block "
+                        "as one command. It checks attachment and mount ownership before "
+                        "detaching. It verifies a staged copy and publishes a fresh "
+                        "immutable generation with metadata before removing the working "
+                        "image. On failure, keep the working image and retry this closing "
+                        "block after inspecting the reported problem. All previous "
+                        "generations remain available."
                     ),
-                    commands=(
-                        Command(("sudo", "umount", str(self.home.private))),
-                        Command(("sudo", "cryptsetup", "close", self.mapper)),
-                    ),
+                    commands=(vault_manual.luks_close(self.home.root, self.mapper),),
                 ),
             ],
         )

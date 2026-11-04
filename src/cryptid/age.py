@@ -10,7 +10,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .home import Home
-from .manual import Command, Step
+from . import vault_manual
+from .manual import Step
 from .vault import Recovery, Status, Vault, VaultError, vault_passphrase
 
 CONTAINER = "vault.age"
@@ -205,77 +206,31 @@ class AgeTarball(Vault):
                 closing=[],
             )
 
-        tarball = self.home.root / "vault.tar"
-
         return Recovery(
             opening=[
                 Step(
                     title="Decrypt and unpack the container",
                     body=(
-                        f"{self.container} is an age file holding a tar archive. Both "
-                        "steps run unprivileged, and the first asks for the vault "
-                        "passphrase at the prompt; nothing else unlocks it, and there is "
-                        "no key file to find. `-p` keeps the file modes the archive "
-                        "recorded, which is what keeps the extracted key material "
-                        "readable only by you."
+                        "Run this block as one command. It asks for the vault passphrase, "
+                        "extracts into private staging, then publishes private/. A failure "
+                        "retains staging for inspection. Stop other vault users first. "
+                        "Native requirements: age, tar, coreutils, and flock."
                     ),
-                    commands=(
-                        Command(
-                            (
-                                "age",
-                                "--decrypt",
-                                "-o",
-                                str(tarball),
-                                str(self.container),
-                            ),
-                            "decrypt it, typing the passphrase when asked",
-                        ),
-                        Command(
-                            ("mkdir", "-p", str(self.home.private)),
-                            "somewhere to unpack it",
-                        ),
-                        Command(
-                            ("tar", "-xpf", str(tarball), "-C", str(self.home.private)),
-                            "unpack it",
-                        ),
-                    ),
+                    commands=(vault_manual.age_open(self.home.root, self.container),),
                 ),
             ],
             closing=[
                 Step(
                     title="Put it away again",
                     body=(
-                        "Packing it back up asks for the new passphrase twice, and the "
-                        "last step is what replaces the container — written beside it and "
-                        "moved over it, so a failure halfway through leaves the old "
-                        f"container intact. Delete the plaintext tar and "
-                        f"{self.home.private} afterwards: both hold the key material in "
-                        "the clear. Do this only once whatever is inside no longer needs "
-                        "the container open."
+                        "Run this block as one command. Encryption asks for the new "
+                        "passphrase twice; verification asks for it again. Only a verified "
+                        "round trip publishes a fresh immutable generation. Plaintext is "
+                        "deleted only after publication succeeds. Any failure retains the "
+                        "private tree and leaves previous generations unchanged. All "
+                        "generations are retained; no automatic pruning runs here."
                     ),
-                    commands=(
-                        Command(
-                            (
-                                "tar",
-                                "-cf",
-                                str(tarball),
-                                "-C",
-                                str(self.home.private),
-                                ".",
-                            ),
-                        ),
-                        Command(
-                            (
-                                "age",
-                                "--passphrase",
-                                "-o",
-                                f"{self.container}.new",
-                                str(tarball),
-                            ),
-                        ),
-                        Command(("mv", f"{self.container}.new", str(self.container))),
-                        Command(("rm", "-rf", str(tarball), str(self.home.private))),
-                    ),
+                    commands=(vault_manual.age_close(self.home.root),),
                 ),
             ],
         )
