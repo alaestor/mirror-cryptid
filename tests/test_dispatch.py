@@ -892,6 +892,33 @@ class Surface(Plugged):
 
 
 class Prove(Plugged):
+    def test_proof_refuses_a_competing_mutation_before_calling_plugins(self):
+        self.answers(proof="proved", reason="ok")
+        with self.home.mutate():
+            code, _ = self.invoke("proof", "alice/one")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.calls(), [])
+
+    def test_completed_result_survives_a_later_proof_failure(self):
+        self.answers(proof="proved", reason="ok")
+        first = Manifest(MANIFEST_WITH_GROUP).resolve("alice/one")
+        output = io.StringIO()
+        with (
+            patch.object(
+                plugins,
+                "prove",
+                side_effect=[
+                    plugins.Proof(first, "proved", "completed"),
+                    plugins.PluginError("later failure"),
+                ],
+            ),
+            redirect_stdout(output),
+            redirect_stderr(io.StringIO()),
+        ):
+            code = cli.main(["--home", str(self.home.root), "proof", "alice/pair"])
+        self.assertEqual(code, 1)
+        self.assertIn("completed", output.getvalue())
+
     def setUp(self):
         super().setUp()
         self.home = Home(self.root / "home")

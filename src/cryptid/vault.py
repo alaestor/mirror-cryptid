@@ -86,6 +86,15 @@ def record_lineage(home: Home, container: "Vault") -> None:
     os.replace(temporary, destination)
 
 
+def reconcile_open(home: Home, container: "Vault", was_open: bool) -> None:
+    """Validate an existing view, or record the generation just opened."""
+    if home.vault_is_open:
+        if was_open:
+            validate_lineage(home, container)
+        else:
+            record_lineage(home, container)
+
+
 def validate_lineage(home: Home, container: "Vault") -> None:
     """Refuse a private tree whose lineage does not name the current vault generation.
 

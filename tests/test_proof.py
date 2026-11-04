@@ -5,9 +5,16 @@ this needs no plugin and no real evaluator — a hand-built manifest exercises t
 directly.
 """
 
+import io
+import os
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from pathlib import Path
+from unittest.mock import patch
 
-from cryptid import proof
+from cryptid import age, cli, plugins, proof, vault
+from cryptid.home import Home
 from cryptid.manifest import Manifest, SchemaError
 
 MANIFEST = Manifest(
@@ -31,6 +38,41 @@ MANIFEST = Manifest(
         "outputs": {},
     }
 )
+
+
+class VaultLifecycle(unittest.TestCase):
+    def test_automatic_proof_open_refreshes_lineage_before_next_close(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.create()
+            backend = age.AgeTarball(home)
+            backend.init("disposable passphrase")
+            backend.open("disposable passphrase")
+            vault.record_lineage(home, backend)
+            backend.close()
+            target = MANIFEST.resolve("alice/one")
+            answer = plugins.Answer(
+                target, (plugins.Requirement("vault-unlocked"),), ()
+            )
+            with (
+                patch.dict(os.environ, {vault.PASSPHRASE_ENV: "disposable passphrase"}),
+                patch.object(cli.Manifest, "read", return_value=MANIFEST),
+                patch.object(cli, "open_vault", return_value=backend),
+                patch.object(cli.plugins, "ask", return_value=answer),
+                patch.object(cli.plugins, "precheck"),
+                patch.object(
+                    cli.plugins,
+                    "prove",
+                    return_value=plugins.Proof(target, "proved", "ok"),
+                ),
+                redirect_stdout(io.StringIO()),
+            ):
+                self.assertEqual(cli.run_proof(home, [target.name]), 0)
+            vault.validate_lineage(home, backend)
+            backend.close()
+            backend.open("disposable passphrase")
+            vault.reconcile_open(home, backend, False)
+            vault.validate_lineage(home, backend)
 
 
 class Walk(unittest.TestCase):

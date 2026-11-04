@@ -72,11 +72,11 @@ def parser() -> argparse.ArgumentParser:
         ("plan", "report what would be done, without doing it"),
         ("apply", "do it"),
         ("verify", "check declared artifacts against observed reality"),
-        ("proof", "ask whether a target's joint operation actually works"),
+        ("proof", "test capabilities; may open the vault and require PINs or touches"),
     ):
         command = commands.add_parser(name, help=help_text)
 
-        # `verify` and `proof` touch nothing, so "everything declared" is a reading with
+        # Whole-schema observation or functional proof is meaningful without an
         # no destructive interpretation. `plan` and `apply` keep demanding names: for
         # `apply` that is the safety property, and `plan` is its rehearsal.
         command.add_argument(
@@ -430,11 +430,7 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
 
         # `prepare` is what may have just opened the vault; either way, whatever
         # `private/` now holds has to be this vault generation's own, not a stale one
-        if home.vault_is_open:
-            if was_open:
-                vault.validate_lineage(home, container)
-            else:
-                vault.record_lineage(home, container)
+        vault.reconcile_open(home, container, was_open)
 
         for answer in answers:
             try:
@@ -517,7 +513,7 @@ def run_verify(home: Home, targets: list[str], werror: bool | None) -> int:
 
 
 def run_proof(home: Home, targets: list[str]) -> int:
-    """Plan proof's budget, then a `Session` — never `--yes`, since nothing mutates.
+    """Nonprovisioning proof may open the vault and spend authentication attempts.
 
     A member is proved before the group that names it (proof.walk), and `not-applicable`
     is not a failure: only a plugin that actually answered `failed` makes the exit non-zero.
@@ -538,24 +534,29 @@ def run_proof(home: Home, targets: list[str]) -> int:
     budget = session.Budget.of(answers)
 
     container = open_vault(home)
+    was_open = home.vault_is_open
 
     with session.Session(
         home, container, manifest, interactive=sys.stdin.isatty(), allow_producers=False
     ) as interaction:
         interaction.prepare(budget)
+        vault.reconcile_open(home, container, was_open)
 
-        proved = [
-            plugins.prove(
+        proved = []
+        for answer in answers:
+            print(
+                f"proof {answer.target.name}: starting; follow the declared PIN/touch requirements",
+                file=sys.stderr,
+                flush=True,
+            )
+            result = plugins.prove(
                 answer.target,
                 manifest,
                 home,
                 **interaction.for_target(answer.requires),
             )
-            for answer in answers
-        ]
-
-    for result in proved:
-        print(result.describe())
+            proved.append(result)
+            print(result.describe(), flush=True)
 
     return 1 if any(result.failed for result in proved) else 0
 
@@ -583,7 +584,8 @@ def main(argv: list[str] | None = None) -> int:
             case "verify":
                 return run_verify(home, arguments.targets, arguments.werror)
             case "proof":
-                return run_proof(home, arguments.targets)
+                with home.mutate():
+                    return run_proof(home, arguments.targets)
             case "explain":
                 return run_explain(home, arguments.target, arguments.operation)
             case "path":
