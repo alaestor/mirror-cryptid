@@ -13,10 +13,15 @@ top@{ inputs, ... }:
         ${lib.getExe config.packages.schema-simulated-corpus}
         if CRYPTID_SIMULATED_FIDO2_PIN=000000 \
           ${lib.getExe' config.packages.schema-simulated-wrapped "schema-simulated"} \
-          ${../../tests/schema/valid/landing-ssh.nix}; then
+          ${../../tests/schema/valid/landing-ssh.nix} > wrong-pin.log 2>&1; then
           echo 'schema-simulated: SSH landing accepted the wrong FIDO2 PIN' >&2
           exit 1
         fi
+        cat wrong-pin.log
+        grep -Eiq '(incorrect PIN|PIN_INVALID|PIN invalid)' wrong-pin.log || {
+          echo 'schema-simulated: negative PIN test failed for an unrelated reason' >&2
+          exit 1
+        }
         touch $out
       '';
 
@@ -141,7 +146,11 @@ top@{ inputs, ... }:
 
       # The pinned toolchain is on PATH because the age-tarball backend's tests drive the
       checks.unit = pkgs.runCommandLocal "check-unit" { } ''
-        export PATH=${lib.makeBinPath (lib.attrValues config.cryptid.tools)}:$PATH
+        export PATH=${
+          lib.makeBinPath (
+            lib.attrValues (config.cryptid.tools // config.cryptid.ceremonyTools) ++ [ pkgs.expect ]
+          )
+        }:$PATH
         # A real manifest, evaluated by the real generated evaluator — the same one
         # `manifest.py` hands to `nix-instantiate` at genuine runtime — so the tests
         export CRYPTID_TEST_MANIFEST=$TMPDIR/manifest.json

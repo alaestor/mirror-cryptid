@@ -1,30 +1,53 @@
 #!/usr/bin/env expect
 
-# Drive one cryptid invocation through a pty, answering every prompt the
-# rehearsal knows how to answer. Cryptid's prompted device secrets and
-# age-plugin-yubikey's PIN UI both insist on a terminal, so piping canned input
-# cannot cover the complete fixture.
+# Fixture-owned typed answers; unknown prompts fail without spending a retry.
 
 set timeout 120
 
-if {$argc < 2} {
-  puts stderr "usage: schema-prompted.exp <answer> <command> [argument...]"
-    exit 2
+if {$argc < 4} {
+  puts stderr "usage: schema-prompted.exp <profile.tcl> <state.tcl> <command> [argument...]"
+  exit 2
 }
 
-set answer [lindex $argv 0]
-set command [lrange $argv 1 end]
+source [lindex $argv 0]
+set state [lindex $argv 1]
+if {[file exists $state]} { source $state }
+set command [lrange $argv 2 end]
+
+proc save {} {
+    global current state
+    set output [open $state w]
+    puts $output [list set current $current]
+    close $output
+}
 
 spawn -noecho {*}$command
 
 expect {
     -nocase -re {pin for YubiKey[^\r\n]* $} {
+        send -- "[dict get $current piv.pin]\r"
+        exp_continue
+    }
+    -re {(current|replacement|confirm replacement) [a-z-]+ for [^\r\n ]+\.(piv|openpgp)\.([a-z-]+)[^\r\n]*: $} {
+        set phase $expect_out(1,string)
+        set role "$expect_out(2,string).$expect_out(3,string)"
+        if {$phase eq "current"} {
+            if {![dict exists $current $role]} { exit 5 }
+            set answer [dict get $current $role]
+        } else {
+            if {![dict exists $replacement $role]} { exit 5 }
+            set answer [dict get $replacement $role]
+            if {$phase eq "confirm replacement"} {
+                dict set current $role $answer
+                save
+            }
+        }
         send -- "$answer\r"
         exp_continue
     }
-    -nocase -re {[a-z-]+ for [^:\r\n]+: $} {
-        send -- "$answer\r"
-        exp_continue
+    -nocase -re {(?:Enter |Please |current |replacement |confirm |PIN for )[^\r\n]*: $} {
+        puts stderr "schema-prompted.exp: unrecognized prompt; refusing to guess"
+        exit 5
     }
     timeout {
         puts stderr "schema-prompted.exp: timed out waiting for a recognized prompt or exit"

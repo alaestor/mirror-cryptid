@@ -96,7 +96,7 @@
           export NIX_STATE_DIR="$workdir/nix-state"
           export CRYPTID_HOME="$workdir/home"
             mkdir -p "$CRYPTID_HOME/schema" "$CRYPTID_HOME/public" "$CRYPTID_HOME/private"
-            cp "$schema" "$CRYPTID_HOME/schema/original.nix"
+            schema_json=$(realpath "$schema" | jq -R .)
 
             # Fixtures can declare `luks`, whose `status` insists on a real
             # `/dev/mapper` node this has no business standing up. `default.nix`
@@ -104,14 +104,14 @@
             # is not what this simulator proves.
             if [ "''${CRYPTID_SIMULATION_USE_DOUBLE_SERIAL:-}" = 1 ]; then
               printf '%s\n' \
-                'let original = import ./original.nix; in' \
+                "let original = import (builtins.toPath $schema_json); in" \
                 'original // {' \
                 '  vault = original.vault // { provider = "age-tarball"; };' \
                 '  devices = builtins.mapAttrs (_: device: device // { serial = "12345678"; }) original.devices;' \
                 '}' > "$CRYPTID_HOME/schema/default.nix"
             else
               printf '%s\n' \
-                'let original = import ./original.nix; in' \
+                "let original = import (builtins.toPath $schema_json); in" \
                 'original // { vault = original.vault // { provider = "age-tarball"; }; }' \
                 > "$CRYPTID_HOME/schema/default.nix"
             fi
@@ -157,7 +157,7 @@
               set -e
               prompted() {
                 ${lib.getExe pkgs.expect} ${../../hardware-double/reader/schema-prompted.exp} \
-                  123456 "$CRYPTID_RUN" "$@"
+                  ${../../tests/schema/prompt-answers.tcl} "$CRYPTID_HOME/prompt-state.tcl" "$CRYPTID_RUN" "$@"
               }
 
               "$CRYPTID_RUN" vault init >/dev/null
@@ -325,11 +325,15 @@
             fi
 
             status=0
+            failed=()
             ${lib.concatMapStringsSep "\n" (fixture: ''
               echo "== ${fixture} =="
               ${lib.getExe' config.packages.schema-simulated-wrapped "schema-simulated"} \
-                ${../../tests/schema/valid + "/${fixture}.nix"} || status=1
+                ${../../tests/schema}/valid/${fixture}.nix || { status=1; failed+=('${fixture}'); }
             '') applicable}
+            if [ "$status" -ne 0 ]; then
+              printf 'Failed schema fixtures: %s\n' "''${failed[*]}" >&2
+            fi
             exit "$status"
           '';
         };
