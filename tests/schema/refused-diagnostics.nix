@@ -35,6 +35,7 @@
   landing-piv-alias-collision = "physical resource collision";
   landing-piv-cross-plugin-collision = "physical resource collision";
   landing-piv-no-serial = "declares no serial";
+  landing-ssh-no-serial = "requires a device serial";
   landing-undeclared-credential = "not declared";
   landing-undeclared-device = "not declared";
   landing-unpublished-recipe = "does not publish";

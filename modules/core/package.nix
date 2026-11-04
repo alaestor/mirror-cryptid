@@ -91,6 +91,7 @@ top@{ ... }:
           # The age-tarball backend's container is a tarball, so `tar` is its toolchain
           tar = pkgs.gnutar;
           ssh-keygen = pkgs.openssh;
+          fido2-token = pkgs.libfido2;
           ykman = pkgs.yubikey-manager;
           yubico-piv-tool = pkgs.yubico-piv-tool;
           paperkey = pkgs.paperkey;

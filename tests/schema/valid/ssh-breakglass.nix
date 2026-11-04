@@ -8,6 +8,7 @@
 {
   schemaVersion = 1;
   vault.provider = "luks";
+  devices.yubikey-primary.serial = "12345678";
   devices.yubikey-primary.meta.description = "Daily-driver token.";
   credentials."alice/card-login" = {
     type = "ssh";

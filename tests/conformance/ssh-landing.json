@@ -12,7 +12,8 @@
         "application": "ssh:",
         "verifyRequired": false,
         "touchRequired": true
-      }
+      },
+      "serial": "12345678"
     }
   },
   "schema": {
@@ -32,8 +33,10 @@
         "type": "ssh",
         "identity": "alice",
         "purpose": "authentication",
-        "policy": {"maxExposure": "hardware", "rotationCadence": "1y"},
-
+        "policy": {
+          "maxExposure": "hardware",
+          "rotationCadence": "1y"
+        },
         "config": {
           "algorithm": "ed25519"
         }

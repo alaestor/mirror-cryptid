@@ -1372,7 +1372,9 @@ def landing_schema(**config_overrides) -> dict:
         "schemaVersion": 1,
         "vault": {"provider": "age-tarball"},
         "identities": {},
-        "devices": {LANDING_DEVICE: {"meta": {"description": ""}}},
+        "devices": {
+            LANDING_DEVICE: {"serial": "12345678", "meta": {"description": ""}}
+        },
         "credentials": {
             LANDING_CREDENTIAL: {
                 "type": "ssh",
@@ -1386,6 +1388,7 @@ def landing_schema(**config_overrides) -> dict:
                 "type": "ssh",
                 "credential": LANDING_CREDENTIAL,
                 "device": LANDING_DEVICE,
+                "serial": "12345678",
                 "recipe": "generate-on-card",
                 "config": config,
             }
@@ -1419,6 +1422,12 @@ class Landing(unittest.TestCase):
         self.schema = landing_schema()
         self.manifest = manifest.Manifest(self.schema)
 
+        binding = patch.object(
+            plugin_ssh.landing.binding, "resolve", return_value="/dev/hidraw0"
+        )
+        binding.start()
+        self.addCleanup(binding.stop)
+
     def request(self, verb: str) -> dict:
         target = self.manifest.resolve(LANDING_NAME)
         encoded = plugins.request(verb, target, self.manifest, self.home, {})
@@ -1438,6 +1447,7 @@ class Landing(unittest.TestCase):
 
             handle = argv[argv.index("-f") + 1]
             comment = argv[argv.index("-C") + 1]
+            self.assertIn("device=/dev/hidraw0", argv)
             software = ["ssh-keygen", "-t", "ed25519"]
 
             if "ecdsa-sk" in argv:
@@ -1467,6 +1477,11 @@ class LandingScope(Landing):
         request = self.request(verb)
         request["target"]["attributes"].update(top)
         return request
+
+    def test_a_serial_less_fido_declaration_refuses(self):
+        request = self.edited(serial=None)
+        with self.assertRaisesRegex(plugin_ssh.errors.Refused, "requires a serial"):
+            plugin_ssh.landing.landing_plan(request)
 
     def test_an_unknown_recipe(self):
         request = self.edited()
@@ -1733,6 +1748,11 @@ class Fido2StandIn(unittest.TestCase):
     """
 
     def setUp(self):
+        binding = patch(
+            "cryptid.plugin_ssh.landing.binding.resolve", return_value="/dev/hidraw0"
+        )
+        binding.start()
+        self.addCleanup(binding.stop)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)

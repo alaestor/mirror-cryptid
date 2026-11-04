@@ -7,7 +7,7 @@ from typing import Any
 from .. import generations
 from ..home import Home
 from ..manual import Command, Step
-from . import piv, scope, sign, tool
+from . import binding, piv, scope, sign, tool
 from .constants import (
     GENERATE_ON_CARD,
     LANDING_RECORD,
@@ -61,9 +61,13 @@ def check_landing_scope(
 
     config = attributes["config"]
 
+    if not attributes.get("serial"):
+        raise Refused(f"'{target['name']}' requires a serial to bind FIDO enrollment")
+
     return {
         "credential": attributes["credential"],
         "device": attributes["device"],
+        "serial": str(attributes["serial"]),
         "algorithm": credential["config"]["algorithm"],
         "discoverable": config["discoverable"],
         "application": config["application"],
@@ -80,6 +84,7 @@ def generate_command(
     discoverable: bool,
     verify_required: bool,
     touch_required: bool,
+    device_path: str,
 ) -> list[str]:
     """The `ssh-keygen -t *-sk` argv. Built rather than run, so `plan` prints exactly what."""
     argv = [
@@ -93,6 +98,8 @@ def generate_command(
         str(handle),
         "-O",
         f"application={application}",
+        "-O",
+        f"device={device_path}",
     ]
 
     if discoverable:
@@ -135,6 +142,8 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     if generations.current(public_box) is not None:
         return {"requires": [], "actions": []}
 
+    binding.resolve(scoped["serial"])
+
     return {
         "requires": ["vault-unlocked"],
         "actions": [
@@ -142,7 +151,8 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
                 "kind": "generative",
                 "summary": (
                     f"generate a {scoped['algorithm']} resident credential "
-                    f"('{scoped['application']}') on {scoped['device']}, proved by a "
+                    f"('{scoped['application']}') on {scoped['device']} "
+                    f"(serial {scoped['serial']}), proved by a "
                     "signature before it commits -- the FIDO2 PIN and touch this may ask "
                     "for are answered at the terminal, not by this apply"
                 ),
@@ -177,6 +187,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     written = generations.now()
+    device_path = binding.resolve(scoped["serial"])
 
     with (
         generations.stage(
@@ -196,6 +207,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 scoped["discoverable"],
                 scoped["verify_required"],
                 scoped["touch_required"],
+                device_path,
             )
         )
 
@@ -216,6 +228,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 
         record = {
             "line": line,
+            "serial": scoped["serial"],
             "algorithm": scoped["algorithm"],
             "application": scoped["application"],
             "discoverable": scoped["discoverable"],
@@ -471,6 +484,12 @@ def landing_proof(request: dict[str, Any]) -> dict[str, Any]:
             "result": "failed",
             "reason": f"the public line exists but {PRIVATE} does not; nothing can sign",
         }
+
+    try:
+        scoped = check_landing_scope(target, request["schema"])
+        binding.resolve(scoped["serial"])
+    except Refused as error:
+        return {"result": "failed", "reason": str(error)}
 
     proved, reason = sign.round_trip(secret.path / PRIVATE, recorded["line"])
 

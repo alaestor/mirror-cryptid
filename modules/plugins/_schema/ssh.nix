@@ -172,6 +172,7 @@
   schema =
     {
       lib,
+      config,
       credentials,
       landingsByCredential,
       ...
@@ -187,20 +188,25 @@
               lib.mapAttrsToList (
                 device: landing:
                 let
-                  config = landing.config;
+                  landingConfig = landing.config;
                   fidoComplete = lib.all (value: value != null) [
-                    config.discoverable
-                    config.application
-                    config.verifyRequired
-                    config.touchRequired
+                    landingConfig.discoverable
+                    landingConfig.application
+                    landingConfig.verifyRequired
+                    landingConfig.touchRequired
                   ];
                   pivComplete = lib.all (value: value != null) [
-                    config.slot
-                    config.pinPolicy
-                    config.touchPolicy
+                    landingConfig.slot
+                    landingConfig.pinPolicy
+                    landingConfig.touchPolicy
                   ];
                 in
                 [
+                  {
+                    assertion =
+                      landing.recipe != "generate-on-card" || (config.devices.${device}.serial or null) != null;
+                    message = "SSH FIDO2 landing '${credential}'.'${device}' requires a device serial";
+                  }
                   {
                     assertion = landing.recipe != "generate-on-card" || (fidoComplete && !pivComplete);
                     message = "SSH FIDO2 landing '${credential}'.'${device}' requires only discoverable, application, verifyRequired, and touchRequired";
