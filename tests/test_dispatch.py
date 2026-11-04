@@ -1044,6 +1044,8 @@ class Prove(Plugged):
             code = cli.main(["--home", str(self.home.root), "proof", "alice/pair"])
         self.assertEqual(code, 1)
         self.assertIn("completed", output.getvalue())
+        self.assertIn("functional proof interrupted: 1 proved", output.getvalue())
+        self.assertIn("uncertain:", output.getvalue())
 
     def setUp(self):
         super().setUp()

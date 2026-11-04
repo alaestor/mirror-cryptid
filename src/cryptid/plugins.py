@@ -1,9 +1,11 @@
 """Talking to a plugin: one executable per plugin, JSON on stdio."""
 
 import functools
+import fcntl
 import json
 import os
 import subprocess
+import sys
 from dataclasses import dataclass
 from typing import Any
 
@@ -174,6 +176,7 @@ def request(
     secrets: dict[str, int],
     promised: tuple[str, ...] = (),
     prior_destructive: tuple[str, ...] = (),
+    progress: int | None = None,
 ) -> bytes:
     """The message a plugin is handed. Paths, never file contents; fds, never secrets.
 
@@ -207,6 +210,7 @@ def request(
             "promised": list(promised),
             "prior_destructive": list(prior_destructive),
             "secrets": secrets,
+            "progress": progress,
         }
     ).encode()
 
@@ -260,10 +264,25 @@ def call(
     named, descriptors = deliver(secrets or {})
 
     try:
+        progress = None
+        if verb in ("apply", "proof"):
+            try:
+                sys.stdout.flush()
+                progress = fcntl.fcntl(sys.stdout.fileno(), fcntl.F_DUPFD_CLOEXEC, 3)
+                descriptors.append(progress)
+            except (AttributeError, OSError, ValueError):
+                pass
         completed = subprocess.run(
             [executable, verb],
             input=request(
-                verb, target, manifest, home, named, promised, prior_destructive
+                verb,
+                target,
+                manifest,
+                home,
+                named,
+                promised,
+                prior_destructive,
+                progress,
             ),
             capture_output=True,
             pass_fds=descriptors,

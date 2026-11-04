@@ -38,6 +38,9 @@ if os.environ.get("FAKE_GIBBERISH") == verb:
     print("not json")
     raise SystemExit(0)
 
+if os.environ.get("FAKE_PROGRESS") and request.get("progress") is not None:
+    os.write(request["progress"], b"public phase notice\\n")
+
 requires = json.loads(os.environ.get("FAKE_REQUIRES", "[]"))
 proof_requires = json.loads(os.environ.get("FAKE_PROOF_REQUIRES", "null"))
 if proof_requires is None:

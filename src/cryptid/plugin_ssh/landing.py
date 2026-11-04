@@ -4,7 +4,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from .. import generations
+from .. import generations, interaction
 from ..home import Home
 from ..manual import Command, Step
 from . import binding, pending, piv, scope, sign, tool
@@ -209,6 +209,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
     try:
         handle = path / PRIVATE
         if fresh:
+            interaction.fido(request, "resident enrollment starting")
             tool.run(
                 generate_command(
                     handle,
@@ -232,6 +233,9 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         for file in path.iterdir():
             file.chmod(0o600)
         pending.sync(path)
+        interaction.fido(
+            request, "separate signing proof starting; saved handle retained on failure"
+        )
         proved, reason = sign.round_trip(handle, line)
         if not proved:
             raise Refused(f"landed material failed its own proof: {reason}")
@@ -517,6 +521,7 @@ def landing_proof(request: dict[str, Any]) -> dict[str, Any]:
     except Refused as error:
         return {"result": "failed", "reason": str(error)}
 
+    interaction.fido(request, "signing proof starting")
     proved, reason = sign.round_trip(secret.path / PRIVATE, recorded["line"])
 
     return {"result": "proved" if proved else "failed", "reason": reason}

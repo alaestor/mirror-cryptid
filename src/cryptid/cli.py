@@ -607,14 +607,25 @@ def run_proof(home: Home, targets: list[str]) -> int:
         vault.reconcile_open(home, container, was_open)
 
         proved = []
-        for answer in answers:
+        for index, answer in enumerate(answers):
             announce("proof", answer.target, home)
-            result = plugins.prove(
-                answer.target,
-                manifest,
-                home,
-                **interaction.for_target(answer.requires),
-            )
+            try:
+                result = plugins.prove(
+                    answer.target,
+                    manifest,
+                    home,
+                    **interaction.for_target(answer.requires),
+                )
+            except BaseException:
+                counts = {
+                    kind: sum(result.result == kind for result in proved)
+                    for kind in ("proved", "failed", "not-applicable")
+                }
+                print(
+                    f"functional proof interrupted: {counts['proved']} proved, {counts['failed']} failed, {counts['not-applicable']} not applicable; uncertain: {answer.target.name}; {len(answers) - index - 1} not attempted",
+                    flush=True,
+                )
+                raise
             proved.append(result)
             print(result.describe(), flush=True)
 

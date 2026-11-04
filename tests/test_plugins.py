@@ -7,6 +7,7 @@ could see it, and that a plugin's failure reaches an operator as words.
 """
 
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -126,6 +127,21 @@ class Invocation(Plugged):
         self.assertEqual(call["request"]["target"]["name"], "alice/primary")
         self.assertEqual(call["request"]["home"]["root"], str(self.home.root))
         self.assertEqual(answer.actions[0].kind, plugins.DERIVED)
+
+    def test_public_phase_descriptor_does_not_contaminate_json_or_leak(self):
+        self.answers()
+        with (
+            tempfile.TemporaryFile(mode="w+") as output,
+            patch("sys.stdout", output),
+            patch.dict(os.environ, {"FAKE_PROGRESS": "1"}),
+        ):
+            answer = plugins.call("apply", target(), SCHEMA, self.home)
+            output.seek(0)
+            self.assertEqual(output.read(), "public phase notice\n")
+        self.assertIsInstance(answer, dict)
+        descriptor = self.calls()[0]["request"]["progress"]
+        with self.assertRaises(OSError):
+            os.fstat(descriptor)
 
     def test_a_closed_vault_is_reported_as_no_private_tree_rather_than_a_path(self):
         self.answers()
