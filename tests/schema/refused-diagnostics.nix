@@ -8,7 +8,10 @@
   credential-reference-cycle = "is part of a dependency cycle";
   dangling-plugin-reference = "not declared";
   devices-empty-provision-block = "empty";
-  devices-stranded-transport = "disables every transport";
+  devices-stranded-transport = "transports is unsupported";
+  devices-unsupported-transport = "transports is unsupported";
+  devices-unsupported-retries = "retries";
+  devices-unknown-policy = "touchPolicy";
   devices-unselected-pin-producer = "names no producer";
   group-dangling-member = "must name declared credential artifacts";
   group-exposure-policy = "allows at most";

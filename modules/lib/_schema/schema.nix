@@ -87,8 +87,8 @@ let
     lib.mapAttrsToList (
       device: declaration:
       lib.mapAttrsToList (applet: settings: {
-        assertion = !(lib.all (transport: lib.elem transport settings.transports) knownTransports);
-        message = "device '${device}' disables every transport for provision.${applet}, stranding it";
+        assertion = settings.transports == [ ];
+        message = "device '${device}' provision.${applet}.transports is unsupported; configure transport policy explicitly outside cryptid";
       }) declaration.provision
     ) config.devices
   );
@@ -444,23 +444,19 @@ in
               default = { };
               description = ''
                 Declared per applet, and declared by presence: a block here is
-                the instruction to provision that applet -- PINs, PUK, retry counters,
-                policies -- and omission is the instruction not to. There is no `false`.
+                the instruction to provision that applet's PINs, PUK, and management key.
+                Retry counters and applet-wide policies are not supported. Omission
+                means do not provision. There is no `false`.
               '';
               type = lib.types.attrsOf (
                 lib.types.submodule {
-                  # The applet's own policy fields (touch policy, retry counters, ...) are
-                  # `pins` and `transports`, cryptid's own escape hatches onto that policy,
-                  freeformType = lib.types.attrsOf lib.types.anything;
-
                   options = {
                     transports = lib.mkOption {
                       type = lib.types.listOf (lib.types.enum knownTransports);
                       default = [ ];
                       description = ''
-                        Transports to disable for this applet, named explicitly. Never a
-                        sweep: disabling every transport a token has strands a
-                        declared applet, and evaluation refuses that.
+                        Reserved for transport policy. Nonempty declarations are
+                        refused because Cryptid cannot enforce them yet.
                       '';
                     };
 

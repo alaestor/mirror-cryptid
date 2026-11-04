@@ -1,6 +1,4 @@
-# The device declaration language in full: serial, a provisioned applet with policy
-# fields cryptid invents no vocabulary for, a disabled transport that does not strand
-# the applet, and both PIN-producer spellings.
+# A provisioned applet with an explicit serial and both PIN-producer spellings.
 {
   schemaVersion = 1;
   vault.provider = "luks";
@@ -8,12 +6,6 @@
     meta.description = "Daily-driver token.";
     serial = "12345678";
     provision.openpgp = {
-      retries = {
-        user = 5;
-        admin = 3;
-        reset = 3;
-      };
-      transports = [ "nfc" ];
       pins.user = {
         prompt = true;
       };

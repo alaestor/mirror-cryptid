@@ -24,11 +24,6 @@
     meta.description = "Daily-driver token.";
     serial = "12345678";
     provision.openpgp = {
-      retries = {
-        user = 5;
-        admin = 3;
-        reset = 3;
-      };
       pins.user = {
         prompt = true;
       };
