@@ -1927,7 +1927,7 @@ class Landing(LandingFixtures, Plugin):
         fingerprint = "SIG0000000000000000000000000000000000AA"
         self.seed_record("alice/primary/yubikey-primary", fingerprint)
 
-        with self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}):
+        with self.mock_oct({0: {"signature_key": landing_slot(fingerprint, "Cached")}}):
             applied = self.run_verb("apply", "alice/primary/yubikey-primary")
 
         self.assertEqual(applied["actions"], [])
@@ -1938,7 +1938,7 @@ class Landing(LandingFixtures, Plugin):
         # it needs the User PIN (for `oct pubkey`/`oct sign`) even though adoption
         # itself writes nothing to the card.
         secrets, _ = plugins.deliver({f"pin:{LANDING_DEVICE}.openpgp.user": b"123456"})
-        after = {"signature_key": landing_slot(fingerprint)}
+        after = {"signature_key": landing_slot(fingerprint, "Cached")}
 
         with (
             self.mock_oct({0: after, 1: after}),
@@ -2234,10 +2234,44 @@ class Landing(LandingFixtures, Plugin):
         self.seed_credential("alice/card-auth", fingerprint)
         self.seed_record("alice/card-auth/yubikey-primary", fingerprint)
 
-        with self.mock_oct({0: {"authentication_key": landing_slot(fingerprint)}}):
+        with (
+            self.mock_oct({0: {"authentication_key": landing_slot(fingerprint)}}),
+            self.mock_sq(fingerprint),
+        ):
             applied = self.run_verb("apply", "alice/card-auth/yubikey-primary")
 
         self.assertEqual(applied["actions"], [])
+
+    def test_source_rotation_requires_explicit_slot_replacement(self):
+        self.declare_copy_to_card()
+        old, new = "OLD-FINGERPRINT", "NEW-FINGERPRINT"
+        self.seed_credential("alice/card-auth", new)
+        self.seed_record("alice/card-auth/yubikey-primary", old)
+        for verb in ("plan", "apply"):
+            with (
+                self.subTest(verb=verb),
+                self.mock_oct({0: {"authentication_key": landing_slot(old)}}),
+                self.mock_sq(new),
+                patch.object(plugin_pgp.tool, "run_fd_paths") as mutate,
+                self.assertRaisesRegex(
+                    plugin_pgp.errors.Refused, "replacing this slot"
+                ),
+            ):
+                self.run_verb(verb, "alice/card-auth/yubikey-primary")
+            mutate.assert_not_called()
+
+    def test_matching_key_does_not_hide_a_touch_policy_change(self):
+        fingerprint = "OLD-FINGERPRINT"
+        self.seed_record("alice/primary/yubikey-primary", fingerprint)
+        for verb in ("plan", "apply"):
+            with (
+                self.subTest(verb=verb),
+                self.mock_oct({0: {"signature_key": landing_slot(fingerprint, "Off")}}),
+                self.assertRaisesRegex(
+                    plugin_pgp.errors.Refused, "explicitly change the policy"
+                ),
+            ):
+                self.run_verb(verb, "alice/primary/yubikey-primary")
 
 
 class LandingProof(LandingFixtures, Plugin):

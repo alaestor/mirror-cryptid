@@ -227,13 +227,35 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
             "this needs investigation, not regeneration"
         )
 
+    if observed is not None:
+        for policy in ("pin_policy", "touch_policy"):
+            actual = observed.get(policy)
+            if actual is None or actual.lower() != scoped[policy]:
+                raise Refused(
+                    f"'{target['name']}' slot {scoped['slot']} of serial {scoped['serial']} "
+                    f"reports {policy} {actual!r}, not declared {scoped[policy]!r}. "
+                    "Inspect ykman piv keys info; changing these policies requires "
+                    "explicit native key replacement. Preserve the existing identity first."
+                )
+
     if (
         observed is not None
         and recorded is not None
         and recorded.get("identity") == observed["identity"]
     ):
+        secret_generation = generations.current(secret_box)
+        complete = (
+            recorded_generation is not None
+            and secret_generation is not None
+            and (recorded_generation.path / RECIPIENT).is_file()
+            and (secret_generation.path / STUB).is_file()
+            and (recorded_generation.path / RECIPIENT).read_text().strip()
+            == observed["recipient"]
+            and (secret_generation.path / STUB).read_text().strip()
+            == observed["identity"]
+        )
         return {
-            "shape": "noop",
+            "shape": "noop" if complete else "adopt",
             "scoped": scoped,
             "observed": observed,
             "secret_box": secret_box,
@@ -469,13 +491,20 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 "this cannot be undone by cryptid, only by re-provisioning the slot"
             )
 
-        if observed["touch_policy"].lower() != scoped["touch_policy"]:
+        if (observed.get("touch_policy") or "").lower() != scoped["touch_policy"]:
             raise Refused(
                 f"slot {scoped['slot']} of {scoped['serial']} reports touch policy "
                 f"'{observed['touch_policy']}', not requested "
                 f"'{scoped['touch_policy']}'; refusing to record a degraded landing. "
                 "The slot's key and certificate were already regenerated on device -- this "
                 "cannot be undone by cryptid, only by re-provisioning slot"
+            )
+
+        if (observed.get("pin_policy") or "").lower() != scoped["pin_policy"]:
+            raise Refused(
+                f"slot {scoped['slot']} reports PIN policy {observed.get('pin_policy')!r}, "
+                f"not requested {scoped['pin_policy']!r}; hardware was already changed, "
+                "but no local landing was published"
             )
 
         (staged_secret.path / STUB).write_text(stub + "\n")

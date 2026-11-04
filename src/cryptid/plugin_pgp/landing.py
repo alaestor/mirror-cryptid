@@ -377,6 +377,11 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
 
     identifier = resolve_identifier(scoped["serial"])
     observed = status(identifier)
+    reset_authorized = f"{scoped['device']}.{APPLET}" in request.get(
+        "prior_destructive", []
+    )
+    if reset_authorized and request.get("verb") == "plan":
+        observed = {}
 
     slot_key, skip_flag = PURPOSE_SLOT[scoped["purpose"]]
     slot = observed.get(slot_key) or {}
@@ -385,6 +390,44 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
     box = scope.public_artifact(home, target["name"])
     recorded_generation = generations.current(box)
     recorded = _record(recorded_generation)
+
+    if fingerprint is not None and (
+        recorded is None or recorded.get("fingerprint") == fingerprint
+    ):
+        if slot.get("touch_policy") != scoped["touch_policy"]:
+            raise Refused(
+                f"'{target['name']}' on {identifier} reports touch policy "
+                f"{slot.get('touch_policy')!r}, not declared {scoped['touch_policy']!r}; "
+                "inspect oct status and explicitly change the policy with "
+                f"oct admin --card {identifier} touch --help. Fixed policies may "
+                "require key replacement; no replacement was authorized."
+            )
+        if scoped["recipe"] == COPY_TO_CARD:
+            public = generations.current(
+                scope.public_artifact(home, scoped["credential"])
+            )
+            if public is None or not (public.path / CERT).is_file():
+                raise Refused(
+                    f"'{target['name']}' cannot compare the occupied slot to the current "
+                    "source certificate; restore that public artifact before applying"
+                )
+            with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
+                desired = scope.purpose_fingerprint(
+                    Path(scratch), public.path / CERT, scoped["purpose"]
+                )
+            if desired != fingerprint:
+                raise Refused(
+                    f"'{target['name']}' source now requests {desired}, but {identifier} "
+                    f"holds {fingerprint}; replacing this slot requires explicit native "
+                    "oct admin import authorization. Preserve the old public certificate "
+                    "and vault generation; no replacement was performed."
+                )
+
+    if fingerprint is None and recorded is not None and not reset_authorized:
+        raise Refused(
+            f"'{target['name']}' has a recorded key but its slot is empty; "
+            "this needs investigation, not regeneration"
+        )
 
     if (
         fingerprint is not None

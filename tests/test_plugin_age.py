@@ -1599,11 +1599,51 @@ class Landing(unittest.TestCase):
     def test_a_slot_already_recorded_and_matching_is_a_noop(self):
         stub, recipient = landing_expected()
         self.seed_record(stub, recipient)
+        self.home.private.mkdir(exist_ok=True)
+        with generations.stage(
+            self.home.artifact("secret", "age", LANDING_NAME)
+        ) as staged:
+            (staged.path / plugin_age.landing.STUB).write_text(stub + "\n")
+            staged.commit()
 
         with self.mock_identity(present=True, stub=stub, recipient=recipient):
             applied = self.run_verb("apply")
 
         self.assertEqual(applied["actions"], [])
+
+    def test_matching_record_repairs_missing_payloads_without_hardware_writes(self):
+        stub, recipient = landing_expected()
+        self.seed_record(stub, recipient)
+        self.home.private.mkdir(exist_ok=True)
+        public = generations.current(self.home.artifact("public", "age", LANDING_NAME))
+        (public.path / plugin_age.landing.RECIPIENT).unlink()
+        with (
+            self.mock_identity(present=True, stub=stub, recipient=recipient),
+            patch.object(plugin_age.tool, "run_stdin") as mutate,
+        ):
+            result = self.run_verb("apply")
+        mutate.assert_not_called()
+        self.assertIn("adopted", result["actions"][0]["summary"])
+        repaired = generations.current(
+            self.home.artifact("public", "age", LANDING_NAME)
+        )
+        self.assertEqual(
+            (repaired.path / plugin_age.landing.RECIPIENT).read_text().strip(),
+            recipient,
+        )
+
+    def test_matching_identity_does_not_hide_declared_policy_changes(self):
+        stub, recipient = landing_expected()
+        self.seed_record(stub, recipient)
+        self.schema["landings"][LANDING_NAME]["config"]["touchPolicy"] = "always"
+        self.manifest = manifest.Manifest(self.schema)
+        for verb in ("plan", "apply"):
+            with (
+                self.subTest(verb=verb),
+                self.mock_identity(present=True, stub=stub, recipient=recipient),
+                self.assertRaisesRegex(Refused, "explicit native key replacement"),
+            ):
+                self.run_verb(verb)
 
     def test_a_populated_slot_with_no_record_is_adopted_without_regenerating(self):
         self.home.private.mkdir(exist_ok=True)
