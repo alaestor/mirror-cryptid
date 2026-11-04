@@ -49,8 +49,8 @@
   pgp-certify-certifier-is-not-a-certification-primary = "not a certification primary";
   pgp-certify-certifies-a-subkey = "wears the identities";
   pgp-certify-certifies-itself = "with itself";
-  pgp-paperkey-public-input = "requires a .private material artifact";
-  pgp-paperkey-generated-private = "requires a .private material artifact";
+  output-unsupported-paperkey = "no installed plugin publishes";
+  output-unsupported-qr = "no installed plugin publishes";
   pgp-fixed-touch-without-acknowledgement = "allowIrreversible";
   pgp-sig-slot-collision = "SIG slot";
   pgp-stale-irreversible-acknowledgement = "stale acknowledgement";

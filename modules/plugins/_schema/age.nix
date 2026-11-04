@@ -1,5 +1,18 @@
 # The age credential plugin's schema module: what it can do, and what it adds to the
 {
+  diagnostics = [
+    "age-group-materialization"
+    "age-landing-unrecorded"
+    "age-landing-vanished"
+    "age-landing-mismatch"
+    "age-landing-matches"
+    "age-attestation-unavailable"
+    "age-pin-policy-drift"
+    "age-touch-policy-drift"
+    "age-secret-material-missing"
+    "age-algorithm-agrees"
+    "age-encrypt-currency"
+  ];
   credentialPayloads = {
     private = "identity.txt";
     public = "recipient.txt";

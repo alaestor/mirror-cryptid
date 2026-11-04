@@ -2,6 +2,11 @@
 { lib }:
 {
   options = {
+    diagnostics = lib.mkOption {
+      type = lib.types.listOf lib.types.str;
+      default = [ ];
+      description = "Diagnostic names this plugin emits and operators may configure.";
+    };
     purposes = lib.mkOption {
       type = lib.types.listOf (
         lib.types.enum [

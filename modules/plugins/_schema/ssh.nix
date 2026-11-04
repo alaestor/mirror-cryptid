@@ -1,5 +1,17 @@
 # The ssh credential plugin's schema module: what it can do, and what it adds to the
 {
+  diagnostics = [
+    "ssh-group-materialization"
+    "ssh-landing-nothing-recorded"
+    "ssh-landing-unconfirmable"
+    "ssh-landing-application-mismatch"
+    "ssh-landing-algorithm-mismatch"
+    "ssh-secret-material-missing"
+    "ssh-algorithm-agrees"
+    "ssh-piv-landing-nothing-recorded"
+    "ssh-piv-landing-drift"
+    "ssh-piv-landing-unconfirmed"
+  ];
   credentialPayloads = {
     private = "key";
     public = "key.pub";

@@ -4,8 +4,8 @@ Cryptid manages the lifecycle of credentials declared in Nix. A declaration iden
 
 Each artifact is either `secret` or `public`. Secret artifacts live under the app home's encrypted vault. Public artifacts live beside it. Cryptid stores generated artifacts in generations and exposes their current location through `cryptid path`.
 
-Credentials may be offline, host-resident, or hardware-resident. A landing places a credential on a named device. Device provisioning is separate. Provisioning changes an applet's PINs and policies, and a drifted applet is reset rather than edited in place.
+Credentials may be offline, host-resident, or hardware-resident. A landing places a credential on a named device. Device provisioning is separate. Initial provisioning resets the declared applet and installs authenticators; subsequent provisioning rotates stored authenticators. Retry and transport policies are not supported.
 
-Cryptid supports PGP, age, SSH, YubiKey device management, and QR-code outputs. The core invokes plugins as separate executables over JSON on standard input and output. Vault backends stay in the core process.
+Cryptid supports PGP, age, SSH, and YubiKey device management. The core invokes plugins as separate executables over JSON on standard input and output. Vault backends stay in the core process.
 
 Cryptid does not deploy files to hosts. Use `cryptid path` in your own deployment script after a successful apply.

@@ -1,5 +1,5 @@
 # A mechanism no plugin publishes is unrepresentable rather than checked, like an
-# unpublished group `recipe`. `pgp` publishes `pgp-paperkey`; it
+# unpublished group `recipe`. `pgp` publishes `pgp-revoke`; it
 # publishes nothing named `paperkey`.
 {
   schemaVersion = 1;

@@ -10,6 +10,7 @@
   landingsByCredential,
   landingRecipes,
   rawDevices ? { },
+  pluginDiagnostics ? [ ],
   ...
 }:
 let
@@ -37,38 +38,12 @@ let
     "stale-landing"
     "probe-requires-interaction"
     "rotation-overdue"
-    "age-group-materialization"
-    "age-landing-unrecorded"
-    "age-landing-vanished"
-    "age-landing-mismatch"
-    "age-landing-matches"
-    "age-attestation-unavailable"
-    "age-pin-policy-drift"
-    "age-touch-policy-drift"
-    "age-secret-material-missing"
-    "age-algorithm-agrees"
-    "pgp-group-materialization"
-    "pgp-landing-unrecorded"
-    "pgp-landing-mismatch"
-    "pgp-landing-matches"
-    "pgp-touch-policy-drift"
-    "pgp-secret-material-missing"
-    "pgp-algorithm-agrees"
-    "pgp-expiry-imminent"
-    "sole-certifier"
-    "undeclared-on-card-key"
-    "ssh-group-materialization"
-    "ssh-landing-nothing-recorded"
-    "ssh-landing-unconfirmable"
-    "ssh-landing-application-mismatch"
-    "ssh-landing-algorithm-mismatch"
-    "ssh-secret-material-missing"
-    "ssh-algorithm-agrees"
     "yubikey-vault-closed-unreadable"
     "yubikey-provision-matches"
     "yubikey-materialization-unprovisioned"
     "yubikey-materialization"
-  ];
+  ]
+  ++ pluginDiagnostics;
 
   diagnosticAssertions = lib.mapAttrsToList (name: _: {
     assertion = lib.elem name diagnosticNames;
@@ -634,7 +609,7 @@ in
                 type = lib.types.str;
                 description = ''
                   The transformation, checked against a published menu:
-                  `pgp-paperkey`, `qrencode`, `age-encrypt`, ... Naming one no installed
+                  `pgp-revoke`, `pgp-certify`, `age-encrypt`, ... Naming one no installed
                   plugin publishes is refused at evaluation.
                 '';
               };

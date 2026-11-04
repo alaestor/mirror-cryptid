@@ -1,22 +1,19 @@
-{
-  schemaVersion = 1;
-  vault.provider = "luks";
-  credentials."alice/primary" = {
-    type = "pgp";
-    purpose = "certification";
-    policy.maxExposure = "offline";
-    policy.rotationCadence = "13mo";
-    config.algorithm = "ed25519";
-  };
+let
+  base = import ../valid/full.nix;
+in
+base
+// {
   outputs = {
-    paper-primary = {
-      mechanism = "pgp-paperkey";
-      config.material = "qr-paper-primary";
+    first = {
+      mechanism = "age-encrypt";
+      config.material = "second";
+      config.recipients = "recipients";
       class = "secret";
     };
-    qr-paper-primary = {
-      mechanism = "qrencode";
-      config.material = "paper-primary";
+    second = {
+      mechanism = "age-encrypt";
+      config.material = "first";
+      config.recipients = "recipients";
       class = "secret";
     };
   };

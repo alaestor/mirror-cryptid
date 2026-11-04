@@ -1,8 +1,6 @@
 # Every block the language has, including an output taking another output as its input.
 #
-# Evaluation-only: it names the `qrencode` mechanism, which the schema publishes and no
-# plugin implements yet (plan/12-sealing-host-material), so `plan` refuses before anything
-# can be applied.
+# Only implemented mechanisms are accepted by the schema.
 {
   schemaVersion = 1;
 
@@ -90,15 +88,16 @@
   };
 
   outputs = {
-    paper-primary = {
-      mechanism = "pgp-paperkey";
+    revoked-primary = {
+      mechanism = "pgp-revoke";
       config.material = "alice/primary.private";
-      class = "secret";
+      class = "public";
     };
 
-    qr-paper-primary = {
-      mechanism = "qrencode";
-      config.material = "paper-primary";
+    sealed-revocation = {
+      mechanism = "age-encrypt";
+      config.material = "revoked-primary";
+      config.recipients = "recipients";
       class = "secret";
     };
   };

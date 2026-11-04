@@ -9,7 +9,7 @@
     config.algorithm = "ed25519";
   };
   outputs.paper-primary = {
-    mechanism = "pgp-paperkey";
+    mechanism = "pgp-revoke";
     config.material = "alice/secondary.private";
     class = "secret";
   };

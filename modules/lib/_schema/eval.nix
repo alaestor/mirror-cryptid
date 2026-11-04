@@ -127,6 +127,7 @@ let
           landingRecipes
           ;
         rawDevices = raw.devices or { };
+        pluginDiagnostics = lib.concatMap (plugin: plugin.diagnostics) (lib.attrValues composed);
       };
       modules = [
         ./schema.nix

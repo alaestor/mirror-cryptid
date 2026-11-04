@@ -8,7 +8,6 @@ Cryptid ships these plugins:
 | `age` | age identities, recipient groups, sealed artifacts, and PIV landings |
 | `ssh` | SSH keys, authorized-key groups, and FIDO2 and PIV landings |
 | `yubikey` | YubiKey applet provisioning and device presence |
-| `qrencode` | QR-code outputs |
 
 Credential plugins declare their own algorithms, purposes, recipes, and validation. The YubiKey plugin owns device-wide facts and applet provisioning. A credential landing uses both: the credential plugin controls the credential, while the device plugin controls the applet's provisioning.
 
@@ -29,5 +28,8 @@ Credential schema plugins declare physical slot ownership with `landingResources
 This function receives an evaluated landing and returns `{ applet, slot }` records.
 Core pairs each record with the device serial and refuses duplicate claims, even
 across plugins or logical device aliases. Different slots on one token may coexist.
+
+Schema plugins publish configurable finding names in `diagnostics`. Only implemented
+output mechanisms belong in `mechanisms`; QR and paperkey outputs are not supported.
 
 An SSH `copy-to-piv` landing records a generation only after the declared token signs a challenge that verifies against the vault-minted key. `verify` remains touchless and cannot confirm that the key is still on the token; run `proof` for that check.

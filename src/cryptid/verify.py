@@ -43,52 +43,6 @@ class Finding:
         return f"{self.level:<8} {self.target}: {self.message}"
 
 
-NAMES = frozenset(
-    {
-        "metadata-healed",
-        "landing-not-observable",
-        "vault-closed-unreadable",
-        "declared-exists",
-        "vault-closed-secret-unread",
-        "secret-outside-vault",
-        "stale-landing",
-        "probe-requires-interaction",
-        "rotation-overdue",
-        "age-group-materialization",
-        "age-landing-unrecorded",
-        "age-landing-vanished",
-        "age-landing-mismatch",
-        "age-landing-matches",
-        "age-attestation-unavailable",
-        "age-pin-policy-drift",
-        "age-touch-policy-drift",
-        "age-secret-material-missing",
-        "age-algorithm-agrees",
-        "pgp-group-materialization",
-        "pgp-landing-unrecorded",
-        "pgp-landing-mismatch",
-        "pgp-landing-matches",
-        "pgp-touch-policy-drift",
-        "pgp-secret-material-missing",
-        "pgp-algorithm-agrees",
-        "pgp-expiry-imminent",
-        "sole-certifier",
-        "undeclared-on-card-key",
-        "ssh-group-materialization",
-        "ssh-landing-nothing-recorded",
-        "ssh-landing-unconfirmable",
-        "ssh-landing-application-mismatch",
-        "ssh-landing-algorithm-mismatch",
-        "ssh-secret-material-missing",
-        "ssh-algorithm-agrees",
-        "yubikey-vault-closed-unreadable",
-        "yubikey-provision-matches",
-        "yubikey-materialization-unprovisioned",
-        "yubikey-materialization",
-    }
-)
-
-
 def heal(target: Target, home: Home) -> list[Finding]:
     """Rebuild any record that can be rebuilt from what the directory already says.
 

@@ -49,7 +49,7 @@ FALLBACK = {
         }
     },
     "outputs": {
-        "paper-primary": {"type": "pgp", "mechanism": "pgp-paperkey", "plugin": "pgp"}
+        "revoked-primary": {"type": "pgp", "mechanism": "pgp-revoke", "plugin": "pgp"}
     },
 }
 
@@ -135,15 +135,15 @@ class Resolution(unittest.TestCase):
     def test_an_output_resolves_to_its_transformed_artifacts_type(self):
         # `type` is for path derivation: the artifact the output transforms,
         # not the mechanism plugin that builds it.
-        target = self.manifest.resolve("paper-primary")
+        target = self.manifest.resolve("revoked-primary")
 
         self.assertEqual(target.kind, "outputs")
         self.assertEqual(target.type, "pgp")
 
     def test_an_output_dispatches_to_its_mechanisms_owning_plugin(self):
-        # Not `mechanism` itself (`pgp-paperkey`): the owning plugin's own executable
+        # Not `mechanism` itself (`pgp-revoke`): the owning plugin's own executable
         # name, `plugin`, derived by the evaluator.
-        target = self.manifest.resolve("paper-primary")
+        target = self.manifest.resolve("revoked-primary")
 
         self.assertEqual(target.plugin, "pgp")
 

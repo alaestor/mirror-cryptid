@@ -236,19 +236,19 @@ class TierRegistration(unittest.TestCase):
         # `type` names the transformed artifact's plugin (path derivation); the
         # harness has to run the plugin that *owns the mechanism* the fixture is actually
         # about, named by `plugin` -- not `mechanism` itself, since
-        # `pgp-paperkey` is not an executable name.
+        # `pgp-revoke` is not an executable name.
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "fixture.json"
             path.write_text(
                 json.dumps(
                     {
                         "target": {
-                            "name": "paper-primary",
+                            "name": "revoked-primary",
                             "kind": "outputs",
                             "type": "pgp",
                             "attributes": {
                                 "type": "pgp",
-                                "mechanism": "pgp-paperkey",
+                                "mechanism": "pgp-revoke",
                                 "plugin": "pgp",
                             },
                         },

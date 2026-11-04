@@ -1,5 +1,19 @@
 # The PGP credential plugin's schema module: what it can do, and what it adds to the
 {
+  diagnostics = [
+    "pgp-group-materialization"
+    "pgp-landing-unrecorded"
+    "pgp-landing-mismatch"
+    "pgp-landing-matches"
+    "pgp-touch-policy-drift"
+    "pgp-secret-material-missing"
+    "pgp-algorithm-agrees"
+    "pgp-expiry-imminent"
+    "sole-certifier"
+    "undeclared-on-card-key"
+    "pgp-revoke-currency"
+    "pgp-certify-currency"
+  ];
   credentialPayloads = {
     private = "key.pgp";
     public = "cert.pgp";
@@ -65,18 +79,6 @@
   references = [ [ "certifiedBy" ] ];
 
   recipes.mutually-encryptable = { };
-
-  mechanisms.pgp-paperkey = {
-    config =
-      { lib, ... }:
-      {
-        options.material = lib.mkOption {
-          type = lib.types.str;
-          description = "The certification primary this paper backup carries.";
-        };
-      };
-    references = [ [ "material" ] ];
-  };
 
   mechanisms.pgp-revoke = {
     payload = "revocation.pgp";
@@ -296,7 +298,6 @@
           in
           lib.optional
             (lib.elem mechanism [
-              "pgp-paperkey"
               "pgp-revoke"
               "pgp-certify"
             ])

@@ -215,7 +215,7 @@ class Invocation(Plugged):
         # (plan/09-hardware-credentials/11), not `mechanism` itself: a
         # format-owned mechanism's name (`age-encrypt`) is not its owner's executable name.
         output = Target(
-            "paper-primary",
+            "revoked-primary",
             "outputs",
             "pgp",
             {"type": "pgp", "mechanism": "fake-thing", "plugin": "fake"},

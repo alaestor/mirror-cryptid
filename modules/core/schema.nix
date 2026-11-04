@@ -46,8 +46,6 @@
             config.packages.cryptid-plugin-pgp
             config.packages.cryptid-plugin-age
             config.packages.cryptid-plugin-ssh
-            # `qrencode` owns no format and has no plugin of its own yet, but its
-            config.packages.cryptid-plugin-qrencode
           ];
           description = ''
             First-party plugin packages, each carrying both halves — executable and schema
