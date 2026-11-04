@@ -398,6 +398,37 @@ class Lifecycle(Backed):
 
 
 class Retention(Backed):
+    def test_missing_new_publication_preserves_working_image(self):
+        self.existing_container(b"old")
+        self.vault.open("hunter2")
+        self.vault.working.write_bytes(b"new secrets")
+
+        def lose_publication():
+            self.vault.container.unlink()
+
+        with patch.object(self.vault, "collect", side_effect=lose_publication):
+            with self.assertRaisesRegex(vault.VaultError, "working state retained"):
+                self.vault.close()
+        self.assertEqual(self.vault.working.read_bytes(), b"new secrets")
+        self.vault.close()
+        self.vault.open("hunter2")
+        self.assertEqual(self.vault.working.read_bytes(), b"new secrets")
+
+    def test_close_and_rekey_keep_latest_material_after_clock_rollback(self):
+        self.vault.retain = 1
+        with patch.object(generations, "now", return_value="20250901T120000"):
+            self.existing_container(b"old")
+        self.vault.open("hunter2")
+        self.vault.working.write_bytes(b"new secrets")
+        with patch.object(generations, "now", return_value="20250714T093000"):
+            self.vault.close()
+            self.vault.rekey("hunter2", "replacement")
+        self.assertEqual(self.vault.generation.number, 3)
+        self.assertEqual(self.vault.container.read_bytes(), b"new secrets")
+        self.assertEqual(len(self.vault.generations), 1)
+        self.vault.open("replacement")
+        self.assertEqual(self.vault.working.read_bytes(), b"new secrets")
+
     def test_collect_prunes_past_retain_keeping_the_current_generation(self):
         self.vault.retain = 2
         self.vault.init("hunter2")

@@ -42,11 +42,26 @@ class Naming(Store):
         self.assertEqual(listed[-1], "20250711T093000@11")
         self.assertEqual(listed, sorted(path.name for path in self.artifact.iterdir()))
 
-    def test_the_newest_write_timestamp_is_current(self):
+    def test_the_highest_publication_sequence_is_current(self):
         self.build("20250714T093000")
         newest = self.build("20250901T120000")
 
         self.assertEqual(generations.current(self.artifact), newest)
+
+    def test_backward_and_equal_clocks_do_not_change_publication_order(self):
+        first = self.build("20250901T120000", "old")
+        second = self.build("20250714T093000", "new")
+        third = self.build("20250714T093000", "newest")
+
+        self.assertEqual(generations.read(self.artifact), [first, second, third])
+        self.assertEqual(generations.current(self.artifact), third)
+        self.assertEqual(generations.next_number(self.artifact), 4)
+
+    def test_imported_history_with_duplicate_numbers_requires_resolution(self):
+        self.build("20250901T120000")
+        (self.artifact / "20250714T093000@1").mkdir()
+        with self.assertRaisesRegex(Refused, "duplicate generation numbers"):
+            generations.current(self.artifact)
 
     def test_a_directory_that_is_not_a_generation_is_left_alone(self):
         self.build("20250714T093000")

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from .home import Refused
 
-# The legacy scripts' shape. UTC, so that listing and sorting stays chronological across
+# Readable UTC timestamps are metadata; the per-artifact sequence orders publications.
 TIMESTAMP = "%Y%m%dT%H%M%S"
 
 GENERATION = re.compile(r"\A(?P<written>\d{8}T\d{6})@(?P<number>\d+)\Z")
@@ -96,7 +96,7 @@ class Generation:
 
 
 def read(artifact: Path) -> list[Generation]:
-    """Every generation of one logical name, oldest first.
+    """Every generation of one logical name, in ascending publication sequence.
 
     A directory that does not name a generation is left alone rather than complained
     about: a plugin's box is shared with the operator, and cryptid reads the filesystem as
@@ -117,11 +117,16 @@ def read(artifact: Path) -> list[Generation]:
                 )
             )
 
-    return sorted(found)
+    # Imported histories use the same sequence contract. Ambiguous numbers must
+    # be resolved explicitly, not by guessing from a possibly corrected clock.
+    numbers = [generation.number for generation in found]
+    if len(set(numbers)) != len(numbers):
+        raise Refused(f"{artifact}: duplicate generation numbers; renumber the history")
+    return sorted(found, key=lambda generation: generation.number)
 
 
 def current(artifact: Path) -> Generation | None:
-    """The newest write-timestamp is current. There is no pointer file."""
+    """The highest publication sequence is current, regardless of clock changes."""
     generations = read(artifact)
     return generations[-1] if generations else None
 

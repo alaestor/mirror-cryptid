@@ -172,6 +172,35 @@ class Rekey(Backed):
 
 
 class Retention(Backed):
+    def test_missing_new_publication_preserves_plaintext(self):
+        secret = self.with_material()
+
+        def lose_publication():
+            self.vault.container.unlink()
+
+        with patch.object(self.vault, "collect", side_effect=lose_publication):
+            with self.assertRaisesRegex(vault.VaultError, "working state retained"):
+                self.vault.close()
+        self.assertEqual(secret.read_text(), "material")
+        self.vault.close()
+        self.vault.open(PASSPHRASE)
+        self.assertEqual((self.home.private / "sub" / "key").read_text(), "material")
+
+    def test_close_reopen_and_rekey_survive_clock_rollback_with_retention_one(self):
+        self.vault.retain = 1
+        with patch.object(generations, "now", return_value="20250901T120000"):
+            secret = self.with_material()
+        secret.write_text("newest material")
+        with patch.object(generations, "now", return_value="20250714T093000"):
+            self.vault.close()
+            self.vault.rekey(PASSPHRASE, REPLACEMENT)
+        self.assertEqual(self.vault.generation.number, 3)
+        self.assertEqual(len(self.vault.generations), 1)
+        self.vault.open(REPLACEMENT)
+        self.assertEqual(
+            (self.home.private / "sub" / "key").read_text(), "newest material"
+        )
+
     def test_collect_prunes_past_retain_keeping_the_current_generation(self):
         self.vault.retain = 2
         self.vault.init(PASSPHRASE)

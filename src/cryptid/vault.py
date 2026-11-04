@@ -270,6 +270,13 @@ class Vault(ABC):
 
         assert staging.generation is not None
         self.collect()
+        if (
+            self.generation != staging.generation
+            or not (staging.generation.path / self.filename).is_file()
+        ):
+            raise VaultError(
+                "new vault publication is unavailable; working state retained"
+            )
         return staging.generation
 
     def collect(self) -> None:

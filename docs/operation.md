@@ -12,6 +12,21 @@ Run Cryptid from a controlled environment. An offline, disposable machine limits
 
 `proof TARGET` tests a declared joint operation, such as encrypting to every member of a group. `verify` and `proof` take no target to mean every name the schema declares; `plan` and `apply` always require an explicit list. `explain TARGET` prints the declared rule, inputs, outputs, and commands. `path TARGET` prints an applied artifact's current path. `path` never copies or deploys it.
 
+## Generation order and retention
+
+Within each artifact's history, the number in `<timestamp>@<number>` defines publication
+order. The highest number is current, even after a clock correction. Retention removes
+the lowest numbers first. Timestamps remain readable records of the clock at publication,
+not authority for choosing the newest material.
+
+Hand-built and imported histories must use unique, increasing numbers within each
+artifact. A history with duplicate numbers is refused. Preserve a copy and resolve its
+intended order before renumbering; do not use timestamps alone to guess that order.
+Numbers in separate artifacts are independent.
+
+Publication uses an atomic directory rename. It does not promise power-loss durability
+through filesystem synchronization. Keep independent recovery copies.
+
 ## Rehearse first
 
 Before provisioning a token, rehearse the schema on the hardware double from a checkout:
