@@ -24,5 +24,11 @@
           config.packages.cryptid
         ];
       };
+
+      devShells.ceremony = pkgs.mkShellNoCC {
+        packages = builtins.attrValues (config.cryptid.tools // config.cryptid.ceremonyTools) ++ [
+          config.packages.cryptid
+        ];
+      };
     };
 }

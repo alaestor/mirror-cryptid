@@ -2,6 +2,7 @@
 
 import getpass
 import re
+import shutil
 import subprocess
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -119,6 +120,7 @@ class Session:
 
     def prepare(self, budget: Budget) -> None:
         """Satisfy the budget or refuse it, before a single verb has run."""
+        self.preflight(budget)
         unsupported = [
             requirement
             for requirement in budget.requirements
@@ -139,6 +141,26 @@ class Session:
             self.unlock()
 
         self.resolve(budget.pins)
+
+    def preflight(self, budget: Budget) -> None:
+        """Check producer availability without opening a vault or executing a producer."""
+        if not self.allow_producers:
+            return
+        missing = set()
+        for requirement in budget.pins:
+            secret, role = self.producer(requirement)
+            producer = secret.get("pins", {}).get(role, {}) if secret else {}
+            command = producer.get("command")
+            if command is not None:
+                if not command or not command[0]:
+                    raise Refused(f"{requirement.describe()}: producer argv is empty")
+                if shutil.which(command[0]) is None:
+                    missing.add(command[0])
+        if missing:
+            raise Refused(
+                f"producer executables unavailable: {', '.join(sorted(missing))}; "
+                "enter the ceremony shell or install the declaration's producer dependencies"
+            )
 
     def confirm_present(self, requirements: Iterable[Requirement]) -> None:
         """Refuse the invocation if a `card-present:` requirement's device is not the one."""

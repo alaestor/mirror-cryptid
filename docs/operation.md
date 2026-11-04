@@ -4,6 +4,13 @@ Run Cryptid from a controlled environment. An offline, disposable machine limits
 
 ## Normal workflow
 
+Enter the pinned operator environment with `nix develop .#ceremony`. It includes
+Cryptid and the producers used by the shipped protocol, including `diceware`,
+`openssl`, and `shuf`. The simulator uses the same producer dependency list.
+Custom declarations must supply their own additional producer executables.
+Apply checks availability before destructive consent or opening the vault; it does
+not execute producers until input preparation.
+
 1. Create the app home and declaration.
 2. Initialize and open the vault with `cryptid vault init` and `cryptid vault open`.
 3. Run `cryptid plan TARGET` and read the plan.

@@ -68,14 +68,9 @@
       # A schema, run for real rather than merely evaluated -- `nix-instantiate --eval`
       packages.schema-simulated = pkgs.writeShellApplication {
         name = "schema-simulated";
-        runtimeInputs = [
+        runtimeInputs = builtins.attrValues config.cryptid.ceremonyTools ++ [
           pkgs.nix
           pkgs.jq
-          # `devices-provisioned.nix` and `protocol-v0.1.0.nix` both declare a real PIN
-          pkgs.diceware
-          # `protocol-v0.1.0.nix`'s PIV `management-key` producer -- its own constraint
-          # (`PIN_CONSTRAINTS`, plugin_yubikey/constants.py) is 24 bytes hex-encoded, a
-          pkgs.openssl
           pkgs.gnupg
           pkgs.sequoia-sq
           pkgs.openssh

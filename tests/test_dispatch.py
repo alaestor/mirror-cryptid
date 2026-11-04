@@ -541,6 +541,23 @@ class Pins(unittest.TestCase):
 
         self.assertIn("no dice", str(refusal.exception))
 
+    def test_preflight_checks_a_restricted_path_before_opening_the_vault(self):
+        interaction = self.session()
+        self.vault.is_open = False
+        budget = session.Budget.of(
+            [answer("a", [{"new-pin": "yubikey-primary.openpgp.admin"}])]
+        )
+        with (
+            patch.dict(os.environ, {"PATH": ""}),
+            patch.object(session.Session, "unlock") as unlock,
+        ):
+            with self.assertRaisesRegex(
+                session.Refused, "producer executables unavailable: echo"
+            ):
+                interaction.prepare(budget)
+        unlock.assert_not_called()
+        self.assertEqual(self.prompts, [])
+
     def test_a_producer_that_says_nothing_resolved_nothing(self):
         self.manifest.data["deviceSecrets"]["yubikey-primary.openpgp"]["pins"][
             "admin"
@@ -1348,6 +1365,22 @@ class Destruction(Plugged):
         self.invoke("apply", "yubikey-primary.openpgp")
 
         self.assertIn("this destroys alice/token", self.prompts[0])
+
+    def test_missing_producers_refuse_before_destructive_consent(self):
+        manifest = copy.deepcopy(MANIFEST_WITH_DEVICE)
+        manifest["deviceSecrets"]["yubikey-primary.openpgp"]["pins"] = {
+            "admin": {"command": ["cryptid-missing-producer"], "prompt": False}
+        }
+        self.answers(
+            actions=DESTRUCTIVE,
+            applet="openpgp",
+            requires=[{"new-pin": "yubikey-primary.openpgp.admin"}],
+        )
+        with patch("cryptid.cli.Manifest.read", lambda _: Manifest(manifest)):
+            code, _ = self.invoke("apply", "yubikey-primary.openpgp")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.prompts, [])
+        self.assertNotIn("apply", [call["verb"] for call in self.calls()])
 
     def test_the_ordinary_confirmation_is_unchanged_without_a_destructive_step(self):
         self.answers(actions=GENERATIVE, applet="openpgp")

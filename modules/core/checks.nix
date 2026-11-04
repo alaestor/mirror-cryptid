@@ -30,9 +30,11 @@ top@{ inputs, ... }:
 
       # The toolchain is keyed by the binary name cryptid invokes, which is a claim about
       checks.toolchain = pkgs.runCommandLocal "check-toolchain" { } ''
-        composed=${lib.makeBinPath (lib.attrValues config.cryptid.tools)}
+        composed=${lib.makeBinPath (lib.attrValues (config.cryptid.tools // config.cryptid.ceremonyTools))}
         status=0
-        for tool in ${lib.escapeShellArgs (lib.attrNames config.cryptid.tools)}; do
+        for tool in ${
+          lib.escapeShellArgs (lib.attrNames (config.cryptid.tools // config.cryptid.ceremonyTools))
+        }; do
           PATH=$composed command -v "$tool" > /dev/null || {
             printf '%s\n' "not on the composed PATH: $tool" >&2
             status=1

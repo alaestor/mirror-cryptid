@@ -412,6 +412,12 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     applied_any = False
     report(answers, budget, manifest, home)
 
+    container = open_vault(home)
+    interaction = session.Session(
+        home, container, manifest, interactive=sys.stdin.isatty()
+    )
+    interaction.preflight(budget)
+
     if any(answer.is_generative for answer in answers) and not assume_yes:
         if input(f"{consequence(answers, manifest, home)}; proceed? [y/N] ") not in (
             "y",
@@ -420,12 +426,9 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
             print("nothing was applied", file=sys.stderr)
             return 1
 
-    container = open_vault(home)
     was_open = home.vault_is_open
 
-    with session.Session(
-        home, container, manifest, interactive=sys.stdin.isatty()
-    ) as interaction:
+    with interaction:
         interaction.prepare(budget)
 
         # `prepare` is what may have just opened the vault; either way, whatever

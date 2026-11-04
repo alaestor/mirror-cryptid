@@ -60,8 +60,19 @@ top@{ ... }:
         '';
       };
 
+      options.cryptid.ceremonyTools = lib.mkOption {
+        type = lib.types.attrsOf lib.types.package;
+        description = "Producer executables used by the shipped protocol and its simulator.";
+      };
+
       config = {
         cryptid.schemaEvaluator = evaluator;
+
+        cryptid.ceremonyTools = {
+          diceware = pkgs.diceware;
+          openssl = pkgs.openssl;
+          shuf = pkgs.coreutils;
+        };
 
         cryptid.tools = {
           sq = pkgs.sequoia-sq;
