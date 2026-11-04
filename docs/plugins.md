@@ -16,4 +16,13 @@ Third-party plugins are Nix packages that install an executable named `cryptid-p
 
 Contract version 2 requires `proof-plan` as well as `proof`. `proof-plan` declares only the requirements of checking a target. It cannot request actions or a replacement PIN. If the current PIN is not stored, bare `proof` asks the operator for it rather than running its configured producer; without a terminal, it refuses.
 
+Device plugins publish `pinConstraints` in `describe`, keyed by applet and role.
+Each entry has a full-match regular expression `pattern`, an encoded UTF-8
+`maxBytes` limit, and a human-readable `description`. Core validates stored,
+produced, and typed values against these constraints before invoking any apply
+verb. Plugins must enforce the same constraints at their mutation boundary.
+New typed values require confirmation. Validation checks format, not whether a PIN
+authenticates to a token; it spends no hardware retries and does not make a
+multi-target apply atomic.
+
 An SSH `copy-to-piv` landing records a generation only after the declared token signs a challenge that verifies against the vault-minted key. `verify` remains touchless and cannot confirm that the key is still on the token; run `proof` for that check.

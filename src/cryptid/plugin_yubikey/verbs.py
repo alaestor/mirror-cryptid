@@ -8,7 +8,14 @@ from .. import generations, plugins, roles
 from ..home import Home
 from ..manual import Command, Step
 from . import pending, provision, scope, tool
-from .constants import APPLETS, MATERIALIZATION_HEADER, OPENPGP, PIV, PIN_CONSTRAINTS
+from .constants import (
+    APPLETS,
+    MATERIALIZATION_HEADER,
+    OPENPGP,
+    PIV,
+    PIN_CONSTRAINTS,
+    pin_constraints,
+)
 from .errors import Refused
 
 
@@ -25,6 +32,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
         "pins": {
             applet: list(constraints) for applet, constraints in PIN_CONSTRAINTS.items()
         },
+        "pinConstraints": pin_constraints(),
         "verbs": sorted(VERBS),
         "requires": {
             "plan": ["vault-unlocked", "new-pin", "pin"],
@@ -266,7 +274,10 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         value = read_secret(delivered[key])
         pattern, description = scope.check_pin_name(applet, role)
 
-        if not pattern.match(value):
+        if (
+            not pattern.fullmatch(value)
+            or len(value.encode()) > pin_constraints()[applet][role]["maxBytes"]
+        ):
             raise Refused(
                 f"the '{role}' value for {applet} does not conform: {description}"
             )

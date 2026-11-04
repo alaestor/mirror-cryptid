@@ -346,6 +346,9 @@ class Pins(unittest.TestCase):
     """
 
     def setUp(self):
+        described = patch.object(plugins, "described", return_value={})
+        self.description = described.start()
+        self.addCleanup(described.stop)
         self.directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.directory.cleanup)
         self.home = Home(Path(self.directory.name))
@@ -469,7 +472,9 @@ class Pins(unittest.TestCase):
     def test_a_prompt_producer_is_an_interaction_like_any_other(self):
         interaction = self.prepare({"pin": "yubikey-primary.openpgp.user"})
 
-        self.assertEqual(self.prompts, ["user for yubikey-primary.openpgp.user: "])
+        self.assertEqual(
+            self.prompts, ["current user for yubikey-primary.openpgp.user: "]
+        )
         self.assertEqual(
             interaction.secrets["pin:yubikey-primary.openpgp.user"], b"typed"
         )
@@ -507,7 +512,7 @@ class Pins(unittest.TestCase):
     def test_an_applet_cryptid_does_not_provision_is_asked_for(self):
         interaction = self.prepare({"pin": "yubikey-spare.piv.pin"})
 
-        self.assertEqual(self.prompts, ["pin for yubikey-spare.piv.pin: "])
+        self.assertEqual(self.prompts, ["current pin for yubikey-spare.piv.pin: "])
         self.assertEqual(interaction.secrets["pin:yubikey-spare.piv.pin"], b"typed")
 
     def test_a_broken_producer_refuses_before_anyone_is_asked_to_type(self):
@@ -583,6 +588,64 @@ class Pins(unittest.TestCase):
             interaction.for_target([mine]),
             {"pin:yubikey-primary.openpgp.user": b"typed"},
         )
+
+    def test_new_typed_values_are_confirmed_immediately(self):
+        self.prepare({"new-pin": "yubikey-primary.openpgp.user"})
+        self.assertEqual(
+            self.prompts,
+            [
+                "replacement user for yubikey-primary.openpgp.user: ",
+                "confirm replacement user for yubikey-primary.openpgp.user: ",
+            ],
+        )
+
+    def test_a_typed_new_pin_also_satisfies_the_initial_current_pin(self):
+        interaction = self.prepare(
+            {"new-pin": "yubikey-primary.openpgp.user"},
+            {"pin": "yubikey-primary.openpgp.user"},
+        )
+        self.assertEqual(len(self.prompts), 2)
+        self.assertEqual(
+            interaction.secrets["pin:yubikey-primary.openpgp.user"], b"typed"
+        )
+
+    def test_a_mismatched_confirmation_refuses_without_holding_the_value(self):
+        interaction = self.session()
+        interaction.prompt = unittest.mock.Mock(side_effect=["123456", "654321"])
+        with self.assertRaisesRegex(session.Refused, "confirmation did not match"):
+            interaction.prepare(
+                session.Budget.of(
+                    [answer("a", [{"new-pin": "yubikey-primary.openpgp.user"}])]
+                )
+            )
+        self.assertEqual(interaction.secrets, {})
+
+    def test_plugin_constraints_reject_invalid_producers_before_prompting(self):
+        from cryptid.plugin_yubikey.verbs import describe
+
+        self.description.return_value = describe({})
+        requirement = plugins.Requirement("new-pin", "yubikey-primary.openpgp.admin")
+        for invalid in ("1234567", "x" * 128, "é" * 64, "12345678\n"):
+            with (
+                self.subTest(value=invalid),
+                patch.object(session.Session, "run", return_value=invalid),
+            ):
+                with self.assertRaisesRegex(session.Refused, "expected"):
+                    self.prepare(
+                        {"new-pin": str(requirement.value)},
+                        {"new-pin": "yubikey-primary.openpgp.user"},
+                    )
+                self.assertEqual(self.prompts, [])
+
+    def test_piv_constraints_reject_non_ascii_digits(self):
+        from cryptid.plugin_yubikey.verbs import describe
+
+        self.description.return_value = describe({})
+        secret = self.manifest.data["deviceSecrets"]["yubikey-primary.openpgp"]
+        secret["applet"] = "piv"
+        requirement = plugins.Requirement("new-pin", "yubikey-primary.openpgp.pin")
+        with self.assertRaisesRegex(session.Refused, "ASCII digits"):
+            self.session().hold(requirement, "١٢٣٤٥٦")
 
 
 class Sessions(unittest.TestCase):
@@ -1001,7 +1064,15 @@ class Prove(Plugged):
             patch.object(
                 session.Session,
                 "producer",
-                return_value=({"pins": {"pin": {"command": ["false"]}}}, "pin"),
+                return_value=(
+                    {
+                        "type": "fake",
+                        "applet": "piv",
+                        "device": "token",
+                        "pins": {"pin": {"command": ["false"]}},
+                    },
+                    "pin",
+                ),
             ),
             patch.object(session.Session, "stored", return_value=None),
             patch.object(
@@ -1021,7 +1092,15 @@ class Prove(Plugged):
             patch.object(
                 session.Session,
                 "producer",
-                return_value=({"pins": {"pin": {"command": ["false"]}}}, "pin"),
+                return_value=(
+                    {
+                        "type": "fake",
+                        "applet": "piv",
+                        "device": "token",
+                        "pins": {"pin": {"command": ["false"]}},
+                    },
+                    "pin",
+                ),
             ),
             patch.object(session.Session, "stored", return_value="123456"),
             patch.object(

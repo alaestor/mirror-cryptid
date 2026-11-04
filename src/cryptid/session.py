@@ -1,6 +1,7 @@
 """One invocation's interaction budget: computed up front, checked before anything moves."""
 
 import getpass
+import re
 import subprocess
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -200,9 +201,7 @@ class Session:
                     continue
 
                 if not self.allow_producers:
-                    deferred.append(
-                        (requirement, f"current {role} for {requirement.value}")
-                    )
+                    deferred.append((requirement, f"{role} for {requirement.value}"))
                     continue
 
             producer = secret.get("pins", {}).get(role)
@@ -233,7 +232,40 @@ class Session:
             )
 
         for requirement, text in deferred:
-            self.hold(requirement, self.prompt(f"{text}: "))
+            replacement = self.secrets.get(f"{NEW_PIN}:{requirement.value}")
+            if requirement.kind == PIN and replacement is not None:
+                self.hold(requirement, replacement.decode())
+                continue
+            label = "replacement" if requirement.kind == NEW_PIN else "current"
+            constraint = self.constraint(requirement)
+            hint = f" ({constraint['description']})" if constraint else ""
+            secret, _ = self.producer(requirement)
+            if secret:
+                serial = (
+                    self.manifest.data.get("devices", {})
+                    .get(secret["device"], {})
+                    .get("serial")
+                )
+                if serial:
+                    text += f" [serial {serial}]"
+            value = self.prompt(f"{label} {text}{hint}: ")
+            if requirement.kind == NEW_PIN:
+                if self.prompt(f"confirm replacement {text}: ") != value:
+                    raise Refused(
+                        f"{requirement.describe()}: confirmation did not match"
+                    )
+            self.hold(requirement, value)
+
+    def constraint(self, requirement: Requirement) -> dict[str, Any]:
+        secret, role = self.producer(requirement)
+        if secret is None:
+            return {}
+        return (
+            plugins.described(secret["type"], self.home)
+            .get("pinConstraints", {})
+            .get(secret["applet"], {})
+            .get(role, {})
+        )
 
     def producer(self, requirement: Requirement) -> tuple[dict[str, Any] | None, str]:
         """The device secret a `pin:` names, and the role inside it.
@@ -298,6 +330,15 @@ class Session:
         if len(value.encode()) > plugins.MAX_SECRET_BYTES:
             raise Refused(
                 f"{requirement.describe()} exceeds the secret transport byte limit"
+            )
+
+        constraint = self.constraint(requirement)
+        if constraint and (
+            re.fullmatch(constraint["pattern"], value) is None
+            or len(value.encode()) > constraint["maxBytes"]
+        ):
+            raise Refused(
+                f"{requirement.describe()}: expected {constraint['description']}"
             )
 
         self.secrets[requirement.name] = value.encode()

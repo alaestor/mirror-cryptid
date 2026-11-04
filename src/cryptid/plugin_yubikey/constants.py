@@ -10,16 +10,39 @@ APPLETS = (OPENPGP, PIV)
 # One entry per PIN-like value an applet needs, keyed by the name a `pins.<name>` block
 PIN_CONSTRAINTS: dict[str, dict[str, tuple[re.Pattern[str], str]]] = {
     OPENPGP: {
-        "user": (re.compile(r"^.{6,}$"), "6 or more characters"),
-        "admin": (re.compile(r"^.{8,}$"), "8 or more characters"),
+        "user": (re.compile(r".{6,}"), "6 or more characters, at most 127 UTF-8 bytes"),
+        "admin": (
+            re.compile(r".{8,}"),
+            "8 or more characters, at most 127 UTF-8 bytes",
+        ),
     },
     PIV: {
-        "pin": (re.compile(r"^\d{6,8}$"), "6 to 8 digits"),
-        "puk": (re.compile(r"^\d{8}$"), "exactly 8 digits"),
+        "pin": (re.compile(r"[0-9]{6,8}"), "6 to 8 ASCII digits"),
+        "puk": (re.compile(r"[0-9]{8}"), "exactly 8 ASCII digits"),
         # 24 bytes, hex-encoded: 48 hex characters. `ykman` takes a management key this way.
         "management-key": (re.compile(r"^[0-9A-Fa-f]{48}$"), "24 bytes, hex-encoded"),
     },
 }
+
+
+def pin_constraints() -> dict[str, dict[str, dict[str, str | int]]]:
+    """Public, JSON-compatible constraints, also enforced at the mutation boundary."""
+    return {
+        applet: {
+            role: {
+                "pattern": pattern.pattern,
+                "description": description,
+                "maxBytes": 127
+                if applet == OPENPGP
+                else 48
+                if role == "management-key"
+                else 8,
+            }
+            for role, (pattern, description) in constraints.items()
+        }
+        for applet, constraints in PIN_CONSTRAINTS.items()
+    }
+
 
 GENERIC_TOOL = {OPENPGP: "oct"}
 
