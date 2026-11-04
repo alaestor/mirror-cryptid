@@ -36,6 +36,18 @@
     "copy-to-piv"
   ];
 
+  landingResources =
+    landing:
+    if landing.recipe == "copy-to-piv" then
+      [
+        {
+          applet = "piv";
+          slot = landing.config.slot;
+        }
+      ]
+    else
+      [ ];
+
   # `ssh-keygen -sk`'s own flag vocabulary: `-O resident`, `-O application=`, `-O
   landing =
     { lib, ... }:

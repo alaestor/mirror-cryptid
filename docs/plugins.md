@@ -25,4 +25,9 @@ New typed values require confirmation. Validation checks format, not whether a P
 authenticates to a token; it spends no hardware retries and does not make a
 multi-target apply atomic.
 
+Credential schema plugins declare physical slot ownership with `landingResources`.
+This function receives an evaluated landing and returns `{ applet, slot }` records.
+Core pairs each record with the device serial and refuses duplicate claims, even
+across plugins or logical device aliases. Different slots on one token may coexist.
+
 An SSH `copy-to-piv` landing records a generation only after the declared token signs a challenge that verifies against the vault-minted key. `verify` remains touchless and cannot confirm that the key is still on the token; run `proof` for that check.

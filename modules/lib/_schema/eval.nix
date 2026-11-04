@@ -140,8 +140,48 @@ let
       ++ map (plugin: plugin.schema) (lib.attrValues composed);
     }).config;
 
+  resourceClaims = lib.concatLists (
+    lib.mapAttrsToList (
+      credentialName: perDevice:
+      lib.concatLists (
+        lib.mapAttrsToList (
+          deviceName: landing:
+          if !(credentials ? ${credentialName}) || !(top.devices ? ${deviceName}) then
+            [ ]
+          else
+            map (resource: {
+              owner = "${credentialName}/${deviceName}";
+              serial = top.devices.${deviceName}.serial;
+              inherit resource;
+            }) (composed.${credentials.${credentialName}.type}.landingResources landing)
+        ) perDevice
+      )
+    ) landingsByCredential
+  );
+
+  resourceOwners = lib.groupBy (
+    claim:
+    builtins.toJSON [
+      claim.serial
+      claim.resource
+    ]
+  ) resourceClaims;
+  resourceAssertions =
+    map (claim: {
+      assertion = claim.serial != null && claim.serial != "";
+      message = "landing '${claim.owner}' claims a physical resource but its device declares no serial";
+    }) resourceClaims
+    ++ lib.mapAttrsToList (_: claims: {
+      assertion = lib.length claims == 1;
+      message = "physical resource collision on serial ${toString (lib.head claims).serial} ${builtins.toJSON (lib.head claims).resource}: ${
+        lib.concatMapStringsSep ", " (claim: claim.owner) claims
+      }";
+    }) resourceOwners;
+
   refusals = lib.filter (assertion: !assertion.assertion) (
-    top.assertions ++ lib.concatMap (credential: credential.assertions) (lib.attrValues credentials)
+    top.assertions
+    ++ resourceAssertions
+    ++ lib.concatMap (credential: credential.assertions) (lib.attrValues credentials)
   );
 
   # An artifact's directory is cryptid's to decide, so it is derived rather than

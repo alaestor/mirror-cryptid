@@ -50,6 +50,13 @@
   # ever grows an import path, rather than closed off by the applet.
   landingRecipes = [ "generate-on-card" ];
 
+  landingResources = landing: [
+    {
+      applet = "piv";
+      slot = landing.config.slot;
+    }
+  ];
+
   # `age-plugin-yubikey`'s own flags (verified against its `--help`, `age-plugin-yubikey
   # 0.5.1`): `--slot`, `--pin-policy {always,once,never}`, `--touch-policy
   # {always,cached,never}`. None default here even though the tool itself defaults two of

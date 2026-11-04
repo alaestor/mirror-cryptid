@@ -130,6 +130,16 @@
       '';
     };
 
+    landingResources = lib.mkOption {
+      type = lib.types.functionTo (lib.types.listOf (lib.types.attrsOf lib.types.str));
+      default = _: [ ];
+      description = ''
+        Physical resources occupied by a landing, as { applet, slot } records.
+        Evaluation combines each claim with the declared device serial and refuses
+        duplicate ownership across plugins and logical device names.
+      '';
+    };
+
     landingRecipes = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];

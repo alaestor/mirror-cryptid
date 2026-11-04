@@ -31,6 +31,10 @@
   landing-generate-on-card-twice = "but another landing of";
   landing-generated-and-copied = "cannot have another landing";
   landing-name-collision = "has a name already used";
+  landing-piv-slot-collision = "physical resource collision";
+  landing-piv-alias-collision = "physical resource collision";
+  landing-piv-cross-plugin-collision = "physical resource collision";
+  landing-piv-no-serial = "declares no serial";
   landing-undeclared-credential = "not declared";
   landing-undeclared-device = "not declared";
   landing-unpublished-recipe = "does not publish";
