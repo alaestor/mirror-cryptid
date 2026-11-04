@@ -435,6 +435,7 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
         # `private/` now holds has to be this vault generation's own, not a stale one
         vault.reconcile_open(home, container, was_open)
 
+        completed_destructive: set[str] = set()
         for answer in answers:
             try:
                 applied = plugins.ask(
@@ -442,6 +443,7 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
                     answer.target,
                     manifest,
                     home,
+                    prior_destructive=tuple(sorted(completed_destructive)),
                     # This target's own declared requirements, never the invocation's whole
                     **interaction.for_target(answer.requires),
                 )
@@ -450,6 +452,8 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
                     refresh(home, container)
                 raise
             applied_any = True
+            if applied.is_destructive:
+                completed_destructive.add(answer.target.name)
             for action in applied.actions:
                 print(f"{answer.target.name}: {action.summary}")
 

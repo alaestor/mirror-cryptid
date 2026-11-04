@@ -26,6 +26,7 @@ import stat
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from unittest.mock import patch
 
@@ -1465,6 +1466,17 @@ class Landing(unittest.TestCase):
         self.schema = landing_schema()
         self.manifest = manifest.Manifest(self.schema)
 
+    def test_native_empty_slot_diagnostic_with_transport_warning_is_absent(self):
+        with patch.object(
+            plugin_age.tool,
+            "ykman",
+            side_effect=Refused(
+                "ykman --device 12345678 piv keys info 82 failed: WARNING: Failed opening device\n"
+                "ERROR: No key stored in slot 82 (RETIRED1)."
+            ),
+        ):
+            self.assertIsNone(plugin_age.landing.observe("12345678", "82"))
+
     def request(self, verb: str, secrets: dict | None = None) -> dict:
         target = self.manifest.resolve(LANDING_NAME)
         encoded = plugins.request(verb, target, self.manifest, self.home, secrets or {})
@@ -1473,13 +1485,25 @@ class Landing(unittest.TestCase):
     def run_verb(self, verb: str, secrets: dict | None = None) -> dict:
         return plugin_age.verbs.VERBS[verb](self.request(verb, secrets))
 
+    @contextmanager
     def mock_identity(self, present: bool, stub: str = "", recipient: str = ""):
         def answer(*args):
             if present:
                 return identity_metadata(stub, recipient)
             raise Refused("SlotHasNoIdentity")
 
-        return patch.object(plugin_age.tool, "age_plugin_yubikey", side_effect=answer)
+        metadata = (
+            b"Key slot: 82"
+            if present
+            else Refused("ERROR: No key stored in slot 82 (RETIRED1).")
+        )
+        with (
+            patch.object(plugin_age.tool, "ykman", side_effect=[metadata]),
+            patch.object(
+                plugin_age.tool, "age_plugin_yubikey", side_effect=answer
+            ) as identity,
+        ):
+            yield identity
 
     def seed_record(self, stub: str, recipient: str) -> None:
         # `landing.json` lives beside the generations, not inside one -- a
@@ -1509,21 +1533,23 @@ class Landing(unittest.TestCase):
         subject = plugin_age.landing.subject_for(LANDING_NAME)
         self.assertNotIn("age-plugin-yubikey", subject)
 
-    def test_an_empty_slot_plans_a_generate_that_is_not_destructive(self):
-        # `_decide` only reaches this shape when the slot is observed empty -- nothing
-        # there to destroy, so unlike `apply`'s own post-hoc report (which always writes
-        # over a retired slot once one is actually seen), `plan`'s speculative action here
-        # carries no `destructive` key, same as `plugin_pgp.landing`'s own
-        # empty-slot "generate".
+    def test_empty_slot_generation_discloses_the_hardware_write(self):
+        self.home.private.mkdir(exist_ok=True)
         with self.mock_identity(present=False):
             planned = self.run_verb("plan")
 
         self.assertEqual(planned["actions"][0]["kind"], "generative")
-        self.assertNotIn("destructive", planned["actions"][0])
+        self.assertTrue(planned["actions"][0]["destructive"])
         self.assertIn(
             {"pin": f"{LANDING_DEVICE}.piv.management-key"}, planned["requires"]
         )
         self.assertIn({"pin": f"{LANDING_DEVICE}.piv.pin"}, planned["requires"])
+
+    def test_closed_vault_plan_is_conditional_not_mutation_authority(self):
+        with self.mock_identity(present=False):
+            answer = self.run_verb("plan")
+        self.assertFalse(answer["actions"][0]["destructive"])
+        self.assertIn("recheck", answer["actions"][0]["summary"])
 
     def test_a_prior_applet_reset_prevents_adopting_the_key_it_wipes(self):
         stub, recipient = landing_expected()
@@ -1536,6 +1562,39 @@ class Landing(unittest.TestCase):
         self.assertEqual(planned["actions"][0]["kind"], "generative")
         self.assertIn("generate", planned["actions"][0]["summary"])
         self.assertIn({"pin": f"{LANDING_DEVICE}.piv.pin"}, planned["requires"])
+
+    def test_transport_failure_never_authorizes_generation(self):
+        with (
+            patch.object(
+                plugin_age.tool, "ykman", side_effect=Refused("transport failed")
+            ),
+            patch.object(plugin_age.tool, "run_stdin") as mutate,
+            self.assertRaisesRegex(Refused, "no generation is authorized"),
+        ):
+            self.run_verb("apply")
+        mutate.assert_not_called()
+
+    def test_occupied_slot_with_an_unreadable_certificate_refuses_replacement(self):
+        for printed in (Refused("SlotHasNoIdentity"), b"unrecognized certificate"):
+            with (
+                self.subTest(printed=printed),
+                patch.object(plugin_age.tool, "ykman", return_value=b"occupied"),
+                patch.object(
+                    plugin_age.tool, "age_plugin_yubikey", side_effect=[printed]
+                ),
+                patch.object(plugin_age.tool, "run_stdin") as mutate,
+                self.assertRaisesRegex(Refused, "occupied"),
+            ):
+                self.run_verb("apply")
+            mutate.assert_not_called()
+
+    def test_vanished_recorded_key_requires_investigation(self):
+        self.seed_record(*landing_expected())
+        with (
+            self.mock_identity(present=False),
+            self.assertRaisesRegex(Refused, "investigation"),
+        ):
+            self.run_verb("plan")
 
     def test_a_slot_already_recorded_and_matching_is_a_noop(self):
         stub, recipient = landing_expected()
@@ -1625,6 +1684,14 @@ class Landing(unittest.TestCase):
             raise Refused("SlotHasNoIdentity")
 
         with (
+            patch.object(
+                plugin_age.tool,
+                "ykman",
+                side_effect=[
+                    Refused("Error: No key stored in slot 82 (RETIRED1)."),
+                    b"occupied",
+                ],
+            ),
             patch.object(plugin_age.tool, "age_plugin_yubikey", side_effect=identity),
             patch.object(plugin_age.tool, "run_stdin", side_effect=run_stdin),
         ):
@@ -1680,6 +1747,14 @@ class Landing(unittest.TestCase):
             raise Refused("SlotHasNoIdentity")
 
         with (
+            patch.object(
+                plugin_age.tool,
+                "ykman",
+                side_effect=[
+                    Refused("Error: No key stored in slot 82 (RETIRED1)."),
+                    b"occupied",
+                ],
+            ),
             patch.object(plugin_age.tool, "age_plugin_yubikey", side_effect=identity),
             patch.object(plugin_age.tool, "run_stdin", side_effect=run_stdin),
         ):
@@ -1706,9 +1781,16 @@ class Landing(unittest.TestCase):
         with (
             patch.object(
                 plugin_age.tool,
+                "ykman",
+                side_effect=[
+                    Refused("Error: No key stored in slot 82 (RETIRED1)."),
+                    b"occupied",
+                ],
+            ),
+            patch.object(
+                plugin_age.tool,
                 "age_plugin_yubikey",
                 side_effect=[
-                    Refused("SlotHasNoIdentity"),
                     identity_metadata(stub, recipient, touch_policy="Always"),
                 ],
             ),
@@ -1730,7 +1812,10 @@ class Landing(unittest.TestCase):
                 f"{stub}\n"
             ).encode()
 
-        with patch.object(plugin_age.tool, "age_plugin_yubikey", side_effect=answer):
+        with (
+            patch.object(plugin_age.tool, "ykman", return_value=b"occupied"),
+            patch.object(plugin_age.tool, "age_plugin_yubikey", side_effect=answer),
+        ):
             probed = self.run_verb("probe")
 
         messages = [finding["message"] for finding in probed["findings"]]
@@ -1771,13 +1856,25 @@ class LandingRecover(unittest.TestCase):
     def run_verb(self, verb: str) -> dict:
         return plugin_age.verbs.VERBS[verb](self.request(verb))
 
+    @contextmanager
     def mock_identity(self, present: bool, stub: str = "", recipient: str = ""):
         def answer(*args):
             if present:
                 return identity_metadata(stub, recipient)
             raise Refused("SlotHasNoIdentity")
 
-        return patch.object(plugin_age.tool, "age_plugin_yubikey", side_effect=answer)
+        metadata = (
+            b"Key slot: 82"
+            if present
+            else Refused("Error: No key stored in slot 82 (RETIRED1).")
+        )
+        with (
+            patch.object(plugin_age.tool, "ykman", side_effect=[metadata]),
+            patch.object(
+                plugin_age.tool, "age_plugin_yubikey", side_effect=answer
+            ) as identity,
+        ):
+            yield identity
 
     def test_nothing_landed_says_so_plainly(self):
         with self.mock_identity(present=False):

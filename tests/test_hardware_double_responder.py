@@ -616,16 +616,40 @@ class OpenPGPReadPublicKey(unittest.TestCase):
 
 
 class PIVGetVersion(unittest.TestCase):
-    """`ykman` (via yubikit's `PivSession`) sends this immediately after SELECT, before
-    anything else -- see the module docstring on why the version reported is old."""
+    """The PIV version enables the implemented native metadata interface."""
 
-    def test_reports_a_version_below_every_proprietary_feature_gate(self):
+    def test_reports_the_version_implementing_key_metadata(self):
         applet = PIVApplet()
         resp = applet.handle(_c(0x00, 0xFD, 0x00, 0x00))
         self.assertEqual(resp[-2:], SW_OK)
         major, minor, patch = resp[0], resp[1], resp[2]
         self.assertGreaterEqual((major, minor, patch), (4, 3, 0))
-        self.assertLess((major, minor, patch), (5, 3, 0))
+        self.assertEqual((major, minor, patch), (5, 3, 0))
+
+
+class PIVMetadata(unittest.TestCase):
+    def test_empty_and_occupied_slots_are_distinct_without_a_certificate(self):
+        applet = PIVApplet()
+        self.assertEqual(applet.handle(_c(0, 0xF7, 0, 0x82)), b"\x6a\x88")
+        key = ec.generate_private_key(ec.SECP256R1())
+        applet.keys[0x82] = key
+        applet.pin_policies[0x82] = 3
+        applet.touch_policies[0x82] = 2
+        answer = applet.handle(_c(0, 0xF7, 0, 0x82))
+        self.assertEqual(answer[-2:], SW_OK)
+        self.assertIn(tlv(0x02, b"\x03\x02"), answer[:-2])
+        point = key.public_key().public_bytes(
+            Encoding.X962, PublicFormat.UncompressedPoint
+        )
+        self.assertIn(tlv(0x04, tlv(0x86, point)), answer[:-2])
+        self.assertFalse(applet.pin_verified)
+        self.assertFalse(applet.management_key_authenticated)
+
+    def test_pin_retry_metadata_changes_after_a_failed_attempt(self):
+        applet = PIVApplet()
+        applet.handle(_c(0, 0x20, 0, 0x80, b"wrongpin"))
+        answer = applet.handle(_c(0, 0xF7, 0, 0x80))
+        self.assertEqual(answer, tlv(0x05, b"\x01") + tlv(0x06, b"\x03\x02") + SW_OK)
 
 
 class PIVVerify(unittest.TestCase):

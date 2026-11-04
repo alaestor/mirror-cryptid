@@ -151,13 +151,34 @@ def _record(public_box: Path) -> dict[str, Any] | None:
 
 
 def observe(serial: str, slot: str) -> dict[str, Any] | None:
-    """What `age-plugin-yubikey --identity` reports for this slot, or `None` if the slot
-    carries nothing it recognises (`Error::SlotHasNoIdentity`, a non-zero exit `tool.run`
-    turns into `Refused`)."""
+    """Return None only when native key metadata establishes an empty slot.
+
+    A missing certificate is not evidence that its private key is absent. Unsupported
+    metadata, transport failures, and occupied but unreadable slots all stop apply.
+    """
+    try:
+        tool.ykman("--device", serial, "piv", "keys", "info", slot)
+    except Refused as error:
+        # This is the pinned ykman CLI's REFERENCE_DATA_NOT_FOUND answer. Compare
+        # the complete terminal error, never a loose substring from a transport error.
+        empty = f"No key stored in slot {slot.upper()} (RETIRED{slot_ui(slot)})."
+        if str(error).splitlines()[-1].removeprefix(
+            f"ykman --device {serial} piv keys info {slot} failed: "
+        ) in (f"ERROR: {empty}", f"Error: {empty}"):
+            return None
+        raise Refused(
+            f"cannot establish whether PIV slot {slot} of serial {serial} is empty; "
+            "no generation is authorized. Inspect it with ykman piv keys info "
+            f"and preserve any existing key. Native detail: {error}"
+        ) from error
+
     try:
         printed = tool.age_plugin_yubikey(*identity_command(serial, slot)[1:]).decode()
-    except Refused:
-        return None
+    except (Refused, UnicodeError) as error:
+        raise Refused(
+            f"PIV slot {slot} of serial {serial} is occupied but its age identity "
+            f"cannot be read; refusing replacement. Native detail: {error}"
+        ) from error
 
     identity = _IDENTITY.search(printed)
     recipient = _RECIPIENT.search(printed)
@@ -165,7 +186,10 @@ def observe(serial: str, slot: str) -> dict[str, Any] | None:
     touch_policy = _TOUCH_POLICY.search(printed)
 
     if identity is None or recipient is None:
-        return None
+        raise Refused(
+            f"PIV slot {slot} of serial {serial} is occupied but has no recognizable "
+            "age identity; refusing replacement"
+        )
 
     return {
         "identity": identity.group(0),
@@ -185,13 +209,23 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
     scoped = check_landing_scope(target, schema)
     home = Home(Path(request["home"]["root"]))
 
-    observed = observe(scoped["serial"], scoped["slot"])
+    reset_authorized = f"{scoped['device']}.{APPLET}" in request.get(
+        "prior_destructive", []
+    )
+    reset_planned = request.get("verb") == "plan" and reset_authorized
+    observed = None if reset_planned else observe(scoped["serial"], scoped["slot"])
 
     # `prospective`, not `artifact`: `plan` and `probe` share this path and must stay
     secret_box = home.prospective("secret", "age", target["name"])
     public_box = home.artifact("public", "age", target["name"])
     recorded_generation = generations.current(public_box)
     recorded = _record(public_box)
+
+    if observed is None and recorded is not None and not reset_authorized:
+        raise Refused(
+            f"'{target['name']}' has a recorded identity but its slot is now empty; "
+            "this needs investigation, not regeneration"
+        )
 
     if (
         observed is not None
@@ -268,6 +302,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         )
 
     device = scoped["device"]
+    closed = not Home(Path(request["home"]["root"])).vault_is_open
     return {
         "requires": [
             "vault-unlocked",
@@ -277,8 +312,14 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         "actions": [
             {
                 "kind": "generative",
+                "destructive": not closed,
                 "summary": (
-                    f"generate a P-256 identity in slot {scoped['slot']} of "
+                    (
+                        "after opening the vault, recheck the slot before generation: "
+                        if closed
+                        else ""
+                    )
+                    + f"generate a P-256 identity in slot {scoped['slot']} of "
                     f"{device} (serial {scoped['serial']})"
                 ),
             }

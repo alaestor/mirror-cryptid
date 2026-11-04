@@ -17,6 +17,7 @@ from .apdu import (
     SW_FILE_NOT_FOUND,
     SW_INCORRECT_PARAMETERS,
     SW_INS_NOT_SUPPORTED,
+    SW_KEY_REFERENCE_NOT_FOUND,
     SW_OK,
     SW_SECURITY_NOT_SATISFIED,
     SW_WRONG_P1P2,
@@ -80,8 +81,7 @@ _SLOT_DEFAULT_PIN_POLICY = {0x9C: _PIN_POLICY_ALWAYS, 0x9E: _PIN_POLICY_NEVER}
 # ATTEST (INS 'F9'), proprietary to YubiKey's PIV applet. Slot 'F9' holds a key whose
 # certificate vouches that the key in some other slot was generated on the device rather
 # than imported, and carries that slot's PIN and touch policies in the extension below.
-# This matters to cryptid because it is the only way those policies can be read back:
-# GET METADATA is firmware 5.3 and later, and `age-plugin-yubikey` reads policies from a
+# `age-plugin-yubikey` reads policies from a
 # certificate's own copy of this extension only for certificates it wrote itself
 # (`util.rs::Metadata::extract` keys off the subject organisation), falling back to a
 # live attestation for every foreign one -- which is every certificate cryptid lands,
@@ -98,7 +98,7 @@ _ATTESTATION_NOT_BEFORE = datetime(2020, 1, 1, tzinfo=timezone.utc)
 _ATTESTATION_NOT_AFTER = datetime(2099, 1, 1, tzinfo=timezone.utc)
 
 # GET VERSION (INS 'FD') is proprietary to YubiKey's PIV applet, like reset -- every real
-_REPORTED_VERSION = bytes([4, 3, 0])
+_REPORTED_VERSION = bytes([5, 3, 0])
 
 # SP 800-73-4 Part 2, section 3.1.1 -- the tags making up SELECT's Application Property
 # Template, and the two halves of the PIV card application AID: NIST's registered
@@ -313,6 +313,10 @@ class PIVApplet:
             return self._reset_applet(apdu)
         if apdu.ins == 0xFD:
             return self._get_version(apdu)
+        if apdu.ins == 0xF7:
+            return self._get_metadata(apdu)
+        if apdu.ins == 0xF8:
+            return response((12345678).to_bytes(4, "big"), SW_OK)
         if apdu.ins == 0x47:
             return self._generate_asymmetric_key_pair(apdu)
         if apdu.ins == _INS_IMPORT_KEY:
@@ -505,6 +509,49 @@ class PIVApplet:
         if apdu.p1 != 0x00 or apdu.p2 != 0x00:
             return response(b"", SW_WRONG_P1P2)
         return response(_REPORTED_VERSION, SW_OK)
+
+    def _get_metadata(self, apdu: CommandAPDU) -> bytes:
+        """Yubico GET METADATA, available without PIN or management authentication."""
+        if apdu.p1 != 0 or apdu.data:
+            return response(b"", SW_WRONG_P1P2)
+        if apdu.p2 in (_KEY_REF_PIN, _KEY_REF_PUK):
+            counter = self.pin if apdu.p2 == _KEY_REF_PIN else self.puk
+            default = _DEFAULT_PIN if apdu.p2 == _KEY_REF_PIN else _DEFAULT_PUK
+            return response(
+                tlv(0x05, bytes([counter.value == default]))
+                + tlv(0x06, bytes([_DEFAULT_RETRIES, counter.retries_left])),
+                SW_OK,
+            )
+        if apdu.p2 == _KEY_REF_MGMT:
+            return response(
+                tlv(0x01, bytes([_ALGORITHM_TDES]))
+                + tlv(0x02, bytes([0, _TOUCH_POLICY_NEVER]))
+                + tlv(0x05, bytes([self.management_key == _DEFAULT_MANAGEMENT_KEY])),
+                SW_OK,
+            )
+        key = self.keys.get(apdu.p2)
+        if key is None:
+            return response(b"", SW_KEY_REFERENCE_NOT_FOUND)
+        pin = self.pin_policies.get(apdu.p2, _PIN_POLICY_DEFAULT)
+        touch = self.touch_policies.get(apdu.p2, _TOUCH_POLICY_DEFAULT)
+        point = key.public_key().public_bytes(
+            Encoding.X962, PublicFormat.UncompressedPoint
+        )
+        return response(
+            tlv(0x01, bytes([_ALGORITHM_ECCP256]))
+            + tlv(
+                0x02,
+                bytes(
+                    [
+                        pin or _SLOT_DEFAULT_PIN_POLICY.get(apdu.p2, _PIN_POLICY_ONCE),
+                        touch or _TOUCH_POLICY_NEVER,
+                    ]
+                ),
+            )
+            + tlv(0x03, bytes([2 if apdu.p2 in self.imported_slots else 1]))
+            + tlv(0x04, tlv(0x86, point)),
+            SW_OK,
+        )
 
     def _get_data(self, apdu: CommandAPDU) -> bytes:
         # GET DATA (INS 'CB'), P1/P2 '3F FF', section 3.1.2: request is `5C <len>

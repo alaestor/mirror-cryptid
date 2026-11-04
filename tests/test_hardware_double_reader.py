@@ -375,6 +375,17 @@ class CTAPSelection(unittest.TestCase):
 
 
 class AppletSelection(unittest.TestCase):
+    def test_piv_serial_matches_the_double_after_metadata_version_upgrade(self):
+        card = Card()
+        aid = bytes.fromhex("A000000308000010000100")
+        self.assertEqual(
+            card.handle(b"\x00\xa4\x04\x00" + bytes([len(aid)]) + aid)[-2:], SW_OK
+        )
+        self.assertEqual(
+            card.handle(bytes.fromhex("00F8000000")),
+            (12345678).to_bytes(4, "big") + SW_OK,
+        )
+
     def test_openpgp_commands_do_not_fall_through_to_otp_selection(self):
         card = Card()
         _select_openpgp(card)
