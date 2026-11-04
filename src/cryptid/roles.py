@@ -42,7 +42,7 @@ def parse(text: str) -> dict[str, str]:
                 f"line {number} of the payload is not '{SEPARATOR}'-separated"
             )
 
-        role, _, value = stripped.partition(SEPARATOR)
+        role, _, value = line.partition(SEPARATOR)
         values[role.strip()] = value
 
     return values

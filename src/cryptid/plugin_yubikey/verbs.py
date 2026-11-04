@@ -586,9 +586,13 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
         body=(
             f"`{roles.FILE}` names every PIN-like value this applet needs, by role -- "
             "`user`/`admin` for OpenPGP, `pin`/`puk`/`management-key` for PIV. `cat` it "
-            "directly, or `source` it to load the values into your shell."
+            "as plain data. Never source or eval this file. The commands below select "
+            "one literal value without interpreting shell syntax; their output is secret."
         ),
-        commands=(Command(("cat", str(current.path / roles.FILE))),),
+        commands=tuple(
+            read_role_command(current.path / roles.FILE, role)
+            for role in sorted(roles.current(box) or {})
+        ),
     )
 
     return {"steps": [step.emit() for step in (where, read)]}
@@ -633,14 +637,27 @@ def materialization_recover(request: dict[str, Any]) -> dict[str, Any]:
     read = Step(
         title=f"{device}: read what it is",
         body=(
-            "The file is plain text, legible by eye. `cat` it directly, or `source` it "
-            "to load every value into your shell -- the file's own header states what "
-            "that costs."
+            "The file is plain data, not shell code. Never source or eval it. "
+            "Read a value literally and supply it at the corresponding native tool's "
+            "prompt. Printing this file exposes every secret in the terminal."
         ),
         commands=(Command(("cat", str(output))),),
     )
 
     return {"steps": [step.emit() for step in (where, read)]}
+
+
+def read_role_command(payload: Path, role: str) -> Command:
+    return Command(
+        (
+            "awk",
+            "-v",
+            f"role={role}",
+            'index($0, role "=") == 1 { print substr($0, length(role) + 2); exit }',
+            str(payload),
+        ),
+        f"read {role} literally; output is secret",
+    )
 
 
 def _dispatch_plan(request: dict[str, Any]) -> dict[str, Any]:

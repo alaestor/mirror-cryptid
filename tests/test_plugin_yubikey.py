@@ -13,6 +13,7 @@ provisioning and for a `materializations` target.
 import io
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -23,6 +24,23 @@ from cryptid import generations, roles
 from cryptid.home import Home
 from cryptid.plugin_yubikey import cli, provision, scope, tool, verbs
 from cryptid.plugin_yubikey.errors import Refused
+
+
+class LiteralRoles(unittest.TestCase):
+    def test_data_and_native_read_preserve_shell_metacharacters_and_spaces(self):
+        values = {
+            "management-key": "  words ' \" $HOME $(printf injected) `echo bad`  "
+        }
+        rendered = roles.render(values)
+        self.assertEqual(roles.parse(rendered), values)
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / "secrets.env"
+            payload.write_text(rendered)
+            command = verbs.read_role_command(payload, "management-key")
+            read = subprocess.run(
+                command.argv, check=True, capture_output=True, text=True
+            )
+            self.assertEqual(read.stdout, values["management-key"] + "\n")
 
 
 def oct_card_answers(
