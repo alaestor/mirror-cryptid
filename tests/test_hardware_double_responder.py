@@ -45,6 +45,22 @@ def _c(cla, ins, p1, p2, data=b""):
 
 
 class TripleDES(unittest.TestCase):
+    def test_known_des_vector_with_three_identical_keys(self):
+        key = bytes.fromhex("133457799BBCDFF1") * 3
+        plain = bytes.fromhex("0123456789ABCDEF")
+        encrypted = bytes.fromhex("85E813540F0AB405")
+        self.assertEqual(triple_des_ecb_encrypt(plain, key), encrypted)
+        self.assertEqual(triple_des_ecb_decrypt(encrypted, key), plain)
+
+    def test_rejects_partial_blocks_and_wrong_key_sizes(self):
+        for operation in (triple_des_ecb_encrypt, triple_des_ecb_decrypt):
+            with self.subTest(operation=operation.__name__):
+                with self.assertRaisesRegex(ValueError, "whole 8-byte blocks"):
+                    operation(b"partial", bytes(24))
+                for size in (0, 8, 16, 25):
+                    with self.assertRaisesRegex(ValueError, "24-byte"):
+                        operation(bytes(8), bytes(size))
+
     def test_encrypt_then_decrypt_round_trips(self):
         key = bytes(range(24))
         plaintext = b"12345678"
