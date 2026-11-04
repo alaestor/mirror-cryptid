@@ -1016,6 +1016,18 @@ class Group(Plugin):
     def merged(self):
         return generations.current(self.home.artifact("public", "pgp", "signers"))
 
+    def test_merge_of_same_primary_in_multiple_members_is_not_drift(self):
+        self.schema["groups"]["signers"]["members"] = [
+            {"name": GROUP_MEMBERS[0]},
+            {"name": GROUP_MEMBERS[0]},
+        ]
+        self.run_verb("apply", "signers")
+        answered = self.run_verb("probe", "signers")
+        self.assertEqual(len(answered["observed"]["fingerprints"]), 1)
+        self.assertFalse(
+            any(f["level"] == "problem" for f in answered["findings"]), answered
+        )
+
     def test_plan_never_requires_the_vault(self):
         # Merging reads only public certificates, so unlike minting it never has to
         # declare the vault, closed or not.
@@ -1783,6 +1795,17 @@ class Landing(LandingFixtures, Plugin):
             self.assertEqual(
                 plugin_pgp.landing.resolve_identifier(LANDING_SERIAL), LANDING_IDENT
             )
+
+    def test_subkey_plan_accepts_promised_public_artifact_from_primary_landing(self):
+        request = self.request("plan", "alice/card-decrypt/yubikey-primary")
+        request["promised"] = ["alice/primary.public"]
+        with patch.object(
+            plugin_pgp.tool,
+            "oct",
+            side_effect=AssertionError("must defer until primary"),
+        ):
+            answer = plugin_pgp.landing.landing_plan(request)
+        self.assertIn("jointly", answer["actions"][0]["summary"])
 
     def test_resolve_identifier_refuses_an_unmatched_serial(self):
         with self.mock_oct({0: {}}):

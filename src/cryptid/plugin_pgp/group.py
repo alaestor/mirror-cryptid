@@ -241,8 +241,10 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
                 work = Path(scratch) / "sq-home"
                 work.mkdir()
                 expected = sorted(
-                    scope.inspect(work, certificate)["fingerprint"]
-                    for certificate in certificates
+                    {
+                        scope.inspect(work, certificate)["fingerprint"]
+                        for certificate in certificates
+                    }
                 )
 
             if expected != observed["fingerprints"]:

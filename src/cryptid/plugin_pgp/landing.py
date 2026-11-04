@@ -593,7 +593,10 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     if (
         scoped["recipe"] == GENERATE_ON_CARD
         and scoped["purpose"] != "certification"
-        and scoped["certified_by"] in request.get("promised", [])
+        and (
+            scoped["certified_by"] in request.get("promised", [])
+            or f"{scoped['certified_by']}.public" in request.get("promised", [])
+        )
         and mints_on(request["schema"], scoped["certified_by"], scoped["device"])
     ):
         return {
