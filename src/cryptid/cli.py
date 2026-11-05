@@ -489,6 +489,7 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
                     # This target's own declared requirements, never the invocation's whole
                     **interaction.for_target(answer.requires),
                 )
+                interaction.confirmed(answer.target)
             except BaseException:
                 stopped(
                     completed,

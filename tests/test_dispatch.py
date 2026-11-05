@@ -7,6 +7,7 @@ before any mutation, one prompt covers the invocation, and `apply` never runs wi
 
 import copy
 import io
+import json
 import os
 import tempfile
 import unittest
@@ -429,6 +430,112 @@ class Pins(unittest.TestCase):
                 "pin:yubikey-primary.openpgp.admin": b"12345678",
                 "new-pin:yubikey-primary.openpgp.admin": b"87654321",
             },
+        )
+
+    def apply_rotation_batch(self, *, uncertain=False):
+        from cryptid.plugin_yubikey import provision, verbs
+
+        self.provision({"admin": "12345678"})
+        schema = copy.deepcopy(self.manifest.data)
+        name = "yubikey-primary.openpgp"
+        secret = schema["deviceSecrets"][name]
+        secret["serial"] = "1"
+        secret["pins"].pop("user")
+        schema["landings"] = {
+            "alice/token": {
+                "type": "fake",
+                "credential": "alice/primary",
+                "device": "yubikey-primary",
+                "recipe": "copy-to-card",
+                "config": {},
+            }
+        }
+        model = Manifest(schema)
+        current = plugins.Requirement("pin", name + ".admin")
+        received = []
+
+        def dispatch(
+            verb, target, model, home, secrets=None, promised=(), prior_destructive=()
+        ):
+            if target.kind != "deviceSecrets":
+                if verb == "apply":
+                    received.append(secrets[current.name])
+                return {"requires": [{"pin": current.value}], "actions": []}
+            named, descriptors = plugins.deliver(secrets or {})
+            # The plugin owns its descriptors, as it would in a child process.
+            delivered = {name: os.dup(fd) for name, fd in named.items()}
+            try:
+                request = json.loads(
+                    plugins.request(
+                        verb,
+                        target,
+                        model,
+                        home,
+                        delivered,
+                        promised,
+                        prior_destructive,
+                    )
+                )
+                return verbs.VERBS[verb](request)
+            finally:
+                for descriptor in descriptors:
+                    os.close(descriptor)
+
+        def rotate(applet, identifier, old, new):
+            self.assertEqual(old, {"admin": "12345678"})
+            self.assertEqual(new, {"admin": "87654321"})
+
+            def step():
+                if uncertain:
+                    raise RuntimeError("lost response after write")
+
+            return [step]
+
+        self.vault.container.write_text("synthetic vault")
+        with generations.stage(self.home.vault_directory) as staged:
+            (staged.path / self.vault.filename).write_text("synthetic vault")
+        vault.record_lineage(self.home, self.vault)
+        with (
+            patch.object(cli.Manifest, "read", return_value=model),
+            patch.object(cli, "open_vault", return_value=self.vault),
+            patch.object(cli, "refresh"),
+            patch.object(plugins, "call", side_effect=dispatch),
+            patch.object(plugins, "described", return_value=verbs.describe({})),
+            patch.object(verbs, "_identifier", return_value="1"),
+            patch.object(
+                provision, "rotation_commands", side_effect=rotate
+            ) as hardware,
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+        ):
+            if uncertain:
+                with self.assertRaisesRegex(verbs.Refused, "uncertain"):
+                    cli.run_apply(self.home, ["alice/token", name], assume_yes=True)
+            else:
+                self.assertEqual(
+                    cli.run_apply(self.home, ["alice/token", name], assume_yes=True), 0
+                )
+            hardware.assert_called_once()
+        return received
+
+    def test_batch_authenticates_rotation_with_old_pin_then_delivers_confirmed_pin(
+        self,
+    ):
+        self.assertEqual(self.apply_rotation_batch(), [b"87654321"])
+
+    def test_uncertain_rotation_never_attempts_downstream_authentication(self):
+        self.assertEqual(self.apply_rotation_batch(uncertain=True), [])
+
+    def test_confirmation_reads_published_values_rather_than_promoting_candidates(self):
+        self.provision({"admin": "12345678"})
+        requirement = plugins.Requirement("pin", "yubikey-primary.openpgp.admin")
+        interaction = self.prepare(
+            {"pin": requirement.value}, {"new-pin": requirement.value}
+        )
+        self.provision({"admin": "76543210"})
+        interaction.confirmed(self.manifest.resolve("yubikey-primary.openpgp"))
+        self.assertEqual(
+            interaction.for_target([requirement]), {requirement.name: b"76543210"}
         )
 
     def test_an_unminted_pin_falls_through_to_its_producer(self):

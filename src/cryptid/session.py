@@ -10,7 +10,7 @@ from typing import Any
 
 from . import plugins, roles
 from .home import Home, Refused as HomeRefused
-from .manifest import Manifest
+from .manifest import Manifest, Target
 from .plugins import Answer, Requirement
 from .vault import PASSPHRASE_ENV, Vault, VaultError, with_vault_passphrase
 
@@ -374,6 +374,31 @@ class Session:
                 held[requirement.name] = self.secrets[requirement.name]
 
         return held
+
+    def confirmed(self, target: Target) -> None:
+        """Refresh current PINs only after a device-secret operation succeeds.
+
+        Read the published values rather than promoting candidates: a resumed
+        publication may finish a transition started by a different invocation.
+        An uncertain hardware result never reaches this point.
+        """
+        if target.kind != DEVICE_SECRETS:
+            return
+        requirements = [
+            Requirement(PIN, name.removeprefix(f"{PIN}:"))
+            for name in self.secrets
+            if name.startswith(f"{PIN}:")
+            and name.removeprefix(f"{PIN}:").rpartition(".")[0] == target.name
+        ]
+        for requirement in requirements:
+            secret, role = self.producer(requirement)
+            value = self.stored(secret, role) if secret else None
+            if value is None:
+                raise Refused(
+                    f"{target.name} succeeded without a confirmed {role}; "
+                    "stopping before downstream authentication"
+                )
+            self.hold(requirement, value)
 
     def unlock(self) -> None:
         """One prompt, for the one passphrase, and only if the vault is not already open."""
