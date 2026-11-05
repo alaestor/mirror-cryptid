@@ -660,6 +660,26 @@ class Subkey(Plugin):
         self.assertFalse((work / "gnupg").exists())
         self.assertTrue(output.is_dir())
 
+    def test_probe_uses_subkey_algorithm_and_expiry(self):
+        self.schema["credentials"][TARGET]["config"]["expiry"] = "1y"
+        self.schema["credentials"][SUBKEY_TARGET]["config"].update(
+            algorithm="rsa4096", expiry="1d"
+        )
+        self.manifest = manifest.Manifest(self.schema)
+        self.run_verb("apply", TARGET)
+        self.run_verb("apply", SUBKEY_TARGET)
+        findings = self.run_verb("probe", SUBKEY_TARGET)["findings"]
+        messages = "\n".join(finding["message"] for finding in findings)
+        self.assertIn("rsa4096", messages)
+        self.assertNotIn("algorithm is 'ed25519'", messages)
+        self.assertTrue(
+            any(
+                finding["name"] == "pgp-expiry-imminent"
+                and finding["level"] == "warning"
+                for finding in findings
+            )
+        )
+
     def test_recovery_describes_the_encryption_subkey(self):
         self.run_verb("apply", TARGET)
         self.run_verb("apply", SUBKEY_TARGET)

@@ -97,17 +97,38 @@ def public_artifact(home: Home, name: str) -> Path:
     return home.artifact("public", "pgp", name)
 
 
-def inspect(work: Path, material: Path) -> dict[str, Any]:
+def inspect(
+    work: Path, material: Path, purpose: str = "certification"
+) -> dict[str, Any]:
     """What `sq` says about one file, as fields rather than prose."""
     prose = tool.sq(work, "inspect", str(material))
+    block = purpose_block(prose, material, purpose)
 
     observed: dict[str, Any] = {
-        field: (match.group(1) if (match := pattern.search(prose)) else None)
+        field: (match.group(1) if (match := pattern.search(block)) else None)
         for field, pattern in FIELDS.items()
     }
     observed["userids"] = USERID.findall(prose)
+    primary = FIELDS["fingerprint"].search(prose)
+    observed["fingerprint"] = primary.group(1) if primary else None
 
     return observed
+
+
+def purpose_block(prose: str, material: Path, purpose: str) -> str:
+    """Select the key serving the requested purpose, without mixing key fields."""
+    blocks = prose.split("Subkey:")
+    if purpose == "certification":
+        return blocks[0]
+    if purpose not in PURPOSE_KEY_FLAG:
+        raise Refused(
+            f"no key in {material} could serve an unknown purpose '{purpose}'"
+        )
+    for block in blocks[1:]:
+        flags = FIELDS["flags"].search(block)
+        if flags is not None and PURPOSE_KEY_FLAG[purpose] in flags.group(1):
+            return block
+    raise Refused(f"{material} carries no {purpose} subkey to land")
 
 
 def purpose_fingerprint(work: Path, material: Path, purpose: str) -> str:
@@ -134,23 +155,7 @@ def purpose_fingerprint(work: Path, material: Path, purpose: str) -> str:
 
         return match.group(1)
 
-    if purpose not in PURPOSE_KEY_FLAG:
-        raise Refused(
-            f"no key in {material} could serve an unknown purpose '{purpose}'"
-        )
-
-    # Blocks after the first: `inspect` prints the primary first, then one section per
-    for block in prose.split("Subkey:")[1:]:
-        flags = FIELDS["flags"].search(block)
-
-        if flags is not None and PURPOSE_KEY_FLAG[purpose] in flags.group(1):
-            # The header's own value: splitting on `Subkey:` leaves the fingerprint as
-            words = block.split()
-
-            if words:
-                return words[0]
-
-    raise Refused(f"{material} carries no {purpose} subkey to land")
+    return purpose_block(prose, material, purpose).split()[0]
 
 
 def gate(work: Path) -> None:

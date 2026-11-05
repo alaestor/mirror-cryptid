@@ -543,7 +543,9 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
             work = Path(scratch) / "sq-home"
             work.mkdir()
-            observed["certificate"] = scope.inspect(work, public.path / CERT)
+            observed["certificate"] = scope.inspect(
+                work, public.path / CERT, target["attributes"]["purpose"]
+            )
 
     declared = {**target["attributes"], **target["attributes"].get("config", {})}
     known = facts(observed)
