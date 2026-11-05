@@ -487,7 +487,10 @@ class Lifecycle(Backed):
         self.assertEqual(self.vault.working.read_bytes(), b"possibly changed")
         with self.assertRaises(vault.VaultError):
             self.vault.open("hunter2")
-        self.vault.close()
+        from cryptid import cli
+
+        with patch("cryptid.cli.open_vault", return_value=self.vault):
+            self.assertEqual(cli.run_vault(self.home, "close"), 0)
         self.assertEqual(self.vault.container.read_bytes(), b"possibly changed")
 
     def test_attached_unmounted_state_refuses_rekey(self):

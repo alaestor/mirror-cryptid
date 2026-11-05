@@ -212,7 +212,7 @@ def run_vault(home: Home, verb: str, assume_yes: bool = False) -> int:
             print(container.status().describe())
         case "close":
             artifact_steps = None
-            if home.vault_is_open:
+            if container.status().is_open:
                 vault.validate_lineage(home, container)
                 try:
                     artifact_steps = recovery.steps(Manifest.read(home), home)
