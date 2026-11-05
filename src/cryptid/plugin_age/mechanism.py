@@ -8,7 +8,7 @@ from typing import Any
 from .. import artifact, generations
 from ..home import Home
 from ..manifest import Manifest
-from ..manual import Command, Step
+from ..manual import Command, Step, generation_listing
 from . import tool
 from .constants import IDENTITY, INPUTS, SEALED
 from .errors import Refused
@@ -394,13 +394,13 @@ def mechanism_recover(request: dict[str, Any]) -> dict[str, Any]:
     where = Step(
         title=f"{name}: where the sealed blob is",
         body=(
-            f"Every version is a directory named `<when>@<n>`, newest last, under {box}. "
+            f"Every version is a directory named `<when>@<n>`, ordered by numeric `<n>` with the current generation last, under {box}. "
             f"`{SEALED}` is the ciphertext -- age's own binary format, one recipient "
             f"stanza per line of preamble. `{INPUTS}` records which generations of "
             "'{material}' and '{recipients}' it was sealed from and carries no material "
             "of its own.".format(**config)
         ),
-        commands=(Command(("ls", "-1", str(box)), "the versions of this blob"),),
+        commands=(generation_listing(box, "the versions of this blob"),),
     )
 
     use = Step(

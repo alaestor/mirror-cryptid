@@ -9,7 +9,7 @@ from typing import Any
 
 from .. import artifact, generations, plugins
 from ..home import Home
-from ..manual import Command, Step
+from ..manual import Command, Step, generation_listing
 from . import group, landing, mechanism, mint, scope, tool
 from .constants import (
     ALGORITHMS,
@@ -767,7 +767,7 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     where = Step(
         title=f"{name}: where the material is",
         body=(
-            f"Every version of this key is a directory named `<when>@<n>`, newest last. "
+            f"Every version of this key is a directory named `<when>@<n>`, ordered by numeric `<n>` with the current generation last. "
             f"The secret key is `{KEY}`, under {secret_box}, which only exists while the "
             f"container is open. The certificate `{CERT}` is under {public_box} and is "
             "never encrypted. A revocation certificate, if one has been declared for this "
@@ -775,8 +775,8 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
             "for that output's name instead of this credential's own."
         ),
         commands=(
-            Command(("ls", "-1", str(secret_box)), "the versions of the secret key"),
-            Command(("ls", "-1", str(public_box)), "and of the public material"),
+            generation_listing(secret_box, "the versions of the secret key"),
+            generation_listing(public_box, "and of the public material"),
         ),
     )
 

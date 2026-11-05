@@ -7,7 +7,7 @@ from typing import Any
 
 from .. import generations
 from ..home import Home
-from ..manual import Command, Step
+from ..manual import Command, Step, generation_listing
 from . import outputs, tool
 from .constants import INPUTS, REVOCATION, REVOKE_MESSAGE, REVOKE_REASON
 from .errors import Refused
@@ -346,13 +346,13 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     where = Step(
         title=f"{name}: where the revocation certificate is",
         body=(
-            f"Every version is a directory named `<when>@<n>`, newest last, under {box}. "
+            f"Every version is a directory named `<when>@<n>`, ordered by numeric `<n>` with the current generation last, under {box}. "
             f"`{REVOCATION}` is the certificate itself -- a standard OpenPGP revocation "
             f"signature, plain and never encrypted. `{INPUTS}` records which generation "
             f"of '{config['material']}' it revokes and carries no secret material of its "
             "own."
         ),
-        commands=(Command(("ls", "-1", str(box)), "the versions of this certificate"),),
+        commands=(generation_listing(box, "the versions of this certificate"),),
     )
 
     use = Step(

@@ -10,7 +10,7 @@ from typing import Any
 
 from .. import generations
 from ..home import Home
-from ..manual import Command, Step
+from ..manual import Step, generation_listing
 from . import scope, tool
 from .constants import LANDING_RECORD, PRIVATE, PUBLIC
 from .errors import Refused
@@ -386,8 +386,8 @@ def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
                     "command alone does not prove the right key is in the slot."
                 ),
                 commands=(
-                    Command(("ls", "-1", str(source_box)), "private key generations"),
-                    Command(("ls", "-1", str(public_box)), "public key generations"),
+                    generation_listing(source_box, "private key generations"),
+                    generation_listing(public_box, "public key generations"),
                 ),
             ).emit()
         ]

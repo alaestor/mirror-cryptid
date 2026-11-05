@@ -8,7 +8,7 @@ from typing import Any
 
 from .. import artifact, generations, plugins
 from ..home import Home
-from ..manual import Command, Step
+from ..manual import Command, Step, generation_listing
 from . import group, landing, mint, piv, scope, sign, tool
 from .constants import (
     APPLET,
@@ -477,14 +477,14 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     where = Step(
         title=f"{name}: where the material is",
         body=(
-            f"Every version of this key is a directory named `<when>@<n>`, newest last. "
+            f"Every version of this key is a directory named `<when>@<n>`, ordered by numeric `<n>` with the current generation last. "
             f"The private key is `{PRIVATE}`, under {secret_box}, which only exists while "
             f"the container is open, and it has no passphrase on it. The public line "
             f"`{PUBLIC}` is under {public_box} and is never encrypted."
         ),
         commands=(
-            Command(("ls", "-1", str(secret_box)), "the versions of the private key"),
-            Command(("ls", "-1", str(public_box)), "and of the public line"),
+            generation_listing(secret_box, "the versions of the private key"),
+            generation_listing(public_box, "and of the public line"),
         ),
     )
 

@@ -6,7 +6,7 @@ from typing import Any
 
 from .. import generations, interaction
 from ..home import Home
-from ..manual import Command, Step
+from ..manual import Command, Step, generation_listing
 from . import binding, pending, piv, scope, sign, tool
 from .constants import (
     GENERATE_ON_CARD,
@@ -362,8 +362,8 @@ def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
             f"{public_box} and is never encrypted."
         ),
         commands=(
-            Command(("ls", "-1", str(secret_box)), "the versions of the handle"),
-            Command(("ls", "-1", str(public_box)), "and of the public line"),
+            generation_listing(secret_box, "the versions of the handle"),
+            generation_listing(public_box, "and of the public line"),
         ),
     )
 

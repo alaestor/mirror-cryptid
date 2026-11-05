@@ -7,7 +7,7 @@ from typing import Any
 
 from .. import artifact, generations
 from ..home import Home, payload_filename
-from ..manual import Command, Step
+from ..manual import Command, Step, generation_listing
 from . import scope, tool
 from .constants import CERT, FINGERPRINT, PRINTED_HOME
 from .errors import NotReady, Refused
@@ -305,11 +305,11 @@ def group_recover(request: dict[str, Any]) -> dict[str, Any]:
     where = Step(
         title=f"{name}: where the material is",
         body=(
-            f"Every version of this file is a directory named `<when>@<n>`, newest last, "
+            f"Every version of this file is a directory named `<when>@<n>`, ordered by numeric `<n>` with the current generation last, "
             f"under {box}. It holds `{attributes['output']}`, a plain OpenPGP keyring "
             "with no secret material in it: every member's own certificate, concatenated."
         ),
-        commands=(Command(("ls", "-1", str(box)), "the versions of this file"),),
+        commands=(generation_listing(box, "the versions of this file"),),
     )
 
     read = Step(

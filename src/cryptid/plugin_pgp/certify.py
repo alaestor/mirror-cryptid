@@ -12,7 +12,7 @@ from typing import Any
 
 from .. import artifact, generations
 from ..home import Home
-from ..manual import Command, Step
+from ..manual import Command, Step, generation_listing
 from . import outputs, tool
 from .constants import CERTIFICATION, INPUTS, PURPOSE
 from .errors import Refused
@@ -447,15 +447,13 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     where = Step(
         title=f"{name}: where the certification is",
         body=(
-            f"Every version is a directory named `<when>@<n>`, newest last, under {box}. "
+            f"Every version is a directory named `<when>@<n>`, ordered by numeric `<n>` with the current generation last, under {box}. "
             f"`{CERTIFICATION}` is '{config['material']}'s own certificate with a "
             f"third-party signature from '{config['certifier']}' added to it -- public, "
             f"never encrypted, and safe to hand anyone. `{INPUTS}` records which "
             "generation of each side it was made from and carries no secret material."
         ),
-        commands=(
-            Command(("ls", "-1", str(box)), "the versions of this certification"),
-        ),
+        commands=(generation_listing(box, "the versions of this certification"),),
     )
 
     read = Step(

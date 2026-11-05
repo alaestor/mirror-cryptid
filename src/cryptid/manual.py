@@ -2,7 +2,25 @@
 
 import shlex
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any
+
+
+def generation_listing(box: Path, summary: str = "") -> "Command":
+    """List native generation directories by numeric sequence, current last."""
+    return Command(
+        (
+            "sh",
+            "-eu",
+            "-c",
+            'test -d "$1"; for path in "$1"/????????T??????@*; do '
+            'test -d "$path" || continue; printf \'%s\\n\' "${path##*/}"; '
+            "done | sort -t @ -k2,2n",
+            "list-generations",
+            str(box),
+        ),
+        summary,
+    )
 
 
 @dataclass(frozen=True)

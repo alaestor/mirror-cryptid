@@ -6,7 +6,7 @@ from typing import Any
 
 from .. import generations, plugins, roles
 from ..home import Home, payload_filename
-from ..manual import Command, Step
+from ..manual import Command, Step, generation_listing
 from . import pending, provision, scope, tool
 from .constants import (
     APPLETS,
@@ -645,10 +645,10 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
         title=f"{device}.{applet}: where the material is",
         body=(
             f"Every version of this applet's PIN-like values is a directory named "
-            f"`<when>@<n>`, newest last, under {box}. It holds `{roles.FILE}`, plain "
+            f"`<when>@<n>`, ordered by numeric `<n>` with the current generation last, under {box}. It holds `{roles.FILE}`, plain "
             "`role=value` text -- no cryptid tooling needed to read it."
         ),
-        commands=(Command(("ls", "-1", str(box)), "the versions of this file"),),
+        commands=(generation_listing(box, "the versions of this file"),),
     )
 
     read = Step(
@@ -701,7 +701,7 @@ def materialization_recover(request: dict[str, Any]) -> dict[str, Any]:
             "line per PIN-like value across every provisioned applet, namespaced by "
             "applet so two applets never collide on a role name."
         ),
-        commands=(Command(("ls", "-1", str(box)), "the versions of this file"),),
+        commands=(generation_listing(box, "the versions of this file"),),
     )
 
     read = Step(

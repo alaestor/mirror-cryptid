@@ -8,7 +8,7 @@ from typing import Any
 
 from .. import artifact, generations, plugins
 from ..home import Home
-from ..manual import Command, Step
+from ..manual import Command, Step, generation_listing
 from . import group, landing, mechanism, mint, roundtrip, scope, tool
 from .constants import (
     APPLET,
@@ -476,14 +476,14 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     where = Step(
         title=f"{name}: where the material is",
         body=(
-            f"Every version of this key is a directory named `<when>@<n>`, newest last. "
+            f"Every version of this key is a directory named `<when>@<n>`, ordered by numeric `<n>` with the current generation last. "
             f"The identity is `{IDENTITY}`, under {secret_box}, which only exists while "
             f"the container is open. The recipient `{RECIPIENT}` is under {public_box} "
             "and is never encrypted; both are plain text, one Bech32 line."
         ),
         commands=(
-            Command(("ls", "-1", str(secret_box)), "the versions of the identity"),
-            Command(("ls", "-1", str(public_box)), "and of the recipient"),
+            generation_listing(secret_box, "the versions of the identity"),
+            generation_listing(public_box, "and of the recipient"),
         ),
     )
 
