@@ -63,6 +63,8 @@ def round_trip_group(
     home: Home,
     members: list[str],
     producers: dict[str, str] | None = None,
+    *,
+    hardware: dict[str, dict] | None = None,
 ) -> tuple[bool, str]:
     """Encrypt once to the merged file, decrypt with every member's own identity."""
     payload = _secrets.token_bytes(PAYLOAD_SIZE)
@@ -82,10 +84,16 @@ def round_trip_group(
             return False, f"member '{member}' has no identity to decrypt with"
 
         try:
-            plaintext = tool.run(
-                ["age", "-d", "-i", str(secret.path / IDENTITY), "-o", "-"],
-                stdin=ciphertext,
-            )
+            options = (hardware or {}).get(member)
+            if options:
+                plaintext = terminal.decrypt(
+                    str(secret.path / IDENTITY), ciphertext, **options
+                )
+            else:
+                plaintext = tool.run(
+                    ["age", "-d", "-i", str(secret.path / IDENTITY), "-o", "-"],
+                    stdin=ciphertext,
+                )
         except Refused as error:
             return False, f"member '{member}' could not decrypt: {error}"
 

@@ -8,7 +8,7 @@ from typing import Any
 from .. import artifact, generations
 from ..home import Home, payload_filename
 from ..manual import Command, Step, generation_listing
-from . import roundtrip, scope
+from . import landing, roundtrip, scope
 from .constants import RECIPIENT
 from .errors import NotReady, Refused
 
@@ -24,8 +24,8 @@ def group_recipients(
     """Each member's current recipient, in declaration order.
 
     Reads only the always-public `recipient.txt` half of each member (the file an age
-    credential produces regardless of its own exposure), so materializing a group never
-    needs the vault open, unlike minting one.
+    credential produces regardless of its own exposure). Reading ingredients needs no
+    unlock; a private proof gate or secret-class destination still does.
 
     Raises `NotReady` (never a plain `Refused`) for a member that has never had a single
     generation -- a group is a DAG a member at a time, not a batch, and a member still
@@ -74,6 +74,44 @@ def group_box(home: Home, target: dict[str, Any]) -> Path:
     return home.prospective(target["attributes"]["class"], "age", target["name"])
 
 
+def proof_landings(request: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    schema = request["schema"]
+    result = {}
+    for member in member_names(request["target"]["attributes"]["members"]):
+        producer = artifact.generated_landing(schema, member)
+        if producer and schema["landings"][producer].get("device"):
+            result[member] = landing.check_landing_scope(
+                {"name": producer, "attributes": schema["landings"][producer]}, schema
+            )
+    return result
+
+
+def group_requirements(request: dict[str, Any], *, proof: bool = False) -> list[Any]:
+    attributes = request["target"]["attributes"]
+    gated = proof or attributes.get("recipe") == "mutually-encryptable"
+    needs: list[Any] = (
+        ["vault-unlocked"] if gated or attributes["class"] == "secret" else []
+    )
+    if gated:
+        for scoped in proof_landings(request).values():
+            needs.extend(landing.proof_requirements(scoped)[1:])
+    return needs
+
+
+def proof_options(request: dict[str, Any]) -> dict[str, dict[str, Any]]:
+    options = {}
+    pins = {}
+    for member, scoped in proof_landings(request).items():
+        device = scoped["device"]
+        if scoped["pin_policy"] != "never" and device not in pins:
+            pins[device] = landing._secret(request, device, "pin")
+        options[member] = {
+            "serial": scoped["serial"],
+            "pin": pins.get(device) if scoped["pin_policy"] != "never" else None,
+        }
+    return options
+
+
 def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     """What materializing this group would do."""
     target = request["target"]
@@ -92,7 +130,7 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
                 missing.append(member)
         if missing and set(missing) <= set(request.get("promised", [])):
             return {
-                "requires": [],
+                "requires": group_requirements(request),
                 "actions": [
                     {
                         "kind": "derived",
@@ -118,12 +156,15 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
         and (current.path / attributes["output"]).is_file()
         and (current.path / attributes["output"]).read_text() == content
     ):
-        return {"requires": [], "actions": []}
+        return {
+            "requires": ["vault-unlocked"] if attributes["class"] == "secret" else [],
+            "actions": [],
+        }
 
     gated = attributes.get("recipe") == "mutually-encryptable"
 
     return {
-        "requires": [],
+        "requires": group_requirements(request),
         "actions": [
             {
                 "kind": "derived",
@@ -188,7 +229,7 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
                 for member in members
             }
             proved, reason = roundtrip.round_trip_group(
-                output, home, members, producers
+                output, home, members, producers, hardware=proof_options(request)
             )
             if not proved:
                 raise Refused(f"materialization failed its own proof: {reason}")
@@ -298,7 +339,9 @@ def group_proof(request: dict[str, Any]) -> dict[str, Any]:
         member: artifact.credential_artifact_name(request["schema"], member, "secret")
         for member in members
     }
-    proved, reason = roundtrip.round_trip_group(output, home, members, producers)
+    proved, reason = roundtrip.round_trip_group(
+        output, home, members, producers, hardware=proof_options(request)
+    )
 
     return {"result": "proved" if proved else "failed", "reason": reason}
 

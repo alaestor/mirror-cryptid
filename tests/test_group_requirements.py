@@ -1,0 +1,185 @@
+"""Group plans must budget the private operations their proof gates perform."""
+
+from contextlib import redirect_stdout
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from cryptid import cli, manifest, plugin_age, plugin_ssh, plugins
+from cryptid.age import AgeTarball
+from cryptid.home import Home
+from cryptid.vault import PASSPHRASE_ENV
+import test_plugin_age as age_fixture
+import test_plugin_ssh as ssh_fixture
+
+
+@unittest.skipUnless(
+    shutil.which("age") and shutil.which("ssh-keygen"), "native tools unavailable"
+)
+class GroupRequirements(unittest.TestCase):
+    def test_age_group_reads_one_cached_pin_for_members_on_the_same_device(self):
+        schema = age_fixture.group_schema(gated=True)
+        schema["landings"] = {}
+        for member, slot in zip(age_fixture.GROUP_MEMBERS, ("82", "83"), strict=True):
+            schema["credentials"][member]["policy"]["maxExposure"] = "hardware"
+            schema["landings"][f"{member}/token"] = {
+                "credential": member,
+                "recipe": "generate-on-card",
+                "device": "token",
+                "serial": "12345678",
+                "config": {
+                    "slot": slot,
+                    "pinPolicy": "always",
+                    "touchPolicy": "always",
+                },
+            }
+        delivered, descriptors = plugins.deliver({"pin:token.piv.pin": b"654321"})
+        try:
+            options = plugin_age.group.proof_options(
+                {
+                    "schema": schema,
+                    "target": {"attributes": schema["groups"]["recipients"]},
+                    "secrets": {name: os.dup(fd) for name, fd in delivered.items()},
+                }
+            )
+        finally:
+            for descriptor in descriptors:
+                os.close(descriptor)
+        self.assertEqual(
+            options,
+            {
+                member: {"serial": "12345678", "pin": "654321"}
+                for member in age_fixture.GROUP_MEMBERS
+            },
+        )
+
+    def test_core_unlocks_a_closed_backend_before_proving_a_group(self):
+        for fixture, module, group in (
+            (age_fixture, plugin_age, "recipients"),
+            (ssh_fixture, plugin_ssh, "builders"),
+        ):
+            with (
+                self.subTest(plugin=module.__name__),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                home = Home(Path(directory))
+                home.create()
+                home.private.mkdir()
+                schema = fixture.group_schema(gated=True)
+                model = manifest.Manifest(schema)
+                for member in fixture.GROUP_MEMBERS:
+                    request = plugins.request(
+                        "apply", model.resolve(member), model, home, {}
+                    )
+                    module.verbs.apply(json.loads(request))
+                container = AgeTarball(home, prompt=lambda _: "test-passphrase")
+                container.close()
+                self.assertFalse(home.vault_is_open)
+                binaries = fixture.install(home.root)
+                with (
+                    patch.dict(
+                        os.environ,
+                        {
+                            "PATH": f"{binaries}:{os.environ['PATH']}",
+                            PASSPHRASE_ENV: "test-passphrase",
+                        },
+                    ),
+                    patch.object(cli.Manifest, "read", return_value=model),
+                    patch.object(cli, "open_vault", return_value=container),
+                    patch.object(cli, "refresh"),
+                    redirect_stdout(io.StringIO()),
+                ):
+                    self.assertEqual(cli.run_apply(home, [group], assume_yes=True), 0)
+                    self.assertTrue(container.status().is_open)
+                    self.assertEqual(
+                        plugins.prove(model.resolve(group), model, home).result,
+                        "proved",
+                    )
+
+    def test_promised_hardware_members_budget_private_and_touch_operations(self):
+        for fixture, module, group, config, recipe in (
+            (
+                age_fixture,
+                plugin_age,
+                "recipients",
+                {"slot": "82", "pinPolicy": "once", "touchPolicy": "always"},
+                "generate-on-card",
+            ),
+            (
+                ssh_fixture,
+                plugin_ssh,
+                "builders",
+                {"touchRequired": True},
+                "generate-on-card",
+            ),
+        ):
+            with (
+                self.subTest(plugin=module.__name__),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                schema = fixture.group_schema(gated=True)
+                member = fixture.GROUP_MEMBERS[0]
+                schema["credentials"][member]["policy"]["maxExposure"] = "hardware"
+                schema["landings"] = {
+                    f"{member}/token": {
+                        "credential": member,
+                        "type": "age" if module is plugin_age else "ssh",
+                        "device": "token",
+                        "serial": "12345678",
+                        "recipe": recipe,
+                        "config": config,
+                        "artifacts": {"public": {}, "secret": {}},
+                    }
+                }
+                home = Home(Path(directory))
+                home.create()
+                model = manifest.Manifest(schema)
+                request = json.loads(
+                    plugins.request(
+                        "plan",
+                        model.resolve(group),
+                        model,
+                        home,
+                        {},
+                        promised=fixture.GROUP_MEMBERS,
+                    )
+                )
+                requirements = module.verbs.plan(request)["requires"]
+                self.assertIn("vault-unlocked", requirements)
+                self.assertIn({"card-present": "token"}, requirements)
+                self.assertIn({"touch": 1}, requirements)
+                if module is plugin_age:
+                    self.assertIn({"pin": "token.piv.pin"}, requirements)
+
+    def test_plain_secret_destinations_need_unlock_without_a_proof_recipe(self):
+        for fixture, module, group in (
+            (age_fixture, plugin_age, "recipients"),
+            (ssh_fixture, plugin_ssh, "builders"),
+        ):
+            with (
+                self.subTest(plugin=module.__name__),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                schema = fixture.group_schema()
+                schema["groups"][group]["class"] = "secret"
+                model = manifest.Manifest(schema)
+                home = Home(Path(directory))
+                home.create()
+                request = json.loads(
+                    plugins.request(
+                        "plan",
+                        model.resolve(group),
+                        model,
+                        home,
+                        {},
+                        promised=fixture.GROUP_MEMBERS,
+                    )
+                )
+                self.assertEqual(
+                    module.verbs.plan(request)["requires"], ["vault-unlocked"]
+                )

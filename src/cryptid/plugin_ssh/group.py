@@ -21,9 +21,8 @@ def member_lines(
 ) -> dict[str, str]:
     """Each member's current public line, in declaration order.
 
-    Reads only the always-public half of each member, so materializing a group never needs
-    the vault open, unlike minting one or proving one — an SSH proof needs the private key,
-    which is where a group's proof stops resembling its materialization.
+    Reads only the always-public half of each member. Reading ingredients needs no
+    unlock; a private proof gate or secret-class destination still does.
 
     Raises `NotReady` (never a plain `Refused`) for a member that has never had a single
     generation -- a group is a DAG a member at a time, not a batch, and a member still
@@ -77,6 +76,25 @@ def group_box(home: Home, target: dict[str, Any]) -> Path:
     return home.prospective(target["attributes"]["class"], "ssh", target["name"])
 
 
+def group_requirements(request: dict[str, Any], *, proof: bool = False) -> list[Any]:
+    attributes = request["target"]["attributes"]
+    gated = proof or attributes.get("recipe") == "grant-usable"
+    needs: list[Any] = (
+        ["vault-unlocked"] if gated or attributes["class"] == "secret" else []
+    )
+    if gated:
+        schema = request["schema"]
+        for member in member_names(attributes["members"]):
+            producer = artifact.generated_landing(schema, member)
+            if producer:
+                landing = schema["landings"][producer]
+                if landing.get("device"):
+                    needs.append({"card-present": landing["device"]})
+                if landing.get("config", {}).get("touchRequired", True):
+                    needs.append({"touch": 1})
+    return needs
+
+
 def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     """What materializing this group would do."""
     target = request["target"]
@@ -95,7 +113,7 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
                 missing.append(member)
         if missing and set(missing) <= set(request.get("promised", [])):
             return {
-                "requires": [],
+                "requires": group_requirements(request),
                 "actions": [
                     {
                         "kind": "derived",
@@ -120,12 +138,15 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
         and (current.path / attributes["output"]).is_file()
         and (current.path / attributes["output"]).read_text() == content
     ):
-        return {"requires": [], "actions": []}
+        return {
+            "requires": ["vault-unlocked"] if attributes["class"] == "secret" else [],
+            "actions": [],
+        }
 
     gated = attributes.get("recipe") == "grant-usable"
 
     return {
-        "requires": [],
+        "requires": group_requirements(request),
         "actions": [
             {
                 "kind": "derived",

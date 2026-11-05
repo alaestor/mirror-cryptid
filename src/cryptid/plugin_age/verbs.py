@@ -129,6 +129,19 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
     return {"result": "proved" if proved else "failed", "reason": reason}
 
 
+def proof_plan(request: dict[str, Any]) -> dict[str, Any]:
+    target = request["target"]
+    if target["kind"] == "landings":
+        return {
+            "requires": landing.proof_requirements(
+                landing.check_landing_scope(target, request["schema"])
+            )
+        }
+    if target["kind"] == "groups":
+        return {"requires": group.group_requirements(request, proof=True)}
+    return {"requires": ["vault-unlocked"]}
+
+
 def plan(request: dict[str, Any]) -> dict[str, Any]:
     """What `apply` would do. Never mutates, and never opens the vault to find out."""
     target = request["target"]
@@ -563,11 +576,5 @@ VERBS = {
     "export": export,
     "recover": recover,
     "proof": proof,
-    "proof-plan": lambda request: {
-        "requires": landing.proof_requirements(
-            landing.check_landing_scope(request["target"], request["schema"])
-        )
-        if request["target"]["kind"] == "landings"
-        else ["vault-unlocked"]
-    },
+    "proof-plan": proof_plan,
 }
