@@ -460,7 +460,10 @@ class PlanAndApply(unittest.TestCase):
             self.assertEqual(
                 verbs.plan(self.request())["actions"][0]["kind"], "derived"
             )
-            verbs.apply(self.request())
+            resumed = verbs.apply(self.request())
+            self.assertFalse(
+                any(action.get("destructive", False) for action in resumed["actions"])
+            )
             commands.assert_called_once()
         self.assertEqual(roles.current(artifact), values)
         self.assertFalse((artifact / ".pending").exists())
@@ -595,6 +598,7 @@ class PlanAndApply(unittest.TestCase):
 
         self.assertEqual(order, ["token", "token", "token"])
         self.assertIn("provisioned", answer["actions"][0]["summary"])
+        self.assertTrue(answer["actions"][0]["destructive"])
         self.assertEqual(
             roles.current(artifact), {"admin": "12345678", "user": "123456"}
         )
@@ -631,6 +635,7 @@ class PlanAndApply(unittest.TestCase):
         run.assert_not_called()  # no reset step in a rotation
         self.assertEqual(run_fd_paths.call_count, 2)
         self.assertIn("rotated", answer["actions"][0]["summary"])
+        self.assertFalse(answer["actions"][0]["destructive"])
         self.assertEqual(
             roles.current(artifact), {"admin": "87654321", "user": "654321"}
         )

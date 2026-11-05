@@ -334,7 +334,9 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "requires": [],
-        "actions": [{"kind": "generative", "summary": summary}],
+        "actions": [
+            {"kind": "generative", "destructive": not rotation, "summary": summary}
+        ],
     }
 
 

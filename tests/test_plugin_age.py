@@ -18,6 +18,7 @@ import base64
 import copy
 import hashlib
 import json
+import io
 import os
 import shlex
 import shutil
@@ -25,7 +26,7 @@ import stat
 import sys
 import tempfile
 import unittest
-from contextlib import contextmanager
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -1543,6 +1544,129 @@ class Landing(unittest.TestCase):
         self.assertEqual(planned["actions"][0]["kind"], "generative")
         self.assertIn("generate", planned["actions"][0]["summary"])
         self.assertIn({"pin": f"{LANDING_DEVICE}.piv.pin"}, planned["requires"])
+
+    def test_reset_batch_regenerates_a_retained_landing_after_confirmed_reset(self):
+        from cryptid import cli, roles, vault
+        from cryptid.plugin_yubikey import provision, verbs as yubikey
+        from test_dispatch import Container
+
+        self.home.private.mkdir()
+        stub, recipient = landing_expected()
+        self.seed_record(stub, recipient)
+        name = f"{LANDING_DEVICE}.piv"
+        values = {"pin": "123456", "management-key": "0102030405060708" * 3}
+        self.schema["deviceSecrets"] = {
+            name: {
+                "type": "yubikey",
+                "class": "secret",
+                "device": LANDING_DEVICE,
+                "applet": "piv",
+                "serial": LANDING_SERIAL,
+                "pins": {
+                    role: {"command": ["echo", value]} for role, value in values.items()
+                },
+            }
+        }
+        model = manifest.Manifest(self.schema)
+        container = Container(self.home, is_open=True)
+        container.container.write_text("synthetic vault")
+        with generations.stage(self.home.vault_directory) as staged:
+            (staged.path / container.filename).write_text("synthetic vault")
+        vault.record_lineage(self.home, container)
+        # A changed role set requires reset, despite an existing landing record.
+        with generations.stage(
+            self.home.artifact("secret", "yubikey", f"{LANDING_DEVICE}/piv")
+        ) as staged:
+            (staged.path / roles.FILE).write_text(roles.render({"pin": "654321"}))
+        occupied = True
+
+        def reset():
+            nonlocal occupied
+            occupied = False
+
+        def observe(*args):
+            return (
+                {
+                    "identity": stub,
+                    "recipient": recipient,
+                    "pin_policy": "Once",
+                    "touch_policy": "Cached",
+                }
+                if occupied
+                else None
+            )
+
+        writes = []
+
+        def generate(argv, lines):
+            nonlocal occupied
+            writes.append(argv)
+            if "keys" in argv:
+                self.assertFalse(occupied)
+                occupied = True
+                return landing_pubkey_pem()
+            return b""
+
+        def dispatch(
+            verb, target, model, home, secrets=None, promised=(), prior_destructive=()
+        ):
+            module = yubikey if target.kind == "deviceSecrets" else plugin_age.verbs
+            named, descriptors = plugins.deliver(secrets or {})
+            delivered = {name: os.dup(fd) for name, fd in named.items()}
+            try:
+                request = json.loads(
+                    plugins.request(
+                        verb,
+                        target,
+                        model,
+                        home,
+                        delivered,
+                        promised,
+                        prior_destructive,
+                    )
+                )
+                return module.VERBS[verb](request)
+            finally:
+                for descriptor in descriptors:
+                    os.close(descriptor)
+
+        with (
+            patch.object(cli.Manifest, "read", return_value=model),
+            patch.object(cli, "open_vault", return_value=container),
+            patch.object(cli, "refresh"),
+            patch.object(plugins, "call", side_effect=dispatch),
+            patch.object(
+                plugins,
+                "described",
+                side_effect=lambda typ, home: (
+                    yubikey.describe({})
+                    if typ == "yubikey"
+                    else plugin_age.verbs.describe({})
+                ),
+            ),
+            patch.object(yubikey, "_identifier", return_value=LANDING_SERIAL),
+            patch.object(
+                provision, "commands", return_value=[reset, lambda: None, lambda: None]
+            ),
+            patch.object(plugin_age.landing, "observe", side_effect=observe),
+            patch.object(plugin_age.tool, "run_stdin", side_effect=generate),
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(io.StringIO()),
+        ):
+            self.assertEqual(
+                cli.run_apply(self.home, [LANDING_NAME, name], assume_yes=True), 0
+            )
+        self.assertEqual(len(writes), 2)
+        secret = generations.current(self.home.artifact("secret", "age", LANDING_NAME))
+        self.assertEqual(
+            (secret.path / plugin_age.landing.STUB).read_text().strip(), stub
+        )
+        self.assertEqual(
+            roles.current(
+                self.home.artifact("secret", "yubikey", f"{LANDING_DEVICE}/piv")
+            ),
+            values,
+        )
 
     def test_transport_failure_never_authorizes_generation(self):
         with (
