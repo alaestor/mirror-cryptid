@@ -769,7 +769,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         slot = decision["slot"]
         written = generations.now()
         with generations.stage(decision["box"], written=written) as staged:
-            proved = landing_proof(request)
+            proved = landing_proof(request, certificate_output=staged.path / CERT)
 
             if proved["result"] != "proved":
                 raise Refused(
@@ -950,7 +950,10 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def landing_proof(
-    request: dict[str, Any], *, user_pin: str | None = None
+    request: dict[str, Any],
+    *,
+    user_pin: str | None = None,
+    certificate_output: Path | None = None,
 ) -> dict[str, Any]:
     """Prove a landing per : certification binding, plus a per-purpose function."""
     target = request["target"]
@@ -1030,6 +1033,11 @@ def landing_proof(
             pubkey_path = vault_pubkey_path
 
         prose = tool.sq(work, "inspect", str(pubkey_path))
+
+        if certificate_output is not None:
+            # The caller stages this copy with the record and publishes neither unless
+            # the binding and private-use checks below succeed.
+            certificate_output.write_bytes(pubkey_path.read_bytes())
 
         if fingerprint.lower() not in prose.lower():
             return {

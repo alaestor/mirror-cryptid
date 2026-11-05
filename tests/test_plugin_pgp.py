@@ -2170,6 +2170,11 @@ class Landing(LandingFixtures, Plugin):
         )
         self.assertEqual(record["fingerprint"], fingerprint)
 
+        adopted = generations.current(
+            plugin_pgp.scope.public_artifact(self.home, "alice/primary/yubikey-primary")
+        )
+        self.assertTrue((adopted.path / plugin_pgp.constants.CERT).is_file())
+
     def test_a_recorded_fingerprint_disagreeing_with_the_card_is_drifted_not_healed(
         self,
     ):
@@ -2190,6 +2195,35 @@ class Landing(LandingFixtures, Plugin):
                 self.run_verb("apply", "alice/primary/yubikey-primary")
 
         self.assertIn("investigation", str(refusal.exception))
+
+    def test_adopted_subkey_publishes_the_proved_certificate_for_consumers(self):
+        self.schema["landings"]["alice/card-decrypt/yubikey-primary"]["artifacts"] = {
+            "public": {"payload": "landing.json"}
+        }
+        fingerprint = "DEC0000000000000000000000000000000000BB"
+        observed = {"decryption_key": landing_slot(fingerprint, "Cached")}
+        certificate = "reconstructed public certificate"
+        secrets, _ = plugins.deliver({f"pin:{LANDING_DEVICE}.openpgp.user": b"123456"})
+
+        def native(argv, _pins):
+            return (
+                certificate
+                if "pubkey" in argv
+                else plugin_pgp.landing.PROOF_SAMPLE.decode()
+            )
+
+        with (
+            self.mock_oct({0: observed, 1: observed}),
+            self.mock_sq(fingerprint),
+            patch.object(plugin_pgp.tool, "run_fd_paths", side_effect=native),
+            patch.object(plugin_pgp.tool, "gpg", return_value="ciphertext"),
+        ):
+            self.run_verb("apply", "alice/card-decrypt/yubikey-primary", secrets)
+
+        paths = plugin_pgp.group.group_certificates(
+            self.home, ["alice/card-decrypt"], self.schema
+        )
+        self.assertEqual(paths[0].read_text(), certificate)
 
     def test_generating_the_primary_refuses_when_a_sibling_slot_is_occupied(self):
         # SIG is empty; DEC's own slot is already populated, and unrecorded. The primary's
