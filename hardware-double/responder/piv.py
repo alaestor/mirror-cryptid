@@ -226,6 +226,7 @@ def _unpack_generate_touch_policy(data: bytes) -> int:
 class _Counter:
     value: bytes
     retries_left: int = _DEFAULT_RETRIES
+    retry_limit: int = _DEFAULT_RETRIES
 
     def blocked(self) -> bool:
         return self.retries_left == 0
@@ -234,7 +235,7 @@ class _Counter:
         if self.blocked():
             return False
         if _pad(candidate) == self.value:
-            self.retries_left = _DEFAULT_RETRIES
+            self.retries_left = self.retry_limit
             return True
         self.retries_left -= 1
         return False
@@ -301,6 +302,15 @@ class PIVApplet:
         )
 
     def handle(self, apdu: CommandAPDU) -> bytes:
+        if apdu.ins == 0xFA:
+            if not (self.management_key_authenticated and self.pin_verified):
+                return response(b"", SW_SECURITY_NOT_SATISFIED)
+            if apdu.data or not apdu.p1 or not apdu.p2:
+                return response(b"", SW_INCORRECT_PARAMETERS)
+            self.pin = _Counter(_pad(_DEFAULT_PIN), apdu.p1, apdu.p1)
+            self.puk = _Counter(_pad(_DEFAULT_PUK), apdu.p2, apdu.p2)
+            self.pin_verified = False
+            return response(b"", SW_OK)
         if apdu.ins == 0x20:
             return self._verify(apdu)
         if apdu.ins == 0x24:
@@ -383,7 +393,7 @@ class PIVApplet:
             if self.puk.blocked():
                 return response(b"", SW_AUTH_METHOD_BLOCKED)
             return response(b"", sw_retries_remaining(self.puk.retries_left))
-        self.pin = _Counter(_pad(new_pin))
+        self.pin = _Counter(_pad(new_pin), self.pin.retry_limit, self.pin.retry_limit)
         self.pin_verified = False
         return response(b"", SW_OK)
 
@@ -519,7 +529,7 @@ class PIVApplet:
             default = _DEFAULT_PIN if apdu.p2 == _KEY_REF_PIN else _DEFAULT_PUK
             return response(
                 tlv(0x05, bytes([counter.value == default]))
-                + tlv(0x06, bytes([_DEFAULT_RETRIES, counter.retries_left])),
+                + tlv(0x06, bytes([counter.retry_limit, counter.retries_left])),
                 SW_OK,
             )
         if apdu.p2 == _KEY_REF_MGMT:

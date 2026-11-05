@@ -86,6 +86,43 @@ let
     ) config.devices
   );
 
+  retryAssertions = lib.concatLists (
+    lib.mapAttrsToList (
+      device: declaration:
+      lib.mapAttrsToList (applet: settings: {
+        assertion =
+          settings.retries == { }
+          || (
+            if applet == "openpgp" then
+              lib.attrNames settings.retries == [
+                "admin"
+                "reset"
+                "user"
+              ]
+              && lib.all (n: n >= 1 && n <= 99) (lib.attrValues settings.retries)
+              && lib.all (role: builtins.hasAttr role settings.pins) [
+                "admin"
+                "user"
+              ]
+            else if applet == "piv" then
+              lib.attrNames settings.retries == [
+                "pin"
+                "puk"
+              ]
+              && lib.all (n: n >= 1 && n <= 255) (lib.attrValues settings.retries)
+              && lib.all (role: builtins.hasAttr role settings.pins) [
+                "pin"
+                "puk"
+                "management-key"
+              ]
+            else
+              false
+          );
+        message = "device '${device}' provision.${applet}.retries requires all retry roles and PIN producers: OpenPGP user/reset/admin 1..99, or PIV pin/puk 1..255";
+      }) declaration.provision
+    ) config.devices
+  );
+
   # `deviceAssertions` above, because "unselected" is `prompt == false && command == null`
   pinProducerAssertions = lib.concatLists (
     lib.mapAttrsToList (
@@ -441,12 +478,22 @@ in
               description = ''
                 Declared per applet, and declared by presence: a block here is
                 the instruction to provision that applet's PINs, PUK, and management key.
-                Retry counters and applet-wide policies are not supported. Omission
+                Retry limits may be set during initial provisioning. Omission
                 means do not provision. There is no `false`.
               '';
               type = lib.types.attrsOf (
                 lib.types.submodule {
                   options = {
+                    retries = lib.mkOption {
+                      type = lib.types.attrsOf lib.types.int;
+                      default = { };
+                      description = ''
+                        Initial retry limits: OpenPGP user/reset/admin (1..99), or
+                        PIV pin/puk (1..255). Supply every limit and PIN producer.
+                        Set after reset and before replacement secrets. Rotations
+                        preserve recorded limits and refuse policy changes.
+                      '';
+                    };
                     transports = lib.mkOption {
                       type = lib.types.listOf (lib.types.enum knownTransports);
                       default = [ ];
@@ -724,6 +771,7 @@ in
     ++ referenceAssertions
     ++ deviceAssertions
     ++ transportAssertions
+    ++ retryAssertions
     ++ pinProducerAssertions
     ++ diagnosticAssertions;
 }

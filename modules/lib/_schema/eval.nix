@@ -319,6 +319,7 @@ let
                 serial = device.serial;
                 # The producers, carried on the target rather than left for a reader to
                 pins = settings.pins;
+                retries = settings.retries;
                 payload = "secrets.env";
               };
             }) device.provision

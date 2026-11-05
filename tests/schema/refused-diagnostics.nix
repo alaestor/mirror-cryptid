@@ -12,6 +12,8 @@
   devices-stranded-transport = "transports is unsupported";
   devices-unsupported-transport = "transports is unsupported";
   devices-unsupported-retries = "retries";
+  devices-retries-range = "retries";
+  devices-retries-missing-producer = "retries";
   devices-unknown-policy = "touchPolicy";
   devices-empty-command = "command";
   devices-empty-executable = "command";

@@ -33,10 +33,26 @@ The credential is the recipe to apply. Its vault key and public certificate have
 
 Use `landings.<credential>.<device>` to place a credential on hardware. A landing's recipe and options are plugin-specific. Declare `devices.<name>` separately when Cryptid must provision a token applet. See [plugins](plugins.md) for the supported combinations.
 
-Applet provisioning supports PIN, PUK, and management-key producers only. Retry
-counters, nonempty transport policies, and other applet-wide policy fields are
-refused rather than silently ignored. Configure those with native tools under a
-separate reviewed procedure. Landing-specific touch policies remain plugin-owned.
+Applet provisioning supports PIN, PUK, and management-key producers and initial
+retry limits. For OpenPGP, declare `retries = { user = 10; reset = 10; admin = 10; };`
+alongside user and admin PIN producers. Each limit must be 1 through 99. For PIV,
+declare `retries = { pin = 10; puk = 10; };` alongside PIN, PUK, and management-key
+producers. Each limit must be 1 through 255. Supply every limit for the applet;
+omitting `retries` leaves factory limits in effect after initial reset.
+
+Cryptid sets limits after the initial destructive reset and before replacing
+secrets. This ordering matters: PIV's retry command restores its factory PIN and
+PUK; older OpenPGP tokens can also restore factory PINs. A failed or uncertain step
+blocks further provisioning and preserves the recovery journal. A reset-code limit
+does not install an OpenPGP reset code.
+
+Ordinary PIN rotations preserve the recorded retry policy without running the
+retry command again. Changing the policy, or adding one to an existing generation
+without a recorded policy, refuses before hardware access. Such changes require a
+separately reviewed reprovisioning procedure, not a blind retry or deletion of state.
+Hardware support still depends on the token and firmware; a native-tool refusal
+does not authorize a fallback. Nonempty transport policies and other applet-wide
+policy fields remain refused. Landing-specific touch policies remain plugin-owned.
 
 Group outputs must be single filenames, not absolute paths or nested paths.
 Bookkeeping names such as `metadata` and `inputs.json` are reserved. Provisioned

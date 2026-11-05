@@ -26,6 +26,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import (
 )
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+from yubikit.openpgp import ApplicationRelatedData
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware-double"))
 
@@ -237,6 +238,15 @@ class OpenPGPKeyGeneration(unittest.TestCase):
         ]
         self.assertEqual(fingerprints, sig_fp + dec_fp + bytes(20))
         self.assertEqual(generation_times, sig_time + bytes(4) + bytes(4))
+
+    def test_native_parser_reads_unset_ca_fingerprints(self):
+        applet = OpenPGPApplet()
+        resp = applet.handle(_c(0x00, 0xCA, 0x00, 0x6E))
+        self.assertEqual(resp[-2:], SW_OK)
+        data = ApplicationRelatedData.parse(resp[:-2])
+        self.assertEqual(
+            list(data.discretionary.ca_fingerprints.values()), [bytes(20)] * 3
+        )
 
 
 class OpenPGPTouchPolicy(unittest.TestCase):
@@ -1268,6 +1278,55 @@ class PIVAttestation(unittest.TestCase):
         self.assertEqual(
             applet.handle(_c(0x00, 0xF9, 0x82, 0x00)), SW_INCORRECT_PARAMETERS
         )
+
+
+class InitialRetryLimits(unittest.TestCase):
+    def test_openpgp_requires_admin_and_preserves_limits_after_pin_change(self):
+        applet = OpenPGPApplet()
+        command = _c(0, 0xF2, 0, 0, bytes([10, 9, 8]))
+        self.assertEqual(applet.handle(command), b"\x69\x82")
+        self.assertEqual(applet.handle(_c(0, 0x20, 0, 0x83, b"12345678")), b"\x90\x00")
+        self.assertEqual(applet.handle(command), b"\x90\x00")
+        self.assertEqual(applet.pw1.retries_left, 10)
+        self.assertEqual(applet.pw3.retries_left, 8)
+        self.assertEqual(
+            applet.handle(_c(0, 0x24, 0, 0x81, b"123456654321")), b"\x90\x00"
+        )
+        applet.handle(_c(0, 0x20, 0, 0x81, b"badpin"))
+        self.assertEqual(applet.pw1.retries_left, 9)
+        applet.handle(_c(0, 0x20, 0, 0x81, b"654321"))
+        self.assertEqual(applet.pw1.retries_left, 10)
+        applet.reset()
+        self.assertEqual(applet.pw1.retry_limit, 3)
+
+    def test_piv_requires_both_authenticators_and_restores_defaults(self):
+        applet = PIVApplet()
+        command = _c(0, 0xFA, 10, 9)
+        self.assertEqual(applet.handle(command), b"\x69\x82")
+        applet.management_key_authenticated = True
+        self.assertEqual(applet.handle(command), b"\x69\x82")
+        applet.pin_verified = True
+        applet.pin.value = b"654321\xff\xff"
+        self.assertEqual(applet.handle(command), b"\x90\x00")
+        self.assertEqual(applet.pin.value, b"123456\xff\xff")
+        self.assertEqual((applet.pin.retry_limit, applet.puk.retry_limit), (10, 9))
+        applet.handle(_c(0, 0x20, 0, 0x80, b"wrong!\xff\xff"))
+        self.assertEqual(applet.pin.retries_left, 9)
+        applet.handle(_c(0, 0x20, 0, 0x80, b"123456\xff\xff"))
+        self.assertEqual(applet.pin.retries_left, 10)
+        applet.reset()
+        self.assertEqual(applet.pin.retry_limit, 3)
+
+    def test_piv_unblocking_preserves_configured_retry_limit(self):
+        applet = PIVApplet()
+        applet.management_key_authenticated = applet.pin_verified = True
+        self.assertEqual(applet.handle(_c(0, 0xFA, 10, 9)), SW_OK)
+        applet.pin.retries_left = 0
+
+        self.assertEqual(
+            applet.handle(_c(0, 0x2C, 0, 0x80, b"12345678654321\xff\xff")), SW_OK
+        )
+        self.assertEqual((applet.pin.retry_limit, applet.pin.retries_left), (10, 10))
 
 
 if __name__ == "__main__":

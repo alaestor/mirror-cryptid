@@ -19,6 +19,69 @@ DEFAULTS: dict[str, dict[str, str]] = {
 }
 
 
+RETRY_POLICY = "retries.json"
+
+
+def check_retries(applet: str, retries: dict, pins: dict) -> None:
+    if not isinstance(retries, dict):
+        raise Refused(f"invalid {applet} retries: expected a mapping")
+    if not retries:
+        return
+    expected, maximum, required = {
+        OPENPGP: ({"user", "reset", "admin"}, 99, {"user", "admin"}),
+        PIV: ({"pin", "puk"}, 255, {"pin", "puk", "management-key"}),
+    }[applet]
+    if (
+        set(retries) != expected
+        or not required.issubset(pins)
+        or any(type(n) is not int or not 1 <= n <= maximum for n in retries.values())
+    ):
+        raise Refused(
+            f"invalid {applet} retries: supply every retry limit and PIN producer"
+        )
+
+
+def retry_command(applet: str, serial: str, retries: dict) -> list[str]:
+    order = ("user", "reset", "admin") if applet == OPENPGP else ("pin", "puk")
+    return tool.ykman_invocation(
+        "--device",
+        serial,
+        applet,
+        "access",
+        "set-retries",
+        *(str(retries[role]) for role in order),
+        *(["--force"] if applet == OPENPGP else []),
+    )
+
+
+def retry_step(applet: str, serial: str, retries: dict) -> Callable[[], str]:
+    argv = retry_command(applet, serial, retries)
+    # Only called immediately after the journaled reset. Never pass authentication
+    # flags, even for defaults. PIV prompts for management key, then PIN.
+    defaults = DEFAULTS[applet]
+    values = (
+        [defaults["admin"]]
+        if applet == OPENPGP
+        else [defaults["management-key"], defaults["pin"], "y"]
+    )
+    return lambda: tool.run_stdin(argv, values)
+
+
+def printable_retry(applet: str, serial: str, retries: dict) -> dict:
+    return {
+        "argv": retry_command(applet, serial, retries),
+        "summary": "set initial retry limits before replacement PINs; PINs may return to factory defaults",
+    }
+
+
+def retry_summary(retries: dict) -> str:
+    if not retries:
+        return ""
+    return ", set retry limits " + ", ".join(
+        f"{role}={limit}" for role, limit in sorted(retries.items())
+    )
+
+
 def resolve_identifier(applet: str, serial: str) -> str:
     """The device identifier one applet's own tool wants, built from the schema's
     `serial`.

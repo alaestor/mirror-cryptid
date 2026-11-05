@@ -72,6 +72,25 @@ def recipe(request: dict) -> dict:
                 f"rotate {role}",
             )
         )
+    retry_steps = []
+    retries = attrs.get("retries", {})
+    provision.check_retries(applet, retries, attrs.get("pins", {}))
+    if retries:
+        retry_steps.append(
+            Step(
+                "Set retry limits only during initial provisioning",
+                "Immediately after the separately approved reset, authenticate with factory defaults through native prompts. Set the declared retry limits before installing replacement secrets. PIV resets PIN and PUK to defaults. Ordinary rotations skip this step and preserve the recorded limits; policy changes refuse rather than resetting credentials.",
+                (
+                    Command(
+                        tuple(
+                            provision.retry_command(
+                                applet, str(attrs["serial"]), retries
+                            )
+                        )
+                    ),
+                ),
+            )
+        )
     return emitted(
         authentication(request, device, applet),
         Step(
@@ -79,6 +98,7 @@ def recipe(request: dict) -> dict:
             "Run this only after separate consent to destroy this applet's keys and credentials. Do not use reset to resolve an uncertain PIN change. A normal rotation skips this step.",
             (Command(tuple(provision.reset_command(applet, identifier))),),
         ),
+        *retry_steps,
         Step(
             "Rotate each role with confirmed current authentication",
             "For oct, fd 3 contains the current role value and fd 4 its confirmed replacement, supplied through private pipes recreated before each invocation. For ykman, omit secret flags and answer its current, replacement, and confirmation prompts through stdin. Save candidates before the first change; record each confirmed role before proceeding. After an uncertain result stop and inspect rather than spending retries. Store confirmed role=value lines literally in secrets.env inside the vault, never as shell assignments to execute.",

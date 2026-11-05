@@ -1,5 +1,6 @@
 """The verbs core dispatches by name: `describe`, `plan`, `apply`, `probe`, `export`."""
 
+import json
 import os
 from pathlib import Path
 from typing import Any
@@ -155,6 +156,27 @@ def _identifier(applet: str, attributes: dict[str, Any]) -> str:
     return provision.resolve_identifier(applet, serial)
 
 
+def _retry_policy(attributes: dict, artifact: Path, rotation: bool) -> dict:
+    retries = attributes.get("retries", {})
+    provision.check_retries(attributes["applet"], retries, attributes.get("pins", {}))
+    if rotation:
+        current = generations.current(artifact)
+        assert current is not None
+        path = current.path / provision.RETRY_POLICY
+        try:
+            recorded = json.loads(path.read_text()) if path.exists() else {}
+        except (OSError, ValueError) as error:
+            raise Refused(
+                f"unreadable retry policy at {path}; inspect before authenticating"
+            ) from error
+        if retries != recorded:
+            raise Refused(
+                "retry policy changed or is unrecorded; rotation cannot reset PINs to set retries. "
+                "Use a separately reviewed reprovisioning procedure"
+            )
+    return retries
+
+
 def read_secret(descriptor: int) -> str:
     """The bytes core delivered under one descriptor, decoded. Read once: the descriptor
     is a pipe, not a file, and there is nothing to seek back to."""
@@ -186,7 +208,15 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     home = Home(Path(request["home"]["root"]))
     _refuse_a_shut_vault(home)
     artifact = scope.device_secret_artifact(home, device, applet)
-    if pending.load(artifact, attributes.get("serial"), applet) is not None:
+    provision.check_retries(
+        applet, attributes.get("retries", {}), attributes.get("pins", {})
+    )
+    saved = pending.load(artifact, attributes.get("serial"), applet)
+    if saved is not None:
+        if saved.get("retries", {}) != attributes.get("retries", {}):
+            raise Refused(
+                "retry policy changed during pending provisioning; inspect before publication"
+            )
         return {
             "requires": ["vault-unlocked"],
             "actions": [
@@ -196,9 +226,11 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                 }
             ],
         }
+    rotation = _is_rotation(home, device, applet, names)
+    retries = _retry_policy(attributes, artifact, rotation)
     identifier = _identifier(applet, attributes)
 
-    if _is_rotation(home, device, applet, names):
+    if rotation:
         return {
             "requires": [
                 "vault-unlocked",
@@ -220,6 +252,11 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
             ],
         }
 
+    commands = provision.printable_sequence(applet, names, identifier)
+    if retries:
+        commands.insert(
+            1, provision.printable_retry(applet, attributes["serial"], retries)
+        )
     return {
         "requires": [
             "vault-unlocked",
@@ -231,11 +268,12 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                 # Both axes, and they are independent: minting the values is generative,
                 "destructive": True,
                 "summary": (
-                    f"provision the {applet} applet on {device}: reset it, then set "
-                    f"{', '.join(names) if names else 'nothing'}"
+                    f"provision the {applet} applet on {device}: reset it"
+                    f"{provision.retry_summary(retries)}"
+                    f", then set {', '.join(names) if names else 'nothing'}"
                     f"{provision.loss_consequence(applet, names)}"
                 ),
-                "commands": provision.printable_sequence(applet, names, identifier),
+                "commands": commands,
             }
         ],
     }
@@ -251,7 +289,15 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         raise Refused("the vault is closed; a device secret has nowhere to go")
 
     artifact = scope.device_secret_artifact(home, device, applet)
-    if pending.load(artifact, attributes.get("serial"), applet) is not None:
+    provision.check_retries(
+        applet, attributes.get("retries", {}), attributes.get("pins", {})
+    )
+    saved = pending.load(artifact, attributes.get("serial"), applet)
+    if saved is not None:
+        if saved.get("retries", {}) != attributes.get("retries", {}):
+            raise Refused(
+                "retry policy changed during pending provisioning; inspect before publication"
+            )
         minted = pending.finish(artifact)
         return {
             "requires": [],
@@ -263,6 +309,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
             ],
         }
     rotation = _is_rotation(home, device, applet, names)
+    retries = _retry_policy(attributes, artifact, rotation)
     identifier = _identifier(applet, attributes)
     delivered = request.get("secrets", {})
     new_values: dict[str, str] = {}
@@ -308,6 +355,9 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     else:
         steps = provision.commands(applet, identifier, new_values)
         labels = ["reset", *names]
+        if retries:
+            steps.insert(1, provision.retry_step(applet, attributes["serial"], retries))
+            labels.insert(1, "retries")
     directory, record = pending.start(
         artifact,
         attributes["serial"],
@@ -315,6 +365,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         labels,
         roles.current(artifact) or {},
         new_values,
+        retries=retries,
     )
     for label, step in zip(labels, steps, strict=True):
         record["steps"][label] = "attempted"
@@ -393,6 +444,16 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         )
     elif exists:
         declared = sorted(attributes.get("pins", {}))
+        try:
+            _retry_policy(attributes, box, rotation=True)
+        except Refused as error:
+            findings.append(
+                {
+                    "level": "problem",
+                    "message": str(error),
+                    "name": "yubikey-provision-matches",
+                }
+            )
 
         if declared and observed["roles"] != declared:
             findings.append(

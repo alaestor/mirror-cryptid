@@ -7,6 +7,7 @@ from pathlib import Path
 
 from .. import generations, roles
 from .errors import Refused
+from .provision import RETRY_POLICY
 
 DIRECTORY = ".pending"
 RECORD = "operation.json"
@@ -58,6 +59,7 @@ def start(
     labels: list[str],
     current: dict,
     candidate: dict,
+    retries: dict | None = None,
 ) -> tuple[Path, dict]:
     artifact.mkdir(mode=0o700, parents=True, exist_ok=True)
     directory = artifact / DIRECTORY
@@ -72,6 +74,7 @@ def start(
         "serial": serial,
         "applet": applet,
         "steps": dict.fromkeys(labels, "saved"),
+        "retries": retries or {},
     }
     write(directory, record)
     descriptor = os.open(artifact, os.O_RDONLY | os.O_DIRECTORY)
@@ -85,10 +88,19 @@ def start(
 def finish(artifact: Path) -> generations.Generation:
     directory = artifact / DIRECTORY
     candidate = (directory / "candidate.env").read_text()
+    policy = json.loads((directory / RECORD).read_text()).get("retries", {})
     current = generations.current(artifact)
-    if current is None or (current.path / roles.FILE).read_text() != candidate:
+    if (
+        current is None
+        or (current.path / roles.FILE).read_text() != candidate
+        or not (current.path / RETRY_POLICY).exists()
+        or json.loads((current.path / RETRY_POLICY).read_text()) != policy
+    ):
         with generations.stage(artifact) as staged:
             (staged.path / roles.FILE).write_text(candidate)
+            (staged.path / RETRY_POLICY).write_text(
+                json.dumps(policy, sort_keys=True) + "\n"
+            )
         current = staged.generation
     assert current is not None
     shutil.rmtree(directory)

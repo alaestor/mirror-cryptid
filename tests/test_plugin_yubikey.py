@@ -705,6 +705,210 @@ class PlanAndApply(unittest.TestCase):
         self.assertIn("was not delivered", str(refusal.exception))
 
 
+class RetryLimits(unittest.TestCase):
+    setUp = PlanAndApply.setUp
+    request = PlanAndApply.request
+
+    def configure(self, applet):
+        attrs = self.target["attributes"]
+        attrs["applet"] = applet
+        self.target["name"] = f"yubikey-primary.{applet}"
+        values = (
+            {"admin": "87654321", "user": "654321"}
+            if applet == "openpgp"
+            else {"pin": "654321", "puk": "87654321", "management-key": "02" * 24}
+        )
+        attrs["pins"] = {role: {"prompt": True} for role in values}
+        attrs["retries"] = (
+            {"user": 10, "reset": 9, "admin": 8}
+            if applet == "openpgp"
+            else {"pin": 10, "puk": 9}
+        )
+        self.home.private.mkdir(exist_ok=True)
+        return values
+
+    def delivered(self, applet, values, prefix="new-pin"):
+        return {
+            f"{prefix}:yubikey-primary.{applet}.{role}": deliver(value)
+            for role, value in values.items()
+        }
+
+    def test_initial_plan_and_apply_set_limits_between_reset_and_replacement_secrets(
+        self,
+    ):
+        for applet in ("openpgp", "piv"):
+            with self.subTest(applet=applet):
+                values = self.configure(applet)
+                events = []
+                with (
+                    patch.object(
+                        provision, "resolve_identifier", return_value="card-ident"
+                    ),
+                    patch.object(
+                        tool,
+                        "run",
+                        side_effect=lambda argv: events.append((argv, None)),
+                    ),
+                    patch.object(
+                        tool,
+                        "run_stdin",
+                        side_effect=lambda argv, data: events.append((argv, data)),
+                    ),
+                    patch.object(
+                        tool,
+                        "run_fd_paths",
+                        side_effect=lambda argv, data: events.append((argv, data)),
+                    ),
+                ):
+                    plan = verbs.plan(self.request())
+                    commands = plan["actions"][0]["commands"]
+                    self.assertIn("set-retries", commands[1]["argv"])
+                    self.assertEqual(commands[1]["argv"][1:3], ["--device", "1"])
+                    verbs.apply(self.request(**self.delivered(applet, values)))
+                self.assertIn("set-retries", events[1][0])
+                self.assertEqual(len(events), 2 + len(values))
+                self.assertNotIn("--admin-pin", events[1][0])
+                self.assertNotIn("--management-key", events[1][0])
+                if applet == "piv":
+                    self.assertNotIn("--force", events[1][0])
+                    self.assertEqual(
+                        events[1][1],
+                        [provision.DEFAULTS[applet]["management-key"], "123456", "y"],
+                    )
+                else:
+                    self.assertEqual(events[1][1], ["12345678"])
+                artifact = scope.device_secret_artifact(
+                    self.home, "yubikey-primary", applet
+                )
+                current = generations.current(artifact)
+                self.assertEqual(
+                    json.loads((current.path / provision.RETRY_POLICY).read_text()),
+                    self.target["attributes"]["retries"],
+                )
+                self.assertEqual(roles.current(artifact), values)
+                # Same declared limits never rerun the retry command during rotation.
+                with (
+                    patch.object(
+                        provision, "resolve_identifier", return_value="card-ident"
+                    ),
+                    patch.object(tool, "run_stdin", return_value="") as stdin,
+                    patch.object(tool, "run_fd_paths", return_value=""),
+                ):
+                    plan = verbs.plan(self.request())
+                    self.assertNotIn("set-retries", str(plan))
+                    verbs.apply(
+                        self.request(
+                            **self.delivered(applet, values),
+                            **self.delivered(applet, values, "pin"),
+                        )
+                    )
+                self.assertFalse(
+                    any("set-retries" in call.args[0] for call in stdin.call_args_list)
+                )
+
+    def test_failed_retry_step_preserves_journal_and_blocks_reauthentication(self):
+        values = self.configure("openpgp")
+        with (
+            patch.object(provision, "resolve_identifier", return_value="ident"),
+            patch.object(tool, "run", return_value=""),
+            patch.object(
+                tool, "run_stdin", side_effect=Refused("uncertain retry change")
+            ),
+            patch.object(tool, "run_fd_paths") as rotate,
+        ):
+            with self.assertRaisesRegex(
+                Refused, "step retries has an uncertain outcome"
+            ):
+                verbs.apply(self.request(**self.delivered("openpgp", values)))
+            rotate.assert_not_called()
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        record = json.loads((artifact / ".pending/operation.json").read_text())
+        self.assertEqual(record["steps"]["reset"], "confirmed")
+        self.assertEqual(record["steps"]["retries"], "attempted")
+        self.assertIsNone(generations.current(artifact))
+        with patch.object(provision, "resolve_identifier") as resolve:
+            for verb in (verbs.plan, verbs.apply):
+                with self.assertRaisesRegex(Refused, "unconfirmed"):
+                    verb(self.request())
+            resolve.assert_not_called()
+
+    def test_changed_or_unrecorded_limits_refuse_before_hardware_or_secret_reads(self):
+        values = self.configure("openpgp")
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        with generations.stage(artifact) as staged:
+            (staged.path / roles.FILE).write_text(roles.render(values))
+        with (
+            patch.object(provision, "resolve_identifier") as resolve,
+            patch.object(verbs, "read_secret") as read,
+        ):
+            for verb in (verbs.plan, verbs.apply):
+                with self.assertRaisesRegex(
+                    Refused, "retry policy changed or is unrecorded"
+                ):
+                    verb(self.request())
+            resolve.assert_not_called()
+            read.assert_not_called()
+
+    def test_confirmed_retry_step_resumes_publication_without_repeating_hardware(self):
+        values = self.configure("openpgp")
+        with (
+            patch.object(provision, "resolve_identifier", return_value="ident"),
+            patch.object(tool, "run", return_value=""),
+            patch.object(tool, "run_stdin", return_value=""),
+            patch.object(tool, "run_fd_paths", return_value=""),
+            patch.object(pending, "finish", side_effect=OSError("disk full")),
+        ):
+            with self.assertRaises(OSError):
+                verbs.apply(self.request(**self.delivered("openpgp", values)))
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        record = json.loads((artifact / ".pending/operation.json").read_text())
+        self.assertEqual(record["steps"]["retries"], "confirmed")
+        self.target["attributes"]["retries"]["admin"] = 9
+        with patch.object(provision, "resolve_identifier") as resolve:
+            for verb in (verbs.plan, verbs.apply):
+                with self.assertRaisesRegex(Refused, "changed during pending"):
+                    verb(self.request())
+            self.target["attributes"]["retries"]["admin"] = 8
+            self.assertEqual(
+                verbs.plan(self.request())["actions"][0]["kind"], "derived"
+            )
+            verbs.apply(self.request())
+            resolve.assert_not_called()
+        self.assertEqual(roles.current(artifact), values)
+        policy = generations.current(artifact).path / provision.RETRY_POLICY
+        self.assertEqual(
+            json.loads(policy.read_text()), self.target["attributes"]["retries"]
+        )
+
+    def test_probe_reports_policy_drift_without_claiming_hardware_readback(self):
+        values = self.configure("openpgp")
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        with generations.stage(artifact) as staged:
+            (staged.path / roles.FILE).write_text(roles.render(values))
+        answer = verbs.probe(self.request())
+        self.assertTrue(
+            any(
+                f["level"] == "problem" and "retry policy" in f["message"]
+                for f in answer["findings"]
+            )
+        )
+
+    def test_invalid_limits_refuse_at_mutation_boundary(self):
+        self.configure("openpgp")
+        for invalid in (
+            {"user": 10},
+            {"user": 0, "admin": 10, "reset": 10},
+            {"user": 100, "admin": 10, "reset": 10},
+            {"user": True, "admin": 10, "reset": 10},
+        ):
+            self.target["attributes"]["retries"] = invalid
+            with patch.object(provision, "resolve_identifier") as resolve:
+                for verb in (verbs.plan, verbs.apply):
+                    with self.assertRaisesRegex(Refused, "invalid openpgp retries"):
+                        verb(self.request())
+                resolve.assert_not_called()
+
+
 class DeviceSecretVerbs(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()

@@ -62,6 +62,7 @@ _TAG_FINGERPRINT = {0xC7: "sig", 0xC8: "dec", 0xC9: "aut"}
 _TAG_GENERATION_TIME = {0xCE: "sig", 0xCF: "dec", 0xD0: "aut"}
 _TAG_METADATA = set(_TAG_FINGERPRINT) | set(_TAG_GENERATION_TIME)
 _TAG_ALL_FINGERPRINTS = 0xC5
+_TAG_CA_FINGERPRINTS = 0xC6
 _TAG_ALL_GENERATION_TIMES = 0xCD
 _FINGERPRINT_LENGTH = 20
 _GENERATION_TIME_LENGTH = 4
@@ -128,6 +129,7 @@ class _Password:
     value: str
     retries_left: int = _DEFAULT_RETRIES
     verified: bool = False
+    retry_limit: int = _DEFAULT_RETRIES
 
     def blocked(self) -> bool:
         return self.retries_left == 0
@@ -136,7 +138,7 @@ class _Password:
         if self.blocked():
             return False
         if candidate == self.value:
-            self.retries_left = _DEFAULT_RETRIES
+            self.retries_left = self.retry_limit
             self.verified = True
             return True
         self.retries_left -= 1
@@ -191,6 +193,19 @@ class OpenPGPApplet:
         self.pw3.verified = False
 
     def handle(self, apdu: CommandAPDU) -> bytes:
+        if apdu.ins == 0xF1:
+            # Yubico GET VERSION uses BCD bytes, unlike PIV's binary encoding.
+            return response(bytes([0x05, 0x03, 0x00]), SW_OK)
+        if apdu.ins == 0xF2:
+            if not self.pw3.verified:
+                return response(b"", SW_SECURITY_NOT_SATISFIED)
+            if apdu.p1 or apdu.p2 or len(apdu.data) != 3 or not all(apdu.data):
+                return response(b"", SW_INCORRECT_PARAMETERS)
+            self.pw1.retry_limit = self.pw1.retries_left = apdu.data[0]
+            self.pw3.retry_limit = self.pw3.retries_left = apdu.data[2]
+            # No reset code is installed by this bounded double. Its remaining
+            # counter stays zero, as on a real card without a reset code.
+            return response(b"", SW_OK)
         if apdu.ins == 0x20:
             return self._verify(apdu)
         if apdu.ins == 0x24:
@@ -246,6 +261,7 @@ class OpenPGPApplet:
                 + algorithm_attribute_dos
                 + tlv(_TAG_PW_STATUS_BYTES, self._pw_status_bytes())
                 + tlv(_TAG_ALL_FINGERPRINTS, all_fingerprints)
+                + tlv(_TAG_CA_FINGERPRINTS, bytes(3 * _FINGERPRINT_LENGTH))
                 + tlv(_TAG_ALL_GENERATION_TIMES, all_generation_times)
                 + touch_policy_dos
             )
@@ -440,7 +456,7 @@ class OpenPGPApplet:
                 return response(b"", SW_AUTH_METHOD_BLOCKED)
             return response(b"", sw_retries_remaining(pw.retries_left))
         pw.value = new
-        pw.retries_left = _DEFAULT_RETRIES
+        pw.retries_left = pw.retry_limit
         pw.verified = True
         return response(b"", SW_OK)
 
