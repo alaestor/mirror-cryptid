@@ -274,6 +274,15 @@ let
                 credential = credentialName;
                 device = deviceName;
                 serial = top.devices.${deviceName}.serial;
+                inputs = composed.${credentials.${credentialName}.type}.landingInputs {
+                  inherit
+                    lib
+                    landing
+                    credentialName
+                    deviceName
+                    ;
+                  credential = credentials.${credentialName};
+                };
                 artifacts =
                   (lib.optionalAttrs hasSecret {
                     secret = {

@@ -5,6 +5,54 @@ from cryptid.manifest import Manifest
 
 
 class Scheduling(unittest.TestCase):
+    def test_landing_follows_a_side_qualified_software_source(self):
+        manifest = Manifest(
+            {
+                "credentials": {"key": {"type": "ssh", "class": "secret"}},
+                "landings": {
+                    "key/token": {
+                        "type": "ssh",
+                        "credential": "key",
+                        "recipe": "copy-to-card",
+                    }
+                },
+            }
+        )
+        targets = tuple(manifest.resolve(name) for name in ("key/token", "key.private"))
+        self.assertEqual(
+            [target.name for target in cascade.scheduled(targets, manifest)],
+            ["key.private", "key/token"],
+        )
+
+    def test_generated_child_follows_declared_keyset_producer(self):
+        manifest = Manifest(
+            {
+                "credentials": {
+                    name: {"type": "pgp"} for name in ("z-primary", "a-child")
+                },
+                "landings": {
+                    "z-primary/token": {
+                        "type": "pgp",
+                        "credential": "z-primary",
+                        "recipe": "generate-on-card",
+                    },
+                    "a-child/token": {
+                        "type": "pgp",
+                        "credential": "a-child",
+                        "recipe": "generate-on-card",
+                        "inputs": ["z-primary.public"],
+                    },
+                },
+            }
+        )
+        targets = tuple(
+            manifest.resolve(name) for name in ("a-child/token", "z-primary/token")
+        )
+        self.assertEqual(
+            [target.name for target in cascade.scheduled(targets, manifest)],
+            ["z-primary/token", "a-child/token"],
+        )
+
     def test_public_artifact_cascades_to_derived_group_but_not_generative_output(self):
         manifest = Manifest(
             {

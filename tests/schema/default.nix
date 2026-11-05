@@ -55,7 +55,17 @@ let
   };
 
   originFailures =
+    let
+      pgpGenerated = evalSchema {
+        file = ./valid/pgp-on-card-keyset.nix;
+        plugins = testPlugins;
+        inherit backends;
+      };
+    in
     lib.optional (
+      pgpGenerated.landings."alice/card-encrypt/yubikey-primary".inputs != [ "alice/primary.public" ]
+    ) "generated PGP subkey does not depend on its keyset producer"
+    ++ lib.optional (
       generated.landings."alice/card-encrypt/yubikey-primary".artifacts.public.payload != "recipient.txt"
     ) "age landing public artifact has no recipient payload"
     ++ lib.optional (

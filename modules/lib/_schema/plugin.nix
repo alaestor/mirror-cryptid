@@ -44,6 +44,12 @@
       description = "Primary payload filenames keyed by secret/public side for an evaluated landing.";
     };
 
+    landingInputs = lib.mkOption {
+      type = lib.types.functionTo (lib.types.listOf lib.types.str);
+      default = _: [ ];
+      description = "Additional artifact dependencies of a landing, declared by its plugin.";
+    };
+
     references = lib.mkOption {
       type = lib.types.listOf (lib.types.listOf lib.types.str);
       default = [ ];

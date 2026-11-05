@@ -78,6 +78,17 @@
   # `certifiedBy` names the primary that certifies it. `null` on a primary contributes no
   references = [ [ "certifiedBy" ] ];
 
+  landingInputs =
+    {
+      lib,
+      landing,
+      credential,
+      ...
+    }:
+    lib.optional (
+      landing.recipe == "generate-on-card" && credential.config.certifiedBy != null
+    ) "${lib.removeSuffix ".private" credential.config.certifiedBy}.public";
+
   # Certificate merging does not prove that every member can encrypt/decrypt.
   # Keep ordinary merge groups, but do not advertise an unimplemented proof recipe.
 
