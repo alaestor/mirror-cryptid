@@ -6,6 +6,7 @@
   age-unsupported-purpose = "does not implement";
   artifact-name-collision = "artifact name 'alice/key.public' already used";
   credential-reference-cycle = "is part of a dependency cycle";
+  credential-artifact-reference-cycle = "is part of a dependency cycle";
   dangling-plugin-reference = "not declared";
   devices-empty-provision-block = "empty";
   devices-stranded-transport = "transports is unsupported";

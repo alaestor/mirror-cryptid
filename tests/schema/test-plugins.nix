@@ -33,6 +33,10 @@ plugins
   # A minimal stand-in for PGP's future `certifiedBy`, so `references` has
   # a fixture exercising it without waiting on subkeys to land.
   linking = {
+    credentialPayloads = {
+      private = "key";
+      public = "key.pub";
+    };
     purposes = [ "signing" ];
     references = [ [ "next" ] ];
     credential =

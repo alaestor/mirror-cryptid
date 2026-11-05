@@ -221,7 +221,10 @@ let
       [ ];
 
   producers =
-    name: lib.filter (input: config.outputs ? ${input} || credentialEdges ? ${input}) (edgesOf name);
+    name:
+    lib.filter (input: config.outputs ? ${input} || credentialEdges ? ${input}) (
+      map (input: if isCredentialArtifact input then credentialOf input else input) (edgesOf name)
+    );
 
   reachable =
     seen: name:
