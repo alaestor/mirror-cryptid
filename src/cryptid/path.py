@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import artifact
 from .generations import Generation, read
 from .home import Home, Refused
 from .manifest import Manifest, Target
@@ -40,9 +41,11 @@ def generations_of(
     if artifact_class == "secret" and not home.vault_is_open:
         raise Refused(f"'{target.name}' is secret-class and the vault is not open")
 
-    box_name = (
-        target.attributes["credential"] if target.kind == "artifacts" else target.name
-    )
+    box_name = target.name
+    if target.kind == "artifacts":
+        box_name = artifact.credential_artifact_name(
+            manifest.data, target.attributes["credential"], artifact_class
+        )
     box = home.prospective(artifact_class, target.type, box_name)
     found = read(box)
 

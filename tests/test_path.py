@@ -221,6 +221,51 @@ class Located(unittest.TestCase):
         with self.assertRaisesRegex(Refused, "no regular primary payload"):
             path.locate(self.home, Manifest(schema), "sealed")
 
+    def test_generated_credential_selectors_use_the_landing_history(self):
+        for kind, payload in (
+            ("age", "recipient.txt"),
+            ("ssh", "key.pub"),
+            ("pgp", "cert.pgp"),
+        ):
+            with self.subTest(kind=kind):
+                name = f"{kind}/key"
+                landing = f"{name}/token"
+                declaration = {
+                    "type": kind,
+                    "class": "public",
+                    "credential": name,
+                    "payload": payload,
+                }
+                schema = Manifest(
+                    {
+                        "credentials": {name: {"type": kind}},
+                        "artifacts": {f"{name}.public": declaration},
+                        "landings": {
+                            landing: {
+                                "credential": name,
+                                "recipe": "generate-on-card",
+                                "artifacts": {
+                                    "public": {"class": "public", "payload": payload}
+                                },
+                            }
+                        },
+                    }
+                )
+                old = self.build("public", kind, landing, payload, "20250101T000000")
+                newest = self.build("public", kind, landing, payload, "20250601T000000")
+                self.assertEqual(
+                    path.locate(self.home, schema, f"{name}.public").file,
+                    newest.path / payload,
+                )
+                self.assertEqual(
+                    path.locate(self.home, schema, f"{name}.public", old.name).file,
+                    old.path / payload,
+                )
+                self.assertEqual(
+                    path.generations_of(self.home, schema, f"{name}.public")[2],
+                    [old, newest],
+                )
+
     def test_resolved_landing_names_keep_dots_in_device_names(self):
         schema = copy.deepcopy(SCHEMA)
         schema["landings"]["alice/primary/token.with.dots"] = schema["landings"].pop(
