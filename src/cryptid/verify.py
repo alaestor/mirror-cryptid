@@ -43,13 +43,12 @@ class Finding:
         return f"{self.level:<8} {self.target}: {self.message}"
 
 
-def heal(target: Target, home: Home) -> list[Finding]:
-    """Rebuild any record that can be rebuilt from what the directory already says.
+def metadata_findings(target: Target, home: Home) -> list[Finding]:
+    """Report unreadable metadata without inventing publication history.
 
-    Only the metadata file, and only from the generation's own name. That is the whole of
-    what "the record is a cache" licenses here: the write timestamp is in the directory
-    name, so a lost metadata file costs nothing but the rewrite. Anything a directory does
-    not already know is not healed, because inventing it would be inventing history.
+    A directory records the timestamp, but not the operation identity or deployment
+    target. Replacing a damaged record with a timestamp-only legacy record can make
+    unrelated secret/public halves look complete. Preserve the evidence instead.
     """
     findings = []
 
@@ -64,21 +63,18 @@ def heal(target: Target, home: Home) -> list[Finding]:
             try:
                 generation.metadata()
                 continue
-            except Refused:
-                pass
-
-            (generation.path / generations.METADATA).write_text(
-                generations.Metadata(created=generation.written).render()
-            )
-            findings.append(
-                Finding(
-                    Level.HEALED,
-                    target.name,
-                    f"rebuilt the metadata of {artifact_class}/{generation.name} from its "
-                    "directory name",
-                    "metadata-healed",
+            except Refused as error:
+                findings.append(
+                    Finding(
+                        Level.PROBLEM,
+                        target.name,
+                        f"unreadable metadata in {artifact_class}/{generation.name}: {error}; "
+                        "operation identity and deployment history cannot be rebuilt "
+                        "from a directory name; restore the record from a trusted copy "
+                        "or reconcile the payloads before retrying apply",
+                        "metadata-unreadable",
+                    )
                 )
-            )
 
     return findings
 
@@ -324,7 +320,7 @@ def rotation_overdue(target: Target, home: Home) -> list[Finding]:
 
 def check(target: Target, manifest: Manifest, home: Home) -> list[Finding]:
     """Everything `verify` has to say about one declared name."""
-    findings = heal(target, home)
+    findings = metadata_findings(target, home)
 
     answered = plugins.call("probe", target, manifest, home)
     budget = plugins.Answer(

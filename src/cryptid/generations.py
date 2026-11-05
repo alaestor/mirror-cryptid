@@ -36,10 +36,11 @@ class Metadata:
     """What the directory cannot say for itself, and nothing more.
 
     The creation timestamp is redundant with the write-timestamp and kept anyway, because
-    grepping for it beats parsing directory names. The deployment target is the one fact
-    no amount of looking at the material recovers. A public key, a purpose, an exposure
-    tier are declared in the schema or observable by `probe`; recording them here would be
-    a second source of truth for something `verify` already reconciles.
+    grepping for it beats parsing directory names. Deployment and publication operation
+    identities cannot be recovered from directory names or payloads. A public key,
+    purpose, and exposure tier are declared in the schema or observable by `probe`;
+    recording them here would be a second source of truth for something `verify`
+    already reconciles.
     """
 
     created: str

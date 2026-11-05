@@ -57,38 +57,78 @@ class Agreement(Verify):
         self.assertIn("algorithm is 'ed25519'", self.messages(self.verified()))
 
 
-class RecordIsACache(Verify):
-    """Recorded-versus-observed drift heals; declared-versus-observed drift never does."""
+class MetadataIntegrity(Verify):
+    """Publication history cannot be reconstructed from payload observations."""
 
-    def test_deleted_metadata_is_rebuilt_from_the_directory_name(self):
-        # Losing the records must be annoying, not fatal. The write timestamp is in the
-        # directory name, so there is nothing to invent.
+    def test_deleted_metadata_is_reported_without_inventing_operation_identity(self):
         for generation in (self.secret(), self.public()):
             (generation.path / generations.METADATA).unlink()
 
         findings = self.verified()
 
-        self.assertIn(verify.Level.HEALED, self.levels(findings))
-        self.assertEqual(self.secret().metadata().created, self.secret().written)
-        self.assertEqual(self.public().metadata().created, self.public().written)
+        self.assertTrue(verify.failed(findings))
+        for generation in (self.secret(), self.public()):
+            self.assertFalse((generation.path / generations.METADATA).exists())
 
-    def test_unparseable_metadata_is_rebuilt_too(self):
-        (self.secret().path / generations.METADATA).write_text("this is not a record\n")
+    def test_unparseable_metadata_is_preserved_for_reconciliation(self):
+        record = self.secret().path / generations.METADATA
+        damaged = record.read_text() + "this is not a record\n"
+        record.write_text(damaged)
+        self.assertTrue(verify.failed(self.verified()))
+        self.assertEqual(record.read_text(), damaged)
 
-        self.assertIn(verify.Level.HEALED, self.levels(self.verified()))
-        self.assertEqual(self.secret().metadata().created, self.secret().written)
-
-    def test_healing_is_idempotent_and_silent_the_second_time(self):
+    def test_unresolved_metadata_is_reported_on_every_verification(self):
         (self.public().path / generations.METADATA).unlink()
 
-        self.assertIn(verify.Level.HEALED, self.levels(self.verified()))
-        self.assertNotIn(verify.Level.HEALED, self.levels(self.verified()))
+        for _ in range(2):
+            self.assertTrue(verify.failed(self.verified()))
 
-    def test_the_whole_record_can_be_lost_and_verify_still_passes(self):
+    def test_verify_then_apply_never_accepts_damaged_pairing_metadata(self):
         for generation in (self.secret(), self.public()):
-            (generation.path / generations.METADATA).unlink()
+            record = generation.path / generations.METADATA
+            record.write_text(record.read_text() + "damaged line\n")
+        self.assertTrue(verify.failed(self.verified()))
+        with self.assertRaises(Refused):
+            self.run_verb("apply")
+        for side in ("secret", "public"):
+            self.assertEqual(
+                len(generations.read(self.home.artifact(side, "pgp", TARGET))), 1
+            )
 
-        self.assertFalse(verify.failed(self.verified()))
+    def test_damaged_same_second_pairs_never_become_legacy_timestamp_pairs(self):
+        for matched in (False, True):
+            for damaged_sides in ((0,), (1,), (0, 1)):
+                for missing in (False, True):
+                    with self.subTest(
+                        matched=matched, damaged_sides=damaged_sides, missing=missing
+                    ):
+                        name = f"pair-{matched}-{''.join(map(str, damaged_sides))}-{missing}"
+                        boxes = [
+                            self.home.artifact(side, "pgp", name)
+                            for side in ("secret", "public")
+                        ]
+                        operations = ("same", "same" if matched else "different")
+                        for box, operation in zip(boxes, operations, strict=True):
+                            with generations.stage(
+                                box, written="20260912T120000", operation=operation
+                            ) as staged:
+                                (staged.path / "payload").write_text("synthetic")
+                        self.assertEqual(generations.orphaned(*boxes) is None, matched)
+                        for index in damaged_sides:
+                            box = boxes[index]
+                            record = (
+                                generations.current(box).path / generations.METADATA
+                            )
+                            if missing:
+                                record.unlink()
+                            else:
+                                record.write_text(record.read_text() + "damaged line\n")
+                        target = manifest.Target(name, "credentials", "pgp", {})
+                        findings = verify.metadata_findings(target, self.home)
+                        self.assertEqual(len(findings), len(damaged_sides))
+                        self.assertTrue(verify.failed(findings))
+                        with self.assertRaises(Refused):
+                            generations.orphaned(*boxes)
 
     def test_declared_versus_observed_drift_is_reported_and_never_healed(self):
         # The schema says one algorithm, the certificate says another. That is a real
@@ -523,8 +563,8 @@ class GroupVerify(Plugin):
 
 
 class Layout(unittest.TestCase):
-    def test_a_closed_vault_hides_the_secret_tree_from_healing(self):
-        # `heal` walks both trees; the secret one simply is not there with the vault shut,
+    def test_a_closed_vault_hides_secret_metadata_from_verification(self):
+        # Metadata checks walk both trees; the secret one is not there with the vault shut,
         # and that has to be a skip rather than a crash.
         from cryptid.home import Home
 
