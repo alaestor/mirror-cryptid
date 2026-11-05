@@ -39,10 +39,30 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
         },
         # See plugin_pgp.verbs.describe's identical note: one ceiling per verb, over both
         "requires": {
-            "plan": ["vault-unlocked", {"pin": True}],
-            "apply": ["vault-unlocked", {"pin": True}],
-            "proof-plan": ["vault-unlocked"],
-            "proof": ["vault-unlocked", {"pin": True}],
+            "plan": [
+                "vault-unlocked",
+                {"pin": True},
+                {"card-present": True},
+                {"touch": True},
+            ],
+            "apply": [
+                "vault-unlocked",
+                {"pin": True},
+                {"card-present": True},
+                {"touch": True},
+            ],
+            "proof-plan": [
+                "vault-unlocked",
+                {"pin": True},
+                {"card-present": True},
+                {"touch": True},
+            ],
+            "proof": [
+                "vault-unlocked",
+                {"pin": True},
+                {"card-present": True},
+                {"touch": True},
+            ],
             "probe": [{"card-present": True}],
             "export": ["vault-unlocked"],
         },
@@ -98,7 +118,13 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     recipient = recipient_file.read_text().strip()
-    proved, reason = roundtrip.round_trip(identity, recipient)
+    options = {}
+    if target["kind"] == "landings":
+        scoped = landing.check_landing_scope(target, request["schema"])
+        options["serial"] = scoped["serial"]
+        if scoped["pin_policy"] != "never":
+            options["pin"] = landing._secret(request, scoped["device"], "pin")
+    proved, reason = roundtrip.round_trip(identity, recipient, **options)
 
     return {"result": "proved" if proved else "failed", "reason": reason}
 
@@ -537,5 +563,11 @@ VERBS = {
     "export": export,
     "recover": recover,
     "proof": proof,
-    "proof-plan": lambda _request: {"requires": ["vault-unlocked"]},
+    "proof-plan": lambda request: {
+        "requires": landing.proof_requirements(
+            landing.check_landing_scope(request["target"], request["schema"])
+        )
+        if request["target"]["kind"] == "landings"
+        else ["vault-unlocked"]
+    },
 }

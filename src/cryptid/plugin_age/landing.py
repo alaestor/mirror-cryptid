@@ -9,7 +9,7 @@ from typing import Any
 from .. import generations
 from ..home import Home
 from ..manual import Command, Step
-from . import p256, tool
+from . import p256, roundtrip, tool
 from .constants import (
     APPLET,
     GENERATE_ON_CARD,
@@ -304,7 +304,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     if decision["shape"] == "adopt":
         return {
             # Unlike pgp's own "adopt" (a wholly public landing record), this one still
-            "requires": ["vault-unlocked"],
+            "requires": proof_requirements(scoped),
             "actions": [
                 {
                     "kind": "derived",
@@ -327,7 +327,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     closed = not Home(Path(request["home"]["root"])).vault_is_open
     return {
         "requires": [
-            "vault-unlocked",
+            *proof_requirements(scoped),
             {"pin": f"{device}.{APPLET}.management-key"},
             {"pin": f"{device}.{APPLET}.pin"},
         ],
@@ -358,6 +358,33 @@ def _secret(request: dict[str, Any], device: str, role: str) -> str:
 
     with os.fdopen(delivered[key], "rb") as stream:
         return stream.read().decode()
+
+
+def proof_requirements(scoped: dict[str, Any]) -> list[Any]:
+    needs: list[Any] = ["vault-unlocked", {"card-present": scoped["device"]}]
+    if scoped["pin_policy"] != "never":
+        needs.append({"pin": f"{scoped['device']}.{APPLET}.pin"})
+    if scoped["touch_policy"] != "never":
+        needs.append({"touch": 1})
+    return needs
+
+
+def _prove(
+    request: dict[str, Any],
+    scoped: dict[str, Any],
+    identity: Path,
+    recipient: str,
+    pin: str | None = None,
+) -> None:
+    if scoped["pin_policy"] != "never" and pin is None:
+        pin = _secret(request, scoped["device"], "pin")
+    proved, reason = roundtrip.round_trip(
+        identity, recipient, pin=pin, serial=scoped["serial"]
+    )
+    if not proved:
+        raise Refused(
+            f"PIV identity failed proof before publication: {reason}. The slot may already have changed; preserve it and investigate, do not regenerate automatically."
+        )
 
 
 def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
@@ -403,6 +430,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         ):
             (staged_secret.path / STUB).write_text(observed["identity"] + "\n")
             (staged_public.path / RECIPIENT).write_text(observed["recipient"] + "\n")
+            _prove(request, scoped, staged_secret.path / STUB, observed["recipient"])
             staged_secret.commit()
             committed = staged_public.commit()
 
@@ -508,6 +536,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             )
 
         (staged_secret.path / STUB).write_text(stub + "\n")
+        _prove(request, scoped, staged_secret.path / STUB, recipient, pin)
         minted = staged_secret.commit()
 
     with generations.stage(

@@ -1447,6 +1447,13 @@ class Landing(unittest.TestCase):
         self.home.create()
         self.schema = landing_schema()
         self.manifest = manifest.Manifest(self.schema)
+        # Synthetic slot metadata cannot perform cryptography. Tests below separately
+        # force gate failure and check that no generation or record is published.
+        proof = patch.object(
+            plugin_age.roundtrip, "round_trip", return_value=(True, "boundary proof")
+        )
+        self.proof = proof.start()
+        self.addCleanup(proof.stop)
 
     def test_native_empty_slot_diagnostic_with_transport_warning_is_absent(self):
         with patch.object(
@@ -1459,12 +1466,85 @@ class Landing(unittest.TestCase):
         ):
             self.assertIsNone(plugin_age.landing.observe("12345678", "82"))
 
+    def test_failed_adoption_proof_publishes_neither_half_nor_record(self):
+        self.home.private.mkdir(exist_ok=True)
+        stub, recipient = landing_expected()
+        self.proof.return_value = (False, "decryption failed")
+        with (
+            self.mock_identity(present=True, stub=stub, recipient=recipient),
+            self.assertRaisesRegex(Refused, "before publication"),
+        ):
+            self.run_verb("apply")
+        for side in ("secret", "public"):
+            self.assertIsNone(
+                generations.current(self.home.artifact(side, "age", LANDING_NAME))
+            )
+        self.assertFalse(
+            (
+                self.home.artifact("public", "age", LANDING_NAME)
+                / plugin_age.landing.LANDING_RECORD
+            ).exists()
+        )
+        self.assertEqual(self.proof.call_args.kwargs["pin"], "123456")
+        self.assertEqual(self.proof.call_args.kwargs["serial"], LANDING_SERIAL)
+
+    def test_failed_generation_proof_keeps_hardware_warning_and_publishes_nothing(self):
+        self.home.private.mkdir(exist_ok=True)
+        stub, recipient = landing_expected()
+        secrets, _ = plugins.deliver(
+            {
+                f"pin:{LANDING_DEVICE}.piv.management-key": b"010203040506070801020304050607080102030405060708",
+                f"pin:{LANDING_DEVICE}.piv.pin": b"123456",
+            }
+        )
+
+        def fail(identity, actual_recipient, **options):
+            self.assertEqual(identity.read_text().strip(), stub)
+            self.assertEqual(actual_recipient, recipient)
+            self.assertEqual(options["pin"], "123456")
+            return False, "decryption failed"
+
+        self.proof.side_effect = fail
+        with (
+            patch.object(
+                plugin_age.landing,
+                "observe",
+                side_effect=[
+                    None,
+                    {
+                        "identity": stub,
+                        "recipient": recipient,
+                        "pin_policy": "Once",
+                        "touch_policy": "Cached",
+                    },
+                ],
+            ),
+            patch.object(
+                plugin_age.tool, "run_stdin", side_effect=[landing_pubkey_pem(), b""]
+            ) as mutate,
+            self.assertRaisesRegex(Refused, "slot may already have changed"),
+        ):
+            self.run_verb("apply", secrets)
+        self.assertEqual(mutate.call_count, 2)
+        for side in ("secret", "public"):
+            self.assertIsNone(
+                generations.current(self.home.artifact(side, "age", LANDING_NAME))
+            )
+        self.assertFalse(
+            (
+                self.home.artifact("public", "age", LANDING_NAME)
+                / plugin_age.landing.LANDING_RECORD
+            ).exists()
+        )
+
     def request(self, verb: str, secrets: dict | None = None) -> dict:
         target = self.manifest.resolve(LANDING_NAME)
         encoded = plugins.request(verb, target, self.manifest, self.home, secrets or {})
         return json.loads(encoded)
 
     def run_verb(self, verb: str, secrets: dict | None = None) -> dict:
+        if verb == "apply" and secrets is None:
+            secrets, _ = plugins.deliver({f"pin:{LANDING_DEVICE}.piv.pin": b"123456"})
         return plugin_age.verbs.VERBS[verb](self.request(verb, secrets))
 
     @contextmanager
@@ -1610,6 +1690,9 @@ class Landing(unittest.TestCase):
         def dispatch(
             verb, target, model, home, secrets=None, promised=(), prior_destructive=()
         ):
+            if verb == "card-present":
+                self.assertEqual(target.attributes["serial"], LANDING_SERIAL)
+                return {"state": "present"}
             module = yubikey if target.kind == "deviceSecrets" else plugin_age.verbs
             named, descriptors = plugins.deliver(secrets or {})
             delivered = {name: os.dup(fd) for name, fd in named.items()}

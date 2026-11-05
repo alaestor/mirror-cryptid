@@ -7,21 +7,26 @@ from pathlib import Path
 
 from .. import generations
 from ..home import Home
-from . import tool
+from . import terminal, tool
 from .constants import IDENTITY, PAYLOAD_SIZE
 from .errors import Refused
 from .scope import secret_artifact
 
 
-def round_trip(identity: Path, recipient: str) -> tuple[bool, str]:
+def round_trip(
+    identity: Path, recipient: str, *, pin: str | None = None, serial: str | None = None
+) -> tuple[bool, str]:
     """Encrypt fresh random bytes to `recipient`, decrypt with `identity`, compare."""
     payload = _secrets.token_bytes(PAYLOAD_SIZE)
 
     try:
         ciphertext = tool.run(["age", "-r", recipient, "-o", "-"], stdin=payload)
-        plaintext = tool.run(
-            ["age", "-d", "-i", str(identity), "-o", "-"], stdin=ciphertext
-        )
+        if serial is not None:
+            plaintext = terminal.decrypt(str(identity), ciphertext, pin, serial)
+        else:
+            plaintext = tool.run(
+                ["age", "-d", "-i", str(identity), "-o", "-"], stdin=ciphertext
+            )
     except Refused as error:
         return False, str(error)
 
