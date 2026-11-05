@@ -84,6 +84,30 @@ def check_landing_scope(
 
     purpose = credential["purpose"]
 
+    if recipe == GENERATE_ON_CARD:
+        primary = artifact.credential_name(
+            credential["config"].get("certifiedBy") or attributes["credential"]
+        )
+        if primary not in schema["credentials"]:
+            raise Refused(f"'{target['name']}' names an undeclared primary '{primary}'")
+        keyset = [
+            primary,
+            *keyset_members(schema, primary, attributes["device"]).values(),
+        ]
+        primary_config = schema["credentials"][primary]["config"]
+        for member in keyset:
+            config = schema["credentials"][member]["config"]
+            if config.get("expiry") not in (None, "never"):
+                raise Refused(
+                    f"'{member}' declares expiry, but generate-on-card cannot enforce expiry; "
+                    "use copy-to-card or omit expiry"
+                )
+            if config["algorithm"] != primary_config["algorithm"]:
+                raise Refused(
+                    f"'{member}' declares a different algorithm from '{primary}'; "
+                    "generate-on-card requires one algorithm family for the keyset"
+                )
+
     if purpose == "signing" and recipe == GENERATE_ON_CARD:
         raise Refused(
             f"'{target['name']}' lands a signing credential with `generate-on-card`; "

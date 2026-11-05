@@ -1967,6 +1967,30 @@ class Landing(LandingFixtures, Plugin):
                 plugin_pgp.landing.resolve_identifier(LANDING_SERIAL), LANDING_IDENT
             )
 
+    def test_generation_refuses_unsupported_keyset_options_before_card_access(self):
+        child = self.schema["credentials"]["alice/card-decrypt"]["config"]
+        for change, message in (
+            ({"expiry": "1d"}, "cannot enforce expiry"),
+            ({"algorithm": "rsa4096"}, "one algorithm family"),
+        ):
+            original = dict(child)
+            child.update(change)
+            with (
+                self.subTest(change=change),
+                patch.object(
+                    plugin_pgp.tool, "oct", side_effect=AssertionError("no card access")
+                ),
+            ):
+                for name in (
+                    "alice/primary/yubikey-primary",
+                    "alice/card-decrypt/yubikey-primary",
+                ):
+                    for verb in ("plan", "apply"):
+                        with self.assertRaisesRegex(plugin_pgp.errors.Refused, message):
+                            self.run_verb(verb, name)
+            child.clear()
+            child.update(original)
+
     def test_subkey_plan_accepts_promised_public_artifact_from_primary_landing(self):
         request = self.request("plan", "alice/card-decrypt/yubikey-primary")
         request["promised"] = ["alice/primary.public"]
