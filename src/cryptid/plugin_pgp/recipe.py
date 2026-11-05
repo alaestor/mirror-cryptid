@@ -50,8 +50,9 @@ def recipe(request: dict) -> dict:
             prepare(secret, public),
             Step(
                 "Mint key material and strip the public certificate",
-                "The subkey output, when requested, includes its certifying primary's secret. "
-                f"Keep {secret / KEY} in the vault; publish only {public / CERT}. "
+                "A subkey delivery file retains the public primary and bindings, "
+                "but replaces the certification primary's secret half with a dummy stub. "
+                f"Keep {secret / KEY} private; publish only {public / CERT}. "
                 "The private sq home remains below the secret generation, not in /tmp.",
                 (
                     Command(("mkdir", "-m", "700", str(work))),

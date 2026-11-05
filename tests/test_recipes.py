@@ -59,11 +59,12 @@ class Recipes(unittest.TestCase):
         binaries.mkdir()
         for name in (
             "sh",
+            "ln",
             "mkdir",
+            "mktemp",
             "cat",
             "cp",
             "rm",
-            "awk",
             "openssl",
             "sq",
             "age",
@@ -127,6 +128,33 @@ class Recipes(unittest.TestCase):
             ["sh", "-eu", "-c", script], capture_output=True, timeout=10
         )
         self.assertNotEqual(result.returncode, 0)
+
+    def test_subkey_recipe_removes_the_primary_secret_without_cryptid(self):
+        from test_plugin_pgp import credential, subkey
+
+        schema = {
+            "credentials": {
+                "primary": credential("Recipe <recipe@example.invalid>"),
+                "child": subkey("primary", "signing"),
+            }
+        }
+        plugin_pgp.verbs.apply(self.request(schema, "primary"))
+        self.restrict_path()
+        self.execute(plugin_pgp.verbs.VERBS["recipe"](self.request(schema, "child")))
+        current = generations.current(self.home.artifact("secret", "pgp", "child"))
+        packets = plugin_pgp.tool.sq(
+            self.home.private / "inspect",
+            "packet",
+            "dump",
+            str(current.path / "key.pgp"),
+        )
+        primary_packet = packets.split("Secret-Subkey Packet", 1)[0]
+        self.assertIn("S2K: Private\n          Tag: 101", primary_packet)
+        self.assertEqual(packets.count("Secret-Subkey Packet"), 1)
+        self.assertFalse(
+            (current.path / "sq-home" / "subkey-with-primary.pgp").exists()
+        )
+        self.assertFalse((current.path / "sq-home" / "gnupg").exists())
 
     def test_standalone_materialization_preserves_literal_role_values(self):
         from cryptid.plugin_yubikey.recipe import recipe

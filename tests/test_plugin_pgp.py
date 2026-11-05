@@ -563,6 +563,103 @@ class Subkey(Plugin):
         # expiring itself, never through the primary's.
         self.assertFalse((self.public().path / "revocation.pgp").is_file())
 
+    def test_delivery_keeps_only_the_subkey_secret_and_remains_usable(self):
+        self.run_verb("apply", TARGET)
+        tool = plugin_pgp.tool
+        work = self.root / "consumer"
+        work.mkdir()
+        message = work / "message"
+        message.write_text("subkey custody regression")
+        for purpose in ("encryption", "signing", "authentication"):
+            with self.subTest(purpose=purpose):
+                name = f"alice/{purpose}"
+                self.schema["credentials"][name] = subkey(TARGET, purpose)
+                self.manifest = manifest.Manifest(self.schema)
+                self.run_verb("apply", name)
+                key = self.secret(name).path / "key.pgp"
+                cert = self.public(name).path / "cert.pgp"
+                packets = tool.sq(work, "packet", "dump", str(key))
+                primary_packet = packets.split("Secret-Subkey Packet", 1)[0]
+                self.assertIn("Secret-Key Packet", primary_packet)
+                self.assertIn("S2K: Private\n          Tag: 101", primary_packet)
+                self.assertEqual(packets.count("Secret-Subkey Packet"), 1)
+                with self.assertRaises(plugin_pgp.errors.Refused):
+                    for argv in plugin_pgp.mint.mint_subkey(
+                        work,
+                        key,
+                        work / "forbidden.key",
+                        work / "forbidden.cert",
+                        {"purpose": "signing", "algorithm": "ed25519"},
+                    ):
+                        tool.run(argv)
+                if purpose == "encryption":
+                    ciphertext = work / "message.pgp"
+                    tool.sq(
+                        work,
+                        "encrypt",
+                        "--without-signature",
+                        "--for-file",
+                        str(cert),
+                        "--output",
+                        str(ciphertext),
+                        str(message),
+                    )
+                    self.assertEqual(
+                        tool.sq(
+                            work,
+                            "decrypt",
+                            "--recipient-file",
+                            str(key),
+                            str(ciphertext),
+                        ),
+                        message.read_text(),
+                    )
+                elif purpose == "signing":
+                    signature = work / "message.sig"
+                    tool.sq(
+                        work,
+                        "sign",
+                        "--signer-file",
+                        str(key),
+                        "--signature-file",
+                        str(signature),
+                        str(message),
+                    )
+                    tool.sq(
+                        work,
+                        "verify",
+                        "--signer-file",
+                        str(cert),
+                        "--signature-file",
+                        str(signature),
+                        str(message),
+                    )
+        primary = tool.sq(
+            work, "packet", "dump", str(self.secret(TARGET).path / "key.pgp")
+        )
+        self.assertIn("Secret-Key Packet", primary)
+
+    def test_failed_subkey_export_removes_the_scratch_keyring(self):
+        self.run_verb("apply", TARGET)
+        work = self.root / "failed-export"
+        work.mkdir()
+        output = work / "key.pgp"
+        output.mkdir()  # Refuse the export after importing into the scratch keyring.
+        generate, isolate, _ = plugin_pgp.mint.mint_subkey(
+            work,
+            self.secret(TARGET).path / "key.pgp",
+            output,
+            work / "cert.pgp",
+            {"purpose": "encryption", "algorithm": "ed25519"},
+        )
+        plugin_pgp.tool.run(generate)
+
+        with self.assertRaises(plugin_pgp.errors.Refused):
+            plugin_pgp.tool.run(isolate)
+
+        self.assertFalse((work / "gnupg").exists())
+        self.assertTrue(output.is_dir())
+
     def test_recovery_describes_the_encryption_subkey(self):
         self.run_verb("apply", TARGET)
         self.run_verb("apply", SUBKEY_TARGET)
@@ -662,6 +759,65 @@ class HostResidentSubkey(Plugin):
         self.assertIsNotNone(
             generations.current(self.home.artifact("secret", "pgp", SUBKEY_TARGET))
         )
+
+    def test_host_sealing_does_not_deliver_certification_authority(self):
+        from test_plugin_age import credential as age_credential
+
+        self.open_vault()
+        self.schema["credentials"]["host"] = age_credential()
+        artifacts = self.schema.setdefault("artifacts", {})
+        for name, typ, private, public in (
+            (SUBKEY_TARGET, "pgp", "key.pgp", "cert.pgp"),
+            ("host", "age", "identity.txt", "recipient.txt"),
+        ):
+            for side, cls, payload in (
+                ("private", "secret", private),
+                ("public", "public", public),
+            ):
+                artifacts[f"{name}.{side}"] = {
+                    "credential": name,
+                    "type": typ,
+                    "side": side,
+                    "class": cls,
+                    "payload": payload,
+                }
+        self.schema["outputs"] = {
+            "delivery": {
+                "mechanism": "age-encrypt",
+                "plugin": "age",
+                "type": "age",
+                "class": "secret",
+                "config": {
+                    "material": SUBKEY_TARGET + ".private",
+                    "recipients": "host.public",
+                },
+            }
+        }
+        self.manifest = manifest.Manifest(self.schema)
+        self.run_verb("apply", TARGET)
+        self.run_verb("apply", SUBKEY_TARGET)
+        plugin_age.verbs.apply(self.request("apply", "host"))
+        plugin_age.verbs.apply(self.request("apply", "delivery"))
+        host = generations.current(self.home.artifact("secret", "age", "host"))
+        delivery = generations.current(self.home.artifact("secret", "age", "delivery"))
+        opened = self.root / "delivered.pgp"
+        plugin_age.tool.run(
+            [
+                "age",
+                "-d",
+                "-i",
+                str(host.path / "identity.txt"),
+                "-o",
+                str(opened),
+                str(delivery.path / "sealed.age"),
+            ]
+        )
+        packets = plugin_pgp.tool.sq(
+            self.root / "consumer", "packet", "dump", str(opened)
+        )
+        primary_packet = packets.split("Secret-Subkey Packet", 1)[0]
+        self.assertIn("S2K: Private\n          Tag: 101", primary_packet)
+        self.assertEqual(packets.count("Secret-Subkey Packet"), 1)
 
 
 class HardwarePrimary(Plugin):

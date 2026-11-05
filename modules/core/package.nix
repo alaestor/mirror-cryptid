@@ -76,10 +76,17 @@ top@{ ... }:
         };
 
         cryptid.tools = {
+          # Native PGP subkey filtering is shared with standalone shell recipes.
+          sh = pkgs.bash;
+          ln = pkgs.coreutils;
+          mkdir = pkgs.coreutils;
+          mktemp = pkgs.coreutils;
+          rm = pkgs.coreutils;
           sq = pkgs.sequoia-sq;
           oct = pkgs.openpgp-card-tools;
           sqop = pkgs.sequoia-sqop;
           gpg = pkgs.gnupg;
+          gpgconf = pkgs.gnupg;
           cryptsetup = pkgs.cryptsetup;
           # A LUKS container is useless without a filesystem in it and a way to attach
           "mkfs.ext4" = pkgs.e2fsprogs;

@@ -77,7 +77,8 @@ def mint_subkey(
     certificate: Path,
     attributes: dict[str, Any],
 ) -> list[list[str]]:
-    """The `sq` invocations that mint an `offline` sign/encrypt/authenticate subkey under."""
+    """Mint a subkey, retaining only its secret half in the delivery certificate."""
+    complete = tool_home / "subkey-with-primary.pgp"
     add = [
         "key",
         "subkey",
@@ -88,13 +89,41 @@ def mint_subkey(
         "--cipher-suite",
         CIPHER_SUITES[attributes["algorithm"]],
         "--output",
-        str(key),
+        str(complete),
     ]
 
     if attributes.get("expiry") is not None:
         add += ["--expiration", attributes["expiry"]]
 
-    return [tool.invocation(tool_home, *add), strip_secret(tool_home, key, certificate)]
+    # sq writes a complete secret certificate. Never deliver its primary secret.
+    # GnuPG's subkey export replaces it with a dummy primary packet. A public
+    # primary plus secret subkey is valid too, but oct's TSK reader rejects it.
+    # Use an isolated keyring, kill its agent, and remove its secret copies even
+    # on failure. Standalone recipes run this same native filtering command.
+    # A short symlink avoids Unix socket path limits without putting the keyring
+    # outside the caller's private scratch directory.
+    isolate = [
+        "sh",
+        "-eu",
+        "-c",
+        'mkdir -m 700 -- "$1"; '
+        "socket_home=$(mktemp -d /tmp/cryptid-gpg.XXXXXXXXXX); "
+        'trap \'gpgconf --homedir "$socket_home/keyring" --kill all; '
+        'rm -rf -- "$socket_home" "$1"\' EXIT; '
+        'ln -s -- "$1" "$socket_home/keyring"; '
+        'gpg --homedir "$socket_home/keyring" --batch --quiet --import "$2"; '
+        'gpg --homedir "$socket_home/keyring" --batch --export-secret-subkeys > "$3"; '
+        'test -s "$3"; rm -- "$2"',
+        "strip-primary-secret",
+        str((tool_home / "gnupg").absolute()),
+        str(complete),
+        str(key),
+    ]
+    return [
+        tool.invocation(tool_home, *add),
+        isolate,
+        strip_secret(tool_home, key, certificate),
+    ]
 
 
 def primary_key(home: Home, name: str, certified_by: str) -> Path:
@@ -164,10 +193,10 @@ def mint_commands(
 def mint_subkey_commands(
     home: Home, name: str, attributes: dict[str, Any], certified_by: str
 ) -> list[dict[str, Any]]:
-    """The subkey mint sequence as `plan` prints it, mirroring `mint_commands` — the two."""
+    """The subkey mint and secret-filtering sequence as `plan` prints it."""
     key = primary_key(home, name, certified_by)
     secret, public = prospective(home, name)
-    generate, strip = mint_subkey(
+    generate, isolate, strip = mint_subkey(
         PRINTED_HOME, key, secret / KEY, public / CERT, attributes
     )
 
@@ -180,6 +209,7 @@ def mint_subkey_commands(
             "argv": generate,
             "summary": f"mint a {attributes['purpose']} subkey under {certified_by}",
         },
+        {"argv": isolate, "summary": "remove the certification primary's secret half"},
         {"argv": strip, "summary": "strip the secret halves, leaving the certificate"},
         {
             "argv": ["rm", "-rf", str(PRINTED_HOME.parent)],
