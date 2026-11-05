@@ -1531,7 +1531,32 @@ class LandingPlan(Landing):
 
         planned = plugin_ssh.landing.landing_plan(self.request("plan"))
 
-        self.assertEqual(planned, {"requires": [], "actions": []})
+        self.assertEqual(planned, {"requires": ["vault-unlocked"], "actions": []})
+
+    def test_recorded_noop_budgets_unlock_and_never_reenrolls(self):
+        with self.fake_sk_keygen():
+            self.run_verb("apply")
+        hidden = self.root / "closed-private"
+        self.home.private.rename(hidden)
+        try:
+            planned = self.run_verb("plan")
+            self.assertEqual(planned, {"requires": ["vault-unlocked"], "actions": []})
+        finally:
+            hidden.rename(self.home.private)
+        with (
+            patch.object(
+                plugin_ssh.tool, "run", side_effect=AssertionError("no token use")
+            ),
+            patch.object(
+                plugin_ssh.landing.binding,
+                "resolve",
+                side_effect=AssertionError("no inventory"),
+            ),
+        ):
+            self.assertEqual(self.run_verb("apply")["actions"], [])
+            (self.secret().path / plugin_ssh.landing.PRIVATE).unlink()
+            with self.assertRaisesRegex(plugin_ssh.errors.Refused, "missing handle"):
+                self.run_verb("apply")
 
 
 @unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")

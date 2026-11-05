@@ -178,7 +178,9 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         recorded = _record(current)
         _refuse_record_drift(recorded, scoped)
         _check_public_payload(current, recorded)
-        return {"requires": [], "actions": []}
+        # Apply also validates the retained private handle. Budget the unlock even
+        # though an intact enrollment needs neither token access nor new material.
+        return {"requires": ["vault-unlocked"], "actions": []}
 
     if (
         home.vault_is_open
