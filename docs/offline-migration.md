@@ -91,8 +91,14 @@ disposable Cryptid home on `/persist`. Give it a minimal declaration
 `{ schemaVersion = 1; vault.provider = "luks"; }`. With no token attached, run
 `cryptid vault init`, `open`, `status`, `close`, then `open` and `close` again. Use a
 disposable passphrase. Check that the test home's `private/` is a mountpoint only
-while open, that `/dev/mapper/cryptid-vault` is absent after each close, and that
-reopening works. Run the test as root with the same pinned toolchain intended for
+while open. Before each close, record its actual mapping with
+`mapper=$(findmnt --noheadings --output SOURCE --mountpoint "$test_home/private")`,
+where `test_home` is the absolute path of this disposable home. Stop if the command
+fails or does not report exactly one `/dev/mapper/cryptid-vault-*` path. After close,
+require both `mountpoint -q "$test_home/private"` to fail and `test ! -e "$mapper"`
+to succeed. Mapper names are specific to each home; checking a fixed
+`/dev/mapper/cryptid-vault` path does not check this mapping. Confirm that reopening
+works, and repeat these checks on the second close. Run the test as root with the same pinned toolchain intended for
 production. Do not reuse that home for migration. Stop if any step fails; the
 hardware-double rehearsal did not test LUKS.
 
