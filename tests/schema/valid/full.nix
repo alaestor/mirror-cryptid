@@ -72,7 +72,6 @@
     output = "signers.asc";
     class = "public";
     policy.max-exposure = "hardware";
-    recipe = "mutually-encryptable";
   };
 
   groups.recipients = {

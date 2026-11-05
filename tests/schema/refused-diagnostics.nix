@@ -25,7 +25,8 @@
   devices-unselected-pin-producer = "names no producer";
   group-dangling-member = "must name declared credential artifacts";
   group-exposure-policy = "allows at most";
-  group-incompatible-algorithms = "incompatible algorithms";
+  group-incompatible-algorithms = "does not publish";
+  pgp-group-mutually-encryptable = "does not publish";
   group-mixed-types = "mix credential types";
   group-private-member = "every member must name a .public artifact";
   group-unpublished-recipe = "does not publish";

@@ -78,7 +78,8 @@
   # `certifiedBy` names the primary that certifies it. `null` on a primary contributes no
   references = [ [ "certifiedBy" ] ];
 
-  recipes.mutually-encryptable = { };
+  # Certificate merging does not prove that every member can encrypt/decrypt.
+  # Keep ordinary merge groups, but do not advertise an unimplemented proof recipe.
 
   mechanisms.pgp-revoke = {
     payload = "revocation.pgp";
@@ -337,36 +338,6 @@
     {
       config.assertions =
         outputSideAssertions
-        ++ lib.concatLists (
-          lib.mapAttrsToList (
-            name: group:
-            let
-              members = lib.filter (
-                member: credentials ? ${lib.removeSuffix ".public" (lib.removeSuffix ".private" member.name)}
-              ) group.members;
-              pgpMembers = lib.all (
-                member:
-                credentials.${lib.removeSuffix ".public" (lib.removeSuffix ".private" member.name)}.type == "pgp"
-              ) members;
-              algorithms = lib.unique (
-                map (
-                  member:
-                  credentials.${lib.removeSuffix ".public" (lib.removeSuffix ".private" member.name)}.config.algorithm
-                ) members
-              );
-            in
-            [
-              {
-                assertion =
-                  members != group.members
-                  || !pgpMembers
-                  || group.recipe != "mutually-encryptable"
-                  || lib.length algorithms <= 1;
-                message = "group '${name}' requires mutual encryptability, but its members record incompatible algorithms: ${toString algorithms}";
-              }
-            ]
-          ) config.groups
-        )
         ++ map (collision: {
           assertion = false;
           message = "credential '${collision.primary}' is a hardware-exposure certification primary landed on device '${collision.device}', and '${collision.signer}' is a signing subkey landed on the same device -- the OpenPGP applet's SIG slot cannot hold both, since `oct admin generate` mints SIG on every invocation. Land '${collision.signer}' on a different device, or do not land '${collision.primary}' on '${collision.device}'.";
