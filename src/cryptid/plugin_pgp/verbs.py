@@ -454,7 +454,9 @@ def _apply_subkey(
 
     primary_key = mint.primary_key(home, target["name"], certified_by)
 
-    with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
+    with tempfile.TemporaryDirectory(
+        dir=home.private, prefix="cryptid-pgp."
+    ) as scratch:
         work = Path(scratch)
         scope.gate(work)
 
