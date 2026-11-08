@@ -272,3 +272,43 @@ class Interruption(Backed):
 
         self.assertIn(vault.PASSPHRASE_ENV, str(refusal.exception))
         self.assertTrue((self.home.private / "sub" / "key").exists())
+
+
+class ControllingTerminal(Backed):
+    def test_encrypt_and_decrypt_do_not_prompt_on_the_inherited_terminal(self):
+        import pty
+        import signal
+        import time
+
+        plain = self.home.root / "plain"
+        sealed = self.home.root / "sealed"
+        opened = self.home.root / "opened"
+        plain.write_text("disposable terminal regression")
+        pid, master = pty.fork()
+        if pid == 0:
+            try:
+                self.vault.age(
+                    ["age", "-p", "-o", str(sealed), str(plain)], PASSPHRASE, 2
+                )
+                self.vault.age(
+                    ["age", "-d", "-o", str(opened), str(sealed)], PASSPHRASE, 1
+                )
+                os._exit(0 if opened.read_bytes() == plain.read_bytes() else 3)
+            except BaseException:
+                os._exit(2)
+        exited = False
+        try:
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                child, status = os.waitpid(pid, os.WNOHANG)
+                if child:
+                    exited = True
+                    self.assertEqual(os.waitstatus_to_exitcode(status), 0)
+                    break
+                time.sleep(0.05)
+            self.assertTrue(exited, "age hung with an inherited controlling terminal")
+        finally:
+            if not exited:
+                os.killpg(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+            os.close(master)
