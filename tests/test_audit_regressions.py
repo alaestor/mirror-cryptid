@@ -263,3 +263,80 @@ class CanonicalLocations(unittest.TestCase):
                     )
                     self.assertEqual(len(findings), 1)
                     self.assertEqual(findings[0].name, "metadata-unreadable")
+
+
+class PromisedGroupChanges(unittest.TestCase):
+    def test_populated_group_budgets_proof_before_upstream_changes(self):
+        import os
+        from cryptid.plugin_age import group
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.create()
+            home.private.mkdir(mode=0o700)
+            schema = {
+                "credentials": {
+                    "card": {
+                        "type": "age",
+                        "purpose": "encryption",
+                        "class": "secret",
+                        "policy": {"maxExposure": "hardware"},
+                        "config": {"algorithm": "x25519"},
+                    }
+                },
+                "landings": {
+                    "card/token": {
+                        "credential": "card",
+                        "device": "token",
+                        "serial": "12345678",
+                        "recipe": "generate-on-card",
+                        "artifacts": {"public": {}, "secret": {}},
+                        "config": {
+                            "slot": "82",
+                            "pinPolicy": "once",
+                            "touchPolicy": "always",
+                        },
+                    }
+                },
+            }
+            member = "card.public"
+            publish(home, "public", "age", "card/token", {"recipient.txt": "old"})
+            publish(
+                home,
+                "public",
+                "age",
+                "recipients",
+                {"recipients.txt": group.merged_text([member], ["old"])},
+            )
+            request = {
+                "home": {"root": str(home.root)},
+                "schema": schema,
+                "target": {
+                    "name": "recipients",
+                    "attributes": {
+                        "class": "public",
+                        "members": [{"name": member}],
+                        "recipe": "mutually-encryptable",
+                        "output": "recipients.txt",
+                    },
+                },
+            }
+            self.assertEqual(group.group_plan(request)["actions"], [])
+            request["promised"] = [member]
+            plan = group.group_plan(request)
+            self.assertTrue(plan["actions"])
+            self.assertIn({"pin": "token.piv.pin"}, plan["requires"])
+            self.assertIn({"touch": 1}, plan["requires"])
+            publish(home, "public", "age", "card/token", {"recipient.txt": "new"})
+            reader, writer = os.pipe()
+            os.write(writer, b"654321")
+            os.close(writer)
+            request["secrets"] = {"pin:token.piv.pin": reader}
+            with patch.object(
+                group.roundtrip, "round_trip_group", return_value=(True, "proved")
+            ) as proof:
+                self.assertTrue(group.group_apply(request)["actions"])
+                self.assertEqual(
+                    proof.call_args.kwargs["hardware"][member]["pin"], "654321"
+                )
+

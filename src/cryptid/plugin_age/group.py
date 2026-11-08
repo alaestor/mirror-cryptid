@@ -153,6 +153,7 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     current = generations.current(group_box(home, target))
     if (
         current is not None
+        and not set(members).intersection(request.get("promised", []))
         and (current.path / attributes["output"]).is_file()
         and (current.path / attributes["output"]).read_text() == content
     ):
