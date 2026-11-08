@@ -29,7 +29,7 @@ let
     && !(lib.hasInfix "\\" value);
 
   diagnosticNames = [
-    "metadata-healed"
+    "metadata-unreadable"
     "landing-not-observable"
     "vault-closed-unreadable"
     "declared-exists"

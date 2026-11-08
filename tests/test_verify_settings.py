@@ -57,11 +57,10 @@ class Leveled(unittest.TestCase):
         self.assertEqual(findings, [])
 
     def test_healed_is_levelled_like_any_other_finding(self):
-        # `metadata-healed` emits HEALED and nothing else, so exempting it the way `ok` is
-        # exempt would leave an operator no way to level it at all. A repair that happened
-        # is something found, unlike a check that simply passed.
+        # A repair that happened is something found, unlike a passing check.
+        # Use a synthetic diagnostic to exercise the generic HEALED level.
         [result] = leveled(
-            [finding(Level.HEALED, "metadata-healed")], {"metadata-healed": "warn"}
+            [finding(Level.HEALED, "example-healed")], {"example-healed": "warn"}
         )
         self.assertEqual(result.level, Level.WARNING)
 

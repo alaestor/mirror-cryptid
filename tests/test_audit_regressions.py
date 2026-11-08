@@ -340,3 +340,32 @@ class PromisedGroupChanges(unittest.TestCase):
                     proof.call_args.kwargs["hardware"][member]["pin"], "654321"
                 )
 
+
+class ConfiguredMetadataDiagnostic(unittest.TestCase):
+    def test_evaluated_severity_controls_the_finding_from_a_damaged_record(self):
+        import json
+        import os
+        from cryptid import verify
+        from cryptid.manifest import Manifest
+
+        provided = os.environ.get("CRYPTID_TEST_DIAGNOSTIC_MANIFEST")
+        if not provided:
+            self.skipTest(
+                "the Nix unit check supplies the evaluated diagnostic fixture"
+            )
+        model = Manifest(json.loads(Path(provided).read_text()))
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.create()
+            stored = publish(
+                home, "public", "age", "a", {"recipient.txt": "placeholder"}
+            )
+            (stored.path / "metadata").write_text("broken")
+            with patch.object(
+                verify.plugins, "call", return_value={"facts": {"exists": True}}
+            ):
+                findings = verify.run(["a.public"], model, home)
+            [finding] = [
+                item for item in findings if item.name == "metadata-unreadable"
+            ]
+            self.assertEqual(finding.level, verify.Level.WARNING)

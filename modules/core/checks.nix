@@ -1,4 +1,4 @@
-# Checks beyond the ones flake-parts and nucleus contribute on their own. `cryptid
+# Checks beyond the ones flake-parts and nucleus contribute on their own.
 top@{ inputs, ... }:
 {
   perSystem =
@@ -159,6 +159,10 @@ top@{ inputs, ... }:
         nix-instantiate --eval --strict --json \
           --argstr file ${../../tests/schema/valid/full.nix} \
           ${config.cryptid.schemaEvaluator} > "$CRYPTID_TEST_MANIFEST"
+        export CRYPTID_TEST_DIAGNOSTIC_MANIFEST=$TMPDIR/diagnostic-manifest.json
+        nix-instantiate --eval --strict --json \
+          --argstr file ${../../tests/schema/valid/metadata-diagnostic.nix} \
+          ${config.cryptid.schemaEvaluator} > "$CRYPTID_TEST_DIAGNOSTIC_MANIFEST"
         cd ${inputs.self}
         PYTHONPATH=src ${lib.getExe config.packages.hardware-double-python} -m unittest discover \
           --start-directory tests --top-level-directory tests
