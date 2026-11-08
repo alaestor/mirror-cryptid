@@ -1,12 +1,9 @@
 """Bind native FIDO enrollment to one declared physical device, before PIN use."""
 
 import re
-from pathlib import Path
 
 from . import tool
 from .errors import Refused
-
-HIDRAW = Path("/sys/class/hidraw")
 
 
 def paths() -> list[str]:
@@ -24,14 +21,22 @@ def paths() -> list[str]:
     return result
 
 
-def usb_serial(path: str) -> str:
-    node = (HIDRAW / Path(path).name / "device").resolve(strict=True)
-    for parent in (node, *node.parents):
-        if (parent / "idVendor").is_file():
-            if (parent / "idVendor").read_text().strip().lower() != "1050":
-                raise Refused("the only attached authenticator is not a YubiKey")
-            return (parent / "serial").read_text().strip()
-    raise Refused("the authenticator has no identifiable USB parent")
+def hid_serial(path: str) -> str:
+    # YubiKeys need not expose a USB serial descriptor. Read management information
+    # over the exact FIDO HID endpoint instead, without PIN use or touch.
+    from ykman.hid import list_ctap_devices
+    from yubikit.core.fido import FidoConnection
+    from yubikit.support import read_info
+
+    devices = [device for device in list_ctap_devices() if device.fingerprint == path]
+    if len(devices) != 1:
+        raise Refused("the selected FIDO path does not identify exactly one YubiKey")
+    device = devices[0]
+    with device.open_connection(FidoConnection) as connection:
+        serial = read_info(connection, device.pid).serial
+    if serial is None:
+        raise Refused("the selected FIDO authenticator does not report a serial")
+    return str(serial)
 
 
 def pcsc_serial(path: str) -> str:
@@ -56,7 +61,7 @@ def resolve(serial: str) -> str:
                 f"found {len(attached)}. Disconnect other authenticators before continuing"
             )
         path = attached[0]
-        actual = pcsc_serial(path) if path.startswith("pcsc:") else usb_serial(path)
+        actual = pcsc_serial(path) if path.startswith("pcsc:") else hid_serial(path)
         if actual != serial:
             raise Refused(
                 f"attached FIDO authenticator reports serial {actual!r}, not declared {serial!r}"

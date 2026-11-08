@@ -150,8 +150,8 @@ def recipe(request: dict) -> dict:
         Step(
             "Bind and enroll one FIDO authenticator",
             f"Require exactly one attached authenticator, with serial {scoped['serial']}. "
-            "fido2-token -L gives a path, not proof of its serial: match its sysfs USB serial "
-            "or the exact PC/SC reader's device information before substituting DEVICE. "
+            "fido2-token -L gives a path, not proof of its serial: read YubiKey management "
+            "information over that exact FIDO HID path or PC/SC reader before substituting DEVICE. "
             "Enrollment and the separate signing proof can each ask for the FIDO PIN and touch, "
             "not the PIV PIN. Configure the reviewed SSH_ASKPASS helper for nonterminal OpenSSH prompts. "
             "A failed proof does not delete the resident credential. Preserve the handle and public line, "
