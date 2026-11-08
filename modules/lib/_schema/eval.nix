@@ -179,11 +179,125 @@ let
       }";
     }) resourceOwners;
 
-  refusals = lib.filter (assertion: !assertion.assertion) (
+  # ykman accepts decimal serials with leading zeroes.
+  normalizeSerial =
+    serial:
+    if
+      serial != null
+      && builtins.match "[0-9]+" serial != null
+      && lib.hasPrefix "0" serial
+      && builtins.stringLength serial > 1
+    then
+      normalizeSerial (lib.removePrefix "0" serial)
+    else
+      serial;
+
+  provisioningClaims = lib.concatLists (
+    lib.mapAttrsToList (
+      device: declaration:
+      map (applet: {
+        owner = "${device}.${applet}";
+        serial = normalizeSerial declaration.serial;
+        resource = [
+          "provision"
+          applet
+        ];
+      }) (lib.attrNames declaration.provision)
+    ) top.devices
+  );
+
+  provisioningOwners = lib.groupBy (
+    claim:
+    builtins.toJSON [
+      claim.serial
+      claim.resource
+    ]
+  ) provisioningClaims;
+  provisioningAssertions = lib.mapAttrsToList (_: claims: {
+    assertion = lib.length claims == 1;
+    message = "duplicate provisioning owners: ${
+      lib.concatMapStringsSep ", " (claim: claim.owner) claims
+    }";
+  }) provisioningOwners;
+
+  # Check the expanded namespace, including implicit device targets and side aliases.
+  targetKinds = [
+    "credentials"
+    "landings"
+    "groups"
+    "outputs"
+    "materializations"
+    "deviceSecrets"
+    "artifacts"
+  ];
+  selectorClaims =
+    lib.concatMap (kind: lib.attrNames manifest.${kind}) targetKinds
+    ++ lib.concatLists (
+      lib.mapAttrsToList (
+        name: landing: map (side: "${name}.${side}") (lib.attrNames landing.artifacts)
+      ) manifest.landings
+    );
+  selectorAssertions = lib.mapAttrsToList (name: claims: {
+    assertion = lib.length claims == 1;
+    message = "target selector collision: ${name}";
+  }) (lib.groupBy (name: name) selectorClaims);
+
+  # Side selectors alias their producer and do not claim separate storage.
+  boxClaims = lib.concatMap (
+    kind:
+    lib.concatLists (
+      lib.mapAttrsToList (
+        name: value:
+        let
+          generated = lib.any (landing: landing.credential == name && landing.recipe == "generate-on-card") (
+            lib.attrValues manifest.landings
+          );
+          sides =
+            if kind == "credentials" then
+              (
+                if generated then
+                  [ ]
+                else
+                  [
+                    "secret"
+                    "public"
+                  ]
+              )
+            else if kind == "landings" then
+              lib.attrNames value.artifacts
+            else
+              [ value.class ];
+          type = value.type or value.materializedBy;
+          owner = if kind == "deviceSecrets" then "${value.device}/${value.applet}" else name;
+        in
+        map (side: {
+          key = builtins.toJSON [
+            side
+            type
+            owner
+          ];
+          inherit name;
+        }) sides
+      ) manifest.${kind}
+    )
+  ) (lib.filter (kind: kind != "artifacts") targetKinds);
+  boxAssertions = lib.mapAttrsToList (_: claims: {
+    assertion = lib.length claims == 1;
+    message = "artifact storage collision: ${lib.concatMapStringsSep ", " (claim: claim.name) claims}";
+  }) (lib.groupBy (claim: claim.key) boxClaims);
+
+  baseRefusals = lib.filter (assertion: !assertion.assertion) (
     top.assertions
     ++ resourceAssertions
+    ++ provisioningAssertions
     ++ lib.concatMap (credential: credential.assertions) (lib.attrValues credentials)
   );
+
+  refusals =
+    if baseRefusals != [ ] then
+      baseRefusals
+    else
+      lib.filter (assertion: !assertion.assertion) (selectorAssertions ++ boxAssertions);
 
   # An artifact's directory is cryptid's to decide, so it is derived rather than
   artifactType =

@@ -1,4 +1,8 @@
 {
+  cross-kind-collision = "target selector collision";
+  duplicate-provisioning-leading-zero = "duplicate provisioning owners";
+  duplicate-provisioning = "duplicate provisioning owners";
+  device-selector-collision = "target selector collision";
   age-algorithm-outside-enum = "brainpoolp512";
   age-encrypt-seals-to-no-openable-recipient = "names no recipient";
   age-encrypt-private-recipient = "requires an age group or .public age recipient artifact";
