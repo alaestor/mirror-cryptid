@@ -280,7 +280,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def apply(request: dict[str, Any]) -> dict[str, Any]:
-    """Persist the minted device secret, then apply it to the token ('s ordering."""
+    """Journal provisioning intent before changing the token, then publish its secrets."""
     device, applet, attributes = _device_and_applet(request["target"])
     names = sorted(attributes.get("pins", {}))
     home = Home(Path(request["home"]["root"]))

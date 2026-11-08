@@ -54,7 +54,7 @@ def algorithm_of(recipient: str) -> str | None:
 
 
 def gate(work: Path) -> None:
-    """'s gate: generative work does not proceed on an unproven toolchain."""
+    """Refuse generative work until the toolchain passes its self-test."""
     scratch = work / "selftest"
     scratch.mkdir()
 
