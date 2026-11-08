@@ -23,7 +23,7 @@ def _wanted(home: Home, config: dict[str, Any]) -> dict[str, str] | None:
     if material is None:
         return None
 
-    return {"material": material}
+    return {"material": material, "config": json.dumps(config, sort_keys=True)}
 
 
 def plan(request: dict[str, Any]) -> dict[str, Any]:
@@ -41,6 +41,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     if (
         current is not None
         and wanted is not None
+        and (current.path / REVOCATION).is_file()
         and outputs.recorded(current) == wanted
     ):
         return {"requires": [], "actions": []}
@@ -69,15 +70,19 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     if not home.vault_is_open:
         raise Refused("the vault is closed; revoking has nothing to read the key from")
 
-    key, material_generation = outputs.current_secret_key(
+    key, _ = outputs.current_secret_key(
         home, config["material"], "there is nothing to revoke"
     )
-    wanted = {"material": material_generation}
+    wanted = _wanted(home, config)
 
     revoked_box = home.artifact(attributes["class"], target["type"], target["name"])
     existing = generations.current(revoked_box)
 
-    if existing is not None and outputs.recorded(existing) == wanted:
+    if (
+        existing is not None
+        and (existing.path / REVOCATION).is_file()
+        and outputs.recorded(existing) == wanted
+    ):
         return {
             "requires": [],
             "actions": [],
@@ -154,7 +159,9 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
                     "name": FINDING,
                 }
             )
-        elif observed["recorded"] != wanted:
+        elif (
+            not (current.path / REVOCATION).is_file() or observed["recorded"] != wanted
+        ):
             findings.append(
                 {
                     "level": "problem",
@@ -178,7 +185,9 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         "requires": [],
         "actions": [],
         "observed": observed,
-        "facts": {"exists": current is not None},
+        "facts": {
+            "exists": current is not None and (current.path / REVOCATION).is_file()
+        },
         "findings": findings,
     }
 

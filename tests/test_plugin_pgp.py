@@ -1610,6 +1610,15 @@ class Certify(Plugin):
         )
 
         self.assertEqual(
+            json.loads(recorded.pop("config")),
+            {
+                "material": DELEGATE,
+                "certifier": CERTIFIER,
+                "userids": self.schema["credentials"][DELEGATE]["config"]["userids"],
+            },
+        )
+
+        self.assertEqual(
             recorded,
             {
                 "material": generations.current(

@@ -93,7 +93,13 @@ def _current_inputs(
     if material is None or recipients is None:
         return None
 
-    return {"material": material.name, "recipients": recipients.name}
+    return {
+        "material": material.name,
+        "recipients": recipients.name,
+        "config": json.dumps(config, sort_keys=True),
+        "materialIdentity": str(material_box.relative_to(home.root)),
+        "recipientsIdentity": str(recipients_box.relative_to(home.root)),
+    }
 
 
 def mechanism_plan(request: dict[str, Any]) -> dict[str, Any]:
@@ -108,7 +114,12 @@ def mechanism_plan(request: dict[str, Any]) -> dict[str, Any]:
     current = generations.current(sealed_box)
     wanted = _current_inputs(home, schema, config)
 
-    if current is not None and wanted is not None and _recorded(current) == wanted:
+    if (
+        current is not None
+        and wanted is not None
+        and (current.path / SEALED).is_file()
+        and _recorded(current) == wanted
+    ):
         return {"requires": [], "actions": []}
 
     return {
@@ -136,16 +147,18 @@ def mechanism_apply(request: dict[str, Any]) -> dict[str, Any]:
     if not home.vault_is_open:
         raise Refused("the vault is closed; sealing has nothing to write into")
 
-    material_file, material_generation = _current_file(home, schema, config["material"])
-    recipients_file, recipients_generation = _current_file(
-        home, schema, config["recipients"]
-    )
-    wanted = {"material": material_generation, "recipients": recipients_generation}
+    material_file, _ = _current_file(home, schema, config["material"])
+    recipients_file, _ = _current_file(home, schema, config["recipients"])
+    wanted = _current_inputs(home, schema, config)
 
     sealed_box = home.artifact(attributes["class"], target["type"], target["name"])
     existing = generations.current(sealed_box)
 
-    if existing is not None and _recorded(existing) == wanted:
+    if (
+        existing is not None
+        and (existing.path / SEALED).is_file()
+        and _recorded(existing) == wanted
+    ):
         return {
             "requires": [],
             "actions": [],
@@ -212,7 +225,7 @@ def mechanism_probe(request: dict[str, Any]) -> dict[str, Any]:
                     "name": "age-encrypt-currency",
                 }
             )
-        elif observed["recorded"] != wanted:
+        elif not (current.path / SEALED).is_file() or observed["recorded"] != wanted:
             findings.append(
                 {
                     "level": "problem",
@@ -236,7 +249,7 @@ def mechanism_probe(request: dict[str, Any]) -> dict[str, Any]:
         "requires": [],
         "actions": [],
         "observed": observed,
-        "facts": {"exists": current is not None},
+        "facts": {"exists": current is not None and (current.path / SEALED).is_file()},
         "findings": findings,
     }
 

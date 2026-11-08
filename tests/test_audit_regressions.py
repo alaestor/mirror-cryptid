@@ -30,9 +30,7 @@ class SecretScratch(unittest.TestCase):
             build = mint.mint_subkey
 
             def interrupted(tool_home, primary, key, certificate, attributes):
-                commands = build(
-                    tool_home, primary, key, certificate, attributes
-                )
+                commands = build(tool_home, primary, key, certificate, attributes)
                 complete = Path(commands[0][commands[0].index("--output") + 1])
                 keyring = Path(commands[1][-3])
                 for path in (tool_home, complete, keyring, key):
@@ -40,14 +38,147 @@ class SecretScratch(unittest.TestCase):
                 scratch_paths.append(tool_home.parent)
                 raise KeyboardInterrupt
 
-            with patch.object(verbs.scope, "gate"), patch.object(
-                verbs.mint, "mint_subkey", side_effect=interrupted
-            ), patch.object(verbs.tool, "run", side_effect=AssertionError("native call")):
+            with (
+                patch.object(verbs.scope, "gate"),
+                patch.object(verbs.mint, "mint_subkey", side_effect=interrupted),
+                patch.object(
+                    verbs.tool, "run", side_effect=AssertionError("native call")
+                ),
+            ):
                 # Keep the real command builder available inside the interceptor.
                 with self.assertRaises(KeyboardInterrupt):
-                    verbs._apply_subkey(home, {"name": "subkey"}, {
-                        "certifiedBy": "primary.private", "purpose": "encryption",
-                        "algorithm": "ed25519",
-                    }, {})
+                    verbs._apply_subkey(
+                        home,
+                        {"name": "subkey"},
+                        {
+                            "certifiedBy": "primary.private",
+                            "purpose": "encryption",
+                            "algorithm": "ed25519",
+                        },
+                        {},
+                    )
             self.assertTrue(scratch_paths)
             self.assertTrue(all(not path.exists() for path in scratch_paths))
+
+
+class OutputFreshness(unittest.TestCase):
+    def test_identity_legacy_records_and_payload_damage_invalidate_each_mechanism(self):
+        import copy
+        import json
+        from cryptid.plugin_age import mechanism
+        from cryptid.plugin_pgp import certify, revoke
+
+        for kind, module, payload in (
+            ("age", mechanism, "sealed.age"),
+            ("pgp", revoke, "revocation.pgp"),
+            ("pgp", certify, "certification.pgp"),
+        ):
+            with (
+                self.subTest(module=module.__name__),
+                tempfile.TemporaryDirectory() as directory,
+            ):
+                home = Home(Path(directory))
+                home.create()
+                home.private.mkdir(mode=0o700)
+                credential = {
+                    "type": kind,
+                    "class": "secret",
+                    "purpose": "certification",
+                    "config": {"userids": ["Alice <alice@example.org>"]},
+                }
+                schema = {
+                    "credentials": {name: copy.deepcopy(credential) for name in "abcd"}
+                }
+                for name in "abcd":
+                    publish(
+                        home,
+                        "secret",
+                        kind,
+                        name,
+                        {"key.pgp" if kind == "pgp" else "identity.txt": name},
+                    )
+                    publish(
+                        home,
+                        "public",
+                        kind,
+                        name,
+                        {"cert.pgp" if kind == "pgp" else "recipient.txt": name},
+                    )
+                config = {"material": "a.private"}
+                if module is mechanism:
+                    config["recipients"] = "c.public"
+                elif module is certify:
+                    config = {"material": "a.public", "certifier": "c.private"}
+                attributes = {"class": "public", "type": kind, "config": config}
+                schema["outputs"] = {"output": attributes}
+                request = {
+                    "home": {"root": str(home.root)},
+                    "schema": schema,
+                    "target": {
+                        "name": "output",
+                        "kind": "outputs",
+                        "type": kind,
+                        "attributes": attributes,
+                    },
+                }
+                if module is mechanism:
+                    wanted = module._current_inputs(home, schema, config)
+                    plan, apply, probe = (
+                        module.mechanism_plan,
+                        module.mechanism_apply,
+                        module.mechanism_probe,
+                    )
+                else:
+                    wanted = (
+                        module._wanted(home, config, credential["config"]["userids"])
+                        if module is certify
+                        else module._wanted(home, config)
+                    )
+                    plan, apply, probe = module.plan, module.apply, module.probe
+                output = publish(
+                    home,
+                    "public",
+                    kind,
+                    "output",
+                    {payload: "output", "inputs.json": json.dumps(wanted)},
+                )
+                self.assertEqual(plan(request)["actions"], [])
+                self.assertEqual(apply(request)["actions"], [])
+                self.assertTrue(probe(request)["facts"]["exists"])
+
+                def assert_rebuild():
+                    self.assertTrue(plan(request)["actions"])
+                    self.assertNotEqual(probe(request)["findings"][0]["level"], "ok")
+                    with patch.object(
+                        module.tool, "run", side_effect=RuntimeError("rebuild")
+                    ):
+                        with self.assertRaisesRegex(RuntimeError, "rebuild"):
+                            apply(request)
+
+                original = config["material"]
+                config["material"] = original.replace("a.", "b.")
+                assert_rebuild()
+                config["material"] = original
+                for role in ("recipients", "certifier"):
+                    if role in config:
+                        original_role = config[role]
+                        config[role] = original_role.replace("c.", "d.")
+                        assert_rebuild()
+                        config[role] = original_role
+                if module is certify:
+                    schema["credentials"]["a"]["config"]["userids"] = ["Changed"]
+                    assert_rebuild()
+                    schema["credentials"]["a"]["config"]["userids"] = credential[
+                        "config"
+                    ]["userids"]
+                (output.path / "inputs.json").write_text(
+                    json.dumps({"material": wanted["material"]})
+                )
+                assert_rebuild()
+                (output.path / "inputs.json").write_text(json.dumps(wanted))
+                (output.path / payload).unlink()
+                self.assertFalse(probe(request)["facts"]["exists"])
+                assert_rebuild()
+                (output.path / payload).mkdir()
+                self.assertFalse(probe(request)["facts"]["exists"])
+                assert_rebuild()

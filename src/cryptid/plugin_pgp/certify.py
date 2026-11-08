@@ -74,7 +74,9 @@ def _userids(request: dict[str, Any], config: dict[str, Any]) -> list[str]:
     return userids
 
 
-def _wanted(home: Home, config: dict[str, Any]) -> dict[str, str] | None:
+def _wanted(
+    home: Home, config: dict[str, Any], userids: list[str]
+) -> dict[str, str] | None:
     """The input generations certifying right now would record, or `None` while either
     side has yet to be minted.
 
@@ -88,7 +90,11 @@ def _wanted(home: Home, config: dict[str, Any]) -> dict[str, str] | None:
     if material is None or certifier is None:
         return None
 
-    return {"material": material, "certifier": certifier}
+    return {
+        "material": material,
+        "certifier": certifier,
+        "config": json.dumps({**config, "userids": userids}, sort_keys=True),
+    }
 
 
 def plan(request: dict[str, Any]) -> dict[str, Any]:
@@ -101,11 +107,12 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     userids = _userids(request, config)
 
     current = generations.current(outputs.box(home, target))
-    wanted = _wanted(home, config)
+    wanted = _wanted(home, config, userids)
 
     if (
         current is not None
         and wanted is not None
+        and (current.path / CERTIFICATION).is_file()
         and outputs.recorded(current) == wanted
     ):
         return {"requires": [], "actions": []}
@@ -141,21 +148,22 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
             "the vault is closed; certifying has nothing to read the certifier's key from"
         )
 
-    certifier_key, certifier_generation = outputs.current_secret_key(
+    certifier_key, _ = outputs.current_secret_key(
         home, config["certifier"], "there is nothing to certify with"
     )
     material_certificate = outputs.current_certificate(
         home, config["material"], "there is nothing to certify"
     )
-    wanted = {
-        "material": outputs.current_public_generation(home, config["material"]),
-        "certifier": certifier_generation,
-    }
+    wanted = _wanted(home, config, userids)
 
     certified_box = home.artifact(attributes["class"], target["type"], target["name"])
     existing = generations.current(certified_box)
 
-    if existing is not None and outputs.recorded(existing) == wanted:
+    if (
+        existing is not None
+        and (existing.path / CERTIFICATION).is_file()
+        and outputs.recorded(existing) == wanted
+    ):
         return {
             "requires": [],
             "actions": [],
@@ -218,7 +226,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     home = outputs.home_of(request)
 
     current = generations.current(outputs.box(home, target))
-    wanted = _wanted(home, config)
+    wanted = _wanted(home, config, _userids(request, config))
 
     observed: dict[str, Any] = {
         "generation": current.name if current else None,
@@ -241,7 +249,10 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
                     "name": FINDING,
                 }
             )
-        elif observed["recorded"] != wanted:
+        elif (
+            not (current.path / CERTIFICATION).is_file()
+            or observed["recorded"] != wanted
+        ):
             findings.append(
                 {
                     "level": "problem",
@@ -266,7 +277,9 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         "requires": [],
         "actions": [],
         "observed": observed,
-        "facts": {"exists": current is not None},
+        "facts": {
+            "exists": current is not None and (current.path / CERTIFICATION).is_file()
+        },
         "findings": findings,
     }
 
