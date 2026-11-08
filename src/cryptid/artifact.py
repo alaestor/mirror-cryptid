@@ -34,3 +34,17 @@ def credential_artifact_name(schema: dict[str, Any], credential: str, side: str)
             f"'{credential}' has no {side} artifact; its landing mints on card"
         )
     return credential
+
+
+def box_name(
+    target, schema: dict[str, Any] | None = None, side: str | None = None
+) -> str:
+    """Canonical storage owner, independent of selector spelling."""
+    if target.kind == "deviceSecrets":
+        return f"{target.attributes['device']}/{target.attributes['applet']}"
+    if target.kind in ("artifacts", "credentials"):
+        credential = target.attributes.get("credential", target.name)
+        return credential_artifact_name(
+            schema or {}, credential, side or target.attributes.get("class", "public")
+        )
+    return target.name

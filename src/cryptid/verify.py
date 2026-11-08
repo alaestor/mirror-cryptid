@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 
 from . import artifact, generations, plugins
+from .artifact import box_name
 from .home import Home, Refused
 from .manifest import Manifest, Target
 
@@ -43,7 +44,9 @@ class Finding:
         return f"{self.level:<8} {self.target}: {self.message}"
 
 
-def metadata_findings(target: Target, home: Home) -> list[Finding]:
+def metadata_findings(
+    target: Target, home: Home, schema: dict | None = None
+) -> list[Finding]:
     """Report unreadable metadata without inventing publication history.
 
     A directory records the timestamp, but not the operation identity or deployment
@@ -54,8 +57,10 @@ def metadata_findings(target: Target, home: Home) -> list[Finding]:
 
     for artifact_class in ("secret", "public"):
         try:
-            artifact = home.artifact(artifact_class, target.type, target.name)
-        except Refused:
+            artifact = home.artifact(
+                artifact_class, target.type, box_name(target, schema, artifact_class)
+            )
+        except (Refused, ValueError):
             # `secret` with the vault closed. Not a failure: the closed half is reported
             continue
 
@@ -163,14 +168,16 @@ def plugin_findings(target: Target, answered: dict) -> list[Finding]:
 
 
 def no_secret_outside_the_vault(
-    target: Target, home: Home, secret_files: list
+    target: Target, home: Home, secret_files: list, schema: dict | None = None
 ) -> list[Finding]:
     """No `secret` artifact exists outside the vault."""
     if not secret_files:
         return []
 
     try:
-        public = home.artifact("public", target.type, target.name)
+        public = home.artifact(
+            "public", target.type, box_name(target, schema, "public")
+        )
     except Refused:
         return []
 
@@ -202,7 +209,9 @@ def no_secret_outside_the_vault(
     ]
 
 
-def stale_landing(target: Target, facts: dict, home: Home) -> list[Finding]:
+def stale_landing(
+    target: Target, facts: dict, home: Home, schema: dict | None = None
+) -> list[Finding]:
     """A landing behind its own current generation is a PROBLEM, never drift that heals."""
     if target.kind != "landings":
         return []
@@ -214,8 +223,10 @@ def stale_landing(target: Target, facts: dict, home: Home) -> list[Finding]:
     current = None
     for artifact_class in ("public", "secret"):
         try:
-            artifact = home.artifact(artifact_class, target.type, target.name)
-        except Refused:
+            artifact = home.artifact(
+                artifact_class, target.type, box_name(target, schema, artifact_class)
+            )
+        except (Refused, ValueError):
             continue
 
         found = generations.current(artifact)
@@ -262,7 +273,9 @@ def parse_cadence(value: str) -> timedelta | None:
     return timedelta(days=int(match["count"]) * CADENCE_UNITS[match["unit"]])
 
 
-def rotation_overdue(target: Target, home: Home) -> list[Finding]:
+def rotation_overdue(
+    target: Target, home: Home, schema: dict | None = None
+) -> list[Finding]:
     """`rotationCadence`: "`verify` reports on it and stops there."."""
     if target.kind != "credentials":
         return []
@@ -274,8 +287,10 @@ def rotation_overdue(target: Target, home: Home) -> list[Finding]:
     current = None
     for artifact_class in ("secret", "public"):
         try:
-            artifact = home.artifact(artifact_class, target.type, target.name)
-        except Refused:
+            artifact = home.artifact(
+                artifact_class, target.type, box_name(target, schema, artifact_class)
+            )
+        except (Refused, ValueError):
             continue
 
         found = generations.current(artifact)
@@ -320,7 +335,7 @@ def rotation_overdue(target: Target, home: Home) -> list[Finding]:
 
 def check(target: Target, manifest: Manifest, home: Home) -> list[Finding]:
     """Everything `verify` has to say about one declared name."""
-    findings = metadata_findings(target, home)
+    findings = metadata_findings(target, home, manifest.data)
 
     answered = plugins.call("probe", target, manifest, home)
     budget = plugins.Answer(
@@ -349,10 +364,10 @@ def check(target: Target, manifest: Manifest, home: Home) -> list[Finding]:
     secret_files = described.get("artifacts", {}).get("secret", [])
 
     findings += declared_exists(target, facts, home, manifest.data)
-    findings += stale_landing(target, facts, home)
-    findings += rotation_overdue(target, home)
+    findings += stale_landing(target, facts, home, manifest.data)
+    findings += rotation_overdue(target, home, manifest.data)
     findings += plugin_findings(target, answered)
-    findings += no_secret_outside_the_vault(target, home, secret_files)
+    findings += no_secret_outside_the_vault(target, home, secret_files, manifest.data)
 
     return findings
 

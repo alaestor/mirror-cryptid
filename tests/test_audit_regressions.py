@@ -182,3 +182,84 @@ class OutputFreshness(unittest.TestCase):
                 (output.path / payload).mkdir()
                 self.assertFalse(probe(request)["facts"]["exists"])
                 assert_rebuild()
+
+
+class CanonicalLocations(unittest.TestCase):
+    def test_device_paths_and_metadata_use_the_plugin_storage_for_both_applets(self):
+        from cryptid import path, verify
+        from cryptid.manifest import Manifest
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.create()
+            home.private.mkdir(mode=0o700)
+            for applet in ("piv", "openpgp"):
+                name = f"token.{applet}"
+                model = Manifest(
+                    {
+                        "deviceSecrets": {
+                            name: {
+                                "class": "secret",
+                                "type": "yubikey",
+                                "device": "token",
+                                "applet": applet,
+                                "payload": "secrets.env",
+                            }
+                        }
+                    }
+                )
+                stored = publish(
+                    home,
+                    "secret",
+                    "yubikey",
+                    f"token/{applet}",
+                    {"secrets.env": "placeholder", "retries.json": "{}"},
+                )
+                self.assertEqual(
+                    path.locate(home, model, name).file, stored.path / "secrets.env"
+                )
+                self.assertEqual(
+                    path.locate(home, model, name, stored.name).file,
+                    stored.path / "secrets.env",
+                )
+                self.assertEqual(path.generations_of(home, model, name)[2], [stored])
+                (stored.path / "metadata").write_text("broken")
+                self.assertEqual(
+                    len(
+                        verify.metadata_findings(model.resolve(name), home, model.data)
+                    ),
+                    1,
+                )
+
+    def test_side_selectors_and_generated_producers_find_the_same_damaged_metadata(
+        self,
+    ):
+        from cryptid import verify
+        from cryptid.manifest import Manifest
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.create()
+            for generated in (False, True):
+                schema = {"credentials": {"a": {"type": "age", "class": "secret"}}}
+                if generated:
+                    schema["landings"] = {
+                        "a/token": {
+                            "type": "age",
+                            "credential": "a",
+                            "recipe": "generate-on-card",
+                            "artifacts": {"public": {}},
+                        }
+                    }
+                owner = "a/token" if generated else "a"
+                stored = publish(
+                    home, "public", "age", owner, {"recipient.txt": "placeholder"}
+                )
+                (stored.path / "metadata").write_text("broken")
+                model = Manifest(schema)
+                for selector in ("a", "a.public"):
+                    findings = verify.metadata_findings(
+                        model.resolve(selector), home, schema
+                    )
+                    self.assertEqual(len(findings), 1)
+                    self.assertEqual(findings[0].name, "metadata-unreadable")
