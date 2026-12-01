@@ -38,8 +38,9 @@ authenticates to a token; it spends no hardware retries and does not make a
 multi-target apply atomic.
 
 Credential schema plugins declare physical slot ownership with `landingResources`.
-This function receives an evaluated landing and returns `{ applet, slot }` records.
-Core pairs each record with the device serial and refuses duplicate claims, even
+This function receives `{ landing, credential }`, both evaluated declarations,
+and returns a list of `{ applet, slot }` records. Core pairs each record with the
+normalized device serial and refuses duplicate claims, even
 across plugins or logical device aliases. Different slots on one token may coexist.
 
 Schema plugins publish configurable finding names in `diagnostics`. Only implemented

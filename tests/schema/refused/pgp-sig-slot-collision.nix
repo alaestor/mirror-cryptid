@@ -6,7 +6,10 @@
 {
   schemaVersion = 1;
   vault.provider = "luks";
-  devices.yubikey-primary.meta.description = "Daily-driver token.";
+  devices.yubikey-primary = {
+    serial = "12345678";
+    meta.description = "Daily-driver token.";
+  };
   credentials."alice/primary" = {
     type = "pgp";
     purpose = "certification";

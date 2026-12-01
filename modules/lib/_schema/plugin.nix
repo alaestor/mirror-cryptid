@@ -162,7 +162,8 @@
       type = lib.types.functionTo (lib.types.listOf (lib.types.attrsOf lib.types.str));
       default = _: [ ];
       description = ''
-        Physical resources occupied by a landing, as { applet, slot } records.
+        A function from { landing, credential } to physical resource claims as
+        { applet, slot } records. Both inputs are evaluated schema declarations.
         Evaluation combines each claim with the declared device serial and refuses
         duplicate ownership across plugins and logical device names.
       '';

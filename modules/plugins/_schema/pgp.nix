@@ -78,6 +78,22 @@
   # `certifiedBy` names the primary that certifies it. `null` on a primary contributes no
   references = [ [ "certifiedBy" ] ];
 
+  landingResources =
+    { credential, ... }:
+    [
+      {
+        applet = "openpgp";
+        slot =
+          {
+            certification = "sig";
+            signing = "sig";
+            encryption = "dec";
+            authentication = "aut";
+          }
+          .${credential.purpose};
+      }
+    ];
+
   landingInputs =
     {
       lib,
@@ -188,10 +204,6 @@
           lib.attrValues (landingsByCredential.${name} or { })
         );
 
-      primaries = lib.filter (name: credentials.${name}.purpose == "certification") pgpCredentialNames;
-
-      signers = lib.filter (name: credentials.${name}.purpose == "signing") pgpCredentialNames;
-
       fixedWithoutAcknowledgement = lib.concatMap (
         name:
         map (device: { inherit name device; }) (
@@ -217,16 +229,6 @@
           ) (landedOn name)
         )
       ) pgpCredentialNames;
-
-      sigCollisions = lib.concatMap (
-        primary:
-        lib.concatMap (
-          device:
-          map (signer: { inherit primary device signer; }) (
-            lib.filter (signer: lib.elem device (landedOn signer)) signers
-          )
-        ) (landedOn primary)
-      ) primaries;
 
       generateOnCardCollisions = lib.concatMap (
         name:
@@ -349,10 +351,6 @@
     {
       config.assertions =
         outputSideAssertions
-        ++ map (collision: {
-          assertion = false;
-          message = "credential '${collision.primary}' is a hardware-exposure certification primary landed on device '${collision.device}', and '${collision.signer}' is a signing subkey landed on the same device -- the OpenPGP applet's SIG slot cannot hold both, since `oct admin generate` mints SIG on every invocation. Land '${collision.signer}' on a different device, or do not land '${collision.primary}' on '${collision.device}'.";
-        }) sigCollisions
         ++ map (collision: {
           assertion = false;
           message = "credential '${collision.name}' is a signing subkey naming `certifiedBy` primary '${collision.certifiedBy}', but is not co-resident with it: it carries a `generate-on-card` landing on device '${collision.deviceName}', and '${collision.certifiedBy}' names no `generate-on-card` landing on that same device. Land '${collision.certifiedBy}' on '${collision.deviceName}' with `generate-on-card` too, or land '${collision.name}' with `copy-to-card` under a vault-resident '${collision.certifiedBy}' instead.";

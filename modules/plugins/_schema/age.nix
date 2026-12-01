@@ -72,7 +72,7 @@
   # ever grows an import path, rather than closed off by the applet.
   landingRecipes = [ "generate-on-card" ];
 
-  landingResources = landing: [
+  landingResources = { landing, ... }: [
     {
       applet = "piv";
       slot = landing.config.slot;

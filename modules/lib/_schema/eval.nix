@@ -150,11 +150,14 @@ let
           if !(credentials ? ${credentialName}) || !(top.devices ? ${deviceName}) then
             [ ]
           else
+            let
+              credential = credentials.${credentialName};
+            in
             map (resource: {
               owner = "${credentialName}/${deviceName}";
               serial = normalizeSerial top.devices.${deviceName}.serial;
               inherit resource;
-            }) (composed.${credentials.${credentialName}.type}.landingResources landing)
+            }) (composed.${credential.type}.landingResources { inherit landing credential; })
         ) perDevice
       )
     ) landingsByCredential

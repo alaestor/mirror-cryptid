@@ -63,7 +63,9 @@
   output-unsupported-paperkey = "no installed plugin publishes";
   output-unsupported-qr = "no installed plugin publishes";
   pgp-fixed-touch-without-acknowledgement = "allowIrreversible";
-  pgp-sig-slot-collision = "SIG slot";
+  pgp-dec-slot-collision = ''physical resource collision on serial 12345678 {"applet":"openpgp","slot":"dec"}'';
+  pgp-sig-alias-collision = ''physical resource collision on serial 12345678 {"applet":"openpgp","slot":"sig"}'';
+  pgp-sig-slot-collision = ''physical resource collision on serial 12345678 {"applet":"openpgp","slot":"sig"}'';
   pgp-stale-irreversible-acknowledgement = "stale acknowledgement";
   settings-unknown-diagnostic = "does not have";
   ssh-group-mutually-encryptable = "does not publish";

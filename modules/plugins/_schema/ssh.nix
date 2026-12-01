@@ -65,7 +65,7 @@
   ];
 
   landingResources =
-    landing:
+    { landing, ... }:
     if landing.recipe == "copy-to-piv" then
       [
         {
