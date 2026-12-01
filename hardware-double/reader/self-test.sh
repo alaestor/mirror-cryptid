@@ -147,6 +147,14 @@ if ! run bash -c '
 
   ykman -r "'"$READER_NAME"'" piv reset -f
   ykman -r "'"$READER_NAME"'" piv access change-pin --pin 123456 --new-pin 654321
+
+  # Both the factory 3DES key and the replacement AES-192 key are fixture values.
+  default=010203040506070801020304050607080102030405060708
+  aes=121012101210121012101210121012101210121012101210
+  ykman -r "'"$READER_NAME"'" piv access change-management-key \
+    --algorithm AES192 --management-key "$default" --new-management-key "$aes"
+  ykman -r "'"$READER_NAME"'" piv keys generate \
+    --algorithm ECCP256 --management-key "$aes" 9a -
 ' >"$piv_log" 2>&1; then
   cat "$piv_log" >&2
   fail "the PIV retry-counter-block/reset sequence did not hold through the real tool"
@@ -156,5 +164,6 @@ if ! grep -qi blocked "$piv_log"; then
   fail "the PIV sequence succeeded but never actually reported a blocked counter -- check the log"
 fi
 printf 'PASS: repeated wrong PINs/PUKs through ykman blocked the double'\''s PIV retry counters, and reset restored the defaults\n'
+printf 'PASS: ykman authenticated with the replacement AES-192 management key\n'
 
 printf 'PASS: the three claims tier one cannot make hold end to end through oct/ykman\n'

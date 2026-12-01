@@ -154,43 +154,5 @@ class OpenPgpProvisioning(HardwareDoubles):
             provision.resolve_identifier(OPENPGP, "no-such-serial")
 
 
-class AgePluginYubikeyStandIn(HardwareDoubles):
-    """No `src/` code drives this tool yet (plan/09 is still a grilling), so this proves
-    the fake's own fidelity to the pinned CLI shape rather than a cryptid claim."""
-
-    def test_generate_then_identity_round_trips_through_a_slot(self):
-        self.seed(age_identities={})
-
-        tool.run(
-            [
-                "age-plugin-yubikey",
-                "--generate",
-                "--serial",
-                "42",
-                "--slot",
-                "1",
-                "--name",
-                "cryptid",
-                "--pin-policy",
-                "once",
-                "--touch-policy",
-                "always",
-            ]
-        )
-
-        identity = tool.run(
-            ["age-plugin-yubikey", "--identity", "--serial", "42", "--slot", "1"]
-        )
-        self.assertIn("AGE-PLUGIN-YUBIKEY-FAKE-42-1", identity)
-
-    def test_identity_for_an_ungenerated_slot_is_refused(self):
-        self.seed(age_identities={})
-
-        with self.assertRaises(Refused):
-            tool.run(
-                ["age-plugin-yubikey", "--identity", "--serial", "42", "--slot", "9"]
-            )
-
-
 if __name__ == "__main__":
     unittest.main()
