@@ -74,8 +74,10 @@ class PIVScope(unittest.TestCase):
     def test_copy_to_piv_accepts_hardware_exposure(self):
         self.assertEqual(piv.check(self.target, self.schema)["serial"], "33205814")
         ceiling = plugin_ssh.verbs.describe({})["requires"]
-        self.assertIn({"pin": True}, ceiling["plan"])
-        self.assertIn({"pin": True}, ceiling["apply"])
+        for verb in ("plan", "apply", "proof-plan", "proof"):
+            self.assertIn({"pin": True}, ceiling[verb])
+            self.assertIn({"touch": True}, ceiling[verb])
+            self.assertIn({"card-present": True}, ceiling[verb])
 
     def test_copy_to_piv_proof_plan_does_not_prompt_before_import(self):
         target = {
@@ -1602,7 +1604,10 @@ class LandingPlan(Landing):
     def test_nothing_recorded_is_generative_and_needs_the_vault(self):
         planned = plugin_ssh.landing.landing_plan(self.request("plan"))
 
-        self.assertEqual(planned["requires"], ["vault-unlocked"])
+        self.assertEqual(
+            planned["requires"],
+            ["vault-unlocked", {"card-present": LANDING_DEVICE}, {"touch": 2}],
+        )
         self.assertEqual(
             [action["kind"] for action in planned["actions"]], ["generative"]
         )
@@ -1622,6 +1627,28 @@ class LandingPlan(Landing):
         planned = plugin_ssh.landing.landing_plan(self.request("plan"))
 
         self.assertEqual(planned, {"requires": ["vault-unlocked"], "actions": []})
+
+    def test_fido_proof_requires_presence_and_touch_only_after_enrollment(self):
+        self.assertEqual(self.run_verb("proof-plan"), {"requires": []})
+        with self.fake_sk_keygen():
+            self.run_verb("apply")
+        self.assertEqual(
+            self.run_verb("proof-plan")["requires"],
+            ["vault-unlocked", {"card-present": LANDING_DEVICE}, {"touch": 1}],
+        )
+
+    def test_touchless_signing_still_requires_touch_to_enroll(self):
+        self.schema["landings"][LANDING_NAME]["config"]["touchRequired"] = False
+        self.assertEqual(
+            self.run_verb("plan")["requires"],
+            ["vault-unlocked", {"card-present": LANDING_DEVICE}, {"touch": 1}],
+        )
+        with self.fake_sk_keygen():
+            self.run_verb("apply")
+        self.assertEqual(
+            self.run_verb("proof-plan")["requires"],
+            ["vault-unlocked", {"card-present": LANDING_DEVICE}],
+        )
 
     def test_recorded_noop_budgets_unlock_and_never_reenrolls(self):
         with self.fake_sk_keygen():

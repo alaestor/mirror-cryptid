@@ -158,6 +158,29 @@ def _check_public_payload(current: generations.Generation, recorded: dict) -> No
         )
 
 
+def _fido_requirements(scoped: dict[str, Any], *, enrolling: bool = False) -> list[Any]:
+    # OpenSSH handles the FIDO PIN itself. Enrollment requests presence even for
+    # a credential whose later signing operations do not require another touch.
+    needs: list[Any] = ["vault-unlocked", {"card-present": scoped["device"]}]
+    touches = int(enrolling) + int(scoped["touch_required"])
+    if touches:
+        needs.append({"touch": touches})
+    return needs
+
+
+def landing_proof_plan(request: dict[str, Any]) -> dict[str, Any]:
+    target = request["target"]
+    if target["attributes"]["recipe"] == piv.RECIPE:
+        return piv.landing_proof_plan(request)
+
+    scoped = check_landing_scope(target, request["schema"])
+    home = Home(Path(request["home"]["root"]))
+    current = generations.current(scope.public_artifact(home, target["name"]))
+    if _record(current) is None:
+        return {"requires": []}
+    return {"requires": _fido_requirements(scoped)}
+
+
 def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     """What `apply` would do. Like the lone credential's own `plan`, this reports the
     generative case whenever nothing is recorded yet -- there is no PIN-less read to check
@@ -187,7 +210,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         and (scope.secret_artifact(home, target["name"]) / pending.DIRECTORY).exists()
     ):
         return {
-            "requires": ["vault-unlocked"],
+            "requires": _fido_requirements(scoped),
             "actions": [
                 {
                     "kind": "derived",
@@ -198,7 +221,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     binding.resolve(scoped["serial"])
 
     return {
-        "requires": ["vault-unlocked"],
+        "requires": _fido_requirements(scoped, enrolling=True),
         "actions": [
             {
                 "kind": "generative",

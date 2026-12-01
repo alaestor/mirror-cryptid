@@ -9,7 +9,7 @@ from typing import Any
 from .. import artifact, generations, plugins
 from ..home import Home
 from ..manual import Command, Step, card_credential_recovery, generation_listing
-from . import group, landing, mint, piv, scope, sign, tool
+from . import group, landing, mint, scope, sign, tool
 from .constants import (
     APPLET,
     EXPOSURE,
@@ -37,27 +37,14 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
             "secret": [PRIVATE],
             "public": [PUBLIC],
         },
-        # `apply` is touchless for a lone credential (`ssh-keygen -t ed25519`, no `-sk`
         "requires": {
-            "plan": [
+            verb: [
                 "vault-unlocked",
                 {"pin": True},
                 {"touch": True},
                 {"card-present": True},
-            ],
-            "apply": [
-                "vault-unlocked",
-                {"pin": True},
-                {"touch": True},
-                {"card-present": True},
-            ],
-            "proof-plan": [
-                "vault-unlocked",
-                {"pin": True},
-                {"touch": True},
-                {"card-present": True},
-            ],
-            "proof": ["vault-unlocked"],
+            ]
+            for verb in ("plan", "apply", "proof-plan", "proof")
         },
         "applet": APPLET,
         "appletsByRecipe": {"copy-to-piv": "piv", "generate-on-card": "fido2"},
@@ -125,8 +112,8 @@ def proof_plan(request: dict[str, Any]) -> dict[str, Any]:
     target = request["target"]
     if target["kind"] == "groups":
         return {"requires": group.group_requirements(request, proof=True)}
-    if target["kind"] == "landings" and target["attributes"]["recipe"] == piv.RECIPE:
-        return piv.landing_proof_plan(request)
+    if target["kind"] == "landings":
+        return landing.landing_proof_plan(request)
     return {"requires": ["vault-unlocked"]}
 
 
