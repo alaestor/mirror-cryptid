@@ -32,6 +32,7 @@ FAILURES = (
     SchemaError,
     PluginError,
     Refused,
+    selftest.Failed,
     session.Refused,
     vault.VaultError,
     explain.Unexplainable,
@@ -501,10 +502,13 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
 
     interaction.preflight(budget)
 
-    if (
-        any(answer.is_generative or answer.is_destructive for answer in answers)
-        and not assume_yes
-    ):
+    consequential = any(
+        answer.is_generative or answer.is_destructive for answer in answers
+    )
+    if consequential:
+        selftest.require_pass()
+
+    if consequential and not assume_yes:
         if input(f"{consequence(answers, manifest, home)}; proceed? [y/N] ") not in (
             "y",
             "Y",

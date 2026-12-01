@@ -77,6 +77,10 @@ class Plugged(unittest.TestCase):
     plugin_type = "fake"
 
     def setUp(self):
+        # A fake-plugin test must not enumerate host readers through apply's selftest.
+        self.tool_checks = self.enterContext(
+            patch("cryptid.selftest.exercise", return_value=[])
+        )
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)

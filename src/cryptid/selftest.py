@@ -572,9 +572,20 @@ def run_checks(work: Path, only: str = "") -> list[Result]:
     return results
 
 
-def main() -> int:
+def exercise() -> list[Result]:
     with tempfile.TemporaryDirectory(prefix="cryptid-selftest.") as directory:
-        results = run_checks(Path(directory))
+        return run_checks(Path(directory))
+
+
+def require_pass() -> None:
+    failed = [result for result in exercise() if result.status is Status.FAIL]
+    if failed:
+        details = "; ".join(f"{result.name}: {result.detail}" for result in failed)
+        raise Failed(f"selftest failed; nothing was applied: {details}")
+
+
+def main() -> int:
+    results = exercise()
 
     width = max(len(result.name) for result in results)
     for result in results:

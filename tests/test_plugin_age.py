@@ -1168,6 +1168,7 @@ class Mechanism(Plugin):
             patch("cryptid.cli.open_vault") as vault,
             patch("cryptid.cli.vault.validate_lineage"),
             patch("cryptid.cli.refresh"),
+            patch("cryptid.selftest.exercise", return_value=[]),
         ):
             vault.return_value.status.return_value.is_open = True
             deferred = run(cli.run_apply, "alice/second", assume_yes=True)
@@ -1836,6 +1837,7 @@ class Landing(unittest.TestCase):
             patch.object(cli.Manifest, "read", return_value=model),
             patch.object(cli, "open_vault", return_value=container),
             patch.object(cli, "refresh"),
+            patch("cryptid.selftest.exercise", return_value=[]),
             patch.object(plugins, "call", side_effect=dispatch),
             patch.object(
                 plugins,

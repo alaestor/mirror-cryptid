@@ -15,7 +15,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from cryptid import cli, generations, plugins, recovery, roles, session, vault
+from cryptid import cli, generations, plugins, recovery, roles, selftest, session, vault
 from cryptid.home import Home
 from cryptid.manifest import Manifest, Target
 from cryptid.manual import Command, Step
@@ -516,6 +516,7 @@ class Pins(unittest.TestCase):
             patch.object(cli.Manifest, "read", return_value=model),
             patch.object(cli, "open_vault", return_value=self.vault),
             patch.object(cli, "refresh"),
+            patch.object(selftest, "exercise", return_value=[]),
             patch.object(plugins, "call", side_effect=dispatch),
             patch.object(plugins, "described", return_value=verbs.describe({})),
             patch.object(verbs, "_identifier", return_value="1"),
@@ -942,6 +943,33 @@ class Surface(Plugged):
         called = [call["verb"] for call in self.calls() if call["verb"] != "describe"]
 
         self.assertEqual(called[:4], ["plan", "plan", "apply", "apply"])
+        self.tool_checks.assert_not_called()
+
+    def test_generative_batch_runs_selftest_once_even_with_yes(self):
+        self.answers(actions=GENERATIVE)
+        self.tool_checks.return_value = [
+            selftest.Result("oct.card-list", selftest.Status.UNREACHABLE, "no token")
+        ]
+
+        code, _ = self.invoke("apply", "--yes", "alice/primary", "alice/laptop")
+
+        self.assertEqual(code, 0)
+        self.tool_checks.assert_called_once_with()
+        self.assertEqual([call["verb"] for call in self.calls()].count("apply"), 2)
+
+    def test_broken_toolchain_refuses_before_preparation_or_mutation(self):
+        self.answers(actions=GENERATIVE)
+        self.tool_checks.return_value = [
+            selftest.Result("sq.inspect", selftest.Status.FAIL, "missing fingerprint")
+        ]
+
+        with patch.object(session.Session, "prepare") as prepare:
+            code, _ = self.invoke("apply", "--yes", "alice/primary")
+
+        self.assertEqual(code, 1)
+        self.assertIn("sq.inspect: missing fingerprint", self.errors)
+        prepare.assert_not_called()
+        self.assertNotIn("apply", [call["verb"] for call in self.calls()])
 
     def test_partial_apply_refreshes_the_runbook_before_propagating_failure(self):
         self.answers(actions=DERIVED)
