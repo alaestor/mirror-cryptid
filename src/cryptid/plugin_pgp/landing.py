@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import artifact, generations
+from ..cards import CardLookupError, openpgp_ident
 from ..home import Home
 from ..manual import Command, Step
 from . import scope, tool
@@ -32,32 +33,10 @@ from .errors import Refused
 
 
 def resolve_identifier(serial: str) -> str:
-    """The `oct --card` ident for the token reporting this `serial`.
-
-    `oct list` never reports a serial at all -- `openpgp-card-tools`' own `ListCommand`
-    carries only idents (`nixpkgs#openpgp-card-tools.src`, `src/output/list.rs`), text or
-    JSON, with or without `--idents-only` -- so this asks `oct info` once per ident and
-    reads the serial out of the application ID it reports, printed space-separated as
-    `RID AID version manufacturer serial RFU`; the serial is the second-to-last group. A
-    YubiKey reports the same decimal digits as its USB serial, with leading zeroes in
-    the application ID. This was checked against two attached cards.
-
-    `--output-format` is a flag on `oct` itself, before the subcommand.
-    """
-    listing = json.loads(tool.oct("--output-format", "json", "list", "--idents-only"))
-
-    for ident in listing.get("idents", []):
-        info = json.loads(tool.oct("--output-format", "json", "info", "--card", ident))
-        groups = str(info.get("application_id", "")).split()
-
-        if (
-            len(groups) >= 2
-            and groups[-2].isdigit()
-            and str(int(groups[-2])) == str(serial)
-        ):
-            return ident
-
-    raise Refused(f"no oct card found with serial '{serial}'")
+    try:
+        return openpgp_ident(tool.oct, serial)
+    except CardLookupError as error:
+        raise Refused(str(error)) from error
 
 
 def status(identifier: str) -> dict[str, Any]:

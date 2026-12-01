@@ -1,9 +1,9 @@
 """Provisioning one applet: reset it from stock, then set every PIN-like value it."""
 
-import json
 from collections.abc import Callable
 from typing import Any
 
+from ..cards import CardLookupError, decimal_serial, openpgp_ident
 from . import tool
 from .constants import OPENPGP, PIV
 from .errors import Refused
@@ -83,46 +83,18 @@ def retry_summary(retries: dict) -> str:
 
 
 def resolve_identifier(applet: str, serial: str) -> str:
-    """The device identifier one applet's own tool wants, built from the schema's
-    `serial`.
-
-    `ykman`'s `--device` flag takes the serial directly. `oct`'s `--card` flag does not:
-    an OpenPGP card's AID embeds manufacturer, version, and serial together, so `oct`
-    names each card by its own `ident` string, not by the bare serial. `oct list` never
-    reports a serial at all -- its JSON is only `{"idents": [...]}`, bare strings -- so
-    this asks `oct info` once per ident and reads the serial out of the application ID it
-    reports, printed space-separated as `RID AID version manufacturer serial RFU`; the
-    serial is the second-to-last group, decimal digits with leading zeroes. Both
-    attached YubiKeys report the same digits as `ykman list --serials`, not a hex
-    integer. `--output-format` is a flag on `oct`
-    itself, before the subcommand (`oct --output-format json list`), not one `list`/
-    `info` accept on their own -- both confirmed against `openpgp-card-tools`' own
-    source, and against a live card (the hardware double), rather than `--help`, which
-    left the flag's placement genuinely ambiguous. `plugin_pgp.landing.resolve_identifier`
-    carries the same fix, written independently and confirmed to agree with it.
-    """
+    """The --device serial for ykman or the --card ident for oct."""
     if applet == PIV:
-        return serial
+        normalized = decimal_serial(serial)
+        if normalized is None:
+            raise Refused(f"invalid decimal card serial '{serial}'")
+        return normalized
 
     if applet == OPENPGP:
-        listing = json.loads(
-            tool.oct("--output-format", "json", "list", "--idents-only")
-        )
-
-        for ident in listing.get("idents", []):
-            info = json.loads(
-                tool.oct("--output-format", "json", "info", "--card", ident)
-            )
-            groups = str(info.get("application_id", "")).split()
-
-            if (
-                len(groups) >= 2
-                and groups[-2].isdigit()
-                and str(int(groups[-2])) == str(serial)
-            ):
-                return ident
-
-        raise Refused(f"no oct card found with serial '{serial}'")
+        try:
+            return openpgp_ident(tool.oct, serial)
+        except CardLookupError as error:
+            raise Refused(str(error)) from error
 
     raise Refused(f"'{applet}' has no known device identifier")
 

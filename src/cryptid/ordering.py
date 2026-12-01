@@ -1,5 +1,6 @@
 """Scheduling a resolved target list by (device, applet), so a multi-target invocation."""
 
+from .cards import decimal_serial
 from .home import Home
 from .manifest import Manifest, Target
 from .plugins import PluginError, applet
@@ -33,10 +34,7 @@ def physical_device(device: str, manifest: Manifest) -> tuple[str, str]:
     serial = manifest.data.get("devices", {}).get(device, {}).get("serial")
     if serial is None:
         return ("device", device)
-    serial = str(serial)
-    if serial.isascii() and serial.isdigit():
-        serial = serial.lstrip("0") or "0"
-    return ("serial", serial)
+    return ("serial", decimal_serial(serial) or str(serial))
 
 
 def physical_key(

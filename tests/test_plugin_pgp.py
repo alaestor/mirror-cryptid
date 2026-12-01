@@ -2119,7 +2119,8 @@ class Landing(LandingFixtures, Plugin):
     def test_resolve_identifier_matches_by_serial(self):
         with self.mock_oct({0: {}}):
             self.assertEqual(
-                plugin_pgp.landing.resolve_identifier(LANDING_SERIAL), LANDING_IDENT
+                plugin_pgp.landing.resolve_identifier(f"00{LANDING_SERIAL}"),
+                LANDING_IDENT,
             )
 
     def test_generation_refuses_unsupported_keyset_options_before_card_access(self):

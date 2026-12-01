@@ -179,7 +179,7 @@ let
       lib.concatLists (
         lib.mapAttrsToList (
           deviceName: landing:
-          if !(credentials ? ${credentialName}) || !(top.devices ? ${deviceName}) then
+          if !(credentials ? ${credentialName}) || !(devices ? ${deviceName}) then
             [ ]
           else
             let
@@ -187,7 +187,7 @@ let
             in
             map (resource: {
               owner = "${credentialName}/${deviceName}";
-              serial = normalizeSerial top.devices.${deviceName}.serial;
+              serial = devices.${deviceName}.serial;
               inherit resource;
             }) (composed.${credential.type}.landingResources { inherit landing credential; })
         ) perDevice
@@ -214,7 +214,11 @@ let
       }";
     }) resourceOwners;
 
-  # ykman accepts decimal serials with leading zeroes.
+  # Emit the same physical identity for collision checks and runtime consumers.
+  devices = lib.mapAttrs (
+    _: device: device // { serial = normalizeSerial device.serial; }
+  ) top.devices;
+
   normalizeSerial =
     serial:
     if
@@ -232,13 +236,13 @@ let
       device: declaration:
       map (applet: {
         owner = "${device}.${applet}";
-        serial = normalizeSerial declaration.serial;
+        inherit (declaration) serial;
         resource = [
           "provision"
           applet
         ];
       }) (lib.attrNames declaration.provision)
-    ) top.devices
+    ) devices
   );
 
   provisioningOwners = lib.groupBy (
@@ -346,7 +350,7 @@ let
       artifactType (lib.head top.outputs.${name}.inputs);
 
   # `materializedBy` and no per-applet secret list, only `provision.<applet>` blocks, and
-  provisionedDevices = lib.filterAttrs (_: device: device.provision != { }) top.devices;
+  provisionedDevices = lib.filterAttrs (_: device: device.provision != { }) devices;
 
   manifest =
     builtins.removeAttrs top [
@@ -354,6 +358,8 @@ let
       "_module"
     ]
     // {
+      inherit devices;
+
       credentials = lib.mapAttrs (
         name: credential:
         builtins.removeAttrs credential [
@@ -426,7 +432,7 @@ let
                 type = credentials.${credentialName}.type;
                 credential = credentialName;
                 device = deviceName;
-                serial = top.devices.${deviceName}.serial;
+                serial = devices.${deviceName}.serial;
                 inputs = composed.${credentials.${credentialName}.type}.landingInputs {
                   inherit
                     lib

@@ -56,6 +56,15 @@ let
     lib.optional (!outputs.sealed-revocation.derived) "age-encrypt is not marked derived"
     ++ lib.optional outputs.revoked-primary.derived "OpenPGP revocation is marked derived";
 
+  serialFailures = lib.optional (
+    [
+      generated.devices.yubikey-primary.serial
+      generated.deviceSecrets."yubikey-primary.piv".serial
+      generated.materializations.yubikey-primary.serial
+      generated.landings."alice/card-encrypt/yubikey-primary".serial
+    ] != lib.replicate 4 "12345678"
+  ) "device, provision, materialization and landing disagree on the canonical serial";
+
   originFailures =
     let
       pgpGenerated = evalSchema {
@@ -84,7 +93,7 @@ let
       !(pivImported.artifacts ? "alice/piv-sign.private")
     ) "PIV-imported credential lacks a vault private artifact";
 
-  failures = wronglyRefused ++ wronglyAccepted ++ originFailures ++ outputFailures;
+  failures = wronglyRefused ++ wronglyAccepted ++ originFailures ++ outputFailures ++ serialFailures;
 in
 if failures == [ ] then
   "${toString (lib.length accepted)} accepted, ${toString (lib.length refused)} refused"

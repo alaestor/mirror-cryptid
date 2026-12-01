@@ -8,7 +8,7 @@
   devices.yubikey-primary = {
     # The hardware double's own, so this fixture is applicable and not merely
     # evaluable: a landing is scoped to one physical token, which needs a serial.
-    serial = "12345678";
+    serial = "0012345678";
     provision.piv = {
       # Producers rather than prompts: the applet has to exist before anything can be
       # landed on it, and a fixture that stops to ask cannot be swept.

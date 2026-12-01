@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import generations, plugins, roles
+from ..cards import decimal_serial
 from ..home import Home, Refused as LayoutRefused, payload_filename
 from ..manual import Command, Step, generation_listing
 from . import pending, provision, scope, tool
@@ -74,7 +75,7 @@ def _applets_for_serial(schema: dict[str, Any], serial: str) -> tuple[str, ...]:
     from the request's schema) falls back to every applet family this plugin knows,
     rather than refusing a check core's own precheck is entitled to make."""
     for device in schema.get("devices", {}).values():
-        if str(device.get("serial")) == str(serial):
+        if decimal_serial(device.get("serial")) == serial:
             provisioned = tuple(device.get("provision", {}))
             return provisioned or APPLETS
 
@@ -100,16 +101,16 @@ def _piv_state(serial: str) -> str:
     except Refused:
         return "unable-to-look"
 
-    serials = {line.strip() for line in listing.splitlines() if line.strip()}
+    serials = {decimal_serial(line.strip()) for line in listing.splitlines()}
     return "present" if serial in serials else "absent"
 
 
 def card_present(request: dict[str, Any]) -> dict[str, Any]:
     """The tri-state settled: `present` / `absent` / `unable-to-look` for the."""
-    serial = request["target"]["attributes"].get("serial")
+    serial = decimal_serial(request["target"]["attributes"].get("serial"))
 
-    if not serial:
-        raise Refused("card-present needs a serial to check")
+    if serial is None:
+        raise Refused("card-present needs a decimal serial to check")
 
     checks = {OPENPGP: _openpgp_state, PIV: _piv_state}
     states = [

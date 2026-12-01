@@ -51,8 +51,21 @@ class Binding(unittest.TestCase):
             patch.object(binding, "paths", return_value=["pcsc://slot0"]),
             patch.object(binding, "pcsc_serial", return_value="12345678") as read,
         ):
-            self.assertEqual(binding.resolve("12345678"), "pcsc://slot0")
+            self.assertEqual(binding.resolve("0012345678"), "pcsc://slot0")
         read.assert_called_once_with("pcsc://slot0")
+
+    def test_missing_pcsc_serial_is_not_a_string_identity(self):
+        reader = MagicMock()
+        with (
+            patch("ykman.pcsc.list_readers", return_value=[reader]),
+            patch("ykman.pcsc.ScardYubiKeyDevice"),
+            patch("ykman.pcsc.ScardSmartCardConnection"),
+            patch(
+                "yubikit.support.read_info", return_value=SimpleNamespace(serial=None)
+            ),
+            self.assertRaisesRegex(Refused, "does not report a serial"),
+        ):
+            binding.pcsc_serial("pcsc://slot0")
 
 
 class HidBinding(unittest.TestCase):

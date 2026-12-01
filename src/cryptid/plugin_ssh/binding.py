@@ -2,6 +2,7 @@
 
 import re
 
+from ..cards import decimal_serial
 from . import tool
 from .errors import Refused
 
@@ -48,7 +49,10 @@ def pcsc_serial(path: str) -> str:
     reader = list_readers()[int(path.removeprefix("pcsc://slot"))]
     device = ScardYubiKeyDevice(reader)
     with ScardSmartCardConnection(reader.createConnection()) as connection:
-        return str(read_info(connection, device.pid).serial)
+        serial = read_info(connection, device.pid).serial
+    if serial is None:
+        raise Refused("the selected FIDO authenticator does not report a serial")
+    return str(serial)
 
 
 def resolve(serial: str) -> str:
@@ -62,7 +66,8 @@ def resolve(serial: str) -> str:
             )
         path = attached[0]
         actual = pcsc_serial(path) if path.startswith("pcsc:") else hid_serial(path)
-        if actual != serial:
+        observed = decimal_serial(actual)
+        if observed is None or observed != decimal_serial(serial):
             raise Refused(
                 f"attached FIDO authenticator reports serial {actual!r}, not declared {serial!r}"
             )

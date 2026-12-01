@@ -197,12 +197,16 @@ class CardPresent(unittest.TestCase):
         self.assertEqual(answer["state"], "unable-to-look")
 
     def test_present_when_ykman_serials_names_it(self):
-        schema = {"devices": {"d": {"serial": "1", "provision": {"piv": {}}}}}
+        schema = {"devices": {"d": {"serial": "001", "provision": {"piv": {}}}}}
 
-        with patch.object(tool, "ykman", return_value="1\n"):
-            answer = verbs.card_present(self.request(serial="1", schema=schema))
+        with (
+            patch.object(tool, "ykman", return_value="1\n"),
+            patch.object(provision, "resolve_identifier") as lookup_oct,
+        ):
+            answer = verbs.card_present(self.request(serial=1, schema=schema))
 
         self.assertEqual(answer["state"], "present")
+        lookup_oct.assert_not_called()
 
     def test_absent_when_ykman_serials_names_something_else(self):
         schema = {"devices": {"d": {"serial": "1", "provision": {"piv": {}}}}}
@@ -284,7 +288,7 @@ class Provision(unittest.TestCase):
         self.assertIn("destructive piv applet reset", piv[0]["summary"])
 
     def test_resolve_identifier_is_the_serial_itself_for_piv(self):
-        self.assertEqual(provision.resolve_identifier("piv", "123456"), "123456")
+        self.assertEqual(provision.resolve_identifier("piv", "00123456"), "123456")
 
     def test_resolve_identifier_matches_an_oct_card_by_serial(self):
         # `list --idents-only` names idents only, never a serial (`oct`'s own JSON
@@ -295,7 +299,20 @@ class Provision(unittest.TestCase):
         info = json.dumps({"application_id": "D276000124 01 0304 0006 33205814 0000"})
 
         with patch.object(tool, "oct", side_effect=[listing, info]):
-            self.assertEqual(provision.resolve_identifier("openpgp", "33205814"), ident)
+            self.assertEqual(
+                provision.resolve_identifier("openpgp", "0033205814"), ident
+            )
+
+    def test_resolve_identifier_refuses_an_ambiguous_openpgp_serial(self):
+        listing = json.dumps({"idents": ["reader-a", "reader-b"]})
+        first = json.dumps({"application_id": "D276000124 01 0304 0006 1234 0000"})
+        second = json.dumps({"application_id": "D276000124 01 0304 0006 001234 0000"})
+
+        with (
+            patch.object(tool, "oct", side_effect=[listing, first, second]),
+            self.assertRaisesRegex(Refused, "multiple oct cards"),
+        ):
+            provision.resolve_identifier("openpgp", "1234")
 
     def test_resolve_identifier_refuses_an_unmatched_serial(self):
         listing = json.dumps({"idents": []})

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import generations
+from ..cards import decimal_serial
 from ..home import Home
 from ..manual import Step, generation_listing
 from . import scope, tool
@@ -157,10 +158,11 @@ def _challenge(scoped: dict[str, str], pin: str, line: str) -> tuple[bool, str]:
     ):
         return False, "the recorded public key is not ECDSA P-256"
 
+    serial = decimal_serial(scoped["serial"])
     matches = [
         device
         for device, info in list_all_devices((SmartCardConnection,))
-        if str(info.serial) == str(scoped["serial"])
+        if serial is not None and decimal_serial(info.serial) == serial
     ]
     if len(matches) != 1:
         return (
