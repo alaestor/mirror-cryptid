@@ -615,28 +615,28 @@ class Proof(Plugin):
         # Unlike the case above, this one was never going to be minted here: the landing
         # holds the identity and proves it. `failed` would make a bare `cryptid proof`
         # permanently red on any schema that lands an identity on a token.
-        answered = plugin_age.verbs.proof(
-            {
-                "target": {
-                    "kind": "credentials",
-                    "name": "alice/laptop-age",
-                    "attributes": {
-                        "class": "secret",
-                        "policy": {"maxExposure": "hardware"},
-                    },
+        request = {
+            "target": {
+                "kind": "credentials",
+                "name": "alice/laptop-age",
+                "attributes": {
+                    "class": "secret",
+                    "policy": {"maxExposure": "hardware"},
                 },
-                "home": {"root": str(self.root)},
-                "schema": {
-                    "landings": {
-                        "alice/laptop-age/token": {
-                            "credential": "alice/laptop-age",
-                            "recipe": "generate-on-card",
-                        }
+            },
+            "home": {"root": str(self.root)},
+            "schema": {
+                "landings": {
+                    "alice/laptop-age/token": {
+                        "credential": "alice/laptop-age",
+                        "recipe": "generate-on-card",
                     }
-                },
-            }
-        )
+                }
+            },
+        }
 
+        self.assertEqual(plugin_age.verbs.proof_plan(request), {"requires": []})
+        answered = plugin_age.verbs.proof(request)
         self.assertEqual(answered["result"], "not-applicable")
         self.assertIn("its landing", answered["reason"])
 

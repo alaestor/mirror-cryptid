@@ -930,6 +930,21 @@ class Reconciliation(Plugin):
         self.assertIsNone(self.public())
         self.assertIsNotNone(self.secret())
 
+    def test_failed_selftest_leaves_the_private_half_unmodified(self):
+        minted = self.secret()
+        with (
+            patch.object(
+                plugin_ssh.scope,
+                "gate",
+                side_effect=plugin_ssh.errors.Refused("selftest failed"),
+            ),
+            self.assertRaisesRegex(plugin_ssh.errors.Refused, "selftest failed"),
+        ):
+            self.run_verb("apply", f"{TARGET}.public")
+
+        self.assertEqual(self.secret(), minted)
+        self.assertIsNone(self.public())
+
 
 @unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
 class Probe(Plugin):

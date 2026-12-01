@@ -188,6 +188,9 @@ def _recover_public(
     """Complete a pair whose private generation committed before its public one."""
     private = orphan.path / PRIVATE
 
+    with tempfile.TemporaryDirectory(prefix="cryptid-ssh.") as scratch:
+        scope.gate(Path(scratch))
+
     with generations.stage(
         public, written=orphan.written, operation=orphan.metadata().operation
     ) as staged_public:

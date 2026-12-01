@@ -101,7 +101,7 @@ def recipe(request: dict) -> dict:
         *retry_steps,
         Step(
             "Rotate each role with confirmed current authentication",
-            "For oct, fd 3 contains the current role value and fd 4 its confirmed replacement, supplied through private pipes recreated before each invocation. For ykman, omit secret flags and answer its current, replacement, and confirmation prompts through stdin. Save candidates before the first change; record each confirmed role before proceeding. After an uncertain result stop and inspect rather than spending retries. Store confirmed role=value lines literally in secrets.env inside the vault, never as shell assignments to execute.",
+            "For oct, fd 3 contains the current role value and fd 4 its confirmed replacement, supplied through private pipes recreated before each invocation. For ykman, omit secret flags and answer its prompts on the terminal. If using a pipe, confirm the replacement before sending it: ykman skips interactive confirmation on piped input. Save candidates before the first change; record each confirmed role before proceeding. After an uncertain result stop and inspect rather than spending retries. Store confirmed role=value lines literally in secrets.env inside the vault, never as shell assignments to execute.",
             tuple(commands),
         ),
     )

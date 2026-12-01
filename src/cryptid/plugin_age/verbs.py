@@ -142,6 +142,12 @@ def proof_plan(request: dict[str, Any]) -> dict[str, Any]:
         return {"requires": group.group_requirements(request, proof=True)}
     if target["kind"] == "outputs":
         return {"requires": mechanism.proof_requirements(request)}
+    if (
+        target["kind"] == "credentials"
+        and artifact.generated_landing(request.get("schema", {}), target["name"])
+        is not None
+    ):
+        return {"requires": []}
     return {"requires": ["vault-unlocked"]}
 
 
