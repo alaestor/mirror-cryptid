@@ -9,6 +9,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from cryptid import generations
 from cryptid.home import Refused
@@ -143,6 +144,47 @@ class AtomicCommit(Store):
             self.assertTrue(staging.path.name.endswith(generations.STAGING))
 
         self.assertEqual(len(generations.read(self.artifact)), 1)
+
+    def test_retry_ignores_and_preserves_a_crashed_attempt(self):
+        written = "20250714T093000"
+        abandoned = self.artifact / f"{written}@1.staging"
+        abandoned.mkdir(parents=True)
+        (abandoned / "payload").write_text("unpublished")
+
+        published = self.build(written)
+
+        self.assertEqual(published.number, 1)
+        self.assertEqual(generations.read(self.artifact), [published])
+        self.assertEqual((abandoned / "payload").read_text(), "unpublished")
+
+    def test_sync_failure_before_rename_does_not_publish(self):
+        with (
+            patch.object(generations, "_sync", side_effect=OSError("writeback failed")),
+            self.assertRaisesRegex(OSError, "writeback failed"),
+        ):
+            self.build("20250714T093000")
+
+        self.assertFalse(self.artifact.exists())
+
+    def test_sync_failure_after_rename_reports_visible_generation(self):
+        sync = generations._sync
+
+        def fail_parent(path: Path):
+            if path == self.artifact:
+                raise OSError("writeback failed")
+            sync(path)
+
+        with (
+            patch.object(generations, "_sync", side_effect=fail_parent),
+            self.assertRaisesRegex(
+                Refused, "published .* could not confirm its durability"
+            ),
+        ):
+            self.build("20250714T093000", "retained")
+
+        self.assertEqual(
+            generations.current(self.artifact).primary().read_text(), "retained"
+        )
 
     def test_committing_never_overwrites_a_predecessor(self):
         self.build("20250714T093000")

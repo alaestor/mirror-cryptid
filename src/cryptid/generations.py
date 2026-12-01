@@ -1,7 +1,9 @@
 """Generations: the directory is the record."""
 
+import os
 import re
 import shutil
+import tempfile
 import uuid
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -79,7 +81,7 @@ class Metadata:
         return cls(**fields)
 
 
-@dataclass(frozen=True, order=True)
+@dataclass(frozen=True)
 class Generation:
     """One immutable physical identity of a logical name."""
 
@@ -195,33 +197,64 @@ def orphaned(secret: Path, public: Path) -> Generation | None:
     return secret_generation
 
 
+def _sync(path: Path) -> None:
+    descriptor = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def _sync_tree(directory: Path) -> None:
+    for entry in directory.iterdir():
+        if entry.is_symlink():
+            raise Refused("generation payloads must not contain symbolic links")
+        if entry.is_dir():
+            entry.chmod(0o700)
+            _sync_tree(entry)
+        elif entry.is_file():
+            entry.chmod(0o600)
+            _sync(entry)
+        else:
+            raise Refused("generation payloads must contain only files and directories")
+    _sync(directory)
+
+
 @dataclass
 class Staging:
-    """A generation being built. It becomes real, or it leaves nothing behind."""
+    """A generation being built beside its publication directory."""
 
     path: Path
     written: str
     number: int
     metadata: Metadata
+    created_ancestors: tuple[Path, ...] = ()
     generation: Generation | None = None
 
     def commit(self) -> Generation:
-        (self.path / METADATA).write_text(self.metadata.render())
-        for entry in self.path.rglob("*"):
-            if entry.is_symlink():
-                raise Refused("generation payloads must not contain symbolic links")
-            entry.chmod(0o700 if entry.is_dir() else 0o600)
-
         destination = self.path.with_name(f"{self.written}@{self.number}")
         if destination.exists():
             raise Refused(f"{destination.name} already exists; nothing was overwritten")
 
-        # A rename within one directory is the atomic step: until it runs, the app home
-        self.path.rename(destination)
+        with (self.path / METADATA).open("x") as stream:
+            stream.write(self.metadata.render())
+        _sync_tree(self.path)
 
+        # Rename publishes atomically. Sync the directory entry and any new ancestors
+        # before returning success, so a caller can safely retire the prior generation.
+        self.path.rename(destination)
         self.generation = Generation(
             written=self.written, number=self.number, path=destination
         )
+        try:
+            _sync(destination.parent)
+            for ancestor in self.created_ancestors:
+                _sync(ancestor.parent)
+        except OSError as error:
+            raise Refused(
+                f"published {destination} but could not confirm its durability: {error}; "
+                "inspect the generation before retrying"
+            ) from error
         return self.generation
 
 
@@ -240,33 +273,39 @@ def stage(
     """
     written = now() if written is None else written
     number = next_number(artifact)
-    staging = Staging(
-        path=artifact / f"{written}@{number}{STAGING}",
-        written=written,
-        number=number,
-        metadata=Metadata(created=written, operation=operation)
-        if metadata is None
-        else metadata,
-    )
-
-    # `mkdir(parents=True)` may create ancestors that did not exist before this call —
-    # `artifact` itself, on a plugin's first-ever generation. Failure has to leave exactly
-    created_ancestors: list[Path] = []
-    ancestor = staging.path.parent
+    missing: list[Path] = []
+    ancestor = artifact
     while not ancestor.exists():
-        created_ancestors.append(ancestor)
+        missing.append(ancestor)
         ancestor = ancestor.parent
 
-    for ancestor in reversed(created_ancestors):
-        ancestor.mkdir(mode=0o700)
-    staging.path.mkdir(mode=0o700)
+    created_ancestors: list[Path] = []
+    path = None
     try:
+        for ancestor in reversed(missing):
+            ancestor.mkdir(mode=0o700)
+            created_ancestors.append(ancestor)
+        path = Path(
+            tempfile.mkdtemp(
+                prefix=f"{written}@{number}.", suffix=STAGING, dir=artifact
+            )
+        )
+        staging = Staging(
+            path=path,
+            written=written,
+            number=number,
+            metadata=Metadata(created=written, operation=operation)
+            if metadata is None
+            else metadata,
+            created_ancestors=tuple(reversed(created_ancestors)),
+        )
         yield staging
         if staging.generation is None:
             staging.commit()
     except BaseException:
-        shutil.rmtree(staging.path, ignore_errors=True)
-        for ancestor in created_ancestors:
+        if path is not None:
+            shutil.rmtree(path, ignore_errors=True)
+        for ancestor in reversed(created_ancestors):
             try:
                 ancestor.rmdir()
             except OSError:

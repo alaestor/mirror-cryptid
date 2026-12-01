@@ -23,7 +23,7 @@ from test_plugin_pgp import GROUP_MEMBERS, TARGET, Plugin, group_schema, have_sq
 # `apply` writes into the `.staging` name it renames from. That suffix is cryptid's
 # atomic-commit mechanism rather than a step in the procedure, which is exactly why the
 # printed sequence does not have it (plugin_pgp.mint.prospective).
-GENERATION = re.compile(r"\d{8}T\d{6}@\d+(\.staging)?")
+GENERATION = re.compile(r"\d{8}T\d{6}@\d+(?:\.[a-z0-9_]+\.staging)?")
 
 # What a recovery instruction is allowed to be. Not a lint — the point is that every command
 # in the document is a tool with a manual page, reachable by its ordinary name, rather than

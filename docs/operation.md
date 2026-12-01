@@ -66,8 +66,10 @@ from the preserved private material without minting another key. Legacy pairs wi
 operation identities are matched by timestamp only when that second is unambiguous
 in both histories.
 
-Publication uses an atomic directory rename. It does not promise power-loss durability
-through filesystem synchronization. Keep independent recovery copies.
+Cryptid syncs each generation's contents and publication directory before reporting
+success. If sync fails after the rename, inspect the visible generation before
+retrying. Unpublished staging directories left by an interruption do not block a
+retry. Keep independent recovery copies.
 
 ## Interrupted applet provisioning
 
