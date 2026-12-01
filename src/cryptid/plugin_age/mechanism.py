@@ -9,7 +9,7 @@ from .. import artifact, generations
 from ..home import Home
 from ..manifest import Manifest
 from ..manual import Command, Step, generation_listing
-from . import tool
+from . import landing, terminal, tool
 from .constants import IDENTITY, INPUTS, SEALED
 from .errors import Refused
 
@@ -123,7 +123,7 @@ def mechanism_plan(request: dict[str, Any]) -> dict[str, Any]:
         return {"requires": [], "actions": []}
 
     return {
-        "requires": ["vault-unlocked"],
+        "requires": proof_requirements(request),
         "actions": [
             {
                 "kind": "generative",
@@ -172,7 +172,7 @@ def mechanism_apply(request: dict[str, Any]) -> dict[str, Any]:
             ["age", "-R", str(recipients_file), "-o", str(sealed), str(material_file)]
         )
 
-        proved, reason, opened_with = _proof(sealed, home, schema, config)
+        proved, reason, opened_with = _proof(sealed, home, request)
         if not proved:
             raise Refused(f"sealed blob failed its own proof: {reason}")
 
@@ -264,26 +264,49 @@ def _candidates(schema: dict[str, Any], recipients_name: str) -> list[str]:
             artifact.credential_name(member["name"])
             for member in groups[recipients_name]["members"]
         ]
-    elif recipients_name.endswith(".public"):
-        names = [artifact.credential_name(recipients_name)]
     else:
-        names = []
+        names = [recipients_name.removesuffix(".public")]
 
-    return [name for name in names if credentials.get(name, {}).get("type") == "age"]
+    return [
+        name
+        for name in names
+        if credentials.get(name, {}).get("type") == "age"
+        and credentials[name].get("policy", {}).get("maxExposure") != "host-resident"
+    ]
 
 
-def _proof(
-    sealed: Path, home: Home, schema: dict[str, Any], config: dict[str, Any]
-) -> tuple[bool, str, str]:
-    """Decrypt `sealed` with the cheapest openable candidate, compare against `material`.
+def _proof_candidates(
+    request: dict[str, Any],
+) -> tuple[list[str], dict[str, Any] | None]:
+    """Prefer software identities; otherwise use one declared card without retries.
 
-    Try vault-minted identities before card-generated ones to avoid an unnecessary
-    touch. Policy does not tell us which one was minted where.
+    Planning and proof use the same choice. Never fall back to an unbudgeted PIN or
+    touch if software proof fails.
     """
-    candidates = sorted(
-        _candidates(schema, config["recipients"]),
-        key=lambda name: artifact.generated_landing(schema, name) is not None,
+    schema = request["schema"]
+    names = _candidates(schema, request["target"]["attributes"]["config"]["recipients"])
+    origins = {name: artifact.generated_landing(schema, name) for name in names}
+    software = [name for name, origin in origins.items() if origin is None]
+    if software or not origins:
+        return software, None
+
+    name, origin = next(iter(origins.items()))
+    scoped = landing.check_landing_scope(
+        {"name": origin, "attributes": schema["landings"][origin]}, schema
     )
+    return [name], scoped
+
+
+def proof_requirements(request: dict[str, Any]) -> list[Any]:
+    _, scoped = _proof_candidates(request)
+    return ["vault-unlocked"] if scoped is None else landing.proof_requirements(scoped)
+
+
+def _proof(sealed: Path, home: Home, request: dict[str, Any]) -> tuple[bool, str, str]:
+    """Decrypt the ciphertext with a planned recipient and compare it to the material."""
+    schema = request["schema"]
+    config = request["target"]["attributes"]["config"]
+    candidates, scoped = _proof_candidates(request)
 
     if not candidates:
         return (
@@ -306,19 +329,24 @@ def _proof(
         if identity is None or not (identity.path / IDENTITY).is_file():
             continue
 
+        identity_file = identity.path / IDENTITY
         try:
-            plaintext = tool.run(
-                [
-                    "age",
-                    "-d",
-                    "-i",
-                    str(identity.path / IDENTITY),
-                    "-o",
-                    "-",
-                    str(sealed),
-                ]
-            )
-        except Refused:
+            if scoped is not None:
+                pin = (
+                    None
+                    if scoped["pin_policy"] == "never"
+                    else landing._secret(request, scoped["device"], "pin")
+                )
+                plaintext = terminal.decrypt(
+                    str(identity_file), sealed.read_bytes(), pin, scoped["serial"]
+                )
+            else:
+                plaintext = tool.run(
+                    ["age", "-d", "-i", str(identity_file), "-o", "-", str(sealed)]
+                )
+        except Refused as error:
+            if scoped is not None:
+                return False, f"'{name}' could not decrypt: {error}", ""
             continue
 
         if plaintext == expected:
@@ -331,8 +359,6 @@ def mechanism_proof(request: dict[str, Any]) -> dict[str, Any]:
     """Prove the sealed blob by decrypt-and-compare, cheapest openable recipient first,
     naming which one opened it."""
     target = request["target"]
-    attributes = target["attributes"]
-    config = attributes["config"]
     schema = request["schema"]
     home = Home(Path(request["home"]["root"]))
 
@@ -344,7 +370,7 @@ def mechanism_proof(request: dict[str, Any]) -> dict[str, Any]:
             "reason": f"'{target['name']}' has not been sealed yet; there is nothing to prove",
         }
 
-    proved, reason, opened_with = _proof(current.path / SEALED, home, schema, config)
+    proved, reason, opened_with = _proof(current.path / SEALED, home, request)
 
     if proved:
         return {"result": "proved", "reason": f"{reason}, opened with '{opened_with}'"}

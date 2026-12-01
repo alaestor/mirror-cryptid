@@ -139,6 +139,8 @@ def proof_plan(request: dict[str, Any]) -> dict[str, Any]:
         }
     if target["kind"] == "groups":
         return {"requires": group.group_requirements(request, proof=True)}
+    if target["kind"] == "outputs":
+        return {"requires": mechanism.proof_requirements(request)}
     return {"requires": ["vault-unlocked"]}
 
 

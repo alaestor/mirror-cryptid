@@ -1154,8 +1154,7 @@ class Mechanism(Plugin):
         self.assertEqual(answered["result"], "proved")
         self.assertIn("alice/primary", answered["reason"])
 
-    def test_proof_uses_origin_for_order_and_landing_identity_location(self):
-        self.run_verb("apply", "sealed")
+    def test_proof_prefers_software_and_budgets_a_hardware_only_recipient(self):
         self.schema["credentials"]["alice/card"] = {
             **credential(),
             "policy": {"maxExposure": "hardware", "rotationCadence": "1y"},
@@ -1164,6 +1163,9 @@ class Mechanism(Plugin):
             "alice/card/token": {
                 "credential": "alice/card",
                 "recipe": "generate-on-card",
+                "device": "test-token",
+                "serial": "123456",
+                "config": {"slot": "82", "pinPolicy": "once", "touchPolicy": "always"},
                 "artifacts": {
                     "secret": {"class": "secret"},
                     "public": {"class": "public"},
@@ -1174,17 +1176,53 @@ class Mechanism(Plugin):
         landing = self.home.artifact("secret", "age", "alice/card/token")
         landing.parent.mkdir(parents=True, exist_ok=True)
         shutil.copytree(source, landing, symlinks=True)
+        public = self.home.artifact("public", "age", "alice/card/token")
+        public.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copytree(self.home.artifact("public", "age", "alice/primary"), public)
         self.schema["groups"]["recipients"]["members"].insert(
             0, {"name": "alice/card.public"}
         )
 
-        vault_first = self.run_verb("proof", "sealed")
-        self.assertIn("alice/primary", vault_first["reason"])
+        with patch("cryptid.plugin_age.terminal.decrypt") as decrypt:
+            self.assertEqual(
+                self.run_verb("plan", "sealed")["requires"], ["vault-unlocked"]
+            )
+            self.run_verb("apply", "sealed")
+            vault_first = self.run_verb("proof", "sealed")
+            self.assertIn("alice/primary", vault_first["reason"])
+            decrypt.assert_not_called()
 
-        self.schema["groups"]["recipients"]["members"] = [{"name": "alice/card.public"}]
-        landing_only = self.run_verb("proof", "sealed")
-        self.assertEqual(landing_only["result"], "proved")
-        self.assertIn("alice/card", landing_only["reason"])
+            self.schema["outputs"]["sealed"]["config"]["recipients"] = (
+                "alice/card.public"
+            )
+            needs = [
+                "vault-unlocked",
+                {"card-present": "test-token"},
+                {"pin": "test-token.piv.pin"},
+                {"touch": 1},
+            ]
+            self.assertEqual(self.run_verb("proof-plan", "sealed")["requires"], needs)
+
+            self.assertEqual(self.run_verb("plan", "sealed")["requires"], needs)
+            # Use the copied software key to stand in for a card decrypting the ciphertext.
+            decrypt.side_effect = lambda identity, ciphertext, _pin, _serial: tool.run(
+                ["age", "-d", "-i", identity], stdin=ciphertext
+            )
+            for verb in ("apply", "proof"):
+                request = self.request(verb, "sealed")
+                with tempfile.TemporaryFile() as pin:
+                    pin.write(b"654321")
+                    pin.seek(0)
+                    request["secrets"] = {
+                        "pin:test-token.piv.pin": os.dup(pin.fileno())
+                    }
+                    answer = plugin_age.verbs.VERBS[verb](request)
+                if verb == "proof":
+                    self.assertEqual(answer["result"], "proved")
+                    self.assertIn("alice/card", answer["reason"])
+                identity, _, supplied_pin, serial = decrypt.call_args.args
+                self.assertTrue(Path(identity).is_relative_to(landing))
+                self.assertEqual((supplied_pin, serial), ("654321", "123456"))
 
     def test_proof_fails_cleanly_when_no_recipient_is_age_typed(self):
         self.run_verb("apply", "sealed")
