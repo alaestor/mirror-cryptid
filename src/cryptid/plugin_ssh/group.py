@@ -101,6 +101,7 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     attributes = target["attributes"]
     home = Home(Path(request["home"]["root"]))
     members = member_names(attributes["members"])
+    promised = set(request.get("promised", []))
 
     try:
         content = merged_text(member_lines(home, members, request["schema"]))
@@ -111,7 +112,9 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
                 member_lines(home, [member], request["schema"])
             except NotReady:
                 missing.append(member)
-        if missing and set(missing) <= set(request.get("promised", [])):
+        if missing and all(
+            artifact.promised_side(promised, member, "public") for member in missing
+        ):
             return {
                 "requires": group_requirements(request),
                 "actions": [
@@ -135,6 +138,9 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
 
     if (
         current is not None
+        and not any(
+            artifact.promised_side(promised, member, "public") for member in members
+        )
         and (current.path / attributes["output"]).is_file()
         and (current.path / attributes["output"]).read_text() == content
     ):

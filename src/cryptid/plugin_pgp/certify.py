@@ -108,10 +108,13 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
 
     current = generations.current(outputs.box(home, target))
     wanted = _wanted(home, config, userids)
+    promised = request.get("promised", [])
 
     if (
         current is not None
         and wanted is not None
+        and not artifact.promised_side(promised, config["material"], "public")
+        and not artifact.promised_side(promised, config["certifier"], "private")
         and (current.path / CERTIFICATION).is_file()
         and outputs.recorded(current) == wanted
     ):

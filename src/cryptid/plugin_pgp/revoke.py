@@ -5,7 +5,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import generations
+from .. import artifact, generations
 from ..home import Home
 from ..manual import Command, Step, generation_listing
 from . import outputs, tool
@@ -41,6 +41,9 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     if (
         current is not None
         and wanted is not None
+        and not artifact.promised_side(
+            request.get("promised", []), config["material"], "private"
+        )
         and (current.path / REVOCATION).is_file()
         and outputs.recorded(current) == wanted
     ):

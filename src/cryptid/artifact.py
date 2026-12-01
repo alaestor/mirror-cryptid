@@ -1,5 +1,6 @@
 """Resolve which declaration produces credential material."""
 
+from collections.abc import Collection
 from typing import Any
 
 
@@ -9,6 +10,12 @@ def credential_name(name: str) -> str:
         if name.endswith(suffix):
             return name.removesuffix(suffix)
     return name
+
+
+def promised_side(promised: Collection[str], selector: str, side: str) -> bool:
+    """Whether an earlier plan may change this credential's named side."""
+    name = credential_name(selector)
+    return name in promised or f"{name}.{side}" in promised
 
 
 def generated_landing(schema: dict[str, Any], credential: str) -> str | None:

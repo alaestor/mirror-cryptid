@@ -1423,6 +1423,17 @@ class Mechanism(Plugin):
         )
         self.assertEqual(recorded["material"], self.material().name)
 
+    def test_plan_does_not_skip_revocation_if_material_will_change(self):
+        self.run_verb("apply", "revoked")
+        self.assertEqual(self.run_verb("plan", "revoked")["actions"], [])
+        request = self.request("plan", "revoked")
+        for selector in ("alice/primary", "alice/primary.private"):
+            with self.subTest(selector=selector):
+                request["promised"] = [selector]
+                self.assertEqual(
+                    plugin_pgp.verbs.plan(request)["requires"], ["vault-unlocked"]
+                )
+
     def test_a_re_apply_with_no_change_commits_nothing(self):
         first = self.run_verb("apply", "revoked")
         self.assertEqual(first["actions"][0]["kind"], "generative")
@@ -1671,6 +1682,17 @@ class Certify(Plugin):
                 ).name,
             },
         )
+
+    def test_plan_does_not_skip_certification_if_either_input_will_change(self):
+        self.run_verb("apply", "agent-certified")
+        self.assertEqual(self.run_verb("plan", "agent-certified")["actions"], [])
+        request = self.request("plan", "agent-certified")
+        for selector in (f"{DELEGATE}.public", f"{CERTIFIER}.private"):
+            with self.subTest(selector=selector):
+                request["promised"] = [selector]
+                self.assertEqual(
+                    plugin_pgp.verbs.plan(request)["requires"], ["vault-unlocked"]
+                )
 
     def test_a_re_apply_with_no_change_commits_nothing(self):
         self.run_verb("apply", "agent-certified")

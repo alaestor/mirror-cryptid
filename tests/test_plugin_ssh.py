@@ -1262,6 +1262,18 @@ class Group(Plugin):
 
         self.assertEqual(self.merged().name, first)
 
+    def test_plan_does_not_skip_a_group_whose_member_will_change(self):
+        self.mint_members()
+        self.run_verb("apply", "builders")
+        self.assertEqual(self.run_verb("plan", "builders")["actions"], [])
+        request = self.request("plan", "builders")
+        for selector in (GROUP_MEMBERS[0], f"{GROUP_MEMBERS[0]}.public"):
+            with self.subTest(selector=selector):
+                request["promised"] = [selector]
+                self.assertEqual(
+                    plugin_ssh.verbs.plan(request)["actions"][0]["kind"], "derived"
+                )
+
     def test_membership_change_makes_the_file_stale_and_apply_re_derives_it(self):
         self.mint_members()
         self.run_verb("apply", "builders")
