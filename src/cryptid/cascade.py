@@ -1,8 +1,8 @@
 """`cascade`: the downstream closure `apply` re-derives alongside what was named."""
 
-from . import artifact, generations
+from . import artifact, generations, ordering
 from .home import Home
-from .manifest import Manifest, Target
+from .manifest import Manifest, SchemaError, Target
 
 
 def _producer(name: str, manifest: Manifest) -> set[str]:
@@ -36,7 +36,7 @@ def produced(target: Target, manifest: Manifest) -> set[str]:
     return {target.name}
 
 
-def dependencies(target: Target, manifest: Manifest) -> set[str]:
+def dependencies(target: Target, manifest: Manifest, home: Home) -> set[str]:
     """Declared artifacts that must precede `target` in one apply batch."""
     attributes = target.attributes
     if target.kind == "groups":
@@ -44,11 +44,18 @@ def dependencies(target: Target, manifest: Manifest) -> set[str]:
             *(_producer(member["name"], manifest) for member in attributes["members"])
         )
     if target.kind == "landings":
-        device_secrets = {
-            name
-            for name, secret in manifest.data.get("deviceSecrets", {}).items()
-            if secret.get("device") == attributes.get("device")
-        }
+        device_secrets = set()
+        if device := attributes.get("device"):
+            physical = ordering.physical_device(device, manifest)
+            scoped = ordering.key(target, home)
+            # Third-party plugins that don't declare an applet retain the conservative
+            # dependency on every provisioned applet on the same device.
+            device_secrets = {
+                name
+                for name, secret in manifest.data.get("deviceSecrets", {}).items()
+                if ordering.physical_device(secret["device"], manifest) == physical
+                and (scoped is None or secret.get("applet") == scoped[1])
+            }
         sources = {attributes["credential"], *attributes.get("inputs", [])}
         producers = set().union(*(_producer(source, manifest) for source in sources))
         return (producers - {target.name}) | device_secrets | {attributes["credential"]}
@@ -64,27 +71,36 @@ def dependencies(target: Target, manifest: Manifest) -> set[str]:
     return set()
 
 
-def scheduled(targets: tuple[Target, ...], manifest: Manifest) -> tuple[Target, ...]:
-    """Stable topological order over the declared dependencies present in `targets`."""
-    remaining = list(targets)
+def scheduled(
+    targets: tuple[Target, ...], manifest: Manifest, home: Home
+) -> tuple[Target, ...]:
+    """Stable dependency order, staying on the current applet when useful work is ready."""
+    remaining = list(ordering.by_applet(targets, manifest, home))
     included = {target.name for target in targets}
+    pending = {
+        target.name: dependencies(target, manifest, home) & included
+        for target in targets
+    }
+    scopes = {
+        target.name: ordering.physical_key(target, manifest, home) for target in targets
+    }
     emitted: list[Target] = []
     seen: set[str] = set()
+    current = None
 
     while remaining:
-        ready = [
-            target
-            for target in remaining
-            if not (dependencies(target, manifest) & included) - seen
-        ]
+        ready = [target for target in remaining if not pending[target.name] - seen]
         if not ready:
-            # Schema validation owns cycle diagnostics. Preserve deterministic dispatch so
-            emitted.extend(remaining)
-            break
-        for target in ready:
-            remaining.remove(target)
-            emitted.append(target)
-            seen.add(target.name)
+            blocked = ", ".join(target.name for target in remaining)
+            raise SchemaError(f"cannot schedule apply dependency cycle: {blocked}")
+        target = next(
+            (entry for entry in ready if current and scopes[entry.name] == current),
+            ready[0],
+        )
+        remaining.remove(target)
+        emitted.append(target)
+        seen.add(target.name)
+        current = scopes[target.name]
 
     return tuple(emitted)
 
@@ -124,7 +140,7 @@ def downstream(
             elif target.kind == "outputs":
                 inputs = set(target.attributes["inputs"])
             else:
-                inputs = dependencies(target, manifest)
+                inputs = dependencies(target, manifest, home)
             if not inputs & available:
                 continue
             if target.kind == "materializations" and home.vault_is_open:

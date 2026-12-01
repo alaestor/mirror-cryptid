@@ -1,10 +1,13 @@
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from cryptid import cascade, generations, roles
+from cryptid import cascade, generations, roles, plugins
 from cryptid.home import Home
-from cryptid.manifest import Manifest
+from cryptid.manifest import Manifest, SchemaError
+from cryptid.plugin_age.verbs import describe as describe_age
+from cryptid.plugin_ssh.verbs import describe as describe_ssh
 
 
 class Scheduling(unittest.TestCase):
@@ -26,7 +29,7 @@ class Scheduling(unittest.TestCase):
         )
         targets = tuple(manifest.resolve(name) for name in ("key/token", "key.private"))
         self.assertEqual(
-            [target.name for target in cascade.scheduled(targets, manifest)],
+            [target.name for target in cascade.scheduled(targets, manifest, self.home)],
             ["key.private", "key/token"],
         )
 
@@ -55,7 +58,7 @@ class Scheduling(unittest.TestCase):
             manifest.resolve(name) for name in ("a-child/token", "z-primary/token")
         )
         self.assertEqual(
-            [target.name for target in cascade.scheduled(targets, manifest)],
+            [target.name for target in cascade.scheduled(targets, manifest, self.home)],
             ["z-primary/token", "a-child/token"],
         )
 
@@ -152,7 +155,7 @@ class Scheduling(unittest.TestCase):
         targets = (manifest.resolve("sealed"), manifest.resolve("alice/key"))
 
         self.assertEqual(
-            [target.name for target in cascade.scheduled(targets, manifest)],
+            [target.name for target in cascade.scheduled(targets, manifest, self.home)],
             ["alice/key", "sealed"],
         )
 
@@ -194,7 +197,7 @@ class Scheduling(unittest.TestCase):
         resolved = cascade.downstream((piv,), manifest, self.home)
         self.assertEqual([target.name for target in resolved], ["daily.piv", "daily"])
         self.assertEqual(
-            cascade.scheduled(tuple(reversed(resolved)), manifest), resolved
+            cascade.scheduled(tuple(reversed(resolved)), manifest, self.home), resolved
         )
 
     def test_group_follows_an_explicit_public_artifact_selector(self):
@@ -215,7 +218,7 @@ class Scheduling(unittest.TestCase):
         )
 
         self.assertEqual(
-            [target.name for target in cascade.scheduled(targets, manifest)],
+            [target.name for target in cascade.scheduled(targets, manifest, self.home)],
             ["alice/key.public", "recipients"],
         )
 
@@ -249,7 +252,7 @@ class Scheduling(unittest.TestCase):
             for name in ("alice/key", "operators", "alice/key/token")
         )
 
-        ordered = cascade.scheduled(targets, manifest)
+        ordered = cascade.scheduled(targets, manifest, self.home)
 
         self.assertEqual(
             [target.name for target in ordered],
@@ -289,7 +292,7 @@ class Scheduling(unittest.TestCase):
             manifest.resolve(name) for name in ("sealed", "recipients", "alice/key")
         )
 
-        ordered = cascade.scheduled(targets, manifest)
+        ordered = cascade.scheduled(targets, manifest, self.home)
 
         self.assertEqual(
             [target.name for target in ordered],
@@ -324,7 +327,7 @@ class Scheduling(unittest.TestCase):
             )
         )
 
-        ordered = cascade.scheduled(targets, manifest)
+        ordered = cascade.scheduled(targets, manifest, self.home)
 
         self.assertEqual(
             [target.name for target in ordered],
@@ -361,12 +364,70 @@ class Scheduling(unittest.TestCase):
             for name in ("alice/key/token", "token", "token.piv", "alice/key")
         )
 
-        ordered = cascade.scheduled(targets, manifest)
+        with patch.object(plugins, "described", return_value=describe_age({})):
+            ordered = cascade.scheduled(targets, manifest, self.home)
+
+        names = [target.name for target in ordered]
+        self.assertLess(names.index("token.piv"), names.index("token"))
+        self.assertLess(names.index("token.piv"), names.index("alice/key/token"))
+        self.assertLess(names.index("alice/key"), names.index("alice/key/token"))
+
+    def test_a_ready_landing_stays_with_provisioning_for_its_own_physical_applet(self):
+        declaration = Manifest(
+            {
+                "devices": {"token": {"serial": "000123"}, "alias": {"serial": "123"}},
+                "deviceSecrets": {
+                    "token.piv": {
+                        "type": "yubikey",
+                        "device": "token",
+                        "applet": "piv",
+                    },
+                    "token.fido2": {
+                        "type": "yubikey",
+                        "device": "token",
+                        "applet": "fido2",
+                    },
+                },
+                "landings": {
+                    "ca/alias": {
+                        "type": "ssh",
+                        "credential": "ca",
+                        "device": "alias",
+                        "recipe": "copy-to-piv",
+                    },
+                    "login/token": {
+                        "type": "ssh",
+                        "credential": "login",
+                        "device": "token",
+                        "recipe": "generate-on-card",
+                    },
+                },
+            }
+        )
+        names = ("ca/alias", "token.fido2", "token.piv", "login/token")
+        targets = tuple(declaration.resolve(name) for name in names)
+
+        with patch.object(plugins, "described", return_value=describe_ssh({})):
+            ordered = cascade.scheduled(targets, declaration, self.home)
 
         self.assertEqual(
             [target.name for target in ordered],
-            ["token.piv", "alice/key", "alice/key/token", "token"],
+            ["token.piv", "ca/alias", "token.fido2", "login/token"],
         )
+
+    def test_a_cycle_is_refused_without_dispatching_its_members(self):
+        declaration = Manifest(
+            {
+                "groups": {
+                    "left": {"materializedBy": "ssh", "members": [{"name": "right"}]},
+                    "right": {"materializedBy": "ssh", "members": [{"name": "left"}]},
+                }
+            }
+        )
+        targets = tuple(declaration.resolve(name) for name in ("left", "right"))
+
+        with self.assertRaisesRegex(SchemaError, "dependency cycle: left, right"):
+            cascade.scheduled(targets, declaration, self.home)
 
 
 if __name__ == "__main__":

@@ -15,6 +15,7 @@ class ByApplet(Plugged):
     def setUp(self):
         super().setUp()
         self.home = self.fake_home()
+        self.manifest = manifest.Manifest({})
         plugins.described.cache_clear()
         self.addCleanup(plugins.described.cache_clear)
 
@@ -35,7 +36,9 @@ class ByApplet(Plugged):
         one = target("alice/one")
         two = target("alice/two")
 
-        self.assertEqual(ordering.by_applet((one, two), self.home), (one, two))
+        self.assertEqual(
+            ordering.by_applet((one, two), self.manifest, self.home), (one, two)
+        )
 
     def test_a_deviceSecrets_target_is_keyed_by_its_own_attributes(self):
         secret = self.deviceSecret(
@@ -84,7 +87,7 @@ class ByApplet(Plugged):
             self.assertEqual(ordering.key(piv, self.home), ("token", "piv"))
             self.assertEqual(ordering.key(fido, self.home), ("token", "fido2"))
             self.assertEqual(
-                ordering.by_applet((piv, fido, provision), self.home),
+                ordering.by_applet((piv, fido, provision), self.manifest, self.home),
                 (piv, provision, fido),
             )
             declaration = manifest.Manifest(
@@ -120,7 +123,7 @@ class ByApplet(Plugged):
         )
 
         ordered = ordering.by_applet(
-            (age_landing_one, pgp_secret, age_landing_two), self.home
+            (age_landing_one, pgp_secret, age_landing_two), self.manifest, self.home
         )
 
         self.assertEqual(ordered, (age_landing_one, age_landing_two, pgp_secret))
@@ -131,7 +134,9 @@ class ByApplet(Plugged):
         )
         piv_secret = self.deviceSecret("yubikey-primary.piv", "yubikey-primary", "piv")
 
-        ordered = ordering.by_applet((openpgp_secret, piv_secret), self.home)
+        ordered = ordering.by_applet(
+            (openpgp_secret, piv_secret), self.manifest, self.home
+        )
 
         self.assertEqual(ordered, (openpgp_secret, piv_secret))
 
@@ -145,10 +150,36 @@ class ByApplet(Plugged):
         )
         unrelated = target("bob/laptop")
 
-        ordered = ordering.by_applet((landing_one, unrelated, landing_two), self.home)
+        ordered = ordering.by_applet(
+            (landing_one, unrelated, landing_two), self.manifest, self.home
+        )
 
         # `landing_two` is pulled forward beside `landing_one`, ahead of where it stood
         # -- `unrelated` is not itself a member of that group, so it is shifted later as
         # a consequence, but its position *relative to any other distinct key* (there is
         # only the one here) is never touched.
         self.assertEqual(ordered, (landing_one, landing_two, unrelated))
+
+    def test_grouping_and_endangerment_include_aliases_of_the_same_token(self):
+        self.answers(applet="piv")
+        reset = self.deviceSecret("original.piv", "original", "piv")
+        unrelated = self.deviceSecret("alias.openpgp", "alias", "openpgp")
+        landing = self.landing("key/alias", "key", "alias")
+        declaration = manifest.Manifest(
+            {
+                "devices": {
+                    "original": {"serial": "00123"},
+                    "alias": {"serial": "123"},
+                },
+                "landings": {
+                    landing.name: {**landing.attributes, "type": landing.type}
+                },
+            }
+        )
+
+        self.assertEqual(
+            ordering.by_applet((reset, unrelated, landing), declaration, self.home),
+            (reset, landing, unrelated),
+        )
+        self.assertEqual(endangered.by(reset, declaration, self.home), ("key",))
+        self.assertEqual(endangered.by(unrelated, declaration, self.home), ())

@@ -518,7 +518,14 @@ class Pins(unittest.TestCase):
             patch.object(cli, "refresh"),
             patch.object(selftest, "exercise", return_value=[]),
             patch.object(plugins, "call", side_effect=dispatch),
-            patch.object(plugins, "described", return_value=verbs.describe({})),
+            patch.object(
+                plugins,
+                "described",
+                side_effect=lambda kind, _: {
+                    **verbs.describe({}),
+                    **({"applet": "openpgp"} if kind == "fake" else {}),
+                },
+            ),
             patch.object(verbs, "_identifier", return_value="1"),
             patch.object(
                 provision, "rotation_commands", side_effect=rotate

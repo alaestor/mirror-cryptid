@@ -342,7 +342,7 @@ def planned(
     deferred: set[str] = set()
     for target in targets:
         waiting = (
-            cascade.dependencies(target, manifest) & deferred
+            cascade.dependencies(target, manifest, home) & deferred
             if target.kind == "outputs" and target.attributes.get("derived")
             else set()
         )
@@ -376,7 +376,7 @@ def run_plan(home: Home, targets: list[str], print_commands: bool = False) -> in
     manifest = Manifest.read(home)
     start = manifest.resolve_all(targets)
     resolved = cascade.scheduled(
-        ordering.by_applet(cascade.downstream(start, manifest, home), home), manifest
+        cascade.downstream(start, manifest, home), manifest, home
     )
     print_cascade(start, resolved)
 
@@ -476,7 +476,7 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     print_scope(manifest, targets)
     start = manifest.resolve_all(targets)
     resolved = cascade.scheduled(
-        ordering.by_applet(cascade.downstream(start, manifest, home), home), manifest
+        cascade.downstream(start, manifest, home), manifest, home
     )
     print_cascade(start, resolved)
 
@@ -637,7 +637,7 @@ def run_proof(home: Home, targets: list[str]) -> int:
     """
     manifest = Manifest.read(home)
     resolved = ordering.by_applet(
-        proof.walk(whole_schema(manifest, targets), manifest), home
+        proof.walk(whole_schema(manifest, targets), manifest), manifest, home
     )
 
     answers = [plugins.ask("proof-plan", target, manifest, home) for target in resolved]

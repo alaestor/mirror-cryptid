@@ -1,8 +1,8 @@
 """Which declared credentials a destructive step would take with it."""
 
+from . import ordering
 from .home import Home
 from .manifest import Manifest, Target
-from .plugins import PluginError, applet
 
 
 def by(target: Target, manifest: Manifest, home: Home) -> tuple[str, ...]:
@@ -11,28 +11,19 @@ def by(target: Target, manifest: Manifest, home: Home) -> tuple[str, ...]:
 
     Only the selected applet is endangered; other applets on the same token survive.
     """
-    device = target.attributes.get("device")
-    landing = target.attributes.get("applet")
-
-    if not device or not landing:
+    if target.kind != "deviceSecrets":
+        return ()
+    scope = ordering.physical_key(target, manifest, home)
+    if scope is None:
         return ()
 
     endangered = []
 
-    for entry in sorted(
-        manifest.data.get("landings", {}).values(),
-        key=lambda entry: entry["credential"],
+    for name, entry in sorted(
+        manifest.data.get("landings", {}).items(),
+        key=lambda pair: pair[1]["credential"],
     ):
-        if entry.get("device") != device:
-            continue
-
-        try:
-            where = applet(entry["type"], home, entry.get("recipe"))
-        except (PluginError, KeyError):
-            # A credential whose plugin cannot be asked is not a reason to abandon the
-            continue
-
-        if where != landing:
+        if ordering.physical_key(manifest.resolve(name), manifest, home) != scope:
             continue
 
         slot = entry.get("config", {}).get("slot")
