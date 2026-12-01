@@ -2132,6 +2132,55 @@ class Landing(LandingFixtures, Plugin):
         self.assertTrue(certificate.is_file())
         self.assertEqual(certificate.read_text(), "certificate material")
 
+    def test_generate_refuses_fixed_sibling_policy_without_local_opt_in(self):
+        self.open_vault()
+        sibling = self.schema["landings"]["alice/card-decrypt/yubikey-primary"]
+        sibling["config"]["touchPolicy"] = "Fixed"
+        for verb in ("plan", "apply"):
+            with (
+                self.subTest(verb=verb),
+                self.mock_oct({0: {}}),
+                patch.object(plugin_pgp.tool, "run_fd_paths") as mutate,
+                self.assertRaisesRegex(
+                    plugin_pgp.errors.Refused, "card-decrypt.*allowIrreversible"
+                ),
+            ):
+                self.run_verb(verb, "alice/primary/yubikey-primary")
+            mutate.assert_not_called()
+
+    def test_generate_refuses_unverified_sibling_policy_without_publishing(self):
+        name = "alice/primary/yubikey-primary"
+        secrets, _ = plugins.deliver(
+            {
+                f"pin:{LANDING_DEVICE}.openpgp.admin": b"12345678",
+                f"pin:{LANDING_DEVICE}.openpgp.user": b"123456",
+            }
+        )
+        after = {
+            "signature_key": landing_slot("primary", "Cached"),
+            "decryption_key": landing_slot("sibling", "Off"),
+        }
+
+        def mutate(argv, _secrets):
+            if "generate" in argv:
+                Path(argv[argv.index("--output") + 1]).write_text("certificate")
+
+        with (
+            self.mock_oct({0: {}, 1: after, 2: after}),
+            patch.object(plugin_pgp.tool, "run_fd_paths", side_effect=mutate),
+            patch.object(
+                plugin_pgp.landing, "landing_proof", return_value={"result": "proved"}
+            ),
+            self.assertRaisesRegex(
+                plugin_pgp.errors.Refused,
+                "encryption touch policy.*nothing was recorded",
+            ),
+        ):
+            self.run_verb("apply", name, secrets)
+        self.assertIsNone(
+            generations.current(plugin_pgp.scope.public_artifact(self.home, name))
+        )
+
     def test_apply_warns_the_slot_already_mutated_when_generate_leaves_no_key(self):
         # `oct admin generate` is a real hardware mutation that cannot be undone by a
         # retry -- if the card still reports nothing afterwards, the `Refused` has to say
@@ -2464,10 +2513,11 @@ class Landing(LandingFixtures, Plugin):
                 f"pin:{LANDING_DEVICE}.openpgp.user": b"123456",
             }
         )
-        after = {"authentication_key": landing_slot(fingerprint)}
+        before_touch = {"authentication_key": landing_slot(fingerprint, "On")}
+        after = {"authentication_key": landing_slot(fingerprint, "Off")}
 
         with (
-            self.mock_oct({0: {}, 1: after, 2: after}),
+            self.mock_oct({0: {}, 1: before_touch, 2: before_touch, 3: after}),
             self.mock_sq(fingerprint),
             patch.object(plugin_pgp.tool, "run") as run,
             patch.object(
@@ -2507,6 +2557,7 @@ class Landing(LandingFixtures, Plugin):
             ).read_text()
         )
         self.assertEqual(record["fingerprint"], fingerprint)
+        self.assertEqual(record["touch_policy"], "Off")
 
     def test_a_copy_to_card_slot_already_matching_is_a_noop(self):
         self.declare_copy_to_card()

@@ -155,8 +155,18 @@ def check_landing_scope(
             credential["config"].get("certifiedBy") or ""
         )
         or None,
-        "touch_policy": attributes["config"]["touchPolicy"],
+        "touch_policy": _touch_policy(target["name"], attributes["config"]),
     }
+
+
+def _touch_policy(name: str, config: dict[str, Any]) -> str:
+    policy = config["touchPolicy"]
+    if policy == "Fixed" and config.get("allowIrreversible") is not True:
+        raise Refused(
+            f"'{name}' requires config.allowIrreversible = true for Fixed touch policy; "
+            "relaxing this policy requires deleting the private key"
+        )
+    return policy
 
 
 def keyset_members(schema: dict[str, Any], primary: str, device: str) -> dict[str, str]:
@@ -196,7 +206,7 @@ def keyset_touch_policies(
     """Touch policy for every landing minted by the primary's keyset action."""
     policies = {}
     credentials = schema.get("credentials", {})
-    for landing in schema.get("landings", {}).values():
+    for name, landing in schema.get("landings", {}).items():
         if (
             landing["type"] != "pgp"
             or landing["device"] != device
@@ -217,7 +227,7 @@ def keyset_touch_policies(
         ):
             continue
 
-        policies[credential["purpose"]] = landing["config"]["touchPolicy"]
+        policies[credential["purpose"]] = _touch_policy(name, landing["config"])
 
     return policies
 
@@ -576,6 +586,10 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
         "box": scope.public_artifact(home, target["name"]),
         "include_dec": include_dec,
         "include_aut": include_aut,
+        "touch_policies": keyset_touch_policies(
+            schema, scoped["credential"], scoped["device"]
+        )
+        | {scoped["purpose"]: scoped["touch_policy"]},
     }
 
 
@@ -741,6 +755,37 @@ def _pin(request: dict[str, Any], device: str, role: str) -> str:
         return stream.read().decode()
 
 
+def _set_touch_policies(
+    identifier: str,
+    policies: dict[str, str],
+    fingerprints: dict[str, str],
+    admin_pin: str,
+) -> dict[str, Any]:
+    """Set declared policies and verify every affected slot before publishing."""
+    try:
+        for purpose, policy in policies.items():
+            tool.run_fd_paths(
+                touch_command(identifier, PURPOSE_TOUCH_SLOT[purpose], policy),
+                {"{admin}": admin_pin},
+            )
+        observed = status(identifier)
+        for purpose, policy in policies.items():
+            slot = observed.get(PURPOSE_SLOT[purpose][0]) or {}
+            if slot.get("fingerprint") != fingerprints[purpose]:
+                raise Refused(f"unexpected {purpose} fingerprint on readback")
+            if slot.get("touch_policy") != policy:
+                raise Refused(
+                    f"{purpose} touch policy is {slot.get('touch_policy')!r}, "
+                    f"expected {policy!r}"
+                )
+    except Refused as error:
+        raise Refused(
+            f"could not set and verify touch policies on {identifier}: {error}. "
+            "Key material on the device has already changed; nothing was recorded"
+        ) from error
+    return observed
+
+
 def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
     """Land the key, or adopt/no-op per `_decide`; card writes are destructive."""
     decision = _decide(request)
@@ -822,15 +867,15 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             observed_after = status(decision["identifier"])
             slot = observed_after.get(slot_key) or {}
 
-            if slot.get("fingerprint") is None:
+            if slot.get("fingerprint") != decision["fingerprint"]:
                 raise Refused(
-                    f"oct admin import ran, but {decision['identifier']} still reports "
-                    f"no {scoped['purpose']} key; nothing was recorded. The slot's key "
+                    f"oct admin import ran, but {decision['identifier']} did not report "
+                    f"the expected {scoped['purpose']} key; nothing was recorded. The slot's key "
                     "material was already imported onto the device -- this cannot be "
                     "undone by cryptid, only by re-provisioning the slot"
                 )
 
-            # `staged.commit()`, inside the same stage the import itself ran in, so a
+            # Prove the new key before imposing a potentially irreversible policy.
             proved = landing_proof(request)
 
             if proved["result"] != "proved":
@@ -841,6 +886,13 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                     "cannot be undone by cryptid, only by re-provisioning the slot"
                 )
 
+            observed = _set_touch_policies(
+                decision["identifier"],
+                {scoped["purpose"]: scoped["touch_policy"]},
+                {scoped["purpose"]: decision["fingerprint"]},
+                admin_pin,
+            )
+            slot = observed[slot_key]
             (staged.path / LANDING_RECORD).write_text(
                 json.dumps(
                     {
@@ -849,15 +901,6 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                         "touch_policy": slot.get("touch_policy"),
                     }
                 )
-            )
-
-            tool.run_fd_paths(
-                touch_command(
-                    decision["identifier"],
-                    PURPOSE_TOUCH_SLOT[scoped["purpose"]],
-                    scoped["touch_policy"],
-                ),
-                {"{admin}": admin_pin},
             )
 
             committed = staged.commit()
@@ -896,15 +939,18 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         tool.run_fd_paths(argv, {"{admin}": admin_pin, "{user}": user_pin})
 
         observed_after = status(decision["identifier"])
-        slot = observed_after.get(slot_key) or {}
-
-        if slot.get("fingerprint") is None:
-            raise Refused(
-                f"oct admin generate ran, but {decision['identifier']} still reports no "
-                f"{scoped['purpose']} key; nothing was recorded. The slot's key material "
-                "was already generated on the device -- this cannot be undone by "
-                "cryptid, only by re-provisioning the slot"
-            )
+        policies = decision["touch_policies"]
+        fingerprints = {}
+        for purpose in policies:
+            slot = observed_after.get(PURPOSE_SLOT[purpose][0]) or {}
+            fingerprint = slot.get("fingerprint")
+            if not fingerprint:
+                raise Refused(
+                    f"oct admin generate ran, but {decision['identifier']} still reports "
+                    f"no {purpose} key; nothing was recorded. Key material on the "
+                    "device may already have changed and cannot be undone by cryptid"
+                )
+            fingerprints[purpose] = fingerprint
 
         # PIN to spend reconstructing a certificate live the way `landing_proof`'s own
         # `oct pubkey` readback does below -- so this landing's box needs its own
@@ -921,17 +967,10 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 "by cryptid, only by re-provisioning the slot"
             )
 
-        for purpose, policy in keyset_touch_policies(
-            request["schema"], scoped["credential"], device
-        ).items():
-            tool.run_fd_paths(
-                touch_command(
-                    decision["identifier"], PURPOSE_TOUCH_SLOT[purpose], policy
-                ),
-                {"{admin}": admin_pin},
-            )
-
-        slot = status(decision["identifier"]).get(slot_key) or {}
+        observed = _set_touch_policies(
+            decision["identifier"], policies, fingerprints, admin_pin
+        )
+        slot = observed[slot_key]
         (staged.path / LANDING_RECORD).write_text(
             json.dumps(
                 {
