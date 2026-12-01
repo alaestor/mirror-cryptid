@@ -37,7 +37,9 @@
         composed = config.cryptid.official-plugins ++ config.cryptid.thirdparty-plugins;
         allNamed = composed ++ config.cryptid.device-plugins;
         names = map pluginName allNamed;
-        duplicated = lib.unique (lib.subtractLists (lib.unique names) names);
+        duplicated = lib.attrNames (
+          lib.filterAttrs (_: entries: lib.length entries > 1) (lib.groupBy lib.id names)
+        );
       in
       {
         options.cryptid.official-plugins = lib.mkOption {

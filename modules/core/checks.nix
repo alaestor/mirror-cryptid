@@ -65,6 +65,48 @@ top@{ inputs, ... }:
         touch $out
       '';
 
+      checks.plugin-names =
+        let
+          declarations = (import ./schema.nix { inherit config lib; }).config.perSystem;
+          plugin = name: pkgs.hello.overrideAttrs { pname = "cryptid-plugin-${name}"; };
+          evaluate =
+            official: thirdparty: device:
+            let
+              evaluated = lib.evalModules {
+                modules = [
+                  declarations
+                  {
+                    config.cryptid = {
+                      official-plugins = [ (plugin official) ];
+                      thirdparty-plugins = [ (plugin thirdparty) ];
+                      device-plugins = [ (plugin device) ];
+                    };
+                  }
+                ];
+              };
+            in
+            map (option: (builtins.tryEval (lib.length evaluated.config.cryptid.${option})).success) [
+              "pluginPackages"
+              "devicePluginPackages"
+            ];
+        in
+        assert
+          evaluate "official" "thirdparty" "device" == [
+            true
+            true
+          ];
+        assert
+          evaluate "duplicate" "duplicate" "device" == [
+            false
+            false
+          ];
+        assert
+          evaluate "official" "duplicate" "duplicate" == [
+            false
+            false
+          ];
+        pkgs.runCommandLocal "check-plugin-names" { } "touch $out";
+
       checks.schema =
         let
           corpus = import ../../tests/schema {
