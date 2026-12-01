@@ -1,6 +1,15 @@
 # Configuration
 
-The app home defaults to `$CRYPTID_HOME`, then `$XDG_STATE_HOME/cryptid`, then `~/.local/state/cryptid`. Use `--home` when operating a different home. Put the declaration in `schema/default.nix` below that directory.
+The app home defaults to `$CRYPTID_HOME`, then `$XDG_STATE_HOME/cryptid`, then `~/.local/state/cryptid`. Use `--home` when operating a different home. It holds the vault, generated artifacts, and recovery instructions.
+
+Cryptid reads `schema/default.nix` in the app home unless you set
+`CRYPTID_SCHEMA` or pass `--schema FILE`. The flag takes precedence over the
+environment variable. A flake can generate the schema separately and point
+Cryptid at it without moving or replacing the app home:
+
+```sh
+cryptid --home /var/lib/cryptid --schema /etc/cryptid/system.nix plan alice/primary
+```
 
 This declaration creates an offline PGP certification key:
 

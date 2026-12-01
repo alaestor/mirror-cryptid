@@ -67,6 +67,17 @@ class Layout(unittest.TestCase):
         self.assertFalse(self.home.private.exists())
         self.assertFalse(self.home.vault_is_open)
 
+    def test_create_does_not_write_to_an_external_schema_location(self):
+        selected = self.root / "config" / "generated.nix"
+        home = Home(self.root / "other-state", schema_path=selected)
+
+        home.create()
+
+        self.assertEqual(home.schema_file, selected)
+        self.assertTrue(home.public.is_dir())
+        self.assertFalse(home.schema.exists())
+        self.assertFalse(selected.parent.exists())
+
     def test_class_picks_the_tree_and_type_picks_the_box(self):
         self.open_vault()
 

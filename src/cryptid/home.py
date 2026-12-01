@@ -60,11 +60,20 @@ class Home:
     """An app home directory. The ISO's is one possible root, never the only one."""
 
     root: Path
+    schema_path: Path | None = None
 
     @property
     def schema(self) -> Path:
-        """The schema is a directory so a plugin can colocate a fragment later."""
+        """The default schema directory, owned by the app home."""
         return self.root / "schema"
+
+    @property
+    def schema_file(self) -> Path:
+        return (
+            self.schema_path
+            if self.schema_path is not None
+            else self.schema / "default.nix"
+        )
 
     @property
     def public(self) -> Path:
@@ -85,7 +94,8 @@ class Home:
 
     def create(self) -> None:
         """Create what exists with the vault closed. `private/` arrives with the vault."""
-        self.schema.mkdir(parents=True, exist_ok=True)
+        if self.schema_path is None:
+            self.schema.mkdir(parents=True, exist_ok=True)
         self.public.mkdir(parents=True, exist_ok=True)
 
     def tree(self, artifact_class: str) -> Path:

@@ -15,7 +15,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from cryptid import manifest
+from cryptid import cli, manifest
 from cryptid.home import Home
 
 FALLBACK = {
@@ -227,7 +227,7 @@ class Evaluation(unittest.TestCase):
 
         self.home = Home(self.root / "home")
         self.home.create()
-        (self.home.schema / manifest.SCHEMA).write_text("{ schemaVersion = 1; }")
+        self.home.schema_file.write_text("{ schemaVersion = 1; }")
 
         self.calls: list[list[str]] = []
         patcher = patch.dict(
@@ -250,8 +250,25 @@ class Evaluation(unittest.TestCase):
         argv = self.calls[0]
         self.assertEqual(argv[0], "nix-instantiate")
         self.assertIn("--argstr", argv)
-        self.assertIn(str((self.home.schema / manifest.SCHEMA).resolve()), argv)
+        self.assertIn(str(self.home.schema_file.resolve()), argv)
         self.assertEqual(read.provider, "age-tarball")
+
+    def test_cli_selects_an_external_schema_independently_of_home(self):
+        explicit = self.root / "flake-output" / "system.nix"
+        configured = self.root / "config" / "cryptid.nix"
+        args = ["--home", str(self.home.root)]
+        with (
+            patch.dict(os.environ, {"CRYPTID_SCHEMA": str(configured)}),
+            patch("cryptid.cli.run_plan", return_value=0) as plan,
+        ):
+            self.assertEqual(cli.main([*args, "plan", "alice/primary"]), 0)
+            self.assertEqual(plan.call_args.args[0].schema_file, configured)
+            self.assertEqual(
+                cli.main([*args, "--schema", str(explicit), "plan", "alice/primary"]), 0
+            )
+            home = plan.call_args.args[0]
+            self.assertEqual(home.schema_file, explicit)
+            self.assertEqual(home.root, self.home.root)
 
     def test_a_refused_schema_surfaces_nix_own_words(self):
         with self.answer(
@@ -263,7 +280,7 @@ class Evaluation(unittest.TestCase):
         self.assertIn("the schema was refused", str(refusal.exception))
 
     def test_a_missing_schema_is_refused_before_nix_is_asked(self):
-        (self.home.schema / manifest.SCHEMA).unlink()
+        self.home.schema_file.unlink()
 
         with self.answer():
             with self.assertRaises(manifest.SchemaError):
@@ -274,6 +291,6 @@ class Evaluation(unittest.TestCase):
     def test_an_unwrapped_cryptid_says_so_rather_than_guessing(self):
         with patch.dict(os.environ, {}, clear=True):
             with self.assertRaises(manifest.SchemaError) as refusal:
-                manifest.evaluate(self.home.schema / manifest.SCHEMA)
+                manifest.evaluate(self.home.schema_file)
 
         self.assertIn(manifest.EVALUATOR, str(refusal.exception))

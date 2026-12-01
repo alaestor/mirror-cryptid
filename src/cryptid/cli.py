@@ -66,6 +66,12 @@ def parser() -> argparse.ArgumentParser:
     cryptid.add_argument(
         "--home", type=Path, default=None, help="the app home directory to operate on"
     )
+    cryptid.add_argument(
+        "--schema",
+        type=Path,
+        metavar="FILE",
+        help="schema file (default: home/schema/default.nix)",
+    )
 
     commands = cryptid.add_subparsers(dest="command", required=True)
 
@@ -708,7 +714,11 @@ def run_proof(home: Home, targets: list[str]) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     arguments = parser().parse_args(sys.argv[1:] if argv is None else argv)
-    home = Home(arguments.home or default_home())
+    schema = os.environ.get("CRYPTID_SCHEMA")
+    home = Home(
+        arguments.home or default_home(),
+        schema_path=arguments.schema or (Path(schema) if schema else None),
+    )
 
     try:
         match arguments.command:

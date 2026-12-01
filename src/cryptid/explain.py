@@ -44,7 +44,7 @@ def explain(
         if not steps:
             raise plugins.PluginError(f"{target.name} returned an empty recipe")
         lines += [
-            f"  schema    {home.schema}",
+            f"  schema    {home.schema_file}",
             "  reproducible recipe; independent of whether apply currently needs work",
         ]
         for step in steps:
@@ -110,7 +110,7 @@ def declaration(target: Target) -> str:
 
 def inputs(target: Target, home: Home) -> str:
     """What the operation reads. The schema, and whatever already exists under the name."""
-    return f"the schema at {home.schema}, and {home.prospective('public', target.type, target.name)}"
+    return f"the schema at {home.schema_file}, and {home.prospective('public', target.type, target.name)}"
 
 
 def outputs(described: dict, target: Target, home: Home) -> str:

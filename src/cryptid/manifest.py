@@ -13,8 +13,6 @@ from .home import Home
 # The environment variable the package's wrapper sets. Not a default path: an unwrapped
 EVALUATOR = "CRYPTID_SCHEMA_EVALUATOR"
 
-SCHEMA = "default.nix"
-
 # Where a name can be declared. Order is resolution order. `credentials`, `groups`, and
 # `outputs` are disjoint by construction, since the schema refuses a name declared twice
 KINDS = (
@@ -116,7 +114,7 @@ class Manifest:
 
     @classmethod
     def read(cls, home: Home) -> "Manifest":
-        return cls(evaluate(home.schema / SCHEMA))
+        return cls(evaluate(home.schema_file))
 
     @property
     def provider(self) -> str:
