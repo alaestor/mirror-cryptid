@@ -15,6 +15,7 @@
   credential-group-cycle = "credential 'alice/one' is part of a dependency cycle";
   credential-reserved-name = "credential 'alice/current/primary' is not a usable artifact name";
   credential-empty-host = "is host-resident but names no host";
+  credential-invalid-cadence = "invalid-duration";
   credential-public-recipe = ''value "secret" (singular enum)'';
   credential-artifact-reference-cycle = "is part of a dependency cycle";
   dangling-plugin-reference = "not declared";
@@ -65,6 +66,8 @@
   output-dangling-input = "not declared";
   output-unpublished-mechanism = "no installed plugin publishes";
   pgp-certified-by-generate-on-card-encrypt = "mints the whole keyset";
+  pgp-invalid-algorithm = "invalid-pgp-algorithm";
+  pgp-invalid-expiry = "invalid-pgp-expiry";
   pgp-certified-by-generate-on-card-sign = "co-resident";
   pgp-certify-certifier-is-not-a-certification-primary = "not a certification primary";
   pgp-certify-certifies-a-subkey = "wears the identities";

@@ -79,7 +79,7 @@
     };
 
     policy.rotationCadence = lib.mkOption {
-      type = lib.types.str;
+      type = lib.types.strMatching "(never|[0-9]+(y|mo|w|d))";
       description = ''
         How often this credential is rotated: a bare duration, e.g. `"13mo"`. Mandatory
         with no default: every credential has a rotation policy even when it has no native

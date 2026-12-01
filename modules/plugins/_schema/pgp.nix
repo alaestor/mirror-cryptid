@@ -31,7 +31,10 @@
     { lib, ... }:
     {
       options.algorithm = lib.mkOption {
-        type = lib.types.str;
+        type = lib.types.enum [
+          "ed25519"
+          "rsa4096"
+        ];
         description = ''
           The concrete curve or key type, in this plugin's own vocabulary. Only this
           plugin interprets it, equality across two curve names is a coincidence of
@@ -41,7 +44,7 @@
       };
 
       options.expiry = lib.mkOption {
-        type = lib.types.nullOr lib.types.str;
+        type = lib.types.nullOr (lib.types.strMatching "(never|[0-9]+(y|mo|w|d))");
         default = null;
         description = ''
           The expiry OpenPGP itself carries, which is a different thing from
