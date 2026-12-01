@@ -256,6 +256,16 @@ class Cli(unittest.TestCase):
 
         self.assertEqual(code, 2)
 
+    def test_non_object_request_is_refused_before_dispatch(self):
+        with (
+            patch("sys.stdin", io.StringIO("null")),
+            patch("sys.stderr", io.StringIO()) as err,
+        ):
+            code = cli.main(["describe"])
+
+        self.assertEqual(code, 2)
+        self.assertIn("expected a JSON object", err.getvalue())
+
 
 class Provision(unittest.TestCase):
     def test_printable_sequence_starts_with_a_reset_and_names_every_role(self):
