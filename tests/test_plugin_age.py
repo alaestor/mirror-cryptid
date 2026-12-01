@@ -1496,6 +1496,30 @@ def landing_expected() -> tuple[str, str]:
     return stub, recipient
 
 
+class PivPublicKey(unittest.TestCase):
+    def test_requires_the_curve_identifier_not_just_the_point_size(self):
+        # SM2 has the same point and OID lengths as P-256.
+        p256_oid = bytes.fromhex("2a8648ce3d030107")
+        sm2_oid = bytes.fromhex("2a811ccf5501822d")
+        other_curve = LANDING_PUBKEY_DER.replace(p256_oid, sm2_oid, 1)
+        pem = (
+            b"-----BEGIN PUBLIC KEY-----\n"
+            + base64.b64encode(other_curve)
+            + b"\n-----END PUBLIC KEY-----"
+        )
+        with self.assertRaisesRegex(Refused, "not an uncompressed P-256"):
+            plugin_age.p256.uncompressed_point(pem)
+
+    def test_malformed_pem_and_out_of_range_stub_are_refusals(self):
+        malformed = b"-----BEGIN PUBLIC KEY-----\n\xff\n-----END PUBLIC KEY-----"
+        with self.assertRaisesRegex(Refused, "invalid base64"):
+            plugin_age.p256.uncompressed_point(malformed)
+        with self.assertRaisesRegex(Refused, "32-bit serial"):
+            plugin_age.p256.stub(2**32, 0x82, b"")
+        with self.assertRaisesRegex(Refused, "8-bit slot"):
+            plugin_age.p256.stub(123, 0x100, b"")
+
+
 def identity_metadata(
     stub: str, recipient: str, pin_policy="Once", touch_policy="Cached"
 ) -> bytes:

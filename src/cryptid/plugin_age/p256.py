@@ -1,16 +1,15 @@
 """Compressing a P-256 point read off `ykman`, and the identity stub."""
 
 import base64
+import binascii
 import hashlib
 
 from .bech32 import encode
 from .errors import Refused
 
 # The DER prefix `openssl`/`ykman` emit ahead of a P-256 SubjectPublicKeyInfo's raw point
-# -- fixed, because the algorithm and curve are always the same here (`-a eccp256`).
-# Confirmed against a live `openssl ec ... -pubout -conv_form uncompressed` invocation
-# (`SEQUENCE { SEQUENCE { OID ecPublicKey, OID prime256v1 } BIT STRING <point> }`), not
-_SPKI_PREFIX_LEN = 26
+# SEQUENCE { SEQUENCE { OID ecPublicKey, OID prime256v1 } BIT STRING <point> }
+_SPKI_PREFIX = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107034200")
 
 TAG_BYTES = 4
 
@@ -18,13 +17,20 @@ TAG_BYTES = 4
 def uncompressed_point(pem: bytes) -> bytes:
     """The raw 65-byte `0x04 || X || Y` SEC-1 point inside a P-256 SPKI PEM, the shape
     `ykman piv keys generate ... -F pem -` prints."""
-    lines = [
-        line.strip()
-        for line in pem.decode().splitlines()
-        if line.strip() and not line.startswith("-----")
-    ]
-    der = base64.b64decode("".join(lines))
-    point = der[_SPKI_PREFIX_LEN:]
+    lines = pem.strip().splitlines()
+    if len(lines) < 3 or (
+        lines[0] != b"-----BEGIN PUBLIC KEY-----"
+        or lines[-1] != b"-----END PUBLIC KEY-----"
+    ):
+        raise Refused("expected a PUBLIC KEY PEM for the PIV slot")
+    try:
+        der = base64.b64decode(b"".join(lines[1:-1]), validate=True)
+    except binascii.Error as error:
+        raise Refused("invalid base64 in the PIV public key PEM") from error
+    if not der.startswith(_SPKI_PREFIX):
+        raise Refused("PIV public key is not an uncompressed P-256 SPKI")
+
+    point = der[len(_SPKI_PREFIX) :]
 
     if len(point) != 65 or point[0] != 0x04:
         raise Refused(
@@ -56,6 +62,8 @@ def stub(serial: int, slot: int, compressed: bytes) -> str:
     """The `AGE-PLUGIN-YUBIKEY-...` identity stub: `serial` (`u32` LE) `|| slot ||
     sha256(compressed pubkey)[0:4]`, Bech32-encoded under `age-plugin-yubikey-` and
     uppercased (`key.rs::Stub::to_bytes`/`Display`)."""
+    if not 0 <= serial < 2**32 or not 0 <= slot < 2**8:
+        raise Refused("PIV identity stub needs a 32-bit serial and an 8-bit slot")
     payload = serial.to_bytes(4, "little") + bytes([slot]) + tag(compressed)
     return encode("age-plugin-yubikey-", payload).upper()
 

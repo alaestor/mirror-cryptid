@@ -61,6 +61,10 @@ def encode(hrp: str, payload: bytes) -> str:
     `hrp`, lowercase -- callers that want `age-plugin-yubikey`'s all-uppercase identity
     stub apply `.upper()` themselves, since the recipient encoding (`age1yubikey1...`) is
     not uppercased and both go through this one function."""
+    if not hrp or any(not 33 <= ord(char) <= 126 for char in hrp) or hrp != hrp.lower():
+        raise ValueError("Bech32 prefix must be lowercase printable ASCII")
     data = convertbits(payload, 8, 5)
+    if len(hrp) + 7 + len(data) > 90:
+        raise ValueError("Bech32 encoding exceeds 90 characters")
     combined = data + _create_checksum(hrp, data)
     return hrp + "1" + "".join(CHARSET[d] for d in combined)
