@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import generations, plugins, roles
-from ..home import Home, payload_filename
+from ..home import Home, Refused as LayoutRefused, payload_filename
 from ..manual import Command, Step, generation_listing
 from . import pending, provision, scope, tool
 from .constants import (
@@ -38,8 +38,8 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
         "pinConstraints": pin_constraints(),
         "verbs": sorted(VERBS),
         "requires": {
-            "plan": ["vault-unlocked", "new-pin", "pin"],
-            "apply": ["vault-unlocked", "new-pin", "pin"],
+            "plan": ["vault-unlocked", "card-present", "new-pin", "pin"],
+            "apply": ["vault-unlocked", "card-present", "new-pin", "pin"],
         },
     }
 
@@ -193,12 +193,43 @@ def _refuse_a_shut_vault(home: Home) -> None:
         )
 
 
-def _is_rotation(home: Home, device: str, applet: str, names: list[str]) -> bool:
-    """draws the reset-versus-rotation line at the only signal cryptid ever."""
-    _refuse_a_shut_vault(home)
+def _role_drift(existing: list[str], declared: list[str]) -> str | None:
+    if existing != declared:
+        return (
+            f"PIN roles changed: recorded {existing}, declared {declared}; "
+            "use a separately reviewed reprovisioning procedure"
+        )
+    return None
 
-    existing = roles.current(scope.device_secret_artifact(home, device, applet))
-    return existing is not None and sorted(existing) == names
+
+def _current_values(artifact: Path, names: list[str]) -> dict[str, str] | None:
+    existing = roles.current(artifact)
+    if existing is not None and (problem := _role_drift(sorted(existing), names)):
+        raise Refused(problem)
+    return existing
+
+
+def _confirmed_pending(
+    artifact: Path, attributes: dict[str, Any], names: list[str]
+) -> bool:
+    saved = pending.load(artifact, attributes.get("serial"), attributes["applet"])
+    if saved is None:
+        return False
+    if saved.get("retries", {}) != attributes.get("retries", {}):
+        raise Refused(
+            "retry policy changed during pending provisioning; inspect before publication"
+        )
+    try:
+        candidate = roles.read(artifact / pending.DIRECTORY / "candidate.env")
+    except (OSError, ValueError, LayoutRefused) as error:
+        raise Refused(
+            "unreadable pending PIN candidates; inspect before publication"
+        ) from error
+    if _role_drift(sorted(candidate), names):
+        raise Refused(
+            "PIN roles changed during pending provisioning; inspect before publication"
+        )
+    return True
 
 
 def plan(request: dict[str, Any]) -> dict[str, Any]:
@@ -211,12 +242,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     provision.check_retries(
         applet, attributes.get("retries", {}), attributes.get("pins", {})
     )
-    saved = pending.load(artifact, attributes.get("serial"), applet)
-    if saved is not None:
-        if saved.get("retries", {}) != attributes.get("retries", {}):
-            raise Refused(
-                "retry policy changed during pending provisioning; inspect before publication"
-            )
+    if _confirmed_pending(artifact, attributes, names):
         return {
             "requires": ["vault-unlocked"],
             "actions": [
@@ -226,14 +252,17 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                 }
             ],
         }
-    rotation = _is_rotation(home, device, applet, names)
+    rotation = _current_values(artifact, names) is not None
     retries = _retry_policy(attributes, artifact, rotation)
+    if rotation and not names:
+        return {"requires": [], "actions": []}
     identifier = _identifier(applet, attributes)
 
     if rotation:
         return {
             "requires": [
                 "vault-unlocked",
+                {"card-present": device},
                 *({"pin": f"{device}.{applet}.{role}"} for role in names),
                 *({"new-pin": f"{device}.{applet}.{role}"} for role in names),
             ],
@@ -260,6 +289,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     return {
         "requires": [
             "vault-unlocked",
+            {"card-present": device},
             *({"new-pin": f"{device}.{applet}.{role}"} for role in names),
         ],
         "actions": [
@@ -292,12 +322,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     provision.check_retries(
         applet, attributes.get("retries", {}), attributes.get("pins", {})
     )
-    saved = pending.load(artifact, attributes.get("serial"), applet)
-    if saved is not None:
-        if saved.get("retries", {}) != attributes.get("retries", {}):
-            raise Refused(
-                "retry policy changed during pending provisioning; inspect before publication"
-            )
+    if _confirmed_pending(artifact, attributes, names):
         minted = pending.finish(artifact)
         return {
             "requires": [],
@@ -308,8 +333,11 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
                 }
             ],
         }
-    rotation = _is_rotation(home, device, applet, names)
+    existing = _current_values(artifact, names)
+    rotation = existing is not None
     retries = _retry_policy(attributes, artifact, rotation)
+    if rotation and not names:
+        return {"requires": [], "actions": []}
     delivered = request.get("secrets", {})
     new_values: dict[str, str] = {}
 
@@ -332,7 +360,6 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 
         new_values[role] = value
 
-    identifier = _identifier(applet, attributes)
     current_values: dict[str, str] = {}
 
     if rotation:
@@ -347,6 +374,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 
             current_values[role] = read_secret(delivered[key])
 
+    identifier = _identifier(applet, attributes)
     if rotation:
         steps = provision.rotation_commands(
             applet, identifier, current_values, new_values
@@ -363,7 +391,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         attributes["serial"],
         applet,
         labels,
-        roles.current(artifact) or {},
+        existing or {},
         new_values,
         retries=retries,
     )
@@ -455,15 +483,11 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
                 }
             )
 
-        if declared and observed["roles"] != declared:
+        if problem := _role_drift(observed["roles"], declared):
             findings.append(
                 {
                     "level": "problem",
-                    "message": (
-                        f"{device}.{applet} holds {observed['roles']} but declares "
-                        f"{declared}; this needs a plan and an apply, and verify will "
-                        "not heal it"
-                    ),
+                    "message": f"{device}.{applet}: {problem}",
                     "name": "yubikey-provision-matches",
                 }
             )

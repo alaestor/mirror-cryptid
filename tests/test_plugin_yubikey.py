@@ -14,12 +14,13 @@ import copy
 import io
 import json
 import os
+import stat
 import subprocess
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from cryptid import generations, roles
 from cryptid.home import Home, Refused as LayoutRefused
@@ -473,9 +474,16 @@ class PlanAndApply(unittest.TestCase):
             with patch.object(pending, "finish", side_effect=OSError("disk full")):
                 with self.assertRaises(OSError):
                     verbs.apply(request)
-            self.assertEqual(
-                verbs.plan(self.request())["actions"][0]["kind"], "derived"
-            )
+            changed = copy.deepcopy(self.request())
+            changed["target"]["attributes"]["pins"].pop("user")
+            for action in (verbs.plan, verbs.apply):
+                with self.assertRaisesRegex(
+                    Refused, "PIN roles changed during pending"
+                ):
+                    action(changed)
+            plan = verbs.plan(self.request())
+            self.assertEqual(plan["requires"], ["vault-unlocked"])
+            self.assertEqual(plan["actions"][0]["kind"], "derived")
             resumed = verbs.apply(self.request())
             self.assertFalse(
                 any(action.get("destructive", False) for action in resumed["actions"])
@@ -483,6 +491,44 @@ class PlanAndApply(unittest.TestCase):
             commands.assert_called_once()
         self.assertEqual(roles.current(artifact), values)
         self.assertFalse((artifact / ".pending").exists())
+
+    def test_incomplete_journal_setup_never_blocks_a_retry_or_reaches_hardware(self):
+        self.home.private.mkdir()
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        values = {"admin": "12345678", "user": "123456"}
+
+        def request():
+            return self.request(
+                **{
+                    f"new-pin:yubikey-primary.openpgp.{role}": deliver(value)
+                    for role, value in values.items()
+                }
+            )
+
+        def check_journal():
+            journal = artifact / pending.DIRECTORY
+            for name in ("current.env", "candidate.env", pending.RECORD):
+                self.assertEqual(stat.S_IMODE((journal / name).stat().st_mode), 0o600)
+
+        reset = Mock(side_effect=check_journal)
+        with (
+            patch.object(provision, "resolve_identifier", return_value="1"),
+            patch.object(
+                provision, "commands", return_value=[reset, lambda: None, lambda: None]
+            ),
+        ):
+            with patch.object(pending, "write", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(OSError, "disk full"):
+                    verbs.apply(request())
+            reset.assert_not_called()
+            self.assertEqual(list(artifact.iterdir()), [])
+            umask = os.umask(0)
+            try:
+                verbs.apply(request())
+            finally:
+                os.umask(umask)
+        reset.assert_called_once()
+        self.assertEqual(roles.current(artifact), values)
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -520,6 +566,7 @@ class PlanAndApply(unittest.TestCase):
             answer = verbs.plan(self.request())
 
         self.assertIn("vault-unlocked", answer["requires"])
+        self.assertIn({"card-present": "yubikey-primary"}, answer["requires"])
         self.assertIn({"new-pin": "yubikey-primary.openpgp.admin"}, answer["requires"])
         self.assertIn({"new-pin": "yubikey-primary.openpgp.user"}, answer["requires"])
         self.assertTrue(answer["actions"][0]["commands"])
@@ -532,26 +579,30 @@ class PlanAndApply(unittest.TestCase):
         with self.assertRaises(Refused):
             verbs.plan(self.request())
 
-    def test_plan_resets_when_the_declared_role_set_has_drifted(self):
-        # Only "admin" is on file, but the declaration names "admin" and "user" both --
-        # a different role set than what is provisioned, so this resets, not
-        # refuses (a reset mints over a secret that is sitting right there).
+    def test_role_set_drift_cannot_reset_an_existing_applet(self):
         self.home.private.mkdir(exist_ok=True)
         artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
         with generations.stage(artifact) as staged:
             (staged.path / roles.FILE).write_text(roles.render({"admin": "12345678"}))
             staged.commit()
 
-        with patch.object(
-            tool,
-            "oct",
-            side_effect=oct_card_answers(),
-        ):
-            answer = verbs.plan(self.request())
-
-        self.assertIn("factory-reset", str(answer["actions"][0]["commands"]))
-        self.assertNotIn({"pin": "yubikey-primary.openpgp.admin"}, answer["requires"])
-        self.assertTrue(answer["actions"][0]["destructive"])
+        with patch.object(provision, "resolve_identifier") as lookup:
+            for declared in (self.target["attributes"]["pins"], {}):
+                request = copy.deepcopy(self.request())
+                request["target"]["attributes"]["pins"] = declared
+                for action in (verbs.plan, verbs.apply):
+                    with self.assertRaisesRegex(Refused, "PIN roles changed"):
+                        action(request)
+                self.assertTrue(
+                    any(
+                        finding["level"] == "problem"
+                        and "PIN roles changed" in finding["message"]
+                        for finding in verbs.probe(request)["findings"]
+                    )
+                )
+            lookup.assert_not_called()
+        self.assertEqual(generations.current(artifact), staged.generation)
+        self.assertFalse((artifact / pending.DIRECTORY).exists())
 
     def test_plan_rotates_when_the_declared_role_set_matches_what_is_on_file(self):
         self.home.private.mkdir(exist_ok=True)

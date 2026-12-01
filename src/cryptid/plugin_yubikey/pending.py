@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import tempfile
 from pathlib import Path
 
 from .. import generations, roles
@@ -13,15 +14,7 @@ DIRECTORY = ".pending"
 RECORD = "operation.json"
 
 
-def write(directory: Path, record: dict) -> None:
-    temporary = directory / ".operation.tmp"
-    with temporary.open("w") as stream:
-        temporary.chmod(0o600)
-        json.dump(record, stream, sort_keys=True, indent=2)
-        stream.write("\n")
-        stream.flush()
-        os.fsync(stream.fileno())
-    temporary.replace(directory / RECORD)
+def sync_directory(directory: Path) -> None:
     descriptor = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
     try:
         os.fsync(descriptor)
@@ -29,11 +22,37 @@ def write(directory: Path, record: dict) -> None:
         os.close(descriptor)
 
 
+def write(directory: Path, record: dict) -> None:
+    with tempfile.NamedTemporaryFile(
+        mode="w", dir=directory, prefix=".operation.", delete=False
+    ) as stream:
+        temporary = Path(stream.name)
+        try:
+            json.dump(record, stream, sort_keys=True, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+            temporary.replace(directory / RECORD)
+        finally:
+            temporary.unlink(missing_ok=True)
+    sync_directory(directory)
+
+
+def write_secret(path: Path, content: str) -> None:
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w") as stream:
+        stream.write(content)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
 def load(artifact: Path, serial: str, applet: str) -> dict | None:
     directory = artifact / DIRECTORY
-    if not directory.exists():
-        return None
     try:
+        if directory.is_symlink():
+            raise ValueError("pending journal is a symlink")
+        if not directory.exists():
+            return None
         record = json.loads((directory / RECORD).read_text())
         if not isinstance(record, dict) or not isinstance(record.get("steps"), dict):
             raise ValueError("invalid operation record")
@@ -63,25 +82,21 @@ def start(
 ) -> tuple[Path, dict]:
     artifact.mkdir(mode=0o700, parents=True, exist_ok=True)
     directory = artifact / DIRECTORY
-    directory.mkdir(mode=0o700)
-    for name, values in (("current.env", current), ("candidate.env", candidate)):
-        with (directory / name).open("x") as stream:
-            (directory / name).chmod(0o600)
-            stream.write(roles.render(values))
-            stream.flush()
-            os.fsync(stream.fileno())
+    if directory.exists() or directory.is_symlink():
+        raise Refused(f"pending hardware state already exists at {directory}")
     record = {
         "serial": serial,
         "applet": applet,
         "steps": dict.fromkeys(labels, "saved"),
         "retries": retries or {},
     }
-    write(directory, record)
-    descriptor = os.open(artifact, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(descriptor)
-    finally:
-        os.close(descriptor)
+    with tempfile.TemporaryDirectory(dir=artifact, prefix=".pending-stage.") as name:
+        stage = Path(name)
+        write_secret(stage / "current.env", roles.render(current))
+        write_secret(stage / "candidate.env", roles.render(candidate))
+        write(stage, record)
+        stage.rename(directory)
+    sync_directory(artifact)
     return directory, record
 
 
@@ -97,7 +112,7 @@ def finish(artifact: Path) -> generations.Generation:
         or json.loads((current.path / RETRY_POLICY).read_text()) != policy
     ):
         with generations.stage(artifact) as staged:
-            (staged.path / roles.FILE).write_text(candidate)
+            write_secret(staged.path / roles.FILE, candidate)
             (staged.path / RETRY_POLICY).write_text(
                 json.dumps(policy, sort_keys=True) + "\n"
             )

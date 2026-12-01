@@ -458,6 +458,7 @@ class Pins(unittest.TestCase):
         secret = schema["deviceSecrets"][name]
         secret["serial"] = "1"
         secret["pins"].pop("user")
+        schema["devices"] = {"yubikey-primary": {"serial": "1"}}
         schema["landings"] = {
             "alice/token": {
                 "type": "fake",
@@ -474,6 +475,9 @@ class Pins(unittest.TestCase):
         def dispatch(
             verb, target, model, home, secrets=None, promised=(), prior_destructive=()
         ):
+            if verb == "card-present":
+                self.assertEqual(target.attributes["serial"], "1")
+                return {"state": "present"}
             if target.kind != "deviceSecrets":
                 if verb == "apply":
                     received.append(secrets[current.name])
