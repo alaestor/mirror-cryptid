@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec, utils
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from cryptography.x509.oid import NameOID
@@ -29,6 +30,7 @@ from .apdu import (
     tlv,
 )
 from .des import triple_des_ecb_encrypt
+from .management import FIRMWARE
 
 _DEFAULT_PIN = b"123456\xff\xff"
 _DEFAULT_PUK = b"12345678"
@@ -49,16 +51,15 @@ _KEY_REFERENCES = frozenset(
     {0x9A, 0x9C, 0x9D, 0x9E} | {slot for slot in range(0x82, 0x96)}
 )
 
-# SP 800-73-4's algorithm identifier for three-key Triple DES, the only management-key
+# PIV management key algorithm identifiers and their key lengths in bytes.
 _ALGORITHM_TDES = 0x03
+_MANAGEMENT_KEY_LENGTHS = {_ALGORITHM_TDES: 24, 0x08: 16, 0x0A: 24, 0x0C: 32}
 
 _ALGORITHM_ECCP256 = 0x11
 _INS_IMPORT_KEY = 0xFE
 
 # SET MANAGEMENT KEY (INS 'FF', proprietary to YubiKey's PIV applet -- not SP 800-73-4,
 _TAG_MANAGEMENT_KEY = 0x9B
-_MANAGEMENT_KEY_TYPE_TDES = 0x03
-_MANAGEMENT_KEY_LENGTHS = {_MANAGEMENT_KEY_TYPE_TDES: 24}
 
 # TAG_PIN_POLICY ('AA') and its values -- both confirmed against `yubikit.piv`'s own
 # `PIN_POLICY` IntEnum, not `--help`, since `ykman piv keys generate --help` names the
@@ -96,9 +97,6 @@ _POLICY_EXTENSION_OID = "1.3.6.1.4.1.41482.3.8"
 # reproducible. The window only has to contain the moment a client parses it.
 _ATTESTATION_NOT_BEFORE = datetime(2020, 1, 1, tzinfo=timezone.utc)
 _ATTESTATION_NOT_AFTER = datetime(2099, 1, 1, tzinfo=timezone.utc)
-
-# GET VERSION (INS 'FD') is proprietary to YubiKey's PIV applet, like reset -- every real
-_REPORTED_VERSION = bytes([5, 3, 0])
 
 # SP 800-73-4 Part 2, section 3.1.1 -- the tags making up SELECT's Application Property
 # Template, and the two halves of the PIV card application AID: NIST's registered
@@ -246,6 +244,7 @@ class PIVApplet:
     pin: _Counter = field(default_factory=lambda: _Counter(_pad(_DEFAULT_PIN)))
     puk: _Counter = field(default_factory=lambda: _Counter(_pad(_DEFAULT_PUK)))
     management_key: bytes = _DEFAULT_MANAGEMENT_KEY
+    management_algorithm: int = _ALGORITHM_TDES
     pin_verified: bool = False
     management_key_authenticated: bool = False
     # GENERATE and GENERAL AUTHENTICATE's sign shape -- `_KEY_REFERENCES`, the four
@@ -268,6 +267,7 @@ class PIVApplet:
         self.pin = _Counter(_pad(_DEFAULT_PIN))
         self.puk = _Counter(_pad(_DEFAULT_PUK))
         self.management_key = _DEFAULT_MANAGEMENT_KEY
+        self.management_algorithm = _ALGORITHM_TDES
         self.pin_verified = False
         self.management_key_authenticated = False
         self.keys = {}
@@ -398,46 +398,51 @@ class PIVApplet:
         return response(b"", SW_OK)
 
     def _general_authenticate(self, apdu: CommandAPDU) -> bytes:
-        # Two shapes: the '9B' management-key mutual-authentication handshake (algorithm
         if apdu.p1 == _ALGORITHM_ECCP256:
             if _is_key_agreement_request(apdu.data):
                 return self._key_agree(apdu)
             return self._sign(apdu)
-        if apdu.p1 not in (0x00, _ALGORITHM_TDES) or apdu.p2 != _KEY_REF_MGMT:
+        algorithm = apdu.p1 or _ALGORITHM_TDES  # P1=0 is the legacy 3DES alias.
+        if algorithm != self.management_algorithm or apdu.p2 != _KEY_REF_MGMT:
             return response(b"", SW_WRONG_P1P2)
+        block_size = 8 if algorithm == _ALGORITHM_TDES else 16
+        self.management_key_authenticated = False
         if apdu.data == b"\x7c\x02\x80\x00":
-            # '7C 02 80 00': an empty witness request -- start the handshake.
-            witness = bytes(
-                range(1, 9)
-            )  # deterministic, not secret: a double, not a CSPRNG
+            witness = bytes(range(1, block_size + 1))
             self._pending_witness = witness
-            encrypted = triple_des_ecb_encrypt(witness, self.management_key)
-            body = b"\x7c\x0a\x80\x08" + encrypted
-            return response(body, SW_OK)
+            return response(
+                tlv(0x7C, tlv(0x80, self._encrypt_management(witness))), SW_OK
+            )
 
-        # '7C <len> 80 08 <decrypted witness> 81 08 <client challenge>', optionally
-        if (
-            self._pending_witness is None
-            or len(apdu.data) < 4
-            or apdu.data[0] != 0x7C
-            or apdu.data[2:4] != b"\x80\x08"
-        ):
-            return response(b"", SW_CONDITIONS_NOT_SATISFIED)
-        decrypted_witness = apdu.data[4:12]
-        if apdu.data[12:14] != b"\x81\x08":
-            return response(b"", SW_INCORRECT_PARAMETERS)
-        challenge = apdu.data[14:22]
         witness = self._pending_witness
         self._pending_witness = None
-        self.management_key_authenticated = False
-        if len(challenge) != 8:
+        if witness is None:
+            return response(b"", SW_CONDITIONS_NOT_SATISFIED)
+        try:
+            [(tag, body)] = decode_tlv(apdu.data)
+            fields = decode_tlv(body)
+        except ValueError:
             return response(b"", SW_INCORRECT_PARAMETERS)
-        if decrypted_witness != witness:
+        tags = [field[0] for field in fields]
+        if tag != 0x7C or tags not in ([0x80, 0x81], [0x80, 0x81, 0x82]):
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        if len(fields) == 3 and fields[2][1]:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        decrypted, challenge = fields[0][1], fields[1][1]
+        if len(decrypted) != block_size or len(challenge) != block_size:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        if decrypted != witness:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
         self.management_key_authenticated = True
-        encrypted_challenge = triple_des_ecb_encrypt(challenge, self.management_key)
-        body = b"\x7c\x0a\x82\x08" + encrypted_challenge
-        return response(body, SW_OK)
+        return response(
+            tlv(0x7C, tlv(0x82, self._encrypt_management(challenge))), SW_OK
+        )
+
+    def _encrypt_management(self, block: bytes) -> bytes:
+        if self.management_algorithm == _ALGORITHM_TDES:
+            return triple_des_ecb_encrypt(block, self.management_key)
+        encryptor = Cipher(algorithms.AES(self.management_key), modes.ECB()).encryptor()
+        return encryptor.update(block) + encryptor.finalize()
 
     def _pin_policy(self, slot: int) -> int:
         configured = self.pin_policies.get(slot, _PIN_POLICY_DEFAULT)
@@ -524,7 +529,7 @@ class PIVApplet:
     def _get_version(self, apdu: CommandAPDU) -> bytes:
         if apdu.p1 != 0x00 or apdu.p2 != 0x00:
             return response(b"", SW_WRONG_P1P2)
-        return response(_REPORTED_VERSION, SW_OK)
+        return response(bytes(FIRMWARE), SW_OK)
 
     def _get_metadata(self, apdu: CommandAPDU) -> bytes:
         """Yubico GET METADATA, available without PIN or management authentication."""
@@ -540,9 +545,17 @@ class PIVApplet:
             )
         if apdu.p2 == _KEY_REF_MGMT:
             return response(
-                tlv(0x01, bytes([_ALGORITHM_TDES]))
+                tlv(0x01, bytes([self.management_algorithm]))
                 + tlv(0x02, bytes([0, _TOUCH_POLICY_NEVER]))
-                + tlv(0x05, bytes([self.management_key == _DEFAULT_MANAGEMENT_KEY])),
+                + tlv(
+                    0x05,
+                    bytes(
+                        [
+                            self.management_algorithm == _ALGORITHM_TDES
+                            and self.management_key == _DEFAULT_MANAGEMENT_KEY
+                        ]
+                    ),
+                ),
                 SW_OK,
             )
         key = self.keys.get(apdu.p2)
@@ -621,10 +634,12 @@ class PIVApplet:
         if expected_length is None:
             return response(b"", SW_INCORRECT_PARAMETERS)
         length = apdu.data[2]
-        key = apdu.data[3 : 3 + length]
+        key = apdu.data[3:]
         if length != expected_length or len(key) != expected_length:
             return response(b"", SW_INCORRECT_PARAMETERS)
         self.management_key = key
+        self.management_algorithm = key_type
+        self._pending_witness = None
         return response(b"", SW_OK)
 
     def _generate_asymmetric_key_pair(self, apdu: CommandAPDU) -> bytes:

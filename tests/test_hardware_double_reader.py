@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware-double
 
 from reader import client  # noqa: E402
 from reader.client import Card  # noqa: E402
-from responder.apdu import decode_ber_length, encode_ber_length, tlv  # noqa: E402
+from responder.apdu import decode_ber_length, decode_tlv, encode_ber_length, tlv  # noqa: E402
 
 SW_OK = b"\x90\x00"
 
@@ -76,6 +76,26 @@ def _select_ctap(card):
     aid = bytes.fromhex("A0000006472F0001")
     header = bytes([0x00, 0xA4, 0x04, 0x00, len(aid)])
     return card.handle(header + aid)
+
+
+class DeviceInfo(unittest.TestCase):
+    def test_firmware_agrees_across_applets(self):
+        card = Card()
+        firmware = bytes([5, 4, 3])
+        self.assertEqual(
+            card.handle(bytes.fromhex("00A4040008A000000527471117")), b"5.4.3" + SW_OK
+        )
+        info = card.handle(bytes.fromhex("001D0000"))
+        self.assertEqual(info[-2:], SW_OK)
+        self.assertEqual(dict(decode_tlv(info[1:-2]))[0x05], firmware)
+        self.assertEqual(
+            card.handle(bytes.fromhex("00A4040007A0000005272001")),
+            firmware + bytes(3) + SW_OK,
+        )
+        _select_piv(card)
+        self.assertEqual(card.handle(bytes.fromhex("00FD0000")), firmware + SW_OK)
+        _select_openpgp(card)
+        self.assertEqual(card.handle(bytes.fromhex("00F10000")), firmware + SW_OK)
 
 
 def _ctap(card, command, request):

@@ -24,6 +24,7 @@ from cryptography.hazmat.primitives.asymmetric.x25519 import (
     X25519PrivateKey,
     X25519PublicKey,
 )
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from yubikit.openpgp import ApplicationRelatedData
@@ -676,8 +677,7 @@ class PIVGetVersion(unittest.TestCase):
         resp = applet.handle(_c(0x00, 0xFD, 0x00, 0x00))
         self.assertEqual(resp[-2:], SW_OK)
         major, minor, patch = resp[0], resp[1], resp[2]
-        self.assertGreaterEqual((major, minor, patch), (4, 3, 0))
-        self.assertEqual((major, minor, patch), (5, 3, 0))
+        self.assertGreaterEqual((major, minor, patch), (5, 4, 2))
 
 
 class PIVMetadata(unittest.TestCase):
@@ -863,9 +863,45 @@ class PIVSetManagementKey(unittest.TestCase):
     def test_rejects_an_unrecognised_key_type(self):
         applet = PIVApplet()
         self.assertTrue(self._authenticate(applet, applet.management_key))
-        body = b"\x08\x9b\x10" + bytes(range(16))
+        body = b"\x09\x9b\x10" + bytes(range(16))
         response = applet.handle(_c(0x00, 0xFF, 0xFF, 0xFF, body))
         self.assertEqual(response, SW_INCORRECT_PARAMETERS)
+
+    def test_rotates_to_each_aes_size_and_authenticates_with_aes(self):
+        for algorithm, size in ((0x08, 16), (0x0A, 24), (0x0C, 32)):
+            with self.subTest(algorithm=algorithm):
+                applet = PIVApplet()
+                self.assertTrue(self._authenticate(applet, applet.management_key))
+                key = bytes(range(size))
+                self.assertEqual(
+                    applet.handle(
+                        _c(0, 0xFF, 0xFF, 0xFF, bytes([algorithm, 0x9B, size]) + key)
+                    ),
+                    SW_OK,
+                )
+                applet.deselect()
+                metadata = applet.handle(_c(0, 0xF7, 0, 0x9B))
+                self.assertEqual(dict(decode_tlv(metadata[:-2]))[1], bytes([algorithm]))
+
+                request = tlv(0x7C, tlv(0x80, b""))
+                self.assertEqual(
+                    applet.handle(_c(0, 0x87, 0x03, 0x9B, request)), b"\x6b\x00"
+                )
+                reply = applet.handle(_c(0, 0x87, algorithm, 0x9B, request))
+                self.assertEqual(reply[-2:], SW_OK)
+                cipher = Cipher(algorithms.AES(key), modes.ECB())
+                witness = cipher.decryptor().update(reply[4:-2])
+                challenge = bytes(range(16, 32))
+                answer = tlv(0x7C, tlv(0x80, witness) + tlv(0x81, challenge))
+                reply = applet.handle(_c(0, 0x87, algorithm, 0x9B, answer))
+                self.assertEqual(
+                    reply,
+                    tlv(0x7C, tlv(0x82, cipher.encryptor().update(challenge))) + SW_OK,
+                )
+                self.assertTrue(applet.management_key_authenticated)
+
+                applet.reset()
+                self.assertTrue(self._authenticate(applet, applet.management_key))
 
     def test_accepts_the_touch_policy_p2(self):
         applet = PIVApplet()

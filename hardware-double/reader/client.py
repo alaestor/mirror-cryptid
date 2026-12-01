@@ -11,7 +11,14 @@ import sys
 import threading
 import time
 
-from responder import CTAPApplet, CommandAPDU, OpenPGPApplet, OtpApplet, PIVApplet
+from responder import (
+    CTAPApplet,
+    CommandAPDU,
+    ManagementApplet,
+    OpenPGPApplet,
+    OtpApplet,
+    PIVApplet,
+)
 from responder.apdu import SW_INCORRECT_PARAMETERS, SW_INS_NOT_SUPPORTED, response
 
 VPCD_HOST = "127.0.0.1"
@@ -38,6 +45,7 @@ _PIV_AID = bytes.fromhex("A000000308000010000100")
 # Yubico's own registered RID+application for the YubiOTP applet, taken from
 # `yubikit.core.smartcard.AID.OTP` -- there is no NIST/ISO spec for it, only the
 _OTP_AID = bytes.fromhex("A0000005272001")
+_MANAGEMENT_AID = bytes.fromhex("A000000527471117")
 # FIDO Alliance CTAP2 over ISO 7816-4 / PC/SC application AID.
 _CTAP_AID = bytes.fromhex("A0000006472F0001")
 
@@ -86,7 +94,10 @@ class Card:
         self.piv = PIVApplet()
         self.otp = OtpApplet()
         self.ctap = CTAPApplet()
-        self.selected: OpenPGPApplet | PIVApplet | OtpApplet | CTAPApplet | None = None
+        self.management = ManagementApplet()
+        self.selected: (
+            OpenPGPApplet | PIVApplet | OtpApplet | CTAPApplet | ManagementApplet | None
+        ) = None
         self._chain_header: tuple[int, int, int, int] | None = None
         self._chain_data = b""
         self._pending_response = b""
@@ -149,8 +160,10 @@ class Card:
                 return response(self.piv.select_response(), SW_OK)
             if _aid_matches(apdu.data, _OTP_AID):
                 self.selected = self.otp
-                # Unlike OpenPGP/PIV, SELECT's own reply carries session state --
                 return response(self.otp.select_response(), SW_OK)
+            if _aid_matches(apdu.data, _MANAGEMENT_AID):
+                self.selected = self.management
+                return response(self.management.select_response(), SW_OK)
             if _aid_matches(apdu.data, _CTAP_AID):
                 self.selected = self.ctap
                 return response(self.ctap.select_response(), SW_OK)

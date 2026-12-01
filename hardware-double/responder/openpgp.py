@@ -23,6 +23,7 @@ from .apdu import (
     sw_retries_remaining,
     tlv,
 )
+from .management import FIRMWARE
 
 _DEFAULT_PW1 = "123456"
 _DEFAULT_PW3 = "12345678"
@@ -198,7 +199,9 @@ class OpenPGPApplet:
             return response(b"", SW_CONDITIONS_NOT_SATISFIED)
         if apdu.ins == 0xF1:
             # Yubico GET VERSION uses BCD bytes, unlike PIV's binary encoding.
-            return response(bytes([0x05, 0x03, 0x00]), SW_OK)
+            return response(
+                bytes((part // 10 << 4) | part % 10 for part in FIRMWARE), SW_OK
+            )
         if apdu.ins == 0xF2:
             if not self.pw3.verified:
                 return response(b"", SW_SECURITY_NOT_SATISFIED)
