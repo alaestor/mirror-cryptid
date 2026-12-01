@@ -4,6 +4,7 @@
   config,
   credentials,
   credentialOf,
+  exposureRank,
   vaultProviders,
   credentialEdges,
   recipes,
@@ -74,13 +75,6 @@ let
     assertion = lib.elem name diagnosticNames;
     message = "settings.diagnostics.'${name}' names a diagnostic cryptid does not have; known names are: ${toString diagnosticNames}";
   }) config.settings.diagnostics;
-
-  # Ordered by how much of the world can reach the secret material.
-  exposureRank = {
-    offline = 0;
-    hardware = 1;
-    host-resident = 2;
-  };
 
   knownTransports = [
     "nfc"
@@ -166,7 +160,13 @@ let
       lib.concatLists (
         lib.mapAttrsToList (
           applet: settings:
-          lib.mapAttrsToList (pin: producer: {
+          [
+            {
+              assertion = settings.pins != { };
+              message = "device '${device}' provision.${applet} must declare at least one PIN producer";
+            }
+          ]
+          ++ lib.mapAttrsToList (pin: producer: {
             assertion = producer.prompt != (producer.command != null);
             message = "device '${device}' provision.${applet}.pins.${pin} names no producer; declare exactly one of `prompt` or `command`";
           }) settings.pins
@@ -469,7 +469,7 @@ in
 {
   options = {
     schemaVersion = lib.mkOption {
-      type = lib.types.ints.positive;
+      type = lib.types.enum [ 1 ];
       description = ''
         The schema's version. Mandatory with no default; migration is deliberately not
         designed until a second version exists to migrate from.

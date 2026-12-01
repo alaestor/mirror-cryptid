@@ -67,13 +67,11 @@
     };
 
     class = lib.mkOption {
-      type = lib.types.enum [
-        "secret"
-        "public"
-      ];
+      type = lib.types.enum [ "secret" ];
       default = "secret";
       description = ''
-        Which half of the app home this credential's own artifacts live in. The
+        The credential recipe is secret-class; its individual artifacts have their
+        own classes. The
         landing recipe, not exposure policy, decides whether the private artifact
         is minted in the vault or on a device. A card-generated credential's public
         material belongs to its landing.
@@ -120,7 +118,8 @@
       message = "credential '${name}' declares purpose '${config.purpose}', which the '${config.type}' plugin does not implement";
     }
     {
-      assertion = config.policy.maxExposure != "host-resident" || config.host != null;
+      assertion =
+        config.policy.maxExposure != "host-resident" || (config.host != null && config.host != "");
       message = "credential '${name}' is host-resident but names no host";
     }
     {

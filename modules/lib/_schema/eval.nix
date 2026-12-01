@@ -23,6 +23,13 @@ let
       lib.removeSuffix ".private" name
     else
       lib.removeSuffix ".public" name;
+
+  # Ordered by how much of the world can reach the secret material.
+  exposureRank = {
+    offline = 0;
+    hardware = 1;
+    host-resident = 2;
+  };
 in
 { file }:
 let
@@ -126,6 +133,7 @@ let
         inherit
           credentials
           credentialOf
+          exposureRank
           vaultProviders
           credentialEdges
           recipes

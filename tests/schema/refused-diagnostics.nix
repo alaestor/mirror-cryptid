@@ -6,6 +6,7 @@
   device-selector-collision = "target selector collision";
   age-algorithm-outside-enum = "brainpoolp512";
   age-encrypt-seals-to-no-openable-recipient = "names no recipient";
+  age-encrypt-exposure = "gives recipients more access than 'alice/primary.private' allows: builder-key";
   age-encrypt-private-recipient = "requires an age group or .public age recipient artifact";
   age-group-incompatible-algorithms = "incompatible algorithms";
   age-unsupported-purpose = "does not implement";
@@ -13,9 +14,12 @@
   credential-reference-cycle = "is part of a dependency cycle";
   credential-group-cycle = "credential 'alice/one' is part of a dependency cycle";
   credential-reserved-name = "credential 'alice/current/primary' is not a usable artifact name";
+  credential-empty-host = "is host-resident but names no host";
+  credential-public-recipe = ''value "secret" (singular enum)'';
   credential-artifact-reference-cycle = "is part of a dependency cycle";
   dangling-plugin-reference = "not declared";
   devices-empty-provision-block = "empty";
+  devices-empty-pins = "must declare at least one PIN producer";
   devices-stranded-transport = "transports is unsupported";
   devices-unsupported-transport = "transports is unsupported";
   devices-unsupported-retries = "retries";
@@ -84,5 +88,6 @@
   undeclared-option = "Did you mean";
   unknown-type = "is not of type";
   unknown-vault-provider = "is not of type";
+  unsupported-schema-version = "schemaVersion";
   unsupported-purpose = "does not implement";
 }

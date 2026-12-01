@@ -148,6 +148,7 @@
       config,
       credentials,
       credentialOf,
+      exposureRank,
       ...
     }:
     {
@@ -181,6 +182,25 @@
               # `config.recipients` names either a declared group or a public age artifact.
               recipientsName = output.config.recipients or null;
               recipientCredential = lib.removeSuffix ".public" recipientsName;
+
+              recipients =
+                if config.groups ? ${recipientsName} then
+                  map (member: credentialOf member.name) config.groups.${recipientsName}.members
+                else
+                  [ recipientCredential ];
+              material = output.config.material;
+              exposure = name: credentials.${name}.policy.maxExposure or null;
+              materialExposure =
+                if lib.hasSuffix ".private" material then exposure (credentialOf material) else null;
+              tooExposed = lib.filter (
+                name:
+                let
+                  recipientExposure = exposure name;
+                in
+                materialExposure != null
+                && recipientExposure != null
+                && exposureRank.${recipientExposure} > exposureRank.${materialExposure}
+              ) recipients;
 
               openable =
                 if config.groups ? ${recipientsName} then
@@ -220,6 +240,10 @@
               {
                 assertion = output.mechanism != "age-encrypt" || openable;
                 message = "output '${name}' seals to '${toString recipientsName}', which names no recipient the operator can open -- every member is host-resident";
+              }
+              {
+                assertion = output.mechanism != "age-encrypt" || tooExposed == [ ];
+                message = "output '${name}' gives recipients more access than '${material}' allows: ${toString tooExposed}";
               }
             ]
           ) config.outputs
