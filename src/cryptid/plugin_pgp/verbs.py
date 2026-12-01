@@ -9,7 +9,7 @@ from typing import Any
 
 from .. import artifact, generations, plugins
 from ..home import Home
-from ..manual import Command, Step, generation_listing
+from ..manual import Command, Step, card_credential_recovery, generation_listing
 from . import group, landing, mechanism, mint, scope, tool
 from .constants import (
     APPLET,
@@ -527,8 +527,9 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         return mechanism.mechanism_probe(request)
 
     home = Home(Path(request["home"]["root"]))
-
-    public = generations.current(scope.public_artifact(home, target["name"]))
+    name = artifact.credential_name(target["name"])
+    producer = artifact.generated_landing(request.get("schema", {}), name)
+    public = generations.current(scope.public_artifact(home, producer or name))
 
     observed: dict[str, Any] = {
         "public": public.name if public else None,
@@ -536,8 +537,8 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         "certificate": None,
     }
 
-    if home.vault_is_open:
-        secret = generations.current(scope.secret_artifact(home, target["name"]))
+    if producer is None and home.vault_is_open:
+        secret = generations.current(scope.secret_artifact(home, name))
         observed["secret"] = secret.name if secret else None
         observed["key"] = bool(secret and (secret.path / KEY).is_file())
     else:
@@ -561,7 +562,12 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         findings += algorithm_agrees(declared.get("algorithm"), known["algorithm"])
         findings += expiry_is_not_imminent(known["expires"])
 
-    if home.vault_is_open and known["exists"] and not observed["key"]:
+    if (
+        producer is None
+        and home.vault_is_open
+        and known["exists"]
+        and not observed["key"]
+    ):
         # The certificate exists but the vault is open and `key.pgp` is not there. Whose
         findings.append(
             {
@@ -589,13 +595,14 @@ def sole_certifier(
     target: dict[str, Any], schema: dict[str, Any]
 ) -> list[dict[str, str]]:
     """A `hardware`-exposure certification primary landed on one token only."""
-    if artifact.generated_landing(schema, target["name"]) is None:
+    name = artifact.credential_name(target["name"])
+    if artifact.generated_landing(schema, name) is None:
         return []
 
     landed_on = [
         landing
         for landing in schema.get("landings", {}).values()
-        if landing.get("credential") == target["name"]
+        if landing.get("credential") == name
     ]
 
     if len(landed_on) > 1:
@@ -737,8 +744,12 @@ def export(request: dict[str, Any]) -> dict[str, Any]:
         return mechanism.mechanism_export(request)
 
     home = Home(Path(request["home"]["root"]))
-
-    public = generations.current(scope.public_artifact(home, target["name"]))
+    name = target["name"]
+    if target["kind"] in ("credentials", "artifacts"):
+        name = artifact.credential_artifact_name(
+            request.get("schema", {}), name, "public"
+        )
+    public = generations.current(scope.public_artifact(home, name))
 
     if public is None:
         raise Refused(f"'{target['name']}' has no public generation to export")
@@ -772,8 +783,12 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     if target["kind"] == "outputs":
         return mechanism.mechanism_recover(request)
 
-    name = target["name"]
+    name = artifact.credential_name(target["name"])
     home = Home(Path(request["home"]["root"]))
+
+    if producer := artifact.generated_landing(request.get("schema", {}), name):
+        box = scope.public_artifact(home, producer)
+        return card_credential_recovery(name, producer, box, CERT)
 
     secret_box = home.prospective("secret", "pgp", name)
     public_box = home.prospective("public", "pgp", name)

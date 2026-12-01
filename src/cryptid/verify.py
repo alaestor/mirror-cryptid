@@ -89,19 +89,6 @@ def declared_exists(
 ) -> list[Finding]:
     """Every declared artifact exists, and the secret half is reported rather than assumed."""
     landing = artifact.generated_landing(schema or {}, target.name)
-    if landing is not None and target.kind == "credentials":
-        # The material was never meant to be here: its generating landing produces
-        # the public artifact and is verified in its own right. Probing the
-        # credential can only ever report an absence, which is not a finding.
-        return [
-            Finding(
-                Level.OK,
-                target.name,
-                "generated on card, so its landing holds the material",
-                "declared-exists",
-            )
-        ]
-
     exists = facts.get("exists")
     if (
         landing is not None
@@ -158,7 +145,11 @@ def declared_exists(
         Finding(Level.OK, target.name, "exists, as declared", "declared-exists")
     ]
 
-    if target.attributes.get("class") == "secret" and not home.vault_is_open:
+    if (
+        target.attributes.get("class") == "secret"
+        and not home.vault_is_open
+        and not (landing is not None and target.kind == "credentials")
+    ):
         findings.append(
             Finding(
                 Level.WARNING,

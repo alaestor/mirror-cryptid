@@ -8,7 +8,7 @@ from typing import Any
 
 from .. import artifact, generations, plugins
 from ..home import Home
-from ..manual import Command, Step, generation_listing
+from ..manual import Command, Step, card_credential_recovery, generation_listing
 from . import group, landing, mint, piv, scope, sign, tool
 from .constants import (
     APPLET,
@@ -341,10 +341,11 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         return landing.landing_probe(request)
 
     home = Home(Path(request["home"]["root"]))
-    name = target["name"]
+    name = artifact.credential_name(target["name"])
+    producer = artifact.generated_landing(request.get("schema", {}), name)
 
-    public = generations.current(scope.public_artifact(home, name))
-    line = public_line(home, name)
+    public = generations.current(scope.public_artifact(home, producer or name))
+    line = public_line(home, producer or name)
 
     observed: dict[str, Any] = {
         "public": public.name if public else None,
@@ -353,7 +354,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         "algorithm": scope.algorithm_of(line) if line else None,
     }
 
-    if home.vault_is_open:
+    if producer is None and home.vault_is_open:
         secret = generations.current(scope.secret_artifact(home, name))
         observed["secret"] = secret.name if secret else None
         observed["private"] = bool(secret and (secret.path / PRIVATE).is_file())
@@ -369,7 +370,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     if exists:
         findings += algorithm_agrees(declared.get("algorithm"), observed["algorithm"])
 
-    if home.vault_is_open and exists and not observed["private"]:
+    if producer is None and home.vault_is_open and exists and not observed["private"]:
         # The public line exists but the vault is open and the private key is not there.
         findings.append(
             {
@@ -439,7 +440,12 @@ def export(request: dict[str, Any]) -> dict[str, Any]:
     target = request["target"]
     home = Home(Path(request["home"]["root"]))
 
-    public = generations.current(scope.public_artifact(home, target["name"]))
+    name = target["name"]
+    if target["kind"] in ("credentials", "artifacts"):
+        name = artifact.credential_artifact_name(
+            request.get("schema", {}), name, "public"
+        )
+    public = generations.current(scope.public_artifact(home, name))
 
     if public is None:
         raise Refused(f"'{target['name']}' has no public generation to export")
@@ -470,8 +476,12 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     if target["kind"] == "landings":
         return landing.landing_recover(request)
 
-    name = target["name"]
+    name = artifact.credential_name(target["name"])
     home = Home(Path(request["home"]["root"]))
+
+    if producer := artifact.generated_landing(request.get("schema", {}), name):
+        box = scope.public_artifact(home, producer)
+        return card_credential_recovery(name, producer, box, PUBLIC)
 
     secret_box = home.prospective("secret", "ssh", name)
     public_box = home.prospective("public", "ssh", name)

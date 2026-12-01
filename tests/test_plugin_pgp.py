@@ -1743,6 +1743,44 @@ class Certify(Plugin):
 
         self.assertEqual(self.run_verb("proof", "agent-certified")["result"], "proved")
 
+    def test_certifies_the_published_certificate_of_a_card_generated_subject(self):
+        producer = f"{DELEGATE}/token"
+        self.schema["landings"] = {
+            producer: {
+                "credential": DELEGATE,
+                "recipe": "generate-on-card",
+                "type": "pgp",
+                "artifacts": {"public": {"class": "public", "payload": "cert.pgp"}},
+            }
+        }
+        self.schema["outputs"]["agent-certified"]["config"]["material"] = (
+            f"{DELEGATE}.public"
+        )
+        certificate = (
+            generations.current(self.home.artifact("public", "pgp", DELEGATE)).path
+            / "cert.pgp"
+        )
+        with generations.stage(self.home.artifact("public", "pgp", producer)) as stage:
+            certificate.rename(stage.path / "cert.pgp")
+        shutil.rmtree(self.home.artifact("secret", "pgp", DELEGATE))
+
+        with patch.object(
+            plugin_pgp.tool, "oct", side_effect=AssertionError("token access")
+        ):
+            selector = f"{DELEGATE}.public"
+            observed = self.run_verb("probe", selector)
+            self.assertTrue(observed["facts"]["exists"])
+            self.assertFalse(any(f["level"] == "problem" for f in observed["findings"]))
+            exported = self.run_verb("export", selector)
+            self.assertIn(
+                exported["path"], self.run_verb("recover", selector)["steps"][0]["body"]
+            )
+
+            self.run_verb("apply", "agent-certified")
+            self.assertEqual(
+                self.run_verb("proof", "agent-certified")["result"], "proved"
+            )
+
     def test_proof_fails_before_anything_is_certified(self):
         self.assertEqual(self.run_verb("proof", "agent-certified")["result"], "failed")
 

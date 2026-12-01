@@ -227,9 +227,6 @@ class DeclaredExistsTriState(unittest.TestCase):
         self.assertEqual(findings[0].level, verify.Level.WARNING)
 
     def test_a_hardware_exposure_credential_is_observed_at_its_landing(self):
-        # Its material was never meant to be here, so `probe` can only ever report an
-        # absence. Reading that as PROBLEM makes a clean `verify` unreachable for every
-        # protocol that lands a key on a token.
         credential = manifest.Target(
             name="alice/card-login",
             kind="credentials",
@@ -237,22 +234,23 @@ class DeclaredExistsTriState(unittest.TestCase):
             attributes={"class": "secret", "policy": {"maxExposure": "hardware"}},
         )
 
-        findings = verify.declared_exists(
-            credential,
-            {"exists": False},
-            self.home,
-            {
-                "landings": {
-                    "alice/key/token": {
-                        "credential": credential.name,
-                        "recipe": "generate-on-card",
-                    }
+        schema = {
+            "landings": {
+                "alice/key/token": {
+                    "credential": credential.name,
+                    "recipe": "generate-on-card",
                 }
-            },
-        )
-
-        self.assertEqual([finding.level for finding in findings], [verify.Level.OK])
-        self.assertIn("its landing", findings[0].message)
+            }
+        }
+        for exists, expected in (
+            (False, verify.Level.PROBLEM),
+            (True, verify.Level.OK),
+        ):
+            with self.subTest(exists=exists):
+                findings = verify.declared_exists(
+                    credential, {"exists": exists}, self.home, schema
+                )
+                self.assertEqual([finding.level for finding in findings], [expected])
 
     def test_generated_public_selector_requires_the_stored_payload(self):
         credential = "alice/card-login"

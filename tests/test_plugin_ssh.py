@@ -1785,6 +1785,31 @@ class LandingApply(Landing):
 
 @unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
 class LandingProbe(Landing):
+    def test_card_credential_reads_its_landing_without_the_token(self):
+        box = self.home.artifact("public", "ssh", LANDING_NAME)
+        line = "sk-ssh-ed25519@openssh.com AAAA synthetic"
+        with generations.stage(box) as stage:
+            (stage.path / "key.pub").write_text(line + "\n")
+        self.schema["landings"][LANDING_NAME]["artifacts"] = {
+            "public": {"class": "public", "payload": "key.pub"}
+        }
+        target = self.manifest.resolve(f"{LANDING_CREDENTIAL}.public")
+
+        def ask(verb):
+            return plugin_ssh.verbs.VERBS[verb](
+                json.loads(plugins.request(verb, target, self.manifest, self.home, {}))
+            )
+
+        with patch.object(
+            plugin_ssh.tool, "run", side_effect=AssertionError("token access")
+        ):
+            observed = ask("probe")
+            self.assertTrue(observed["facts"]["exists"])
+            self.assertFalse(any(f["level"] == "problem" for f in observed["findings"]))
+            exported = ask("export")
+            self.assertEqual(exported["line"], line)
+            self.assertIn(exported["path"], ask("recover")["steps"][0]["body"])
+
     def test_nothing_landed_reports_exists_false_and_ok(self):
         probed = plugin_ssh.landing.landing_probe(self.request("probe"))
 

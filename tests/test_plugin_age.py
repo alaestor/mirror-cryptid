@@ -2291,6 +2291,31 @@ class Landing(unittest.TestCase):
         self.assertIsNone(probed["observed"]["generation"])
         self.assertIn("age-landing-orphaned", {f["name"] for f in probed["findings"]})
 
+    def test_card_credential_reads_its_landing_without_the_token(self):
+        self.home.private.mkdir()
+        stub, recipient = landing_expected()
+        self.seed_record(stub, recipient)
+        self.schema["landings"][LANDING_NAME]["artifacts"] = {
+            "public": {"class": "public", "payload": "recipient.txt"}
+        }
+        target = self.manifest.resolve(f"{LANDING_CREDENTIAL}.public")
+
+        def ask(verb):
+            return plugin_age.verbs.VERBS[verb](
+                json.loads(plugins.request(verb, target, self.manifest, self.home, {}))
+            )
+
+        with patch.object(
+            plugin_age.landing, "observe", side_effect=AssertionError("token access")
+        ):
+            observed = ask("probe")
+            self.assertTrue(observed["facts"]["exists"])
+            self.assertEqual(observed["observed"]["algorithm"], "p256")
+            self.assertFalse(any(f["level"] == "problem" for f in observed["findings"]))
+            exported = ask("export")
+            self.assertEqual(exported["recipient"].strip(), recipient)
+            self.assertIn(exported["path"], ask("recover")["steps"][0]["body"])
+
 
 class LandingRecover(unittest.TestCase):
     """`landing_recover` (task 06): PIN-less, `age-plugin-yubikey --identity`-

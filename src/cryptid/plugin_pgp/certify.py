@@ -75,7 +75,7 @@ def _userids(request: dict[str, Any], config: dict[str, Any]) -> list[str]:
 
 
 def _wanted(
-    home: Home, config: dict[str, Any], userids: list[str]
+    home: Home, config: dict[str, Any], userids: list[str], schema: dict[str, Any]
 ) -> dict[str, str] | None:
     """The input generations certifying right now would record, or `None` while either
     side has yet to be minted.
@@ -84,7 +84,9 @@ def _wanted(
     the two things a fresh certification is actually made from: reissuing the material's
     certificate or rotating the certifier both leave the statement stale.
     """
-    material = outputs.current_public_generation(home, config["material"])
+    material = outputs.current_public_generation(
+        home, config["material"], schema=schema
+    )
     certifier = outputs.current_secret_generation(home, config["certifier"])
 
     if material is None or certifier is None:
@@ -107,7 +109,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     userids = _userids(request, config)
 
     current = generations.current(outputs.box(home, target))
-    wanted = _wanted(home, config, userids)
+    wanted = _wanted(home, config, userids, request["schema"])
     promised = request.get("promised", [])
 
     if (
@@ -155,9 +157,12 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         home, config["certifier"], "there is nothing to certify with"
     )
     material_certificate = outputs.current_certificate(
-        home, config["material"], "there is nothing to certify"
+        home,
+        config["material"],
+        "there is nothing to certify",
+        schema=request["schema"],
     )
-    wanted = _wanted(home, config, userids)
+    wanted = _wanted(home, config, userids, request["schema"])
 
     certified_box = home.artifact(attributes["class"], target["type"], target["name"])
     existing = generations.current(certified_box)
@@ -231,7 +236,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     home = outputs.home_of(request)
 
     current = generations.current(outputs.box(home, target))
-    wanted = _wanted(home, config, _userids(request, config))
+    wanted = _wanted(home, config, _userids(request, config), request["schema"])
 
     observed: dict[str, Any] = {
         "generation": current.name if current else None,
@@ -316,6 +321,7 @@ def _proof(
             home,
             config["material"],
             "there is nothing to prove the certification against",
+            schema=request["schema"],
         )
     except Refused as error:
         return False, str(error), ""

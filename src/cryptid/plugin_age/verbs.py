@@ -8,7 +8,7 @@ from typing import Any
 
 from .. import artifact, generations, plugins
 from ..home import Home
-from ..manual import Command, Step, generation_listing
+from ..manual import Command, Step, card_credential_recovery, generation_listing
 from . import group, landing, mechanism, mint, roundtrip, scope, tool
 from .constants import (
     APPLET,
@@ -18,6 +18,7 @@ from .constants import (
     OPERATIONS,
     PURPOSE,
     RECIPIENT,
+    RECIPIENT_PREFIX,
 )
 from .errors import Refused
 from .recipe import recipe
@@ -360,8 +361,9 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         return mechanism.mechanism_probe(request)
 
     home = Home(Path(request["home"]["root"]))
-
-    public = generations.current(scope.public_artifact(home, target["name"]))
+    name = artifact.credential_name(target["name"])
+    producer = artifact.generated_landing(request.get("schema", {}), name)
+    public = generations.current(scope.public_artifact(home, producer or name))
 
     observed: dict[str, Any] = {
         "public": public.name if public else None,
@@ -373,10 +375,13 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     if public is not None and (public.path / RECIPIENT).is_file():
         recipient = (public.path / RECIPIENT).read_text().strip()
         observed["recipient"] = recipient
-        observed["algorithm"] = scope.algorithm_of(recipient)
+        if producer is not None and recipient.startswith(RECIPIENT_PREFIX):
+            observed["algorithm"] = "p256"
+        else:
+            observed["algorithm"] = scope.algorithm_of(recipient)
 
-    if home.vault_is_open:
-        secret = generations.current(scope.secret_artifact(home, target["name"]))
+    if producer is None and home.vault_is_open:
+        secret = generations.current(scope.secret_artifact(home, name))
         observed["secret"] = secret.name if secret else None
         observed["identity"] = bool(secret and (secret.path / IDENTITY).is_file())
     else:
@@ -389,9 +394,10 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     findings = []
 
     if exists:
-        findings += algorithm_agrees(declared.get("algorithm"), observed["algorithm"])
+        expected = "p256" if producer is not None else declared.get("algorithm")
+        findings += algorithm_agrees(expected, observed["algorithm"])
 
-    if home.vault_is_open and exists and not observed["identity"]:
+    if producer is None and home.vault_is_open and exists and not observed["identity"]:
         # The recipient exists but the vault is open and `identity.txt` is not. Whose
         findings.append(
             {
@@ -458,8 +464,12 @@ def export(request: dict[str, Any]) -> dict[str, Any]:
         return mechanism.mechanism_export(request)
 
     home = Home(Path(request["home"]["root"]))
-
-    public = generations.current(scope.public_artifact(home, target["name"]))
+    name = target["name"]
+    if target["kind"] in ("credentials", "artifacts"):
+        name = artifact.credential_artifact_name(
+            request.get("schema", {}), name, "public"
+        )
+    public = generations.current(scope.public_artifact(home, name))
 
     if public is None:
         raise Refused(f"'{target['name']}' has no public generation to export")
@@ -493,8 +503,12 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     if target["kind"] == "outputs":
         return mechanism.mechanism_recover(request)
 
-    name = target["name"]
+    name = artifact.credential_name(target["name"])
     home = Home(Path(request["home"]["root"]))
+
+    if producer := artifact.generated_landing(request.get("schema", {}), name):
+        box = scope.public_artifact(home, producer)
+        return card_credential_recovery(name, producer, box, RECIPIENT)
 
     secret_box = home.prospective("secret", "age", name)
     public_box = home.prospective("public", "age", name)
