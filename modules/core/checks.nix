@@ -54,6 +54,13 @@ top@{ inputs, ... }:
         ${lib.getExe config.packages.cryptid} selftest | tee $out
       '';
 
+      checks.luks = pkgs.testers.runNixOSTest (
+        import ../../tests/vm/luks.nix {
+          inherit pkgs;
+          inherit (config.packages) cryptid;
+        }
+      );
+
       checks.conformance = pkgs.runCommandLocal "check-conformance" { } ''
         status=0
         for fixture in pgp pgp-landing pgp-revoke pgp-certify age age-landing age-encrypt ssh ssh-landing; do

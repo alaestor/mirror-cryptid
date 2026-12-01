@@ -122,15 +122,19 @@ test -f "$working"
 test ! -L "$working"
 if [ -e "/dev/mapper/$mapper" ]; then
     backing=$(sudo env LC_ALL=C cryptsetup status "$mapper" | awk '$1 == "device:" {print $2}')
-    attached=$(sudo losetup -j "$working" --noheadings --output NAME)
-    test -n "$backing"
-    test "$backing" = "$attached"
+    attached=$(sudo losetup -j "$working" --noheadings --raw --output NAME)
+    if [ -z "$backing" ] || [ "$backing" != "$attached" ]; then
+        printf '%s\\n' "Mapper backing mismatch: cryptsetup reports $backing, working image uses $attached" >&2
+        exit 1
+    fi
 fi
 if mountpoint -q "$private"; then
     mounted=$(findmnt -rn -M "$private" -o MAJ:MIN)
-    expected=$(lsblk -dn -o MAJ:MIN "/dev/mapper/$mapper")
-    test -n "$mounted"
-    test "$mounted" = "$expected"
+    expected=$(lsblk -dnr -o MAJ:MIN "/dev/mapper/$mapper")
+    if [ -z "$mounted" ] || [ "$mounted" != "$expected" ]; then
+        printf '%s\\n' "Vault mount mismatch: mounted device is $mounted, mapper is $expected" >&2
+        exit 1
+    fi
     sudo umount "$private"
 fi
 if [ -e "/dev/mapper/$mapper" ]; then sudo cryptsetup close "$mapper"; fi
