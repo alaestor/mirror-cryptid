@@ -1,4 +1,5 @@
 {
+  "converges": true,
   "target": {
     "name": "alice/laptop-ssh/double",
     "kind": "landings",

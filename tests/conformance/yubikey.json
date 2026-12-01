@@ -15,7 +15,7 @@
       }
     }
   },
-  "verbs": ["plan", "apply", "probe"],
+  "verbs": ["plan", "apply", "probe", "recover", "proof-plan", "proof", "recipe", "card-present"],
   "schema": {
     "schemaVersion": 1,
     "vault": { "provider": "age-tarball" },

@@ -18,6 +18,8 @@ FAKE = "fake"
 SIMULATED = "simulated"
 REAL = "real"
 TIERS = (FAKE, SIMULATED, REAL)
+DEFAULT_VERBS = (*plugins.VERBS, "recipe")
+FIXTURE_VERBS = (*DEFAULT_VERBS, plugins.CARD_PRESENT)
 
 # `fake` needs no registration -- this module invents its own throwaway home for it and
 TIER_ENV = "CRYPTID_CONFORMANCE_TIERS"
@@ -176,6 +178,25 @@ def _recover(
         raise Nonconformant(str(error)) from error
 
 
+def _recipe(
+    answered: dict[str, Any],
+    ceiling: tuple[plugins.Requirement, ...],
+    vault_open: bool,
+) -> None:
+    if not isinstance(answered.get("steps"), list) or not answered["steps"]:
+        raise Nonconformant("recipe answered no steps")
+    _recover(answered, ceiling, vault_open)
+
+
+def _card_present(
+    answered: dict[str, Any],
+    _ceiling: tuple[plugins.Requirement, ...],
+    _vault_open: bool,
+) -> None:
+    if answered.get("state") not in plugins.PRESENCE_STATES:
+        raise Nonconformant("card-present answered no recognized presence state")
+
+
 SHAPE_CHECKS: dict[
     str, Callable[[dict[str, Any], tuple[plugins.Requirement, ...], bool], None]
 ] = {
@@ -192,6 +213,8 @@ SHAPE_CHECKS: dict[
     "proof": _proof,
     "export": _export,
     "recover": _recover,
+    "recipe": _recipe,
+    plugins.CARD_PRESENT: _card_present,
 }
 
 
@@ -210,7 +233,9 @@ SHUT_VAULT_OPINIONATED = frozenset({"plan", "probe"})
 # `probe` is deliberately not here: a vault-only target's shut-vault opinion is its own,
 DEPENDS_ON_APPLY = frozenset({"export", "recover", "proof"})
 
-READ_ONLY = frozenset({"plan", "probe", "export", "recover", "proof-plan"})
+READ_ONLY = frozenset(
+    {"plan", "probe", "export", "recover", "proof-plan", "recipe", plugins.CARD_PRESENT}
+)
 
 
 def _snapshot(home: Home) -> dict:
@@ -236,12 +261,16 @@ def _check_one(
     home: Home,
     ceiling: tuple[plugins.Requirement, ...],
     secrets: dict[str, bytes],
+    *,
+    expect_no_actions: bool = False,
+    operation: str | None = None,
 ) -> Check:
     checker = SHAPE_CHECKS[verb]
     before = _snapshot(home) if verb in READ_ONLY else None
 
     try:
-        answered = plugins.call(verb, target, manifest, home, secrets)
+        kwargs = {"operation": operation} if operation else {}
+        answered = plugins.call(verb, target, manifest, home, secrets, **kwargs)
     except plugins.PluginError as error:
         if before is not None and _snapshot(home) != before:
             return Check(
@@ -263,6 +292,8 @@ def _check_one(
         if before is not None and _snapshot(home) != before:
             raise Nonconformant("read-only verb changed the synthetic app home")
         checker(answered, ceiling, home.vault_is_open)
+        if expect_no_actions and answered.get("actions"):
+            raise Nonconformant("plan still announces actions after a successful apply")
     except Nonconformant as error:
         return Check(verb, label, Status.NONCONFORMANT, str(error))
 
@@ -270,7 +301,7 @@ def _check_one(
     if before is not None:
         detail += "; app home unchanged"
     if label == "after-apply":
-        detail += "; convergence not asserted"
+        detail += "; converged" if expect_no_actions else "; convergence not asserted"
     return Check(verb, label, Status.CONFORMANT, detail)
 
 
@@ -282,7 +313,8 @@ def run(
     *,
     enabled_tiers: frozenset[str] = frozenset(),
     secrets: dict[str, bytes] | None = None,
-    verbs: tuple[str, ...] = plugins.VERBS,
+    verbs: tuple[str, ...] = DEFAULT_VERBS,
+    converges: bool = False,
 ) -> Report:
     """Run every verb the contract names, at whatever tier it is eligible for, and
     aggregate to one verdict. `target` and `manifest` are the caller's fixture — this
@@ -328,9 +360,15 @@ def run(
     for verb in verbs:
         if verb == "describe":
             continue
+        if verb in ("recipe", plugins.CARD_PRESENT) and verb not in described.get(
+            "verbs", []
+        ):
+            continue
 
         requirements = ceiling.get(verb, ())
-        tier = eligible_tier(requirements)
+        tier = (
+            SIMULATED if verb == plugins.CARD_PRESENT else eligible_tier(requirements)
+        )
 
         if tier not in registered or (verb in DEPENDS_ON_APPLY and apply_skipped):
             checks.append(
@@ -348,6 +386,39 @@ def run(
             )
             if verb == "apply":
                 apply_skipped = True
+            continue
+
+        if verb == "recipe":
+            operations = described.get("operations", [])
+            if (
+                not isinstance(operations, list)
+                or not operations
+                or not all(
+                    isinstance(operation, str) and operation for operation in operations
+                )
+            ):
+                checks.append(
+                    Check(
+                        verb,
+                        "contract",
+                        Status.NONCONFORMANT,
+                        "recipe advertises no valid operations",
+                    )
+                )
+                continue
+            for operation in operations:
+                checks.append(
+                    _check_one(
+                        verb,
+                        operation,
+                        target,
+                        manifest,
+                        shut,
+                        requirements,
+                        secrets,
+                        operation=operation,
+                    )
+                )
             continue
 
         if verb in SHUT_VAULT_OPINIONATED:
@@ -372,7 +443,11 @@ def run(
         if verb == "apply":
             apply_conformant = check.status is Status.CONFORMANT
 
-    if apply_conformant and eligible_tier(ceiling.get("plan", ())) in registered:
+    if (
+        apply_conformant
+        and "plan" in verbs
+        and eligible_tier(ceiling.get("plan", ())) in registered
+    ):
         checks.append(
             _check_one(
                 "plan",
@@ -382,15 +457,23 @@ def run(
                 opened,
                 ceiling.get("plan", ()),
                 secrets,
+                expect_no_actions=converges,
             )
         )
 
     return Report(plugin_type, tuple(checks))
 
 
-def load_fixture(
-    path: Path,
-) -> tuple[str, Target, Manifest, dict[str, bytes], tuple[str, ...]]:
+@dataclass(frozen=True)
+class Fixture:
+    target: Target
+    manifest: Manifest
+    secrets: dict[str, bytes]
+    verbs: tuple[str, ...]
+    converges: bool
+
+
+def load_fixture(path: Path) -> Fixture:
     """A fixture is the one thing this harness cannot invent: a target the plugin under."""
     data = json.loads(path.read_text())
     raw = data.get("target")
@@ -409,31 +492,41 @@ def load_fixture(
         str(key): str(value).encode() for key, value in data.get("secrets", {}).items()
     }
 
-    verbs = tuple(data.get("verbs", plugins.VERBS))
-    unknown = set(verbs) - set(plugins.VERBS)
+    verbs = tuple(data.get("verbs", DEFAULT_VERBS))
+    unknown = set(verbs) - set(FIXTURE_VERBS)
     if unknown:
         raise ValueError(f"{path}: unknown verbs: {', '.join(sorted(unknown))}")
+    converges = data.get("converges", False)
+    if not isinstance(converges, bool) or (
+        converges and not {"plan", "apply"}.issubset(verbs)
+    ):
+        raise ValueError(
+            f"{path}: 'converges' must be a boolean and requires plan and apply when true"
+        )
 
-    return target.plugin, target, manifest, secrets, verbs
+    return Fixture(target, manifest, secrets, verbs, converges)
 
 
 def run_fixture(path: Path, *, tiers: list[str]) -> int:
     print(
         "Conformance checks wire responses and synthetic app-home read-only behavior. "
-        "It does not establish convergence, recovery, cryptographic capability, or physical-token acceptance."
+        "Fixtures may also require an action-free plan after apply. "
+        "This is not a recovery, cryptographic capability, or physical-token acceptance test."
     )
 
-    plugin_type, target, manifest, secrets, verbs = load_fixture(path)
+    fixture = load_fixture(path)
+    plugin_type = fixture.target.plugin
 
     with tempfile.TemporaryDirectory(prefix="cryptid-conformance.") as directory:
         report = run(
             plugin_type,
-            target,
-            manifest,
+            fixture.target,
+            fixture.manifest,
             Path(directory),
             enabled_tiers=tiers_from_env().union(tiers),
-            secrets=secrets,
-            verbs=verbs,
+            secrets=fixture.secrets,
+            verbs=fixture.verbs,
+            converges=fixture.converges,
         )
 
     width = max(

@@ -110,9 +110,9 @@ in Cryptid's plan and apply paths before a reset touches a token. A fake we wrot
 our tools behave, not that a real YubiKey does.
 
 Conformance checks response shape and read-only behavior in a synthetic app home.
-It does not establish convergence, recovery, cryptographic capability, or physical
-token acceptance. Those need separate workflow and native-consumer checks, with an
-explicitly authorized physical rehearsal when hardware behavior matters.
+Fixtures with `"converges": true` also require a plan with no actions after apply.
+Recovery and cryptographic capability need separate workflow and native-consumer
+checks. A physical-token acceptance run needs explicit authorization.
 
 ## Hardware warning
 

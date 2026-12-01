@@ -39,8 +39,10 @@ class Run(Plugged):
         self.work = tempfile.TemporaryDirectory()
         self.addCleanup(self.work.cleanup)
 
-    def run_report(self) -> conformance.Report:
-        return conformance.run("fake", self.target, self.manifest, Path(self.work.name))
+    def run_report(self, **kwargs) -> conformance.Report:
+        return conformance.run(
+            "fake", self.target, self.manifest, Path(self.work.name), **kwargs
+        )
 
     def test_read_only_mutation_is_a_contract_failure_even_when_the_verb_refuses(self):
         self.answers(proof="proved")
@@ -78,6 +80,58 @@ class Run(Plugged):
         self.assertIn(("plan", "vault-shut"), labels)
         self.assertIn(("plan", "vault-open"), labels)
         self.assertIn(("plan", "after-apply"), labels)
+
+    def test_convergence_rejects_actions_only_when_its_fixture_requires_it(self):
+        self.answers(actions=[{"kind": "generative", "summary": "mint"}])
+        for converges, status in (
+            (True, conformance.Status.NONCONFORMANT),
+            (False, conformance.Status.CONFORMANT),
+        ):
+            with self.subTest(converges=converges):
+                report = self.run_report(verbs=("plan", "apply"), converges=converges)
+                (check,) = [c for c in report.checks if c.name == "after-apply"]
+                self.assertEqual(check.status, status)
+
+    def test_action_free_plan_passes_convergence_check(self):
+        self.answers()
+        report = self.run_report(verbs=("plan", "apply"), converges=True)
+        (check,) = [c for c in report.checks if c.name == "after-apply"]
+        self.assertEqual(check.status, conformance.Status.CONFORMANT)
+        self.assertIn("converged", check.detail)
+
+    def test_advertised_recipes_receive_the_operation_and_reject_empty_steps(self):
+        def exchange(verb, *args, **kwargs):
+            self.assertEqual(verb, "recipe")
+            operation = kwargs["operation"]
+            return {"steps": [{"title": "Build"}] if operation == "build" else []}
+
+        description = {
+            "verbs": ["recipe"],
+            "operations": ["build", "restore"],
+        }
+        with (
+            patch.object(plugins, "described", return_value=description),
+            patch.object(plugins, "call", side_effect=exchange),
+        ):
+            report = self.run_report(verbs=("recipe",))
+        checks = {check.name: check.status for check in report.checks}
+        self.assertEqual(checks["build"], conformance.Status.CONFORMANT)
+        self.assertEqual(checks["restore"], conformance.Status.NONCONFORMANT)
+
+    def test_card_presence_is_hardware_tier_and_rejects_unknown_states(self):
+        verb = plugins.CARD_PRESENT
+        with (
+            patch.object(plugins, "described", return_value={"verbs": [verb]}),
+            patch.object(plugins, "call", return_value={"state": "unknown"}) as call,
+        ):
+            report = self.run_report(verbs=(verb,))
+            self.assertEqual(report.checks[-1].status, conformance.Status.SKIPPED)
+            call.assert_not_called()
+            report = self.run_report(
+                verbs=(verb,), enabled_tiers=frozenset({conformance.SIMULATED})
+            )
+            self.assertEqual(report.checks[-1].status, conformance.Status.NONCONFORMANT)
+            call.assert_called_once()
 
     def test_an_unrecognised_contract_version_is_nonconformant(self):
         self.answers(proof="proved", contract=99)
@@ -247,14 +301,30 @@ class Fixture(unittest.TestCase):
                 )
             )
 
-            plugin_type, target, loaded_manifest, _secrets, verbs = (
-                conformance.load_fixture(path)
-            )
+            fixture = conformance.load_fixture(path)
 
-            self.assertEqual(plugin_type, "age")
-            self.assertEqual(target.name, "alice/laptop-age")
-            self.assertEqual(loaded_manifest.data["schemaVersion"], 1)
-            self.assertEqual(verbs, plugins.VERBS)
+            self.assertEqual(fixture.target.plugin, "age")
+            self.assertEqual(fixture.target.name, "alice/laptop-age")
+            self.assertEqual(fixture.manifest.data["schemaVersion"], 1)
+            self.assertEqual(fixture.verbs, (*plugins.VERBS, "recipe"))
+            self.assertFalse(fixture.converges)
+
+    def test_convergence_requires_explicit_boolean_and_both_verbs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "fixture.json"
+            for converges, verbs in (("true", ["plan", "apply"]), (True, ["plan"])):
+                with self.subTest(converges=converges, verbs=verbs):
+                    path.write_text(
+                        json.dumps(
+                            {
+                                "target": {"type": "age"},
+                                "converges": converges,
+                                "verbs": verbs,
+                            }
+                        )
+                    )
+                    with self.assertRaisesRegex(ValueError, "requires plan and apply"):
+                        conformance.load_fixture(path)
 
     def test_load_fixture_reads_secrets_as_bytes(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -269,11 +339,9 @@ class Fixture(unittest.TestCase):
                 )
             )
 
-            _plugin_type, _target, _manifest, secrets, _verbs = (
-                conformance.load_fixture(path)
-            )
+            fixture = conformance.load_fixture(path)
 
-            self.assertEqual(secrets, {"pin:token.openpgp.user": b"123456"})
+            self.assertEqual(fixture.secrets, {"pin:token.openpgp.user": b"123456"})
 
     def test_load_fixture_defaults_secrets_to_empty(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -282,11 +350,9 @@ class Fixture(unittest.TestCase):
                 json.dumps({"target": {"name": "t", "type": "age"}, "schema": {}})
             )
 
-            _plugin_type, _target, _manifest, secrets, _verbs = (
-                conformance.load_fixture(path)
-            )
+            fixture = conformance.load_fixture(path)
 
-            self.assertEqual(secrets, {})
+            self.assertEqual(fixture.secrets, {})
 
 
 class TierRegistration(unittest.TestCase):
@@ -322,12 +388,10 @@ class TierRegistration(unittest.TestCase):
                 )
             )
 
-            plugin_type, target, _manifest, _secrets, _verbs = conformance.load_fixture(
-                path
-            )
+            fixture = conformance.load_fixture(path)
 
-            self.assertEqual(plugin_type, "pgp")
-            self.assertEqual(target.type, "pgp")
+            self.assertEqual(fixture.target.plugin, "pgp")
+            self.assertEqual(fixture.target.type, "pgp")
 
 
 if __name__ == "__main__":

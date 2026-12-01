@@ -1,4 +1,5 @@
 {
+  "converges": true,
   "target": {
     "name": "alice/primary/double",
     "kind": "landings",
