@@ -142,7 +142,12 @@ class Home:
     @contextmanager
     def mutate(self):
         """Serialize state changes without constraining read-only commands."""
-        descriptor = os.open(self.mutation_lock, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            descriptor = os.open(self.mutation_lock, os.O_CREAT | os.O_RDWR, 0o600)
+        except FileNotFoundError as error:
+            raise Refused(f"cryptid home does not exist: {self.root}") from error
+        except OSError as error:
+            raise Refused(f"cannot open the mutation lock: {error}") from error
         try:
             try:
                 fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)

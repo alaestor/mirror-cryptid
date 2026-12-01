@@ -261,10 +261,10 @@ def run_vault(home: Home, verb: str, assume_yes: bool = False) -> int:
                 raise vault.VaultError(
                     "cannot adopt a private tree while the vault is closed"
                 )
-            if not assume_yes and input(
+            if not assume_yes and not confirmed(
                 "this makes the open private tree authoritative, overriding any lineage "
-                "it currently claims; proceed? [y/N] "
-            ) not in ("y", "Y"):
+                "it currently claims"
+            ):
                 print("nothing was adopted", file=sys.stderr)
                 return 1
             vault.record_lineage(home, container)
@@ -431,6 +431,13 @@ def consequence(answers: list[plugins.Answer], manifest: Manifest, home: Home) -
     return "confirm these operations:\n  " + "\n  ".join(operations)
 
 
+def confirmed(question: str) -> bool:
+    try:
+        return input(f"{question}; proceed? [y/N] ") in ("y", "Y")
+    except EOFError:
+        return False
+
+
 def announce(verb: str, target: Target, home: Home) -> None:
     """Public context only; native stderr can contain secrets and stays captured."""
     scoped = ordering.key(target, home)
@@ -510,13 +517,13 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     if consequential:
         selftest.require_pass()
 
-    if consequential and not assume_yes:
-        if input(f"{consequence(answers, manifest, home)}; proceed? [y/N] ") not in (
-            "y",
-            "Y",
-        ):
-            print("nothing was applied", file=sys.stderr)
-            return 1
+    if (
+        consequential
+        and not assume_yes
+        and not confirmed(consequence(answers, manifest, home))
+    ):
+        print("nothing was applied", file=sys.stderr)
+        return 1
 
     with interaction:
         try:

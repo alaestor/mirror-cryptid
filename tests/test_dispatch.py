@@ -994,6 +994,31 @@ class Surface(Plugged):
         prepare.assert_not_called()
         self.assertNotIn("apply", [call["verb"] for call in self.calls()])
 
+    def test_eof_at_confirmation_leaves_all_targets_untouched(self):
+        self.answers(actions=GENERATIVE)
+        errors = io.StringIO()
+        with (
+            patch("builtins.input", side_effect=EOFError),
+            patch.object(session.Session, "prepare") as prepare,
+            redirect_stdout(io.StringIO()),
+            redirect_stderr(errors),
+        ):
+            result = cli.main(["--home", str(self.home.root), "apply", "alice/primary"])
+
+        self.assertEqual(result, 1)
+        self.assertIn("nothing was applied", errors.getvalue())
+        prepare.assert_not_called()
+        self.assertNotIn("apply", [call["verb"] for call in self.calls()])
+
+    def test_missing_home_has_a_diagnostic_before_dispatch(self):
+        missing = self.home.root / "absent"
+        errors = io.StringIO()
+        with redirect_stderr(errors):
+            result = cli.main(["--home", str(missing), "apply", "alice/primary"])
+        self.assertEqual(result, 1)
+        self.assertIn(f"cryptid home does not exist: {missing}", errors.getvalue())
+        self.assertEqual(self.calls(), [])
+
     def test_partial_apply_refreshes_the_runbook_before_propagating_failure(self):
         self.answers(actions=DERIVED)
         with patch.dict(os.environ, {"FAKE_FAIL_TARGET": "apply:alice/laptop"}):
