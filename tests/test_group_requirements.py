@@ -10,7 +10,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from cryptid import cli, manifest, plugin_age, plugin_ssh, plugins
+from cryptid import cli, manifest, plugin_age, plugin_ssh, plugins, session, vault
 from cryptid.age import AgeTarball
 from cryptid.home import Home
 from cryptid.vault import PASSPHRASE_ENV
@@ -58,7 +58,7 @@ class GroupRequirements(unittest.TestCase):
             },
         )
 
-    def test_core_unlocks_a_closed_backend_before_proving_a_group(self):
+    def test_core_requires_an_explicit_open_before_proving_a_group(self):
         for fixture, module, group in (
             (age_fixture, plugin_age, "recipients"),
             (ssh_fixture, plugin_ssh, "builders"),
@@ -69,7 +69,10 @@ class GroupRequirements(unittest.TestCase):
             ):
                 home = Home(Path(directory))
                 home.create()
-                home.private.mkdir()
+                container = AgeTarball(home, prompt=lambda _: "test-passphrase")
+                container.init("test-passphrase")
+                container.open("test-passphrase")
+                vault.record_lineage(home, container)
                 schema = fixture.group_schema(gated=True)
                 model = manifest.Manifest(schema)
                 for member in fixture.GROUP_MEMBERS:
@@ -77,7 +80,6 @@ class GroupRequirements(unittest.TestCase):
                         "apply", model.resolve(member), model, home, {}
                     )
                     module.verbs.apply(json.loads(request))
-                container = AgeTarball(home, prompt=lambda _: "test-passphrase")
                 container.close()
                 self.assertFalse(home.vault_is_open)
                 binaries = fixture.install(home.root)
@@ -94,6 +96,11 @@ class GroupRequirements(unittest.TestCase):
                     patch.object(cli, "refresh"),
                     redirect_stdout(io.StringIO()),
                 ):
+                    with self.assertRaisesRegex(session.Refused, "vault open first"):
+                        cli.run_apply(home, [group], assume_yes=True)
+                    self.assertFalse(home.vault_is_open)
+                    container.open("test-passphrase")
+                    vault.record_lineage(home, container)
                     self.assertEqual(cli.run_apply(home, [group], assume_yes=True), 0)
                     self.assertTrue(container.status().is_open)
                     self.assertEqual(
