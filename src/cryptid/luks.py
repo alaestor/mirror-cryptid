@@ -178,6 +178,7 @@ class Luks(Vault):
         image = current.path / self.filename
         with self.working.open("xb") as destination:
             try:
+                os.fchmod(destination.fileno(), 0o600)
                 with image.open("rb") as source:
                     shutil.copyfileobj(source, destination)
             except BaseException:
@@ -237,7 +238,12 @@ class Luks(Vault):
         self.detach()
 
         if self.home.private.is_dir():
-            self.home.private.rmdir()
+            try:
+                self.home.private.rmdir()
+            except OSError as error:
+                raise VaultError(
+                    f"cannot remove the vault's mount point: {error}"
+                ) from error
 
         # Closed is a claim about the machine, not about what this process just ran.
         if self.is_mounted() or self.device.exists():
@@ -251,7 +257,7 @@ class Luks(Vault):
         source = self.mounted_source()
         if source is None:
             return
-        if not self.device.exists() or not Path(source).samefile(self.device):
+        if not self.is_mapper_source(source):
             raise VaultError(
                 "private mount does not belong to this vault; refusing cleanup"
             )
@@ -259,7 +265,8 @@ class Luks(Vault):
         self.run(["umount", str(self.home.private)])
 
     def status(self) -> Status:
-        mounted = self.device.exists() and self.is_mounted()
+        source = self.mounted_source()
+        mounted = source is not None and self.is_mapper_source(source)
         current = self.generation
 
         return Status(
@@ -274,6 +281,12 @@ class Luks(Vault):
     def is_mounted(self) -> bool:
         return self.mounted_source() is not None
 
+    def is_mapper_source(self, source: str) -> bool:
+        try:
+            return Path(source).samefile(self.device)
+        except OSError:
+            return False
+
     def mounted_source(self) -> str | None:
         """Read the kernel's mount table rather than trusting a directory's existence."""
         target = str(self.home.private.resolve())
@@ -286,7 +299,9 @@ class Luks(Vault):
         def unescape(field: str) -> str:
             return re.sub(r"\\([0-7]{3})", lambda match: chr(int(match[1], 8)), field)
 
-        for line in mounts.splitlines():
+        # An overmount is listed after the mount it obscures. Close and status must
+        # inspect the filesystem that the path actually exposes, not the one below it.
+        for line in reversed(mounts.splitlines()):
             fields = line.split()
             if len(fields) >= 2 and unescape(fields[1]) == target:
                 return unescape(fields[0])
@@ -308,7 +323,12 @@ class Luks(Vault):
         self.require_closed_image()
 
         def seal(destination: Path) -> None:
-            shutil.copyfile(current.path / self.filename, destination)
+            try:
+                shutil.copyfile(current.path / self.filename, destination)
+            except OSError as error:
+                raise VaultError(
+                    f"cannot copy the vault image for rekeying: {error}"
+                ) from error
             # Batch mode reads the current passphrase up to the newline, then the
             self.run(
                 ["cryptsetup", "luksChangeKey", "--batch-mode", str(destination)],

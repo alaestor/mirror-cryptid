@@ -85,6 +85,8 @@ in
         machine.succeed(f"echo recovered > {home}/private/recovery-proof")
         close = f"sh -ec {shlex.quote(close_block)}"
         machine.succeed(f"mount -t tmpfs tmpfs {home}/private")
+        machine.succeed(f"{cli} vault status | grep -F 'luks: attached but unmounted'")
+        machine.succeed(f"if output=$({cli} vault close 2>&1); then exit 1; fi; echo \"$output\" | grep -F 'private mount does not belong'")
         machine.succeed(f"if output=$({close} 2>&1); then exit 1; fi; echo \"$output\" | grep -F 'Vault mount mismatch'")
         machine.succeed(f"umount {home}/private")
         assert machine.succeed(f"age-keygen -y {shlex.quote(identity)}") == recipient

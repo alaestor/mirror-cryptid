@@ -361,6 +361,21 @@ class Lifecycle(Backed):
             self.vault.close()
         self.assertFalse(any("umount" in argv for argv, _ in self.machine.calls))
 
+    def test_overmount_is_not_the_open_vault_and_close_does_not_unmount_it(self):
+        self.existing_container()
+        self.vault.open("pass")
+        self.assertEqual(self.vault.working.stat().st_mode & 0o777, 0o600)
+        owned_mount = self.machine.mounts.read_text()
+        self.machine.mounts.write_text(
+            owned_mount + f"tmpfs {self.home.private} tmpfs rw 0 0\n"
+        )
+
+        self.assertFalse(self.vault.status().is_open)
+        with self.assertRaisesRegex(vault.VaultError, "private mount"):
+            self.vault.close()
+        self.assertFalse(any("umount" in argv for argv, _ in self.machine.calls))
+        self.assertTrue(self.vault.device.exists())
+
     def test_init_creates_a_container_and_leaves_it_closed(self):
         self.vault.init("hunter2")
 
