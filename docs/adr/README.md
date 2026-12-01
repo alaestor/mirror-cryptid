@@ -7,7 +7,6 @@ Every ADR carries YAML frontmatter with a `status` of `proposed`, `accepted`, `d
 | ADR | Decision |
 | --- | --- |
 | [0001](0001-runtime-schema.md) | The app home holds the runtime Nix schema |
-| [0002](0002-plugin-boundary.md) | Plugins package their schema and executable together |
 | [0003](0003-vault-backends.md) | Vault backends share a core interface |
 | [0004](0004-recovery-instructions.md) | Recovery instructions do not require Cryptid |
 | [0005](0005-atomic-generations.md) | Filesystem generations commit atomically |
@@ -19,11 +18,9 @@ Every ADR carries YAML frontmatter with a `status` of `proposed`, `accepted`, `d
 | [0011](0011-rules-forbid-policy-branching.md) | Rules forbid policy branching |
 | [0012](0012-credential-options-nest-under-config.md) | A credential is exactly one plugin's, and its options nest under `config` |
 | [0013](0013-judgment-follows-scope.md) | Judgment follows scope |
-| [0014](0014-plugin-contract-is-minimal-and-versioned.md) | The plugin contract is what a third party cannot be conformant without |
 | [0015](0015-requires-is-a-ceiling-then-binding.md) | `requires` is a ceiling in `describe` and binding in `plan` |
 | [0016](0016-recipes-are-published-and-own-their-proof.md) | A plugin publishes named recipes, and a recipe owns its proof |
 | [0017](0017-mechanisms-are-published-and-name-their-arguments.md) | A mechanism is published in a menu and names its own arguments |
-| [0018](0018-no-shared-plugin-library.md) | No shared plugin library |
 | [0019](0019-vault-backends-run-inside-core.md) | A vault backend runs inside core, where a plugin runs as a subprocess |
 | [0020](0020-proof-is-mandatory-and-per-target.md) | `proof` is a mandatory verb, answered per target and tri-state |
 | [0021](0021-plugins-proof-gate-their-own-apply.md) | A plugin proof-gates its own irreversible apply |
@@ -47,3 +44,4 @@ Every ADR carries YAML frontmatter with a `status` of `proposed`, `accepted`, `d
 | [0039](0039-irreversible-hardware-policy-requires-local-opt-in.md) | Irreversible hardware policy requires local opt-in |
 | [0040](0040-credential-artifacts-are-addressed-per-side.md) | Credential artifacts are addressed per side |
 | [0041](0041-max-exposure-is-policy-not-origin.md) | Maximum exposure is policy, not origin |
+| [0042](0042-plugins-are-internal.md) | Plugins are internal for 0.1 |

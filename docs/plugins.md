@@ -11,15 +11,16 @@ Cryptid ships these plugins:
 
 Credential plugins declare their own algorithms, purposes, recipes, and validation. The YubiKey plugin owns device-wide facts and applet provisioning. A credential landing uses both: the credential plugin controls the credential, while the device plugin controls the applet's provisioning.
 
-Third-party plugins are Nix packages that install an executable named `cryptid-plugin-<name>` and `share/cryptid/<name>/plugin.nix`. The package supplies the schema module and the executable together. Cryptid discovers the executable on `PATH` and uses the plugin contract described in [ADR-0002](adr/0002-plugin-boundary.md).
+Cryptid 0.1 supports only the plugins it ships. Their schema modules and executables
+ship together in one package. The subprocess interface is internal, not an
+extension API. See [ADR-0042](adr/0042-plugins-are-internal.md).
 
 Contract version 2 requires `proof-plan` as well as `proof`. `proof-plan` declares only the requirements of checking a target. It cannot request actions or a replacement PIN. If the current PIN is not stored, bare `proof` asks the operator for it rather than running its configured producer; without a terminal, it refuses.
 
-Plugins may advertise the optional `recipe` verb in `describe.verbs`. It returns
+The built-in plugins advertise the `recipe` verb in `describe.verbs`. It returns
 `steps` in the same format as `recover`, describing how to produce the target with
 native tools even when its plan is a no-op. It must not probe hardware, authenticate,
-run secret producers, or mutate state. Shipped plugins support it; older plugins
-fall back to an explanation explicitly labeled as the current plan only.
+run secret producers, or mutate state.
 
 An `apply` or `proof` request may include `progress`, an inherited writable file
 descriptor. Plugins may write public target and interaction-phase notices there.

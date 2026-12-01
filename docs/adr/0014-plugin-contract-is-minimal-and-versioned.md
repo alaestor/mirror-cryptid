@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR-0042
 ---
 
 # The plugin contract is what a third party cannot be conformant without

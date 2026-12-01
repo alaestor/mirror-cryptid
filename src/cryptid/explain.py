@@ -57,11 +57,11 @@ def explain(
                 lines.append(f"    {command.render()}")
         return lines
 
-    # Older external plugins can still explain their current plan, but do not claim
+    # Without a recipe, explain the current plan rather than claiming
     # that a convergence answer is a reproducible recipe.
     answer = plugins.ask("plan", target, manifest, home)
     lines += [
-        "  legacy plugin: current plan only, no independent recipe available",
+        "  current plan only, no independent recipe available",
         f"  inputs    {inputs(target, home)}",
         f"  outputs   {outputs(described, target, home)}",
     ]
