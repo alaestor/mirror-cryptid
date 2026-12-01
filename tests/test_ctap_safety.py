@@ -1,6 +1,7 @@
 """Safety state through the simulator's protocol boundary, never a physical token."""
 
 import unittest
+from hmac import digest as hmac_digest
 from threading import Event, Thread
 from unittest.mock import Mock
 
@@ -18,6 +19,8 @@ from test_hardware_double_reader import (
 class Safety(unittest.TestCase):
     def setUp(self):
         self.card = Card()
+        self.clock = Mock(return_value=1)
+        self.card.ctap = type(self.card.ctap)(clock=self.clock)
         _select_ctap(self.card)
         self.make = {
             1: b"x" * 32,
@@ -56,11 +59,60 @@ class Safety(unittest.TestCase):
             )
             self.assertEqual(len(self.card.ctap.credentials), 1)
             self.card.ctap.deselect()
+            self.card.reset()
+            _select_ctap(self.card)
             if remaining in (5, 2):
                 self.assertEqual(self.request_pin(b"123456"), 0x34)
                 self.card.ctap.power_cycle()
         self.card.ctap.power_cycle()
         self.assertEqual(self.request_pin(b"123456"), 0x32)
+
+    def test_late_reset_is_denied_even_after_a_transport_reconnect(self):
+        self.assertEqual(_ctap(self.card, 1, self.make)[0], 0)
+        self.clock.return_value = 7
+        self.card.reset()
+        _select_ctap(self.card)
+        self.assertEqual(self.card.handle(b"\x80\x10\x00\x00\x01\x07"), b"\x30\x90\0")
+        self.assertEqual(len(self.card.ctap.credentials), 1)
+        self.assertIsNotNone(self.card.ctap.pin)
+
+        self.card.ctap.power_cycle()
+        self.assertEqual(self.card.handle(b"\x80\x10\x00\x00\x01\x07"), b"\0\x90\0")
+
+    def test_credential_id_or_pin_is_required_for_policy_two(self):
+        token = _pin_token(self.card)
+        make = self.make | {6: {"credProtect": 2}}
+        self.assertEqual(_ctap(self.card, 1, make)[0], 0)
+        (identifier,) = self.card.ctap.credentials
+        client_hash = b"y" * 32
+        assertion = {1: "ssh:test", 2: client_hash}
+        self.assertEqual(_ctap(self.card, 2, assertion)[0], 0x2E)
+        self.assertEqual(_ctap(self.card, 2, assertion | {5: {"uv": True}})[0], 0x2C)
+        self.assertEqual(
+            _ctap(self.card, 2, assertion | {3: [{"id": identifier}]})[0], 0
+        )
+        self.assertEqual(
+            _ctap(
+                self.card,
+                2,
+                assertion | {6: hmac_digest(token, client_hash, "sha256")[:16], 7: 1},
+            )[0],
+            0,
+        )
+
+    def test_resident_replacement_retires_the_previous_id_after_presence(self):
+        self.assertEqual(_ctap(self.card, 1, self.make)[0], 0)
+        (original,) = self.card.ctap.credentials
+        self.card.ctap.presence = Mock(return_value=b"\x2f")
+        self.assertEqual(_ctap(self.card, 1, self.make)[0], 0x2F)
+        self.assertIn(original, self.card.ctap.credentials)
+        self.card.ctap.presence = Mock(return_value=None)
+        self.assertEqual(_ctap(self.card, 1, self.make)[0], 0)
+        self.assertEqual(len(self.card.ctap.credentials), 1)
+        assertion = {1: "ssh:test", 2: b"y" * 32}
+        self.assertEqual(
+            _ctap(self.card, 2, assertion | {3: [{"id": original}]})[0], 0x2E
+        )
 
     def test_change_pin_invalidates_the_old_pin_without_deleting_credentials(self):
         self.assertEqual(_ctap(self.card, 1, self.make)[0], 0)

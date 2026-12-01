@@ -384,7 +384,7 @@ class CTAPSelection(unittest.TestCase):
             2: assertion_hash,
             3: [{"id": credential_id, "type": "public-key"}],
         }
-        self.assertEqual(_ctap(card, 0x02, base_assertion_request), b"\x36\x90\x00")
+        self.assertEqual(_ctap(card, 0x02, base_assertion_request), b"\x2e\x90\x00")
         invalid_assertion_request = base_assertion_request | {
             6: b"\x00" * 16,
             7: 1,

@@ -96,7 +96,8 @@ class Card:
         self.openpgp.deselect()
         self.piv.deselect()
         self.otp.deselect()
-        self.ctap.power_cycle()
+        # VPCD resets the PC/SC session between clients, not the physical USB device.
+        self.ctap.disconnect()
         self.selected = None
         self._chain_header = None
         self._chain_data = b""

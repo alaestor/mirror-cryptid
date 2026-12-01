@@ -10,6 +10,7 @@ from hashlib import sha256
 from hmac import compare_digest, digest as hmac_digest
 from secrets import token_bytes
 from collections.abc import Callable
+from time import monotonic
 
 import cbor2
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
@@ -37,6 +38,8 @@ _CTAP_ERR_INVALID_COMMAND = b"\x01"
 _CTAP_ERR_INVALID_PARAMETER = b"\x02"
 _CTAP_ERR_INVALID_CBOR = b"\x12"
 _CTAP_ERR_NO_CREDENTIALS = b"\x2e"
+_CTAP_ERR_INVALID_OPTION = b"\x2c"
+_CTAP_ERR_NOT_ALLOWED = b"\x30"
 _CTAP_ERR_PIN_INVALID = b"\x31"
 _CTAP_ERR_PIN_BLOCKED = b"\x32"
 _CTAP_ERR_PIN_AUTH_BLOCKED = b"\x34"
@@ -46,6 +49,8 @@ _CTAP_ERR_PIN_AUTH_INVALID = b"\x33"
 _CTAP_ERR_PIN_REQUIRED = b"\x36"
 _AAGUID = b"\x00" * 16
 _SIMULATED_PIN = b"123456"
+# YubiKey 5.3 accepts a reset request for five seconds after physical power-up.
+_RESET_WINDOW = 5
 
 
 @dataclass(frozen=True)
@@ -69,6 +74,7 @@ class CTAPApplet:
         *,
         pin: bytes | None = _SIMULATED_PIN,
         presence: Callable[[], bytes | None] = lambda: None,
+        clock: Callable[[], float] = monotonic,
     ) -> None:
         self.credentials: dict[bytes, Credential] = {}
         self.sign_count = 0
@@ -80,15 +86,22 @@ class CTAPApplet:
         self._consecutive_failures = 0
         self._authorized = False
         self.presence = presence
+        self._clock = clock
+        self._powered_at = clock()
 
     def deselect(self) -> None:
         """Applet switching is not a power cycle and does not restore PIN retries."""
 
-    def power_cycle(self) -> None:
-        self._consecutive_failures = 0
+    def disconnect(self) -> None:
+        """Stop using the session token, without restoring physical retry state."""
         self._authorized = False
         self._pin_token = token_bytes(32)
         self._enumeration = []
+
+    def power_cycle(self) -> None:
+        self.disconnect()
+        self._consecutive_failures = 0
+        self._powered_at = self._clock()
 
     def select_response(self) -> bytes:
         """Return the CTAP2 version string advertised by the applet."""
@@ -119,13 +132,16 @@ class CTAPApplet:
         if command == _CTAP_RESET:
             if payload:
                 return self._ctap_error(_CTAP_ERR_INVALID_PARAMETER)
+            if self._clock() - self._powered_at >= _RESET_WINDOW:
+                return self._ctap_error(_CTAP_ERR_NOT_ALLOWED)
             if (error := self.presence()) is not None:
                 return self._ctap_error(error)
             self.credentials.clear()
             self.pin = None
             self.retries = 8
             self.sign_count = 0
-            self.power_cycle()
+            self.disconnect()
+            self._consecutive_failures = 0
             return self._ctap_ok(b"")
 
         return self._ctap_error(_CTAP_ERR_INVALID_COMMAND)
@@ -184,6 +200,9 @@ class CTAPApplet:
             pin_protocol, pin_auth, client_data_hash
         ):
             return self._ctap_error(_CTAP_ERR_PIN_AUTH_INVALID)
+        # This model has PIN-based verification, not a built-in verifier.
+        if not user_verified and options.get("uv") is True:
+            return self._ctap_error(_CTAP_ERR_INVALID_OPTION)
         if protection == 3 and not user_verified:
             return self._ctap_error(_CTAP_ERR_PIN_REQUIRED)
         discoverable = options.get("rk", False) is True
@@ -205,6 +224,18 @@ class CTAPApplet:
             discoverable,
             protection,
         )
+        if discoverable:
+            previous = next(
+                (
+                    item.credential_id
+                    for item in self.credentials.values()
+                    if item.discoverable
+                    and (item.rp_id, item.user_id) == (rp_id, user_id)
+                ),
+                None,
+            )
+            if previous is not None:
+                del self.credentials[previous]
         self.credentials[credential_id] = credential
 
         cose_key = {1: 1, 3: -8, -1: 6, -2: public_key}
@@ -247,10 +278,6 @@ class CTAPApplet:
         ):
             return self._ctap_error(_CTAP_ERR_INVALID_PARAMETER)
 
-        credential = self._find_credential(rp_id, allow_list)
-        if credential is None:
-            return self._ctap_error(_CTAP_ERR_NO_CREDENTIALS)
-
         pin_auth = request.get(6)
         pin_protocol = request.get(7)
         user_verified = pin_auth is not None or pin_protocol is not None
@@ -258,8 +285,11 @@ class CTAPApplet:
             pin_protocol, pin_auth, client_data_hash
         ):
             return self._ctap_error(_CTAP_ERR_PIN_AUTH_INVALID)
-        if credential.protection == 3 and not user_verified:
-            return self._ctap_error(_CTAP_ERR_PIN_REQUIRED)
+        if not user_verified and options.get("uv") is True:
+            return self._ctap_error(_CTAP_ERR_INVALID_OPTION)
+        credential = self._find_credential(rp_id, allow_list, user_verified)
+        if credential is None:
+            return self._ctap_error(_CTAP_ERR_NO_CREDENTIALS)
 
         if (error := self.presence()) is not None:
             return self._ctap_error(error)
@@ -349,7 +379,7 @@ class CTAPApplet:
         self._consecutive_failures = 0
         if subcommand in (3, 4):
             self.pin = new_pin
-            self.power_cycle()
+            self.disconnect()
             return self._ctap_ok(b"")
         self._authorized = True
         token = self._crypt(shared, self._pin_token, encrypt=True)
@@ -457,13 +487,17 @@ class CTAPApplet:
         operation = cipher.encryptor() if encrypt else cipher.decryptor()
         return operation.update(data) + operation.finalize()
 
-    def _find_credential(self, rp_id: str, allow_list: object) -> Credential | None:
+    def _find_credential(
+        self, rp_id: str, allow_list: object, user_verified: bool
+    ) -> Credential | None:
         if allow_list is None:
             return next(
                 (
                     credential
                     for credential in self.credentials.values()
-                    if credential.rp_id == rp_id and credential.discoverable
+                    if credential.rp_id == rp_id
+                    and credential.discoverable
+                    and (user_verified or credential.protection not in (2, 3))
                 ),
                 None,
             )
@@ -475,7 +509,11 @@ class CTAPApplet:
             ):
                 continue
             credential = self.credentials.get(descriptor["id"])
-            if credential is not None and credential.rp_id == rp_id:
+            if (
+                credential is not None
+                and credential.rp_id == rp_id
+                and (user_verified or credential.protection != 3)
+            ):
                 return credential
         return None
 
