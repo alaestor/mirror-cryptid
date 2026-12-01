@@ -41,6 +41,7 @@
   landing-name-collision = "has a name already used";
   landing-piv-slot-collision = "physical resource collision";
   landing-piv-alias-collision = "physical resource collision";
+  landing-piv-leading-zero-collision = "physical resource collision";
   landing-piv-cross-plugin-collision = "physical resource collision";
   landing-piv-no-serial = "declares no serial";
   landing-ssh-no-serial = "requires a device serial";

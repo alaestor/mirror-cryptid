@@ -152,7 +152,7 @@ let
           else
             map (resource: {
               owner = "${credentialName}/${deviceName}";
-              serial = top.devices.${deviceName}.serial;
+              serial = normalizeSerial top.devices.${deviceName}.serial;
               inherit resource;
             }) (composed.${credentials.${credentialName}.type}.landingResources landing)
         ) perDevice
