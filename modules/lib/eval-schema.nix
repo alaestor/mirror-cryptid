@@ -1,19 +1,17 @@
-# `evalSchema` as the flake exports it: the evaluator in `_schema/eval.nix`, with the
-# composed plugin and backend sets as its defaults.
+# Evaluate schemas against the same built-in plugins as the CLI.
 { config, lib, ... }:
 let
-  evalSchema =
-    {
-      file,
-      plugins ? config.flake.modules.cryptidPlugin,
-      backends ? config.flake.modules.cryptidBackend,
-    }:
-    (import ./_schema/eval.nix { inherit lib plugins backends; }) { inherit file; };
+  plugins = lib.filterAttrs (_: schema: schema != null) (import ../plugins/_registry.nix);
+  backends = config.flake.modules.cryptidBackend;
+  evalSchema = import ./_schema/eval.nix { inherit lib plugins backends; };
 in
 {
-  flake.lib.evalSchema = evalSchema;
+  flake.lib = {
+    inherit evalSchema;
+    credentialTypes = lib.attrNames plugins;
+    vaultProviders = lib.attrNames backends;
 
-  # The manifest is public by design and lands in the store world-readable, so nothing
-  # sensitive goes in it: fingerprints, public keys, and structure only.
-  flake.lib.schemaManifestJSON = arguments: builtins.toJSON (evalSchema arguments);
+    # The manifest contains public material and structure, never secrets.
+    schemaManifestJSON = arguments: builtins.toJSON (evalSchema arguments);
+  };
 }

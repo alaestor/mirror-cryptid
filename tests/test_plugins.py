@@ -257,6 +257,30 @@ class Invocation(Plugged):
 
         self.assertIn("cryptid-plugin-absent", str(failure.exception))
 
+    def test_packaged_dispatch_uses_its_plugin_directory_and_never_falls_back(self):
+        bundled = self.root / "bundled"
+        bundled.mkdir()
+        executable = bundled / "cryptid-plugin-fake"
+        with patch.dict(os.environ, {"CRYPTID_PLUGIN_DIR": str(bundled)}):
+            with self.assertRaisesRegex(plugins.PluginError, str(executable)):
+                plugins.call("describe", target(), SCHEMA, self.home)
+
+            executable.symlink_to(self.root / "bin" / executable.name)
+            answer = plugins.call("describe", target(), SCHEMA, self.home)
+
+        self.assertEqual(answer["contract"], plugins.CONTRACT_VERSION)
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_plugin_name_cannot_escape_the_bundle(self):
+        invalid = Target("x", "credentials", "invalid/../../outside", {})
+        with (
+            patch.dict(os.environ, {"CRYPTID_PLUGIN_DIR": str(self.root)}),
+            patch.object(plugins.subprocess, "run") as run,
+            self.assertRaisesRegex(plugins.PluginError, "invalid plugin name"),
+        ):
+            plugins.call("describe", invalid, SCHEMA, self.home)
+        run.assert_not_called()
+
     def test_an_output_dispatches_to_its_mechanism_owner_not_its_path_type(self):
         # `type` on an output is the artifact it transforms, carried for path derivation
         # only -- dispatch reads `plugin`, the mechanism's owning plugin

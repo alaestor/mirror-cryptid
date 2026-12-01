@@ -4,6 +4,7 @@ import functools
 import fcntl
 import json
 import os
+import re
 import subprocess
 import sys
 from dataclasses import dataclass
@@ -13,7 +14,6 @@ from .home import Home
 from .manifest import Manifest, Target
 from .manual import Command, Step
 
-# The executable a credential type resolves to. Derived from the type rather than declared
 EXECUTABLE = "cryptid-plugin-{type}"
 
 # What core may ask of a plugin. `probe` is mandatory, since `verify` depends on it; so is
@@ -248,6 +248,16 @@ def deliver(secrets: dict[str, bytes]) -> tuple[dict[str, int], list[int]]:
     return named, list(named.values())
 
 
+def _executable(plugin: str) -> str:
+    if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", plugin):
+        raise PluginError(f"invalid plugin name: {plugin!r}")
+    name = EXECUTABLE.format(type=plugin)
+    # The packaged CLI only invokes its own executables. Unwrapped source tests
+    # inject fixtures via PATH.
+    directory = os.environ.get("CRYPTID_PLUGIN_DIR")
+    return os.path.join(directory, name) if directory else name
+
+
 def call(
     verb: str,
     target: Target,
@@ -263,10 +273,10 @@ def call(
     if verb not in VERBS and verb not in (CARD_PRESENT, "recipe"):
         raise PluginError(f"'{verb}' is not a plugin verb")
 
+    executable = _executable(target.plugin)
     if verb != "describe":
         described(target.plugin, home)
 
-    executable = EXECUTABLE.format(type=target.plugin)
     named, descriptors = deliver(secrets or {})
 
     try:

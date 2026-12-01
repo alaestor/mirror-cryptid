@@ -8,6 +8,11 @@ top@{ inputs, ... }:
       config,
       ...
     }:
+    let
+      registry = import ../plugins/_registry.nix;
+      plugins = lib.filterAttrs (_: schema: schema != null) registry;
+      backends = top.config.flake.modules.cryptidBackend;
+    in
     {
       checks.schema-simulated = pkgs.runCommandLocal "check-schema-simulated" { } ''
         ${lib.getExe config.packages.schema-simulated-corpus}
@@ -61,86 +66,61 @@ top@{ inputs, ... }:
         }
       );
 
-      checks.plugin-names =
+      checks.plugin-menus =
         let
-          declarations = (import ./schema.nix { inherit config lib; }).config.perSystem;
-          plugin = name: pkgs.hello.overrideAttrs { pname = "cryptid-plugin-${name}"; };
-          evaluate =
-            official: thirdparty: device:
-            let
-              evaluated = lib.evalModules {
-                modules = [
-                  declarations
-                  {
-                    config.cryptid = {
-                      official-plugins = [ (plugin official) ];
-                      thirdparty-plugins = [ (plugin thirdparty) ];
-                      device-plugins = [ (plugin device) ];
-                    };
-                  }
-                ];
-              };
-            in
-            map (option: (builtins.tryEval (lib.length evaluated.config.cryptid.${option})).success) [
-              "pluginPackages"
-              "devicePluginPackages"
-            ];
-          buildName =
-            name:
-            (builtins.tryEval (
-              (top.config.flake.lib.mkCryptidPlugin {
-                inherit name;
-                module = ../plugins/_schema/age.nix;
-              } pkgs.hello).pname
-            )).success;
           menus =
             first: second:
             (builtins.tryEval (
-              top.config.flake.lib.evalSchema {
-                file = ../../tests/schema/valid/full.nix;
-                plugins = top.config.flake.modules.cryptidPlugin // {
+              (import ../lib/_schema/eval.nix {
+                inherit lib backends;
+                plugins = plugins // {
                   alpha = first;
                   beta = second;
                 };
-              }
+              })
+                { file = ../../tests/schema/valid/full.nix; }
             )).success;
         in
-        assert
-          evaluate "official" "thirdparty" "device" == [
-            true
-            true
-          ];
-        assert
-          evaluate "duplicate" "duplicate" "device" == [
-            false
-            false
-          ];
-        assert
-          evaluate "official" "duplicate" "duplicate" == [
-            false
-            false
-          ];
-        assert
-          evaluate "official" "bad name" "device" == [
-            false
-            false
-          ];
-        assert buildName "sample-plugin2";
-        assert !buildName "bad name";
         assert menus { recipes.sample = { }; } {
           mechanisms.sample = { };
         };
         assert !menus { recipes.sample = { }; } { recipes.sample = { }; };
         assert !menus { mechanisms.sample = { }; } { mechanisms.sample = { }; };
-        pkgs.runCommandLocal "check-plugin-names" { } "touch $out";
+        pkgs.runCommandLocal "check-plugin-menus" { } "touch $out";
+
+      checks.plugin-bundle =
+        let
+          file = ../../tests/schema/valid/full.nix;
+          expected = pkgs.writeText "expected-manifest.json" (
+            top.config.flake.lib.schemaManifestJSON { inherit file; }
+          );
+          bin = "${config.packages.cryptid}/bin";
+          jq = lib.getExe pkgs.jq;
+        in
+        pkgs.runCommandLocal "check-plugin-bundle" { } ''
+          export HOME=$TMPDIR NIX_STATE_DIR=$TMPDIR/nix-state
+          ${lib.getExe' pkgs.nix "nix-instantiate"} --eval --strict --json \
+            --argstr file ${file} ${config.cryptid.schemaEvaluator} > manifest.json
+          diff -u <(${jq} -S . ${expected}) <(${jq} -S . manifest.json)
+
+          cd ${bin}
+          printf '%s\n' cryptid-plugin-* > "$TMPDIR/actual"
+          printf '%s\n' ${
+            lib.escapeShellArgs (map (name: "cryptid-plugin-${name}") (lib.attrNames registry))
+          } \
+            > "$TMPDIR/expected"
+          diff -u "$TMPDIR/expected" "$TMPDIR/actual"
+          while read -r plugin; do
+            printf '{}\n' | "./$plugin" describe |
+              ${jq} -e '(.contract | type == "number") and (.verbs | index("describe") != null)'
+          done < "$TMPDIR/actual"
+          touch $out
+        '';
 
       checks.schema =
         let
           corpus = import ../../tests/schema {
-            inherit lib;
-            inherit (top.config.flake.lib) evalSchema;
-            plugins = top.config.flake.modules.cryptidPlugin;
-            backends = top.config.flake.modules.cryptidBackend;
+            inherit lib plugins backends;
           };
         in
         pkgs.runCommandLocal "check-schema" { } ''
@@ -171,17 +151,13 @@ top@{ inputs, ... }:
                 lib = import ${nixpkgsLib};
                 plugins = {
                   ${lib.concatStringsSep "\n              " (
-                    lib.mapAttrsToList (
-                      name: path: "${lib.strings.escapeNixIdentifier name} = ${path};"
-                    ) top.config.cryptid.plugins
+                    lib.mapAttrsToList (name: path: "${lib.strings.escapeNixIdentifier name} = ${path};") plugins
                   )}
                 };
               };
               backends = builtins.listToAttrs (
                 map (name: { inherit name; value = { }; }) [
-                  ${lib.concatMapStringsSep " " (name: "\"${name}\"") (
-                    lib.attrNames top.config.flake.modules.cryptidBackend
-                  )}
+                  ${lib.concatMapStringsSep " " (name: "\"${name}\"") (lib.attrNames backends)}
                 ]
               );
             }) { file = /. + file; }

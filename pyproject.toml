@@ -9,12 +9,11 @@ dependencies = []
 
 [project.scripts]
 cryptid = "cryptid.cli:main"
-# Found by core on $PATH as `cryptid-plugin-<type>`, derived from the schema's `type`.
+# Internal entry points bundled with cryptid.
 "cryptid-plugin-pgp" = "cryptid.plugin_pgp:main"
 "cryptid-plugin-age" = "cryptid.plugin_age:main"
 "cryptid-plugin-ssh" = "cryptid.plugin_ssh:main"
-# A device plugin, not a credential type -- found by the same `$PATH` convention, but
-# deliberately not composed into the credential `type` enum (see modules/plugins/yubikey.nix).
+# A device plugin, not a credential type (see modules/plugins/_registry.nix).
 "cryptid-plugin-yubikey" = "cryptid.plugin_yubikey:main"
 
 [tool.ruff]

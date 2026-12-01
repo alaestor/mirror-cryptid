@@ -2,7 +2,6 @@
 # schema.md lists has a schema here that must not evaluate.
 {
   lib,
-  evalSchema,
   plugins,
   backends,
 }:
@@ -12,7 +11,10 @@ let
   # Shared with `checks.schema-diagnostics` (modules/core/checks.nix), which runs the
   # same fixtures through a separate nix-instantiate process to recover the diagnostic
   # text `builtins.tryEval` below discards.
-  testPlugins = import ./test-plugins.nix { inherit lib plugins; };
+  evalSchema = import ../../modules/lib/_schema/eval.nix {
+    inherit lib backends;
+    plugins = import ./test-plugins.nix { inherit lib plugins; };
+  };
 
   fixtures =
     directory:
@@ -21,8 +23,6 @@ let
       evaluated = builtins.tryEval (
         builtins.deepSeq (evalSchema {
           file = directory + "/${name}";
-          plugins = testPlugins;
-          inherit backends;
         }) true
       );
     }) (builtins.readDir directory);
@@ -40,24 +40,16 @@ let
 
   generated = evalSchema {
     file = ./valid/landing-age.nix;
-    plugins = testPlugins;
-    inherit backends;
   };
   copied = evalSchema {
     file = ./valid/landings.nix;
-    plugins = testPlugins;
-    inherit backends;
   };
   pivImported = evalSchema {
     file = ./valid/landing-ssh-piv.nix;
-    plugins = testPlugins;
-    inherit backends;
   };
   outputs =
     (evalSchema {
       file = ./valid/full.nix;
-      plugins = testPlugins;
-      inherit backends;
     }).outputs;
 
   outputFailures =
@@ -68,8 +60,6 @@ let
     let
       pgpGenerated = evalSchema {
         file = ./valid/pgp-on-card-keyset.nix;
-        plugins = testPlugins;
-        inherit backends;
       };
     in
     lib.optional (

@@ -1,4 +1,4 @@
-# The cryptid core package, and the pinned toolchain it runs against.
+# Cryptid, its built-in plugins, and their pinned toolchain.
 top@{ ... }:
 {
   perSystem =
@@ -14,7 +14,7 @@ top@{ ... }:
 
       backends = top.config.flake.modules.cryptidBackend;
 
-      pluginName = pkg: lib.removePrefix "cryptid-plugin-" pkg.pname;
+      plugins = lib.filterAttrs (_: schema: schema != null) (import ../plugins/_registry.nix);
 
       # What `cryptid` hands to `nix-instantiate` at runtime. The composed plugin and
       evaluator = pkgs.writeText "cryptid-schema.nix" ''
@@ -24,10 +24,9 @@ top@{ ... }:
           lib = import ${nixpkgsLib};
           plugins = {
             ${lib.concatStringsSep "\n            " (
-              map (
-                pkg:
-                "${lib.strings.escapeNixIdentifier (pluginName pkg)} = ${builtins.toJSON "${pkg}/share/cryptid/${pluginName pkg}/plugin.nix"};"
-              ) config.cryptid.pluginPackages
+              lib.mapAttrsToList (
+                name: schema: "${lib.strings.escapeNixIdentifier name} = ${builtins.toJSON "${schema}"};"
+              ) plugins
             )}
           };
           # Only the names of these are the `vault.provider` enum; the backends themselves
@@ -124,31 +123,17 @@ top@{ ... }:
 
           build-system = [ pkgs.python3Packages.setuptools ];
 
-          dependencies = [ ];
-
-          # `modules/plugins/<name>.nix` from this same source tree; the shared
-          postInstall = ''
-            rm -f "$out/bin/cryptid-plugin-pgp"
-            rm -f "$out/bin/cryptid-plugin-age"
-            rm -f "$out/bin/cryptid-plugin-ssh"
-            rm -f "$out/bin/cryptid-plugin-yubikey"
-          '';
+          # The SSH plugin uses the vendor library to enumerate FIDO devices.
+          dependencies = [ pkgs.yubikey-manager ];
 
           makeWrapperArgs = [
             "--prefix"
             "PATH"
             ":"
             (lib.makeBinPath (lib.attrValues config.cryptid.tools))
-            # Every credential plugin, first- or third-party, is found by an ordinary
-            "--prefix"
-            "PATH"
-            ":"
-            (lib.makeBinPath config.cryptid.pluginPackages)
-            # A device plugin is found the same way and lands on the same `$PATH`, but is
-            "--prefix"
-            "PATH"
-            ":"
-            (lib.makeBinPath config.cryptid.devicePluginPackages)
+            "--set"
+            "CRYPTID_PLUGIN_DIR"
+            "${placeholder "out"}/bin"
             "--set"
             "CRYPTID_SCHEMA_EVALUATOR"
             "${evaluator}"
@@ -157,7 +142,13 @@ top@{ ... }:
             "${pkgs.yubico-piv-tool}/lib/libykcs11.so"
           ];
 
-          pythonImportsCheck = [ "cryptid" ];
+          pythonImportsCheck = [
+            "cryptid"
+            "cryptid.plugin_age"
+            "cryptid.plugin_pgp"
+            "cryptid.plugin_ssh"
+            "cryptid.plugin_yubikey"
+          ];
 
           meta = {
             description = "Declarative credential lifecycle management";
