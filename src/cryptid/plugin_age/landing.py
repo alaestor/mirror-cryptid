@@ -671,7 +671,15 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
 
     findings: list[dict[str, str]] = []
 
-    if recorded is None and observed_identity is not None:
+    if recorded is not None and current is None:
+        findings.append(
+            {
+                "level": "problem",
+                "message": "the PIV landing record exists without a public generation; inspect it before applying",
+                "name": "age-landing-orphaned",
+            }
+        )
+    elif recorded is None and observed_identity is not None:
         findings.append(
             {
                 "level": "warning",
@@ -706,7 +714,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                 "name": "age-landing-mismatch",
             }
         )
-    elif recorded is not None:
+    elif recorded is not None and current is not None:
         findings.append(
             {
                 "level": "ok",

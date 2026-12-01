@@ -450,8 +450,8 @@ def mechanism_recover(request: dict[str, Any]) -> dict[str, Any]:
             f"Every version is a directory named `<when>@<n>`, ordered by numeric `<n>` with the current generation last, under {box}. "
             f"`{SEALED}` is the ciphertext -- age's own binary format, one recipient "
             f"stanza per line of preamble. `{INPUTS}` records which generations of "
-            "'{material}' and '{recipients}' it was sealed from and carries no material "
-            "of its own.".format(**config)
+            f"'{config['material']}' and '{config['recipients']}' it was sealed from "
+            "and carries no material of its own."
         ),
         commands=(generation_listing(box, "the versions of this blob"),),
     )
@@ -461,9 +461,9 @@ def mechanism_recover(request: dict[str, Any]) -> dict[str, Any]:
         body=(
             "Decrypt with any recipient's own identity -- a Bech32 line beginning "
             "`AGE-SECRET-KEY-1…` -- or an SSH private key file, whichever kind of "
-            "recipient this was sealed to. The plaintext is whatever '{material}' was: "
+            f"recipient this was sealed to. The plaintext is whatever '{config['material']}' was: "
             "consult that credential's own recovery for what to do with it once "
-            "decrypted -- age never inspects its own payload.".format(**config)
+            "decrypted -- age never inspects its own payload."
         ),
         commands=(
             Command(

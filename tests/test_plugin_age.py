@@ -1340,6 +1340,24 @@ class Mechanism(Plugin):
 
         self.assertIn(plugin_age.constants.SEALED, document)
 
+    def test_recover_handles_braces_in_the_home_path(self):
+        root = self.root / "backup {local}"
+        home = Home(root)
+        home.create()
+        home.private.mkdir()
+        with generations.stage(home.artifact("secret", "age", "sealed")) as stage:
+            (stage.path / plugin_age.constants.SEALED).touch()
+        request = self.request("recover", "sealed")
+        request["home"]["root"] = str(root)
+
+        where, use = plugin_age.mechanism.mechanism_recover(request)["steps"]
+
+        self.assertIn(str(root), where["body"])
+        self.assertEqual(
+            use["commands"][0]["argv"][-1],
+            str(stage.generation.path / plugin_age.constants.SEALED),
+        )
+
     def test_apply_refuses_with_the_vault_closed(self):
         shutil.rmtree(self.home.private)
 
@@ -2262,6 +2280,19 @@ class Landing(unittest.TestCase):
         levels = {finding["level"] for finding in probed["findings"]}
         self.assertIn("ok", levels)
         self.assertTrue(probed["facts"]["exists"])
+
+    def test_probe_reports_a_landing_record_without_its_generation(self):
+        stub, recipient = landing_expected()
+        self.seed_record(stub, recipient)
+        box = self.home.artifact("public", "age", LANDING_NAME)
+        shutil.rmtree(generations.current(box).path)
+
+        with self.mock_identity(present=True, stub=stub, recipient=recipient):
+            probed = self.run_verb("probe")
+
+        self.assertTrue(probed["facts"]["exists"])
+        self.assertIsNone(probed["observed"]["generation"])
+        self.assertIn("age-landing-orphaned", {f["name"] for f in probed["findings"]})
 
 
 class LandingRecover(unittest.TestCase):
