@@ -134,9 +134,11 @@ class Passphrases(Backed):
         self.assertFalse(self.home.private.exists())
         self.assertFalse(self.vault.status().is_open)
 
-    def test_a_passphrase_may_not_contain_a_newline(self):
-        with self.assertRaises(vault.VaultError):
-            self.vault.init("two\nlines")
+    def test_invalid_passphrases_do_not_create_a_container(self):
+        for invalid in ("", "two\nlines", "erase\x7f", "interrupt\x03"):
+            with self.subTest(invalid=invalid), self.assertRaises(vault.VaultError):
+                self.vault.init(invalid)
+            self.assertEqual(self.vault.generations, [])
 
     def test_a_corrupt_container_says_so_rather_than_extracting(self):
         self.existing_container(b"not an age file")
@@ -213,6 +215,42 @@ class Retention(Backed):
 
 
 class Interruption(Backed):
+    def test_close_with_a_corrupt_new_archive_preserves_plaintext_and_history(self):
+        secret = self.with_material()
+        previous = self.vault.container
+        before = previous.read_bytes()
+        original = self.vault.age
+
+        def corrupt_encryption(argv, passphrase, prompts):
+            original(argv, passphrase, prompts)
+            if "--passphrase" in argv:
+                sealed = Path(argv[argv.index("-o") + 1])
+                payload = sealed.read_bytes()
+                sealed.write_bytes(payload[:-1] + bytes([payload[-1] ^ 1]))
+
+        with patch.object(self.vault, "age", side_effect=corrupt_encryption):
+            with self.assertRaises(vault.VaultError):
+                self.vault.close()
+
+        self.assertEqual(self.vault.container, previous)
+        self.assertEqual(previous.read_bytes(), before)
+        self.assertEqual(secret.read_text(), "material")
+
+    def test_fresh_process_cannot_change_the_passphrase_by_closing(self):
+        secret = self.with_material()
+        previous = self.vault.container
+
+        for mistyped in ("", "morning tide, six crows"):
+            with (
+                self.subTest(mistyped=mistyped),
+                patch.dict(os.environ, {}, clear=True),
+            ):
+                fresh = age.AgeTarball(self.home, prompt=lambda _: mistyped)
+                with self.assertRaises(vault.VaultError):
+                    fresh.close()
+                self.assertEqual(fresh.container, previous)
+                self.assertEqual(secret.read_text(), "material")
+
     def test_an_interrupted_close_leaves_the_previous_container_intact(self):
         self.with_material()
         before = self.vault.container.read_bytes()

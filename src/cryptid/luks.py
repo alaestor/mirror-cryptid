@@ -10,7 +10,7 @@ from pathlib import Path
 from .home import Home
 from . import vault_manual
 from .manual import Step
-from .vault import Recovery, Status, Vault, VaultError
+from .vault import Recovery, Status, Vault, VaultError, validate_passphrase
 
 CONTAINER = "vault.img"
 
@@ -78,6 +78,7 @@ class Luks(Vault):
             )
 
     def init(self, passphrase: str) -> None:
+        validate_passphrase(passphrase)
         if self.generation is not None:
             raise VaultError("a vault already exists; nothing was overwritten")
 
@@ -116,6 +117,7 @@ class Luks(Vault):
         self.publish(seal)
 
     def attach(self, path: Path, passphrase: str) -> None:
+        validate_passphrase(passphrase)
         if self.device.exists():
             raise VaultError(
                 f"mapper {self.mapper} already exists; nothing was attached"
@@ -151,6 +153,7 @@ class Luks(Vault):
             self.run(["cryptsetup", "close", self.mapper])
 
     def open(self, passphrase: str) -> None:
+        validate_passphrase(passphrase)
         current = self.generation
         if current is None:
             raise VaultError("no vault has been initialized; there is no vault to open")
@@ -274,8 +277,8 @@ class Luks(Vault):
         return None
 
     def rekey(self, passphrase: str, replacement: str) -> None:
-        if "\n" in passphrase or "\n" in replacement:
-            raise VaultError("a passphrase may not contain a newline")
+        validate_passphrase(passphrase)
+        validate_passphrase(replacement)
 
         current = self.generation
         if current is None:

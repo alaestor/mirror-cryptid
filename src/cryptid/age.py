@@ -12,7 +12,14 @@ from pathlib import Path
 from .home import Home
 from . import vault_manual
 from .manual import Step
-from .vault import Recovery, Status, Vault, VaultError, vault_passphrase
+from .vault import (
+    Recovery,
+    Status,
+    Vault,
+    VaultError,
+    validate_passphrase,
+    with_vault_passphrase,
+)
 
 CONTAINER = "vault.age"
 
@@ -47,8 +54,7 @@ class AgeTarball(Vault):
 
     def age(self, argv: list[str], passphrase: str, prompts: int) -> None:
         """Invoke `age`, typing the passphrase at a pty rather than putting it in argv."""
-        if "\n" in passphrase:
-            raise VaultError("a passphrase may not contain a newline")
+        validate_passphrase(passphrase)
 
         controlling, terminal = pty.openpty()
 
@@ -56,7 +62,7 @@ class AgeTarball(Vault):
             process = subprocess.Popen(
                 argv,
                 stdin=terminal,
-                stdout=subprocess.PIPE,
+                stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 start_new_session=True,
             )
@@ -84,6 +90,7 @@ class AgeTarball(Vault):
 
     def seal(self, contents: Path, passphrase: str, destination: Path) -> None:
         """Tar `contents`, encrypt it, and write the result to `destination`."""
+        validate_passphrase(passphrase)
         with self.work() as directory:
             work = Path(directory)
             tarball, sealed = work / "vault.tar", work / "vault.age"
@@ -94,9 +101,14 @@ class AgeTarball(Vault):
                 passphrase,
                 PROMPTS["encrypt"],
             )
+            self.verify(sealed, passphrase)
 
             # `destination` is beside `vault/`'s other generations, on the same
             os.replace(sealed, destination)
+
+    def verify(self, source: Path, passphrase: str) -> None:
+        """Read and authenticate the whole archive without saving any plaintext."""
+        self.age(["age", "--decrypt", str(source)], passphrase, PROMPTS["decrypt"])
 
     def unseal(self, source: Path, contents: Path, passphrase: str) -> None:
         """Decrypt `source` and extract it into `contents`, which must exist."""
@@ -148,9 +160,14 @@ class AgeTarball(Vault):
 
         passphrase = self._passphrase
         if passphrase is None:
-            # This process did not open the vault, so nothing is remembered — asking is
-            passphrase = vault_passphrase(
-                self.prompt, f"passphrase for {self.filename}: "
+            # Closing is not a passphrase change. Authenticate to the prior generation
+            # rather than letting a typo become the passphrase for the next one.
+            def verify_current(candidate: str) -> str:
+                self.verify(self.container, candidate)
+                return candidate
+
+            passphrase = with_vault_passphrase(
+                verify_current, self.prompt, f"passphrase for {self.filename}: "
             )
 
         self.publish(

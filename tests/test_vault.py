@@ -14,7 +14,7 @@ import tempfile
 from types import SimpleNamespace
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from cryptid import generations, luks, vault
 from cryptid.home import Home
@@ -175,9 +175,32 @@ class EnvironmentPassphrase(unittest.TestCase):
 
         self.assertEqual(self.prompted, ["text: "])
 
+    def test_new_interactive_passphrase_requires_a_match(self):
+        for confirmation in ("typed", "typo"):
+            with self.subTest(confirmation=confirmation):
+                prompt = Mock(side_effect=["typed", confirmation])
+                with patch.dict(os.environ, {}, clear=True):
+                    if confirmation == "typed":
+                        self.assertEqual(
+                            vault.vault_passphrase(prompt, "new: ", confirm=True),
+                            "typed",
+                        )
+                    else:
+                        with self.assertRaisesRegex(vault.VaultError, "do not match"):
+                            vault.vault_passphrase(prompt, "new: ", confirm=True)
+                self.assertEqual(prompt.call_count, 2)
+
+    def test_empty_and_control_character_input_is_refused(self):
+        for value in ("", "two\nlines", "erase\x7f", "interrupt\x03"):
+            with self.subTest(value=value), patch.dict(os.environ, {}, clear=True):
+                with self.assertRaises(vault.VaultError):
+                    vault.vault_passphrase(lambda _: value, "text: ")
+
     def test_set_is_used_without_prompting(self):
         with patch.dict(os.environ, {vault.PASSPHRASE_ENV: "exported"}):
-            self.assertEqual(vault.vault_passphrase(self.prompt, "text: "), "exported")
+            self.assertEqual(
+                vault.vault_passphrase(self.prompt, "text: ", confirm=True), "exported"
+            )
 
         self.assertEqual(self.prompted, [])
 
@@ -243,11 +266,20 @@ class Passphrases(Backed):
 
         self.assertEqual(self.machine.stdin("luksChangeKey"), b"hunter2\ncorrect horse")
 
-    def test_a_passphrase_may_not_contain_a_newline(self):
-        self.existing_container()
-
-        with self.assertRaises(vault.VaultError):
-            self.vault.rekey("hunter2", "two\nlines")
+    def test_invalid_passphrases_never_reach_cryptsetup(self):
+        for invalid in ("", "two\nlines", "cr\r"):
+            with self.subTest(invalid=invalid), self.assertRaises(vault.VaultError):
+                self.vault.init(invalid)
+        current = self.existing_container()
+        for invalid in ("", "two\nlines", "cr\r"):
+            for action in (
+                lambda: self.vault.open(invalid),
+                lambda: self.vault.attach(current, invalid),
+                lambda: self.vault.rekey("hunter2", invalid),
+            ):
+                with self.subTest(invalid=invalid), self.assertRaises(vault.VaultError):
+                    action()
+        self.assertEqual(self.machine.calls, [])
 
 
 class Lifecycle(Backed):

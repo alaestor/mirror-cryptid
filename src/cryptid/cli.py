@@ -199,7 +199,9 @@ def run_vault(home: Home, verb: str, assume_yes: bool = False) -> int:
             print(container.status().describe())
         case "init":
             container.init(
-                vault.vault_passphrase(getpass.getpass, "new vault passphrase: ")
+                vault.vault_passphrase(
+                    getpass.getpass, "new vault passphrase: ", confirm=True
+                )
             )
             print(f"initialized {container.container}")
         case "open":
@@ -226,7 +228,9 @@ def run_vault(home: Home, verb: str, assume_yes: bool = False) -> int:
                 refresh(home, container, artifact_steps)
             print(container.status().describe())
         case "rekey":
-            replacement = getpass.getpass("replacement passphrase: ")
+            replacement = vault.prompt_passphrase(
+                getpass.getpass, "replacement passphrase: ", confirm=True
+            )
             vault.with_vault_passphrase(
                 lambda current: container.rekey(current, replacement),
                 getpass.getpass,

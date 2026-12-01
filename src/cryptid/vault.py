@@ -138,7 +138,29 @@ def validate_lineage(home: Home, container: "Vault") -> None:
         )
 
 
-def vault_passphrase(prompt: Callable[[str], str], text: str) -> str:
+def validate_passphrase(value: str) -> None:
+    if not value:
+        raise VaultError("a vault passphrase may not be empty")
+    if any(ord(character) < 32 or character == "\x7f" for character in value):
+        raise VaultError("a vault passphrase may not contain control characters")
+
+
+def prompt_passphrase(
+    prompt: Callable[[str], str], text: str, *, confirm: bool = False
+) -> str:
+    try:
+        value = prompt(text)
+        validate_passphrase(value)
+        if confirm and value != prompt("confirm passphrase: "):
+            raise VaultError("vault passphrases do not match")
+    except EOFError as error:
+        raise VaultError("no vault passphrase was provided") from error
+    return value
+
+
+def vault_passphrase(
+    prompt: Callable[[str], str], text: str, *, confirm: bool = False
+) -> str:
     """The vault's passphrase: `$CRYPTID_VAULT_PASSPHRASE` if the operator set it, a fresh
     prompt otherwise.
 
@@ -148,11 +170,13 @@ def vault_passphrase(prompt: Callable[[str], str], text: str) -> str:
     """
     if PASSPHRASE_ENV in os.environ:
         value = os.environ[PASSPHRASE_ENV]
-        if not value:
-            raise VaultError(f"${PASSPHRASE_ENV} is set but empty")
+        try:
+            validate_passphrase(value)
+        except VaultError as error:
+            raise VaultError(f"${PASSPHRASE_ENV}: {error}") from error
         return value
 
-    return prompt(text)
+    return prompt_passphrase(prompt, text, confirm=confirm)
 
 
 def with_vault_passphrase(
