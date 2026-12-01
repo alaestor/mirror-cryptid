@@ -1171,6 +1171,25 @@ class MaterializationVerbs(unittest.TestCase):
 
         self.assertTrue(any(f["level"] == "problem" for f in answer["findings"]))
 
+    def test_materialization_converges_and_is_rebuilt_after_a_rotation(self):
+        self.provision_applet("openpgp", admin="12345678")
+        self.provision_applet("piv", pin="123456")
+        box = scope.materialization_artifact(self.home, "yubikey-primary")
+        verbs.materialization_apply(self.request())
+        before = generations.current(box)
+
+        self.assertEqual(verbs.materialization_plan(self.request())["actions"], [])
+        self.assertEqual(verbs.materialization_apply(self.request())["actions"], [])
+        self.assertEqual(generations.current(box), before)
+        planned = verbs.materialization_plan(
+            self.request(promised=["yubikey-primary.piv"])
+        )
+        self.assertEqual(planned["actions"][0]["kind"], "derived")
+
+        self.provision_applet("piv", pin="654321")
+        verbs.materialization_apply(self.request())
+        self.assertGreater(generations.current(box).number, before.number)
+
     def test_probe_reports_a_renamed_output_as_missing(self):
         self.provision_applet("openpgp", admin="12345678")
         self.provision_applet("piv", pin="123456")

@@ -509,6 +509,33 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _materialization_values(
+    home: Home, device: str, members: list[str]
+) -> tuple[dict[str, str], list[str]]:
+    values: dict[str, str] = {}
+    missing = []
+    for applet in members:
+        secret = roles.current(scope.device_secret_artifact(home, device, applet))
+        if secret is None:
+            missing.append(applet)
+            continue
+        for role, value in secret.items():
+            values[materialization_key(applet, role)] = value
+    return values, missing
+
+
+def _materialization_payload(values: dict[str, str]) -> str:
+    return MATERIALIZATION_HEADER + "\n" + roles.render(values)
+
+
+def _materialization_current(box: Path, output: str, payload: str) -> bool:
+    current = generations.current(box)
+    if current is None:
+        return False
+    path = current.path / output
+    return path.is_file() and not path.is_symlink() and path.read_text() == payload
+
+
 def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
     """Observed reality of a device's materialization: does the file on disk still name."""
     target = request["target"]
@@ -557,22 +584,7 @@ def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
             }
         )
     else:
-        expected: dict[str, str] = {}
-        unprovisioned = []
-
-        for applet in members:
-            secret = roles.current(scope.device_secret_artifact(home, device, applet))
-
-            if secret is None:
-                unprovisioned.append(applet)
-                continue
-
-            expected.update(
-                {
-                    materialization_key(applet, role): value
-                    for role, value in secret.items()
-                }
-            )
+        expected, unprovisioned = _materialization_values(home, device, members)
 
         findings += [
             {
@@ -628,23 +640,20 @@ def materialization_plan(request: dict[str, Any]) -> dict[str, Any]:
     attributes = target["attributes"]
     device = target["name"]
     members = sorted(attributes["members"])
+    output = payload_filename(attributes["output"])
     home = Home(Path(request["home"]["root"]))
 
-    missing = []
     if home.vault_is_open:
-        missing = [
-            applet
-            for applet in members
-            if roles.current(scope.device_secret_artifact(home, device, applet)) is None
-        ]
-
-    # A batch that provisions and materializes in one `apply` plans both before either
-    # runs, so a device secret this same batch promises to mint counts as present.
-    promised = set(request.get("promised", []))
-    if missing and not {f"{device}.{applet}" for applet in missing} <= promised:
-        raise Refused(
-            f"{device} cannot be materialized yet: {', '.join(missing)} not provisioned"
-        )
+        values, missing = _materialization_values(home, device, members)
+        promised = set(request.get("promised", []))
+        if missing and not {f"{device}.{applet}" for applet in missing} <= promised:
+            raise Refused(
+                f"{device} cannot be materialized yet: {', '.join(missing)} not provisioned"
+            )
+        if not promised.intersection(f"{device}.{applet}" for applet in members):
+            box = scope.materialization_artifact(home, device)
+            if _materialization_current(box, output, _materialization_payload(values)):
+                return {"requires": [], "actions": []}
 
     return {
         "requires": ["vault-unlocked"],
@@ -664,7 +673,7 @@ def materialization_apply(request: dict[str, Any]) -> dict[str, Any]:
     """Materialize the device: merge every declared applet's current device secret into."""
     target = request["target"]
     attributes = target["attributes"]
-    payload_filename(attributes["output"])
+    output = payload_filename(attributes["output"])
     device = target["name"]
     members = sorted(attributes["members"])
     home = Home(Path(request["home"]["root"]))
@@ -672,25 +681,19 @@ def materialization_apply(request: dict[str, Any]) -> dict[str, Any]:
     if not home.vault_is_open:
         raise Refused("the vault is closed; a materialization has nowhere to go")
 
-    values: dict[str, str] = {}
-
-    for applet in members:
-        secret = roles.current(scope.device_secret_artifact(home, device, applet))
-
-        if secret is None:
-            raise Refused(
-                f"{device}.{applet} has no device secret to materialize yet; "
-                "provision it first"
-            )
-
-        for role, value in secret.items():
-            values[materialization_key(applet, role)] = value
+    values, missing = _materialization_values(home, device, members)
+    if missing:
+        raise Refused(
+            f"{device} cannot be materialized yet: {', '.join(missing)} not provisioned"
+        )
 
     box = scope.materialization_artifact(home, device)
+    payload = _materialization_payload(values)
+    if _materialization_current(box, output, payload):
+        return {"requires": [], "actions": []}
 
     with generations.stage(box) as staged:
-        payload = MATERIALIZATION_HEADER + "\n" + roles.render(values)
-        (staged.path / attributes["output"]).write_text(payload)
+        pending.write_secret(staged.path / output, payload)
         minted = staged.commit()
 
     return {
