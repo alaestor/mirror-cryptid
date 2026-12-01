@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -16,12 +17,14 @@ from .constants import (
     BAD_SIGNATURES,
     CERT,
     COPY_TO_CARD,
+    FIELDS,
     GENERATE_ON_CARD,
     KEY,
     LANDING_RECORD,
     OCT_ALGORITHMS,
     PROOF_SAMPLE,
     PURPOSE_IMPORT_FLAG,
+    PURPOSE_KEY_FLAG,
     PURPOSE_SLOT,
     PURPOSE_TOUCH_SLOT,
 )
@@ -786,6 +789,36 @@ def _set_touch_policies(
     return observed
 
 
+def _binding_problem(prose: str, fingerprint: str, purpose: str) -> str | None:
+    bad = BAD_SIGNATURES.search(prose)
+    if bad and int(bad.group(1)) > 0:
+        return f"certificate carries {bad.group(1)} invalid binding signature(s)"
+
+    label = "Fingerprint" if purpose == "certification" else "Subkey"
+    flags_for_purpose = (
+        {"transport encryption", "data-at-rest encryption"}
+        if purpose == "encryption"
+        else {PURPOSE_KEY_FLAG.get(purpose, "certification")}
+    )
+    for block in re.split(r"\n[ \t]*\n", prose):
+        first, _, fields = block.strip().partition("\n")
+        if first.casefold().split() != [f"{label.lower()}:", fingerprint.casefold()]:
+            continue
+        if any(
+            line.lstrip().startswith(("Invalid:", "Revoked", "Expired"))
+            for line in fields.splitlines()
+        ):
+            return f"certificate marks {fingerprint} invalid, revoked, or expired"
+        flags = FIELDS["flags"].search(fields)
+        if not flags or not flags_for_purpose.intersection(
+            value.strip() for value in flags.group(1).split(",")
+        ):
+            return f"certificate has no valid {purpose} binding for {fingerprint}"
+        return None
+
+    return f"certificate carries no {purpose} key matching {fingerprint}"
+
+
 def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
     """Land the key, or adopt/no-op per `_decide`; card writes are destructive."""
     decision = _decide(request)
@@ -1083,23 +1116,10 @@ def landing_proof(
             # the binding and private-use checks below succeed.
             certificate_output.write_bytes(pubkey_path.read_bytes())
 
-        if fingerprint.lower() not in prose.lower():
+        if problem := _binding_problem(prose, fingerprint, scoped["purpose"]):
             return {
                 "result": "failed",
-                "reason": (
-                    f"{identifier}'s reconstructed certificate carries no key matching "
-                    f"{fingerprint}; the readback and the slot disagree"
-                ),
-            }
-
-        bad = BAD_SIGNATURES.search(prose)
-        if bad and int(bad.group(1)) > 0:
-            return {
-                "result": "failed",
-                "reason": (
-                    f"{identifier}'s reconstructed certificate carries {bad.group(1)} "
-                    "invalid binding signature(s); certification does not actually bind"
-                ),
+                "reason": f"{identifier}: {problem}",
             }
 
         binding = f"{fingerprint} is bound by a valid certification on {identifier}"

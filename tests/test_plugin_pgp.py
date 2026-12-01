@@ -1859,6 +1859,18 @@ def landing_slot(
     }
 
 
+def landing_inspect(fingerprint: str, *, primary: bool = False) -> str:
+    if primary:
+        return f"Fingerprint: {fingerprint}\n  Key flags: certification\n"
+    return (
+        "Fingerprint: FFFF000000000000000000000000000000000000\n"
+        "  Key flags: certification\n"
+        f"\nSubkey: {fingerprint}\n"
+        "  Key flags: signing, transport encryption, "
+        "data-at-rest encryption, authentication\n"
+    )
+
+
 class LandingFixtures:
     """Shared helpers for `Landing` and `LandingProof` below -- a plain mixin, not a
     `unittest.TestCase` itself, so its methods don't also register as inherited test
@@ -1930,19 +1942,14 @@ class LandingFixtures:
         }
         self.manifest = manifest.Manifest(self.schema)
 
-    def mock_sq(self, fingerprint: str):
+    def mock_sq(self, fingerprint: str, *, primary: bool = False):
         """`plugin_pgp.tool.sq` stand-in: enough of `sq inspect`'s prose for
         `scope.inspect` to read a fingerprint back out, for `copy-to-card`'s own read of
         the source credential's certificate -- the same idiom `mock_oct` uses for `oct`."""
         return patch.object(
             plugin_pgp.tool,
             "sq",
-            return_value=(
-                "Fingerprint: FFFF000000000000000000000000000000000000\n"
-                f"\nSubkey: {fingerprint}\n"
-                "  Key flags: signing, transport encryption, "
-                "data-at-rest encryption, authentication\n"
-            ),
+            return_value=landing_inspect(fingerprint, primary=primary),
         )
 
     def seed_credential(self, name: str, fingerprint: str) -> None:
@@ -2070,7 +2077,7 @@ class Landing(LandingFixtures, Plugin):
 
         with (
             self.mock_oct({0: {}, 1: after, 2: after, 3: after_touch}),
-            self.mock_sq(after["signature_key"]["fingerprint"]),
+            self.mock_sq(after["signature_key"]["fingerprint"], primary=True),
             patch.object(plugin_pgp.tool, "run") as run,
             patch.object(
                 plugin_pgp.tool, "run_fd_paths", side_effect=answer_run_fd_paths
@@ -2220,7 +2227,7 @@ class Landing(LandingFixtures, Plugin):
 
         with (
             self.mock_oct({0: after, 1: after}),
-            self.mock_sq(fingerprint),
+            self.mock_sq(fingerprint, primary=True),
             patch.object(
                 plugin_pgp.tool, "run_fd_paths", return_value=""
             ) as run_fd_paths,
@@ -2685,12 +2692,33 @@ class LandingProof(LandingFixtures, Plugin):
         # primary binding check reads the vault certificate rather than `oct pubkey`.
         run_fd_paths.assert_not_called()
 
+    def test_authentication_requires_a_valid_binding_for_the_exact_slot_key(self):
+        self.declare_copy_to_card()
+        fingerprint = "AUT0000000000000000000000000000000000DD"
+        self.seed_credential("alice/card-auth", fingerprint)
+        primary = "Fingerprint: OTHER\n  Key flags: certification\n\n"
+        for block in (
+            f"Subkey: {fingerprint}\n  Invalid: No binding signature at time T\n",
+            f"Subkey: {fingerprint}\n  Key flags: signing\n",
+            f"Subkey: {fingerprint}00\n  Key flags: authentication\n",
+            f"Subkey: {fingerprint}\n  Revoked on: T\n  Key flags: authentication\n",
+            f"Subkey: {fingerprint}\n  Expired on: T\n  Key flags: authentication\n",
+            f"UserID: {fingerprint}\n",
+        ):
+            with (
+                self.subTest(block=block),
+                self.mock_oct({0: {"authentication_key": landing_slot(fingerprint)}}),
+                patch.object(plugin_pgp.tool, "sq", return_value=primary + block),
+            ):
+                proved = self.run_verb("proof", "alice/card-auth/yubikey-primary")
+            self.assertEqual(proved["result"], "failed")
+
     def test_certification_signs_and_verifies(self):
         fingerprint = "SIG0000000000000000000000000000000000AA"
 
         with (
             self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}),
-            self.mock_sq(fingerprint) as sq,
+            self.mock_sq(fingerprint, primary=True) as sq,
             patch.object(
                 plugin_pgp.tool, "run_fd_paths", return_value=""
             ) as run_fd_paths,
@@ -2733,7 +2761,7 @@ class LandingProof(LandingFixtures, Plugin):
             patch.object(
                 plugin_pgp.tool,
                 "sq",
-                side_effect=[f"Fingerprint: {fingerprint}\n"],  # inspect
+                side_effect=[landing_inspect(fingerprint)],
             ),
             # DEC's sample is sealed by `gpg`, not `sq` -- `tool.gpg_invocation`'s own
             # note on why (`oct decrypt` reads only v3 PKESKs; `sq` emits v6).
@@ -2770,7 +2798,7 @@ class LandingProof(LandingFixtures, Plugin):
             patch.object(
                 plugin_pgp.tool,
                 "sq",
-                side_effect=[f"Fingerprint: {fingerprint}\n"],  # the vault cert
+                side_effect=[landing_inspect(fingerprint)],  # the vault cert
             ) as sq,
             patch.object(plugin_pgp.tool, "gpg", return_value="encrypted material"),
             patch.object(
@@ -2817,7 +2845,7 @@ class LandingProof(LandingFixtures, Plugin):
             patch.object(
                 plugin_pgp.tool,
                 "sq",
-                side_effect=[f"Fingerprint: {fingerprint}\n"],
+                side_effect=[landing_inspect(fingerprint)],
             ),
             patch.object(plugin_pgp.tool, "gpg", return_value="encrypted material"),
             patch.object(
