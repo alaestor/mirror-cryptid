@@ -18,6 +18,7 @@ in
   name = "cryptid-luks";
 
   nodes.machine = {
+    security.sudo.enable = false;
     environment.systemPackages = with pkgs; [
       cryptid
       age

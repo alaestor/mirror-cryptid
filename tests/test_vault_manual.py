@@ -41,6 +41,7 @@ class Recipes(unittest.TestCase):
             "cp",
             "awk",
             "env",
+            "sync",
         ):
             executable = shutil.which(name)
             self.assertIsNotNone(executable, f"native recovery tool missing: {name}")
@@ -157,6 +158,7 @@ class Recipes(unittest.TestCase):
             (staged.path / backend.filename).write_bytes(b"disposable-image")
             staged.commit()
         self.fake("sudo", 'exec "$@"')
+        self.fake("id", 'test "$1" = -u && echo 1000')
         # These stand-ins are the only mount/device operations this test can execute.
         self.fake("cryptsetup", "exit 0")
         self.fake("mount", "exit 0")
@@ -195,3 +197,19 @@ class Recipes(unittest.TestCase):
         result = self.execute(backend.recovery().closing[0].commands[0])
         self.assertEqual(result[0], 0, result[2])
         self.assertEqual(backend.container.read_bytes(), b"pending-image")
+
+    def test_luks_root_recovery_without_sudo_keeps_source_if_sync_fails(self):
+        backend = self.luks_material()
+        self.fake("id", 'test "$1" = -u && echo 0')
+        (self.bin / "sudo").unlink()
+        result = self.execute(backend.recovery().opening[0].commands[0])
+        self.assertEqual(result[0], 0, result[2])
+        backend.working.write_bytes(b"pending-image")
+
+        self.fake("sync", "exit 23")
+        result = self.execute(backend.recovery().closing[0].commands[0])
+
+        self.assertEqual(result[0], 23, result[2])
+        self.assertEqual(backend.working.read_bytes(), b"pending-image")
+        self.assertEqual(backend.container.read_bytes(), b"pending-image")
+        self.assertIn(os.fsencode(backend.container.parent), result[2])

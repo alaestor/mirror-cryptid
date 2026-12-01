@@ -363,7 +363,9 @@ class Luks(Vault):
                         "cryptsetup asks for the passphrase. Existing working data or a "
                         "mapper collision stops it before replacement. On failure, preserve "
                         "the working image and inspect attachment state before retrying. "
-                        "Native requirements: cryptsetup, util-linux, coreutils, awk, sudo."
+                        "Native requirements: cryptsetup, util-linux, coreutils, and awk. "
+                        "Run as the home owner (use root for a root-owned home); "
+                        "a non-root invocation also needs sudo."
                     ),
                     commands=(
                         vault_manual.luks_open(

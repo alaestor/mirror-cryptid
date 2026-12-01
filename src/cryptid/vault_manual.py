@@ -16,8 +16,9 @@ STAGE = """\
 vault=$root/vault
 mkdir -p -- "$vault"
 stage=$(mktemp -d "$vault/.manual.XXXXXX")
+retained=$stage
 trap 'if [ "$?" -ne 0 ]; then
-    printf "Recovery stopped; working data retained at %s\\n" "$stage" >&2
+    printf "Recovery stopped; inspect working data retained at %s before retrying\\n" "$retained" >&2
 fi' 0
 """
 
@@ -36,9 +37,21 @@ test ! -e "$destination"
 printf 'created: %s\\n' "$written" >"$stage/metadata"
 mv -T -- "$stage" "$destination"
 test ! -e "$stage"
+retained=$destination
 test -s "$destination/$filename"
 test -s "$destination/metadata"
+sync -f -- "$vault"
 printf 'Published %s\\n' "$destination"
+"""
+
+LUKS_PRIVILEGE = """\
+as_root() {
+    if [ "$(id -u)" = 0 ]; then
+        "$@"
+    else
+        sudo "$@"
+    fi
+}
 """
 
 
@@ -97,7 +110,8 @@ rm -rf -- "$private"
 
 def luks_open(root: Path, container: Path, mapper: str) -> Command:
     return command(
-        """\
+        LUKS_PRIVILEGE
+        + """\
 working=$root/.vault-work/vault.img
 test ! -e "$working"
 test ! -e "$private"
@@ -106,9 +120,9 @@ mkdir -p -- "$root/.vault-work"
 cp --reflink=auto -- "$2" "$working"
 chmod 600 -- "$working"
 cmp -- "$2" "$working"
-sudo cryptsetup open "$working" "$3"
+as_root cryptsetup open "$working" "$3"
 mkdir -m 700 -- "$private"
-sudo mount "/dev/mapper/$3" "$private"
+as_root mount "/dev/mapper/$3" "$private"
 """,
         root,
         str(container),
@@ -118,14 +132,15 @@ sudo mount "/dev/mapper/$3" "$private"
 
 def luks_close(root: Path, mapper: str) -> Command:
     return command(
-        """\
+        LUKS_PRIVILEGE
+        + """\
 working=$root/.vault-work/vault.img
 mapper=$2
 test -f "$working"
 test ! -L "$working"
 if [ -e "/dev/mapper/$mapper" ]; then
-    backing=$(sudo env LC_ALL=C cryptsetup status "$mapper" | awk '$1 == "device:" {print $2}')
-    attached=$(sudo losetup -j "$working" --noheadings --raw --output NAME)
+    backing=$(as_root env LC_ALL=C cryptsetup status "$mapper" | awk '$1 == "device:" {print $2}')
+    attached=$(as_root losetup -j "$working" --noheadings --raw --output NAME)
     if [ -z "$backing" ] || [ "$backing" != "$attached" ]; then
         printf '%s\\n' "Mapper backing mismatch: cryptsetup reports $backing, working image uses $attached" >&2
         exit 1
@@ -138,10 +153,10 @@ if mountpoint -q "$private"; then
         printf '%s\\n' "Vault mount mismatch: mounted device is $mounted, mapper is $expected" >&2
         exit 1
     fi
-    sudo umount "$private"
+    as_root umount "$private"
 fi
-if [ -e "/dev/mapper/$mapper" ]; then sudo cryptsetup close "$mapper"; fi
-sudo cryptsetup isLuks "$working"
+if [ -e "/dev/mapper/$mapper" ]; then as_root cryptsetup close "$mapper"; fi
+as_root cryptsetup isLuks "$working"
 """
         + STAGE
         + """\
