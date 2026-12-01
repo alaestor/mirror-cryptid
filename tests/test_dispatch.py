@@ -973,10 +973,13 @@ class Surface(Plugged):
         self.assertEqual(self.calls(), [])
 
     def test_the_vault_verbs_are_the_backend_the_schema_names(self):
+        # Only the backend knows whether private/ is actually mounted.
+        self.vault.is_open = False
+        self.home.private.mkdir()
         code, printed = self.invoke("vault", "status")
 
         self.assertEqual(code, 0)
-        self.assertIn("fake", printed)
+        self.assertIn("fake: closed", printed)
 
     def test_plan_prints_the_commands_only_when_asked(self):
         self.answers(

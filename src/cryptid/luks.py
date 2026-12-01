@@ -10,7 +10,7 @@ from pathlib import Path
 from .home import Home
 from . import vault_manual
 from .manual import Step
-from .vault import Recovery, Status, Vault, VaultError, validate_passphrase
+from .vault import Recovery, Status, Vault, VaultError, digest, validate_passphrase
 
 CONTAINER = "vault.img"
 
@@ -162,6 +162,10 @@ class Luks(Vault):
             raise VaultError("the vault is already open")
 
         self.require_closed_image()
+        if self.home.private.exists() or self.home.private.is_symlink():
+            raise VaultError(
+                "private/ exists without a vault mount; inspect it before opening"
+            )
 
         self.needs_root("open a vault")
         # Protect legacy filesystems too, including the interval before chmod on
@@ -171,26 +175,37 @@ class Luks(Vault):
         # A mutable copy of the current generation, never the generation itself -- see
         # `self.working`.
         self.working.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        image = current.path / self.filename
         with self.working.open("xb") as destination:
-            with (current.path / self.filename).open("rb") as source:
-                shutil.copyfileobj(source, destination)
+            try:
+                with image.open("rb") as source:
+                    shutil.copyfileobj(source, destination)
+            except BaseException:
+                self.working.unlink()
+                raise
 
         attached = False
+        created_mountpoint = False
         try:
             self.attach(self.working, passphrase)
             attached = True
-            self.home.private.mkdir(mode=0o700, exist_ok=True)
+            self.home.private.mkdir(mode=0o700)
+            created_mountpoint = True
             self.run(["mount", str(self.device), str(self.home.private)])
             self.home.private.chmod(0o700)
             if self.home.private.stat().st_mode & 0o777 != 0o700:
                 raise VaultError("mounted vault root is not private")
         except BaseException:
             if attached:
-                if self.is_mounted():
-                    self.run(["umount", str(self.home.private)])
+                self.unmount_owned()
                 self.detach()
-            # An interrupted attach or mount may have changed the image. Only an
-            # explicit close may publish and remove it, never a subsequent open.
+            if not self.is_mounted():
+                if created_mountpoint and not any(self.home.private.iterdir()):
+                    self.home.private.rmdir()
+                # A mount attempt can change filesystem bytes. Preserve changed images
+                # for explicit close, but don't let a wrong passphrase consume history.
+                if not self.device.exists() and digest(self.working) == digest(image):
+                    self.working.unlink()
             raise
 
     def require_closed_image(self) -> None:
@@ -218,17 +233,7 @@ class Luks(Vault):
 
         self.needs_root("close a vault")
 
-        if attached:
-            self.require_owned(self.working)
-
-        if mounted:
-            source = self.mounted_source()
-            if not attached or source is None or not Path(source).samefile(self.device):
-                raise VaultError(
-                    "private mount does not belong to this vault; refusing cleanup"
-                )
-            self.run(["umount", str(self.home.private)])
-
+        self.unmount_owned()
         self.detach()
 
         if self.home.private.is_dir():
@@ -241,6 +246,17 @@ class Luks(Vault):
         if self.working.exists():
             self.publish(lambda destination: shutil.copyfile(self.working, destination))
             self.working.unlink()
+
+    def unmount_owned(self) -> None:
+        source = self.mounted_source()
+        if source is None:
+            return
+        if not self.device.exists() or not Path(source).samefile(self.device):
+            raise VaultError(
+                "private mount does not belong to this vault; refusing cleanup"
+            )
+        self.require_owned(self.working)
+        self.run(["umount", str(self.home.private)])
 
     def status(self) -> Status:
         mounted = self.device.exists() and self.is_mounted()

@@ -194,9 +194,10 @@ def run_vault(home: Home, verb: str, assume_yes: bool = False) -> int:
     container = open_vault(home)
     match verb:
         case "status":
-            if home.vault_is_open:
+            status = container.status()
+            if status.is_open:
                 vault.validate_lineage(home, container)
-            print(container.status().describe())
+            print(status.describe())
         case "init":
             container.init(
                 vault.vault_passphrase(

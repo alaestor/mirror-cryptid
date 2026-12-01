@@ -410,8 +410,8 @@ class Lifecycle(Backed):
         with self.assertRaises(vault.VaultError):
             self.vault.open("hunter2")
 
-    def test_a_failed_mount_detaches_the_device_again(self):
-        self.existing_container()
+    def test_failed_mount_leaves_no_mountpoint_or_unchanged_working_image(self):
+        previous = self.existing_container()
 
         def refuse(argv, input=None, capture_output=False):
             if argv[0] == "mount":
@@ -423,6 +423,38 @@ class Lifecycle(Backed):
                 self.vault.open("hunter2")
 
         self.assertFalse(self.vault.device.exists())
+        self.assertFalse(self.home.vault_is_open)
+        self.assertIsNone(self.vault.status().pending)
+        self.vault.close()
+        self.assertEqual(self.vault.container, previous)
+
+    def test_wrong_passphrase_leaves_no_working_image_and_retry_opens(self):
+        previous = self.existing_container()
+
+        def refuse(argv, input=None, capture_output=False):
+            if argv[:2] == ["cryptsetup", "open"] and input == b"wrong":
+                return subprocess.CompletedProcess(argv, 2, b"", b"wrong passphrase")
+            return self.machine.run(argv, input, capture_output)
+
+        with patch("cryptid.luks.subprocess.run", refuse):
+            with self.assertRaisesRegex(vault.VaultError, "wrong passphrase"):
+                self.vault.open("wrong")
+            self.assertIsNone(self.vault.status().pending)
+            self.vault.close()
+            self.assertEqual(self.vault.container, previous)
+            self.vault.open("correct")
+        self.assertTrue(self.vault.status().is_open)
+
+    def test_existing_unmounted_private_tree_is_not_hidden_by_a_mount(self):
+        self.existing_container()
+        self.home.private.mkdir()
+        material = self.home.private / "material"
+        material.write_text("keep")
+
+        with self.assertRaisesRegex(vault.VaultError, "without a vault mount"):
+            self.vault.open("pass")
+        self.assertEqual(self.machine.calls, [])
+        self.assertEqual(material.read_text(), "keep")
 
     def test_close_leaves_nothing_decrypted(self):
         self.existing_container()
