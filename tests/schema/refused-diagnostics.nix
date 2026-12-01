@@ -12,6 +12,7 @@
   artifact-name-collision = "artifact name 'alice/key.public' already used";
   credential-reference-cycle = "is part of a dependency cycle";
   credential-group-cycle = "credential 'alice/one' is part of a dependency cycle";
+  credential-reserved-name = "credential 'alice/current/primary' is not a usable artifact name";
   credential-artifact-reference-cycle = "is part of a dependency cycle";
   dangling-plugin-reference = "not declared";
   devices-empty-provision-block = "empty";
@@ -24,6 +25,8 @@
   devices-empty-command = "command";
   devices-empty-executable = "command";
   devices-materialization-path = "single nonreserved filename";
+  device-traversal-name = "device '../escape' is not a usable artifact name";
+  device-unknown-applet = "cannot provision unsupported applet '../escape'";
   group-output-absolute = "output";
   group-output-relative = "output";
   group-output-reserved = "output";

@@ -28,6 +28,30 @@ let
     && !(lib.hasInfix "/" value)
     && !(lib.hasInfix "\\" value);
 
+  isArtifactName =
+    name:
+    lib.all (
+      segment: isPayloadFilename segment && segment != "current" && !(lib.hasInfix "@" segment)
+    ) (lib.splitString "/" name);
+
+  declaredNameAssertions = lib.concatLists (
+    lib.mapAttrsToList
+      (
+        kind: declarations:
+        map (name: {
+          assertion = isArtifactName name;
+          message = "${kind} '${name}' is not a usable artifact name";
+        }) (lib.attrNames declarations)
+      )
+      {
+        credential = credentials;
+        device = config.devices;
+        group = config.groups;
+        identity = config.identities;
+        output = config.outputs;
+      }
+  );
+
   diagnosticNames = [
     "metadata-unreadable"
     "landing-not-observable"
@@ -65,10 +89,21 @@ let
   deviceAssertions = lib.concatLists (
     lib.mapAttrsToList (
       device: declaration:
-      lib.mapAttrsToList (applet: raw: {
-        assertion = raw != { };
-        message = "device '${device}' declares provision.${applet} empty; say what to provision, or omit it";
-      }) (declaration.provision or { })
+      lib.concatLists (
+        lib.mapAttrsToList (applet: raw: [
+          {
+            assertion = lib.elem applet [
+              "openpgp"
+              "piv"
+            ];
+            message = "device '${device}' cannot provision unsupported applet '${applet}'";
+          }
+          {
+            assertion = raw != { };
+            message = "device '${device}' declares provision.${applet} empty; say what to provision, or omit it";
+          }
+        ]) (declaration.provision or { })
+      )
       ++ lib.optional ((declaration.provision or { }) != { }) {
         assertion = isPayloadFilename "${device}.env";
         message = "device '${device}' materialization output must be a single nonreserved filename";
@@ -766,7 +801,8 @@ in
   };
 
   config.assertions =
-    artifactNameAssertions
+    declaredNameAssertions
+    ++ artifactNameAssertions
     ++ landingAssertions
     ++ groupAssertions
     ++ outputAssertions

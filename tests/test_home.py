@@ -123,6 +123,17 @@ class Names(unittest.TestCase):
             with self.subTest(name=name), self.assertRaises(Refused):
                 artifact_name(name)
 
+    def test_a_name_may_not_enter_a_reserved_or_unusable_segment(self):
+        for name in (
+            "alice/current/card",
+            "alice/.pending",
+            "thing/metadata",
+            "alice\\card",
+            "a\0b",
+        ):
+            with self.subTest(name=name), self.assertRaises(Refused):
+                artifact_name(name)
+
     def test_a_name_may_not_collide_with_generation_syntax(self):
         with self.assertRaises(Refused):
             artifact_name("alice/card-sign@2")

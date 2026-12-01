@@ -11,6 +11,9 @@ TREES = {
     "secret": "private",
     "public": "public",
 }
+BOOKKEEPING_NAMES = frozenset(
+    {".", "..", "metadata", ".staging", ".pending", "inputs.json"}
+)
 
 
 class Refused(Exception):
@@ -21,7 +24,7 @@ def payload_filename(value: str) -> str:
     """A declared output is one payload, never a path or a bookkeeping record."""
     if (
         not value
-        or value in (".", "..", "metadata", ".staging", ".pending", "inputs.json")
+        or value in BOOKKEEPING_NAMES
         or any(character in value for character in ("/", "\\", "\0"))
     ):
         raise Refused(f"output {value!r} must be a single nonreserved filename")
@@ -36,7 +39,14 @@ def artifact_name(name: str) -> tuple[str, ...]:
     """
     segments = tuple(name.split("/"))
 
-    if name == "" or any(segment in ("", ".", "..") for segment in segments):
+    if any(
+        not segment
+        or segment in BOOKKEEPING_NAMES
+        or segment == "current"
+        or "\\" in segment
+        or "\0" in segment
+        for segment in segments
+    ):
         raise Refused(f"artifact name '{name}' is not a usable path")
 
     if any("@" in segment for segment in segments):
