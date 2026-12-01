@@ -69,9 +69,12 @@
   output-unsupported-qr = "no installed plugin publishes";
   pgp-fixed-touch-without-acknowledgement = "allowIrreversible";
   pgp-dec-slot-collision = ''physical resource collision on serial 12345678 {"applet":"openpgp","slot":"dec"}'';
+  pgp-non-pgp-certifier = "requires certifiedBy to name the .private side of an OpenPGP certification primary";
+  pgp-revoke-subkey = "requires an OpenPGP .private material artifact of a vault-resident certification primary";
   pgp-sig-alias-collision = ''physical resource collision on serial 12345678 {"applet":"openpgp","slot":"sig"}'';
   pgp-sig-slot-collision = ''physical resource collision on serial 12345678 {"applet":"openpgp","slot":"sig"}'';
   pgp-stale-irreversible-acknowledgement = "stale acknowledgement";
+  pgp-wrong-card-primary = "must be co-resident with its declared certification primary";
   settings-unknown-diagnostic = "does not have";
   ssh-group-mutually-encryptable = "does not publish";
   ssh-fido2-with-piv-option = "requires only discoverable, application, verifyRequired, and touchRequired";

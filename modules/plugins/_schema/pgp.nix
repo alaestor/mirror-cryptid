@@ -198,6 +198,9 @@
 
       landedOn = name: lib.attrNames (landingsByCredential.${name} or { });
 
+      isPgp = name: (credentials.${name}.type or null) == "pgp";
+      isPrimary = name: isPgp name && credentials.${name}.purpose == "certification";
+
       hasVaultPrivate =
         name:
         !lib.any (landing: landing.recipe == "generate-on-card") (
@@ -230,42 +233,41 @@
         )
       ) pgpCredentialNames;
 
-      generateOnCardCollisions = lib.concatMap (
+      certifierAssertions = lib.concatMap (
         name:
         let
           credential = credentials.${name};
-          certifiedBy = credential.config.certifiedBy or null;
-          landings = landingsByCredential.${name} or { };
-          onCardDevices = lib.filter (
-            deviceName: (landings.${deviceName}.recipe or null) == "generate-on-card"
-          ) (lib.attrNames landings);
-          primaryOnCardDevices =
-            if certifiedBy == null || !(credentials ? ${lib.removeSuffix ".private" certifiedBy}) then
-              [ ]
-            else
-              lib.filter (
-                deviceName:
-                (landingsByCredential.${lib.removeSuffix ".private" certifiedBy}.${deviceName}.recipe or null)
-                == "generate-on-card"
-              ) (lib.attrNames (landingsByCredential.${lib.removeSuffix ".private" certifiedBy} or { }));
+          reference = credential.config.certifiedBy;
+          primary = if reference == null then "" else lib.removeSuffix ".private" reference;
         in
-        if certifiedBy == null || credential.purpose != "signing" then
-          [ ]
+        if isPrimary name then
+          [
+            {
+              assertion = reference == null;
+              message = "certification primary '${name}' may not set certifiedBy";
+            }
+          ]
         else
-          map (deviceName: { inherit name deviceName certifiedBy; }) (
-            lib.filter (deviceName: !(lib.elem deviceName primaryOnCardDevices)) onCardDevices
-          )
+          [
+            {
+              assertion = reference != null && lib.hasSuffix ".private" reference && isPrimary primary;
+              message = "OpenPGP subkey '${name}' requires certifiedBy to name the .private side of an OpenPGP certification primary";
+            }
+          ]
+          ++
+            map
+              (device: {
+                assertion =
+                  isPrimary primary
+                  && (landingsByCredential.${primary}.${device}.recipe or null) == "generate-on-card";
+                message = "OpenPGP subkey '${name}' must be co-resident with its declared certification primary on '${device}': the primary's generate-on-card landing mints the whole keyset";
+              })
+              (
+                lib.filter (device: landingsByCredential.${name}.${device}.recipe == "generate-on-card") (
+                  landedOn name
+                )
+              )
       ) pgpCredentialNames;
-
-      # On-card material appears only when a primary's own landing mints the keyset,
-      # so a subkey landed `generate-on-card` onto a token no primary mints on
-      # names a slot nothing will ever fill.
-      mintingDevices = lib.concatMap (
-        name:
-        lib.filter (
-          deviceName: (landingsByCredential.${name}.${deviceName}.recipe or null) == "generate-on-card"
-        ) (landedOn name)
-      ) (lib.filter (name: credentials.${name}.purpose == "certification") pgpCredentialNames);
 
       # A certification is a statement about a separate entity's identity, so each of
       # these is a declaration where no such statement exists to be made. Refused at
@@ -309,6 +311,8 @@
           let
             mechanism = output.mechanism;
             materialSide = if mechanism == "pgp-certify" then "public" else "private";
+            material = lib.removeSuffix ".${materialSide}" output.config.material;
+            certifier = lib.removeSuffix ".private" output.config.certifier;
           in
           lib.optional
             (lib.elem mechanism [
@@ -318,47 +322,25 @@
             {
               assertion =
                 lib.hasSuffix ".${materialSide}" output.config.material
-                && credentials ? ${lib.removeSuffix ".${materialSide}" output.config.material}
-                && (
-                  materialSide != "private" || hasVaultPrivate (lib.removeSuffix ".private" output.config.material)
-                );
-              message = "output '${name}' using ${mechanism} requires a .${materialSide} material artifact";
+                && isPgp material
+                && (materialSide != "private" || (isPrimary material && hasVaultPrivate material));
+              message = "output '${name}' using ${mechanism} requires an OpenPGP .${materialSide} material artifact${
+                lib.optionalString (materialSide == "private") " of a vault-resident certification primary"
+              }";
             }
           ++ lib.optional (mechanism == "pgp-certify") {
             assertion =
-              lib.hasSuffix ".private" output.config.certifier
-              && credentials ? ${lib.removeSuffix ".private" output.config.certifier}
-              && hasVaultPrivate (lib.removeSuffix ".private" output.config.certifier);
-            message = "output '${name}' using pgp-certify requires a .private certifier artifact";
+              lib.hasSuffix ".private" output.config.certifier && isPgp certifier && hasVaultPrivate certifier;
+            message = "output '${name}' using pgp-certify requires an OpenPGP .private certifier artifact";
           }
         ) config.outputs
       );
 
-      unmintableOnCard = lib.concatMap (
-        name:
-        if credentials.${name}.purpose == "certification" then
-          [ ]
-        else
-          map (deviceName: { inherit name deviceName; }) (
-            lib.filter (
-              deviceName:
-              (landingsByCredential.${name}.${deviceName}.recipe or null) == "generate-on-card"
-              && !(lib.elem deviceName mintingDevices)
-            ) (landedOn name)
-          )
-      ) pgpCredentialNames;
     in
     {
       config.assertions =
         outputSideAssertions
-        ++ map (collision: {
-          assertion = false;
-          message = "credential '${collision.name}' is a signing subkey naming `certifiedBy` primary '${collision.certifiedBy}', but is not co-resident with it: it carries a `generate-on-card` landing on device '${collision.deviceName}', and '${collision.certifiedBy}' names no `generate-on-card` landing on that same device. Land '${collision.certifiedBy}' on '${collision.deviceName}' with `generate-on-card` too, or land '${collision.name}' with `copy-to-card` under a vault-resident '${collision.certifiedBy}' instead.";
-        }) generateOnCardCollisions
-        ++ map (collision: {
-          assertion = false;
-          message = "credential '${collision.name}' carries a `generate-on-card` landing on device '${collision.deviceName}', but no certification primary is landed there with `generate-on-card`. On-card material appears only when a primary's landing mints the whole keyset, so that slot has nothing to fill it. Land the primary on '${collision.deviceName}' with `generate-on-card`, or land '${collision.name}' with `copy-to-card`.";
-        }) unmintableOnCard
+        ++ certifierAssertions
         ++ map (landing: {
           assertion = false;
           message = "landing '${landing.name}/${landing.device}' selects touchPolicy = Fixed, which cannot be relaxed without deleting the private key. Set config.allowIrreversible = true to acknowledge that consequence.";
