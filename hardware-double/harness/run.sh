@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The one way into tier two. Establishes an unprivileged user and mount
-# namespace in which no path to real hardware exists, brings up the double's
+# The one way into tier two. Isolates mounts, networking, and processes in an
+# unprivileged user namespace, brings up the double's
 # own pcscd holding only a vpcd reader, then runs COMMAND inside it.
 #
 # HARNESS_READER_CONF_DIR and HARNESS_EMPTY_DROPDIR are baked in at build
@@ -42,6 +42,7 @@ if ! unshare --user --map-root-user true >/dev/null 2>&1; then
   exit 77
 fi
 
-exec unshare --user --map-root-user --mount --propagation private -- \
+exec unshare --user --map-root-user --mount --propagation private --net \
+  --pid --fork --mount-proc --forward-signals --kill-child -- \
   "$HARNESS_ISOLATE" "$HARNESS_READER_CONF_DIR" "$HARNESS_EMPTY_DROPDIR" \
   "$HARNESS_START_PCSCD" "$@"

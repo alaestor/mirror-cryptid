@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs inside the freshly unshared user+mount namespace. Establishes the
-# double's private /run and /dev before starting the double's own pcscd, then
+# Runs inside the freshly unshared namespaces. Establishes the double's
+# private device tree and loopback before starting the double's own pcscd, then
 # runs the caller's command and tears the daemon down again. Never invoked
 # directly -- see run.sh, which is the actual entry point.
 set -euo pipefail
@@ -29,20 +29,51 @@ if [ -n "$current_system" ]; then
   ln -s "$current_system" /run/current-system
 fi
 
-# Conditional on the path existing: a machine with no USB passthrough has
-# neither of these, and that is the harness having less to hide.
-if [ -e /dev/bus/usb ]; then
-  mount -t tmpfs none /dev/bus/usb
-fi
-for hidraw in /dev/hidraw*; do
-  [ -e "$hidraw" ] || continue
-  mount --bind /dev/null "$hidraw"
+# Preserve only basic character devices, never host hardware or PTYs. Bind
+# them rather than using mknod, which is forbidden in a user namespace.
+mkdir /run/base-devices
+for device in null zero full random urandom tty; do
+  touch "/run/base-devices/$device"
+  mount --bind "/dev/$device" "/run/base-devices/$device"
 done
+mount -t tmpfs -o mode=0755 none /dev
+for device in null zero full random urandom tty; do
+  touch "/dev/$device"
+  mount --bind "/run/base-devices/$device" "/dev/$device"
+  umount "/run/base-devices/$device"
+  rm "/run/base-devices/$device"
+done
+rmdir /run/base-devices
+mkdir /dev/pts
+mkdir -m 1777 /dev/shm
+mount -t devpts -o newinstance,ptmxmode=0666,mode=0600 none /dev/pts
+ln -s pts/ptmx /dev/ptmx
+ln -s /proc/self/fd /dev/fd
+ln -s fd/0 /dev/stdin
+ln -s fd/1 /dev/stdout
+ln -s fd/2 /dev/stderr
+# A private device tree and sysfs cover future hotplug, not just devices
+# that happened to be present at startup. Nix's build sandbox omits /sys.
+if [ -d /sys ]; then
+  mount -t tmpfs -o mode=0555,ro none /sys
+fi
+ip link set dev lo up
+export PCSCLITE_CSOCK_NAME=/run/pcscd/pcscd.comm
 
 pcscd_pid=""
+cleanup() {
+  if [ -n "$pcscd_pid" ]; then
+    kill "$pcscd_pid" 2>/dev/null || true
+    wait "$pcscd_pid" 2>/dev/null || true
+  fi
+}
+trap cleanup EXIT
+trap 'exit 143' TERM
+trap 'exit 130' INT
+
 if [ "$start_pcscd" = "1" ]; then
   PCSCLITE_HP_DROPDIR=$empty_dropdir pcscd -f -i --disable-polkit -c "$reader_conf_dir" \
-    >/dev/null 2>&1 &
+    >/run/pcscd/log 2>&1 &
   pcscd_pid=$!
 
   socket_ready=0
@@ -51,23 +82,17 @@ if [ "$start_pcscd" = "1" ]; then
       socket_ready=1
       break
     fi
+    kill -0 "$pcscd_pid" 2>/dev/null || break
     sleep 0.1
   done
   if [ "$socket_ready" -ne 1 ]; then
-    kill "$pcscd_pid" 2>/dev/null || true
-    wait "$pcscd_pid" 2>/dev/null || true
     printf '%s\n' 'isolate.sh: the double'\''s pcscd never opened its socket' >&2
+    cat /run/pcscd/log >&2
     exit 1
   fi
 fi
 
-set +e
-"$@"
-status=$?
-set -e
-
-if [ -n "$pcscd_pid" ]; then
-  kill "$pcscd_pid" 2>/dev/null || true
-  wait "$pcscd_pid" 2>/dev/null || true
-fi
-exit "$status"
+# Wait as the namespace's init so signal traps run without waiting for the
+# foreground program to return. Keep its stdin, including for interactive PINs.
+"$@" <&0 &
+wait "$!"

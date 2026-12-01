@@ -24,7 +24,7 @@ READER_NAME="Yubico YubiKey OTP+FIDO+CCID 00 00"
 
 report_skip() {
   printf 'SKIP: %s\n' "$1"
-  exit 0
+  exit 77
 }
 
 fail() {
@@ -57,12 +57,15 @@ elif [ "$probe_status" -ne 0 ]; then
   fail "the harness itself failed to come up: $probe_output"
 fi
 
+logs=$(mktemp -d)
+trap 'rm -rf -- "$logs"' EXIT
+
 # Claim, discovery: `ykman list --serials` -- addressing no reader by name at all, unlike
 # every other claim in this file -- reports the declared serial, proving `ykman`'s own
 # reader-name-based discovery
 # (plan/07-hardware-simulation/07-the-reader-wears-a-yubikey-atr.md) actually finds this
 # double, not merely that a reader named for it can be driven directly.
-serials_log=/tmp/ykman-serials.log
+serials_log=$logs/ykman-serials.log
 if ! run ykman list --serials >"$serials_log" 2>&1; then
   cat "$serials_log" >&2
   fail "ykman list --serials failed against the double"
@@ -75,7 +78,7 @@ printf 'PASS: ykman'\''s own reader-name discovery finds the double and reports 
 
 # YK4 discovery falls back through OTP, then asks its ManagementSession for
 # DeviceInfo. A serial alone does not prove that fallback response is valid.
-info_log=/tmp/ykman-info.log
+info_log=$logs/ykman-info.log
 if ! run ykman --device 12345678 info >"$info_log" 2>&1; then
   cat "$info_log" >&2
   fail "ykman info failed against double"
@@ -92,7 +95,7 @@ printf 'PASS: YK4 DeviceInfo discovery reports firmware\n'
 # responder's own interface (05 already covers that half). Changing the PIN a second time
 # (only possible if the first change actually stuck) is what proves persistence, not just
 # that `oct` accepted the first command.
-openpgp_log=/tmp/oct-openpgp.log
+openpgp_log=$logs/oct-openpgp.log
 if ! run bash -c '
   set -euo pipefail
   ident=$(oct list --idents-only | head -n1)
@@ -116,7 +119,7 @@ printf 'PASS: oct pin set-admin changed the double'\''s admin PIN through the re
 # stay on ykman" and "reset destroys key material" claims 03/06 both flag as open empirical
 # questions, exercised here through the real tool rather than asserted against the
 # responder directly.
-piv_log=/tmp/ykman-piv.log
+piv_log=$logs/ykman-piv.log
 if ! run bash -c '
   set -euo pipefail
   pin_blocked=0

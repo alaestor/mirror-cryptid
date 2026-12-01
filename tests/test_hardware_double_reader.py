@@ -14,9 +14,10 @@ PIV applet's GET/PUT DATA, rather than depending on a real certificate.
 import sys
 from hashlib import sha256
 from hmac import digest as hmac_digest
-from io import BytesIO
+from io import BytesIO, StringIO
 import unittest
 from pathlib import Path
+from unittest.mock import Mock, patch
 
 import cbor2
 from cryptography.hazmat.primitives.asymmetric.ec import (
@@ -29,10 +30,31 @@ from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware-double"))
 
+from reader import client  # noqa: E402
 from reader.client import Card  # noqa: E402
 from responder.apdu import decode_ber_length, encode_ber_length, tlv  # noqa: E402
 
 SW_OK = b"\x90\x00"
+
+
+class ReaderStartup(unittest.TestCase):
+    def test_atr_timeout_closes_connection_without_running_command(self):
+        stop = Mock()
+        atr = Mock()
+        atr.wait.return_value = False
+        with (
+            patch.object(client.socket, "create_connection") as connect,
+            patch.object(client.threading, "Event", side_effect=[stop, atr]),
+            patch.object(client.threading, "Thread") as thread,
+            patch.object(client.subprocess, "run") as run,
+            patch.object(client.sys, "stderr", new_callable=StringIO) as stderr,
+        ):
+            self.assertEqual(client.main(["--", "unused"]), 1)
+        self.assertIn("timed out waiting for pcscd", stderr.getvalue())
+        run.assert_not_called()
+        stop.set.assert_called_once_with()
+        connect.return_value.close.assert_called_once_with()
+        thread.return_value.join.assert_called_once()
 
 
 def _select_openpgp(card):

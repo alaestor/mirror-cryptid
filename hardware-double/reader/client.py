@@ -246,11 +246,16 @@ def main(argv: list[str]) -> int:
         target=serve, args=(card, sock, stop, atr_served), daemon=True
     )
     thread.start()
-    # Wait for pcscd's own presence poll to see the card at least once before handing
-    atr_served.wait(timeout=5)
-    # One ATR response answered is not the same as pcscd's own reader-state machine
-    time.sleep(0.5)
     try:
+        # Do not run a ceremony until pcscd has polled this card for an ATR.
+        if not atr_served.wait(timeout=5):
+            print(
+                "hardware-double-reader: timed out waiting for pcscd's ATR request",
+                file=sys.stderr,
+            )
+            return 1
+        # Give pcscd time to publish the state change after receiving the ATR.
+        time.sleep(0.5)
         result = subprocess.run(command, close_fds=False)
         return result.returncode
     finally:

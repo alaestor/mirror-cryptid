@@ -32,6 +32,7 @@
           pkgs.coreutils
           pkgs.util-linux
           pkgs.pcsclite
+          pkgs.iproute2
         ];
         text = builtins.readFile ./harness/isolate.sh;
       };

@@ -14,7 +14,7 @@ set -euo pipefail
 
 report_skip() {
   printf 'SKIP: %s\n' "$1"
-  exit 0
+  exit 77
 }
 
 fail() {
@@ -23,7 +23,18 @@ fail() {
 }
 
 probe_status=0
-probe_output=$("$HARNESS_RUN" -- true 2>&1) || probe_status=$?
+host_network=$(readlink /proc/self/ns/net)
+# shellcheck disable=SC2016
+probe_output=$(HARNESS_START_PCSCD=0 "$HARNESS_RUN" -- bash -euc '
+  test "$PPID" -eq 1
+  test ! -e /dev/bus/usb
+  test ! -e /dev/usb
+  if compgen -G "/dev/hidraw*" > /dev/null; then exit 1; fi
+  test ! -e /sys/bus/usb
+  test ! -e /sys/class/hidraw
+  test ! -S /run/pcscd/pcscd.comm
+  test "$(readlink /proc/self/ns/net)" != "$1"
+' bash "$host_network" 2>&1) || probe_status=$?
 if [ "$probe_status" -eq 77 ]; then
   report_skip "unprivileged user namespaces are unavailable ($probe_output)"
 elif [ "$probe_status" -ne 0 ]; then
