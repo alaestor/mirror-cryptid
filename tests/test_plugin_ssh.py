@@ -89,7 +89,7 @@ class PIVScope(unittest.TestCase):
                 {"target": target, "schema": self.schema, "home": {"root": directory}}
             )
 
-        self.assertEqual(planned["requires"], ["vault-unlocked"])
+        self.assertEqual(planned["requires"], [])
         self.assertNotIn("actions", planned)
 
     def test_copy_to_piv_recovery_names_the_landing_and_vault_source(self):
@@ -169,22 +169,43 @@ class PIVScope(unittest.TestCase):
         action = plugins.Action.parse(planned["actions"][0])
         self.assertTrue(action.destructive)
         self.assertEqual(action.kind, "generative")
+        self.assertIn("vault-unlocked", planned["requires"])
+        self.assertIn({"card-present": "yubikey-test"}, planned["requires"])
+        self.assertNotIn({"touch": 1}, planned["requires"])
 
     def test_copy_to_piv_plan_marks_a_batched_import_as_destructive(self):
         with tempfile.TemporaryDirectory() as directory:
+            Home(Path(directory)).private.mkdir()
+            self.target["attributes"]["config"]["touchPolicy"] = "on"
             planned = piv.landing_plan(
                 {
                     "target": self.target,
                     "schema": self.schema,
                     "home": {"root": directory},
+                    "promised": ["alice/ca"],
                 }
             )
 
         action = plugins.Action.parse(planned["actions"][0])
         self.assertTrue(action.destructive)
         self.assertEqual(action.kind, "generative")
+        self.assertIn({"touch": 1}, planned["requires"])
+
+    def test_copy_to_piv_plan_defers_while_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(
+                piv.landing_plan(
+                    {
+                        "target": self.target,
+                        "schema": self.schema,
+                        "home": {"root": directory},
+                    }
+                ),
+                {"requires": ["vault-unlocked"], "actions": []},
+            )
 
     def test_copy_to_piv_imports_a_disposable_pem_copy(self):
+        self.target["attributes"]["config"]["touchPolicy"] = "on"
         with tempfile.TemporaryDirectory() as directory:
             home = Home(Path(directory))
             home.private.mkdir()
@@ -260,10 +281,30 @@ class PIVScope(unittest.TestCase):
                 "schema": self.schema,
                 "home": {"root": directory},
             }
-            self.assertTrue(piv.landing_plan(request)["actions"][0]["destructive"])
+            self.assertEqual(piv.landing_plan(request), {"requires": [], "actions": []})
+            with (
+                patch.object(piv, "_secret") as secret,
+                patch.object(piv.tool, "run_stdin") as mutate,
+                patch.object(piv, "_challenge") as repeated_challenge,
+            ):
+                self.assertEqual(piv.landing_apply(request)["actions"], [])
+            secret.assert_not_called()
+            mutate.assert_not_called()
+            repeated_challenge.assert_not_called()
+            self.assertEqual(
+                generations.current(
+                    home.artifact("public", "ssh", self.target["name"])
+                ),
+                current,
+            )
             self.assertEqual(
                 piv.landing_proof_plan(request)["requires"],
-                ["vault-unlocked", {"pin": "yubikey-test.piv.pin"}],
+                [
+                    "vault-unlocked",
+                    {"card-present": "yubikey-test"},
+                    {"pin": "yubikey-test.piv.pin"},
+                    {"touch": 1},
+                ],
             )
             self.assertEqual(piv.landing_probe(request)["facts"]["exists"], None)
             with (
@@ -280,6 +321,43 @@ class PIVScope(unittest.TestCase):
             self.assertEqual(len(imported), 1)
             self.assertFalse(imported[0].exists())
             self.assertIn("BEGIN OPENSSH PRIVATE KEY", source.read_text())
+
+    def test_copy_to_piv_refuses_source_or_policy_drift_before_authenticating(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.private.mkdir()
+            with generations.stage(
+                piv.scope.public_artifact(home, "alice/ca")
+            ) as staged:
+                (staged.path / piv.PUBLIC).write_text("original key")
+                staged.commit()
+            request = {
+                "target": self.target,
+                "schema": self.schema,
+                "home": {"root": directory},
+            }
+            original = {**piv.check(self.target, self.schema), "line": "original key"}
+            for changes in ({"line": "other key"}, {"touch_policy": "on"}):
+                with generations.stage(
+                    piv.scope.public_artifact(home, self.target["name"])
+                ) as staged:
+                    (staged.path / piv.LANDING_RECORD).write_text(
+                        json.dumps(original | changes)
+                    )
+                    staged.commit()
+                for verb in (piv.landing_plan, piv.landing_apply):
+                    with (
+                        self.subTest(changes=changes, verb=verb.__name__),
+                        patch.object(piv, "_secret") as secret,
+                        patch.object(piv.tool, "run_stdin") as mutate,
+                        self.assertRaisesRegex(
+                            plugin_ssh.errors.Refused,
+                            "differs from the recorded PIV source or slot policy",
+                        ),
+                    ):
+                        verb(request)
+                    secret.assert_not_called()
+                    mutate.assert_not_called()
 
     def test_copy_to_piv_does_not_record_an_unproved_import(self):
         with tempfile.TemporaryDirectory() as directory:

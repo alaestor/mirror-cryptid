@@ -105,6 +105,35 @@ def _matches(
     )
 
 
+def _already_imported(
+    request: dict[str, Any], home: Home, scoped: dict[str, str], line: str | None
+) -> bool:
+    name = request["target"]["name"]
+    _, record = _record(home, name)
+    if record is None or f"{scoped['device']}.{APPLET}" in request.get(
+        "prior_destructive", []
+    ):
+        return False
+    if not _matches(record, scoped, line):
+        raise Refused(
+            f"'{name}' differs from the recorded PIV source or slot policy. "
+            "Investigate the existing import before replacing it"
+        )
+    return True
+
+
+def _proof_requirements(scoped: dict[str, str]) -> list[Any]:
+    device = scoped["device"]
+    needs: list[Any] = [
+        "vault-unlocked",
+        {"card-present": device},
+        {"pin": f"{device}.{APPLET}.pin"},
+    ]
+    if scoped["touch_policy"] != "off":
+        needs.append({"touch": 1})
+    return needs
+
+
 def _challenge(scoped: dict[str, str], pin: str, line: str) -> tuple[bool, str]:
     """Sign with exactly the declared token and compare against the expected public key."""
     # Other plugin packages carry this module but never use PIV. Import the driver only
@@ -171,34 +200,29 @@ def _challenge(scoped: dict[str, str], pin: str, line: str) -> tuple[bool, str]:
 def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     scoped = check(request["target"], request["schema"])
     home = Home(Path(request["home"]["root"]))
+    if _already_imported(
+        request, home, scoped, _source_line(home, scoped["credential"])
+    ):
+        return {"requires": [], "actions": []}
+    if not home.vault_is_open:
+        return {"requires": ["vault-unlocked"], "actions": []}
+
     source = generations.current(
         home.prospective("secret", "ssh", scoped["credential"])
     )
-    if source is not None:
-        return {
-            "requires": [
-                {"pin": f"{scoped['device']}.piv.management-key"},
-                {"pin": f"{scoped['device']}.piv.pin"},
-            ],
-            "actions": [
-                {
-                    "kind": "generative",
-                    "destructive": True,
-                    "summary": f"import SSH CA into PIV slot {scoped['slot']} on {scoped['device']}",
-                }
-            ],
-        }
+    summary = f"import SSH CA into PIV slot {scoped['slot']} on {scoped['device']}"
+    if source is None:
+        summary += " after minting its vault artifact"
     return {
         "requires": [
-            "vault-unlocked",
-            {"pin": f"{scoped['device']}.piv.management-key"},
-            {"pin": f"{scoped['device']}.piv.pin"},
+            *_proof_requirements(scoped),
+            {"pin": f"{scoped['device']}.{APPLET}.management-key"},
         ],
         "actions": [
             {
                 "kind": "generative",
                 "destructive": True,
-                "summary": f"import SSH CA into PIV slot {scoped['slot']} after minting its vault artifact",
+                "summary": summary,
             }
         ],
     }
@@ -207,6 +231,9 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
 def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
     scoped = check(request["target"], request["schema"])
     home = Home(Path(request["home"]["root"]))
+    line = _source_line(home, scoped["credential"])
+    if _already_imported(request, home, scoped, line):
+        return {"requires": [], "actions": []}
     if not home.vault_is_open:
         raise Refused(
             "the vault is closed; PIV import needs the credential private artifact"
@@ -216,7 +243,6 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         raise Refused(
             f"'{scoped['credential']}' has no vault private artifact; apply it first"
         )
-    line = _source_line(home, scoped["credential"])
     if line is None:
         raise Refused(f"'{scoped['credential']}' has no public SSH key; apply it first")
     management_key = _secret(request, scoped["device"], "management-key")
@@ -338,10 +364,9 @@ def landing_proof_plan(request: dict[str, Any]) -> dict[str, Any]:
     scoped = check(request["target"], request["schema"])
     home = Home(Path(request["home"]["root"]))
     _, recorded = _record(home, request["target"]["name"])
-    requires: list[Any] = ["vault-unlocked"]
     if _matches(recorded, scoped, _source_line(home, scoped["credential"])):
-        requires.append({"pin": f"{scoped['device']}.piv.pin"})
-    return {"requires": requires}
+        return {"requires": _proof_requirements(scoped)}
+    return {"requires": []}
 
 
 def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
