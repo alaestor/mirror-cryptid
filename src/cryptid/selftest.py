@@ -493,9 +493,15 @@ def check_oct_card_list(_: Path) -> str:
         raise Unreachable(f"no card reader available: {error}") from error
 
     try:
-        cards = json.loads(listed)
+        payload = json.loads(listed)
     except json.JSONDecodeError as error:
         raise Failed(f"unparseable `oct list` JSON: {listed!r}") from error
+
+    cards = payload.get("idents") if isinstance(payload, dict) else None
+    if not isinstance(cards, list) or any(
+        not isinstance(card, str) or not card for card in cards
+    ):
+        raise Failed("`oct list` JSON has no valid 'idents' list")
 
     if not cards:
         raise Unreachable("no OpenPGP card attached")

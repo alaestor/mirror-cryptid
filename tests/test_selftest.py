@@ -9,6 +9,7 @@ import io
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from cryptid import selftest
@@ -48,6 +49,37 @@ class ThreeWayReporting(unittest.TestCase):
             {"broken": raises(selftest.Failed("tool changed")), "ok": lambda _: "fine"}
         )
         self.assertEqual(statuses["ok"], selftest.Status.PASS)
+
+
+class OctCardList(unittest.TestCase):
+    def test_counts_card_identifiers_not_json_fields(self):
+        with patch.object(
+            selftest,
+            "run",
+            return_value=SimpleNamespace(
+                stdout=b'{"schema_version":"0.11.0","idents":["card1"]}'
+            ),
+        ):
+            self.assertIn(
+                "1 OpenPGP card", selftest.check_oct_card_list(Path("unused"))
+            )
+
+    def test_empty_is_unreachable_but_invalid_shape_is_a_failure(self):
+        cases = (
+            (b'{"schema_version":"0.11.0","idents":[]}', selftest.Unreachable),
+            (b'{"schema_version":"0.11.0"}', selftest.Failed),
+            (b'{"idents":"card1"}', selftest.Failed),
+            (b'{"idents":[42]}', selftest.Failed),
+        )
+        for payload, error in cases:
+            with (
+                self.subTest(payload=payload),
+                patch.object(
+                    selftest, "run", return_value=SimpleNamespace(stdout=payload)
+                ),
+                self.assertRaises(error),
+            ):
+                selftest.check_oct_card_list(Path("unused"))
 
 
 class ExitStatus(unittest.TestCase):
