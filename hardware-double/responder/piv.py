@@ -429,13 +429,19 @@ class PIVApplet:
         challenge = apdu.data[14:22]
         witness = self._pending_witness
         self._pending_witness = None
+        self.management_key_authenticated = False
+        if len(challenge) != 8:
+            return response(b"", SW_INCORRECT_PARAMETERS)
         if decrypted_witness != witness:
-            self.management_key_authenticated = False
             return response(b"", SW_SECURITY_NOT_SATISFIED)
         self.management_key_authenticated = True
         encrypted_challenge = triple_des_ecb_encrypt(challenge, self.management_key)
         body = b"\x7c\x0a\x82\x08" + encrypted_challenge
         return response(body, SW_OK)
+
+    def _pin_policy(self, slot: int) -> int:
+        configured = self.pin_policies.get(slot, _PIN_POLICY_DEFAULT)
+        return configured or _SLOT_DEFAULT_PIN_POLICY.get(slot, _PIN_POLICY_ONCE)
 
     def _sign(self, apdu: CommandAPDU) -> bytes:
         """GENERAL AUTHENTICATE's sign shape: `7C <len> 82 00 81 <len> <message>`, an
@@ -449,7 +455,7 @@ class PIVApplet:
             return response(b"", SW_INCORRECT_PARAMETERS)
 
         # A real card gates the sign itself on PIN verification, scoped by the policy the
-        policy = self.pin_policies.get(apdu.p2, _PIN_POLICY_DEFAULT)
+        policy = self._pin_policy(apdu.p2)
         if policy != _PIN_POLICY_NEVER and not self.pin_verified:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
 
@@ -463,7 +469,7 @@ class PIVApplet:
         if len(rest) < 2 or rest[0] != 0x81:
             return response(b"", SW_INCORRECT_PARAMETERS)
         message = rest[2 : 2 + rest[1]]
-        if len(message) != rest[1]:
+        if len(message) != rest[1] or len(message) != SHA256().digest_size:
             return response(b"", SW_INCORRECT_PARAMETERS)
 
         signature = key.sign(message, ec.ECDSA(utils.Prehashed(SHA256())))
@@ -478,7 +484,7 @@ class PIVApplet:
             return response(b"", SW_INCORRECT_PARAMETERS)
 
         # Same PIN gate as `_sign`'s own, and the same reasoning for it: a real card
-        policy = self.pin_policies.get(apdu.p2, _PIN_POLICY_DEFAULT)
+        policy = self._pin_policy(apdu.p2)
         if policy != _PIN_POLICY_NEVER and not self.pin_verified:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
 
@@ -542,7 +548,7 @@ class PIVApplet:
         key = self.keys.get(apdu.p2)
         if key is None:
             return response(b"", SW_KEY_REFERENCE_NOT_FOUND)
-        pin = self.pin_policies.get(apdu.p2, _PIN_POLICY_DEFAULT)
+        pin = self._pin_policy(apdu.p2)
         touch = self.touch_policies.get(apdu.p2, _TOUCH_POLICY_DEFAULT)
         point = key.public_key().public_bytes(
             Encoding.X962, PublicFormat.UncompressedPoint
@@ -553,7 +559,7 @@ class PIVApplet:
                 0x02,
                 bytes(
                     [
-                        pin or _SLOT_DEFAULT_PIN_POLICY.get(apdu.p2, _PIN_POLICY_ONCE),
+                        pin,
                         touch or _TOUCH_POLICY_NEVER,
                     ]
                 ),
@@ -700,9 +706,7 @@ class PIVApplet:
         """The statement itself. A real one chains to Yubico's own roots; this one
         chains to nothing, so it carries provenance no further than the policies it
         reports -- which is the whole of what any client can read out of it."""
-        pin_policy = self.pin_policies.get(slot, _PIN_POLICY_DEFAULT)
-        if pin_policy == _PIN_POLICY_DEFAULT:
-            pin_policy = _SLOT_DEFAULT_PIN_POLICY.get(slot, _PIN_POLICY_ONCE)
+        pin_policy = self._pin_policy(slot)
         touch_policy = self.touch_policies.get(slot, _TOUCH_POLICY_DEFAULT)
         if touch_policy == _TOUCH_POLICY_DEFAULT:
             touch_policy = _TOUCH_POLICY_NEVER

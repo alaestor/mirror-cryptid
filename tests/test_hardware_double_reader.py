@@ -253,6 +253,7 @@ class CTAPSelection(unittest.TestCase):
 
         for rejected_request in (
             {1: "ssh:wrong", 2: client_data_hash},
+            {1: "ssh:", 2: client_data_hash},  # no allow list for this nonresident key
             {
                 1: "ssh:",
                 2: client_data_hash,
@@ -411,6 +412,18 @@ class CTAPSelection(unittest.TestCase):
 
 
 class AppletSelection(unittest.TestCase):
+    def test_select_clears_verified_pin_on_same_or_different_applet(self):
+        for select_another_applet in (False, True):
+            with self.subTest(switch=select_another_applet):
+                card = Card()
+                _select_piv(card)
+                verify = bytes.fromhex("0020008008") + b"123456\xff\xff"
+                self.assertEqual(card.handle(verify), SW_OK)
+                if select_another_applet:
+                    _select_openpgp(card)
+                _select_piv(card)
+                self.assertEqual(card.handle(bytes.fromhex("00200080")), b"\x63\xc3")
+
     def test_piv_serial_matches_the_double_after_metadata_version_upgrade(self):
         card = Card()
         aid = bytes.fromhex("A000000308000010000100")

@@ -463,7 +463,7 @@ class CTAPApplet:
                 (
                     credential
                     for credential in self.credentials.values()
-                    if credential.rp_id == rp_id
+                    if credential.rp_id == rp_id and credential.discoverable
                 ),
                 None,
             )

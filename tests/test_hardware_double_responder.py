@@ -763,6 +763,17 @@ class PIVManagementKeyMutualAuthentication(unittest.TestCase):
         self.assertFalse(self._authenticate(applet, wrong_key))
         self.assertFalse(applet.management_key_authenticated)
 
+    def test_truncated_challenge_is_rejected_without_authenticating(self):
+        applet = PIVApplet()
+        reply = applet.handle(_c(0x00, 0x87, 0x00, 0x9B, b"\x7c\x02\x80\x00"))
+        witness = triple_des_ecb_decrypt(reply[4:12], applet.management_key)
+        truncated = b"\x7c\x16\x80\x08" + witness + b"\x81\x08\x01"
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x87, 0x00, 0x9B, truncated)), b"\x6a\x80"
+        )
+        self.assertFalse(applet.management_key_authenticated)
+        self.assertTrue(self._authenticate(applet, applet.management_key))
+
     def test_change_management_key_is_effective(self):
         applet = PIVApplet()
         default_key = applet.management_key
@@ -941,6 +952,18 @@ class PIVSignPinPolicy(unittest.TestCase):
         self._generate(applet, 0x82)
         applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"123456\xff\xff"))
         self.assertEqual(self._sign(applet, 0x82)[-2:], SW_OK)
+
+    def test_default_card_authentication_slot_does_not_require_pin(self):
+        applet = PIVApplet()
+        self._generate(applet, 0x9E)
+        self.assertEqual(self._sign(applet, 0x9E)[-2:], SW_OK)
+
+    def test_default_signing_slot_requires_fresh_pin_for_every_signature(self):
+        applet = PIVApplet()
+        self._generate(applet, 0x9C)
+        applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"123456\xff\xff"))
+        self.assertEqual(self._sign(applet, 0x9C)[-2:], SW_OK)
+        self.assertEqual(self._sign(applet, 0x9C)[-2:], b"\x69\x82")
 
     def test_once_policy_cache_survives_a_second_sign(self):
         applet = PIVApplet()

@@ -12,7 +12,7 @@ import threading
 import time
 
 from responder import CTAPApplet, CommandAPDU, OpenPGPApplet, OtpApplet, PIVApplet
-from responder.apdu import SW_INS_NOT_SUPPORTED, response
+from responder.apdu import SW_INCORRECT_PARAMETERS, SW_INS_NOT_SUPPORTED, response
 
 VPCD_HOST = "127.0.0.1"
 VPCD_PORT = 35963
@@ -43,7 +43,9 @@ _CTAP_AID = bytes.fromhex("A0000006472F0001")
 
 
 def _aid_matches(selected: bytes, registered: bytes) -> bool:
-    return selected.startswith(registered) or registered.startswith(selected)
+    return bool(selected) and (
+        selected.startswith(registered) or registered.startswith(selected)
+    )
 
 
 SW_OK = (0x90, 0x00)
@@ -133,6 +135,8 @@ class Card:
         self._pending_sw = b""
 
         if apdu.ins == 0xA4 and apdu.p1 == 0x04:
+            if self.selected is not None:
+                self.selected.deselect()
             if _aid_matches(apdu.data, _OPENPGP_AID):
                 self.selected = self.openpgp
                 return response(b"", SW_OK)
@@ -214,7 +218,11 @@ def serve(
             # ON/OFF: nothing beyond acknowledging power state is modelled.
             continue
         try:
-            send_frame(sock, card.handle(frame))
+            try:
+                reply = card.handle(frame)
+            except ValueError:
+                reply = response(b"", SW_INCORRECT_PARAMETERS)
+            send_frame(sock, reply)
         except (ConnectionError, OSError):
             return
 
