@@ -340,7 +340,7 @@ class Prechecks(unittest.TestCase):
 
 
 class Pins(unittest.TestCase):
-    """Resolving a `pin:` requirement: the vault first, then the declared producer.
+    """Resolve current values from the vault or operator, replacements from producers.
 
     The two are not interchangeable and cannot be told apart by looking at the tree, which
     is why `pin` and `new-pin` are separate kinds rather than one kind and a heuristic.
@@ -538,17 +538,16 @@ class Pins(unittest.TestCase):
             interaction.for_target([requirement]), {requirement.name: b"76543210"}
         )
 
-    def test_an_unminted_pin_falls_through_to_its_producer(self):
-        interaction = self.prepare({"pin": "yubikey-primary.openpgp.admin"})
+    def test_an_unminted_pin_never_runs_its_replacement_producer(self):
+        with patch.object(session.Session, "run") as run:
+            interaction = self.prepare({"pin": "yubikey-primary.openpgp.admin"})
 
+        run.assert_not_called()
         self.assertEqual(
-            interaction.secrets["pin:yubikey-primary.openpgp.admin"], b"87654321"
+            interaction.secrets["pin:yubikey-primary.openpgp.admin"], b"typed"
         )
 
-    def test_an_unprovisioned_pin_adopts_the_new_pin_of_the_same_rotation(self):
-        # The producer is not idempotent, so running it twice would authenticate with a
-        # value the token was never given. Provisioning sets `new-pin`; the `pin` in force
-        # once it has is that same value, not a second draw.
+    def test_candidate_cannot_authenticate_until_provisioning_is_confirmed(self):
         runs: list[list[str]] = []
         interaction = self.session()
         with patch.object(
@@ -571,9 +570,13 @@ class Pins(unittest.TestCase):
             )
 
         self.assertEqual(len(runs), 1)
+        requirement = plugins.Requirement("pin", "yubikey-primary.openpgp.admin")
+        with self.assertRaisesRegex(session.Refused, "replacement is not confirmed"):
+            interaction.for_target([requirement])
+        self.provision({"admin": "87654321"})
+        interaction.confirmed(self.manifest.resolve("yubikey-primary.openpgp"))
         self.assertEqual(
-            interaction.secrets["pin:yubikey-primary.openpgp.admin"],
-            interaction.secrets["new-pin:yubikey-primary.openpgp.admin"],
+            interaction.for_target([requirement]), {requirement.name: b"87654321"}
         )
 
     def test_a_prompt_producer_is_an_interaction_like_any_other(self):
@@ -600,7 +603,7 @@ class Pins(unittest.TestCase):
         message = str(refusal.exception)
         self.assertIn("pin: yubikey-primary.openpgp.user", message)
         self.assertIn("stdin is not a terminal", message)
-        self.assertIn("declare a producer", message)
+        self.assertIn("provision the applet first", message)
         self.assertEqual(self.prompts, [])
 
     def test_a_non_interactive_run_still_resolves_every_producer_it_can(self):
@@ -609,11 +612,13 @@ class Pins(unittest.TestCase):
         interaction.interactive = False
 
         interaction.prepare(
-            session.Budget.of([answer("a", [{"pin": "yubikey-primary.openpgp.admin"}])])
+            session.Budget.of(
+                [answer("a", [{"new-pin": "yubikey-primary.openpgp.admin"}])]
+            )
         )
 
         self.assertEqual(
-            interaction.secrets["pin:yubikey-primary.openpgp.admin"], b"87654321"
+            interaction.secrets["new-pin:yubikey-primary.openpgp.admin"], b"87654321"
         )
 
     def test_an_applet_cryptid_does_not_provision_is_asked_for(self):
@@ -630,7 +635,7 @@ class Pins(unittest.TestCase):
         with self.assertRaises(session.Refused) as refusal:
             self.prepare(
                 {"pin": "yubikey-primary.openpgp.user"},
-                {"pin": "yubikey-primary.openpgp.admin"},
+                {"new-pin": "yubikey-primary.openpgp.admin"},
             )
 
         self.assertIn("cryptid-no-such-producer", str(refusal.exception))
@@ -644,7 +649,7 @@ class Pins(unittest.TestCase):
         ] = {"prompt": False, "command": ["sh", "-c", "echo no dice >&2; exit 3"]}
 
         with self.assertRaises(session.Refused) as refusal:
-            self.prepare({"pin": "yubikey-primary.openpgp.admin"})
+            self.prepare({"new-pin": "yubikey-primary.openpgp.admin"})
 
         self.assertIn("no dice", str(refusal.exception))
 
@@ -671,7 +676,7 @@ class Pins(unittest.TestCase):
         ] = {"prompt": False, "command": ["true"]}
 
         with self.assertRaises(session.Refused) as refusal:
-            self.prepare({"pin": "yubikey-primary.openpgp.admin"})
+            self.prepare({"new-pin": "yubikey-primary.openpgp.admin"})
 
         self.assertIn("resolved to nothing", str(refusal.exception))
 
@@ -680,10 +685,11 @@ class Pins(unittest.TestCase):
             "admin"
         ] = {"prompt": False, "command": ["printf", "correct horse\n"]}
 
-        interaction = self.prepare({"pin": "yubikey-primary.openpgp.admin"})
+        interaction = self.prepare({"new-pin": "yubikey-primary.openpgp.admin"})
 
         self.assertEqual(
-            interaction.secrets["pin:yubikey-primary.openpgp.admin"], b"correct horse"
+            interaction.secrets["new-pin:yubikey-primary.openpgp.admin"],
+            b"correct horse",
         )
 
     def test_a_role_the_applet_never_declared_is_refused(self):
@@ -723,14 +729,14 @@ class Pins(unittest.TestCase):
             ],
         )
 
-    def test_a_typed_new_pin_also_satisfies_the_initial_current_pin(self):
+    def test_typed_candidate_does_not_prompt_for_an_additional_current_pin(self):
         interaction = self.prepare(
             {"new-pin": "yubikey-primary.openpgp.user"},
             {"pin": "yubikey-primary.openpgp.user"},
         )
         self.assertEqual(len(self.prompts), 2)
         self.assertEqual(
-            interaction.secrets["pin:yubikey-primary.openpgp.user"], b"typed"
+            interaction.secrets, {"new-pin:yubikey-primary.openpgp.user": b"typed"}
         )
 
     def test_a_mismatched_confirmation_refuses_without_holding_the_value(self):

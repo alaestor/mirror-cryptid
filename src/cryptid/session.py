@@ -117,6 +117,7 @@ class Session:
     interactive: bool = True
     allow_producers: bool = True
     secrets: dict[str, bytes] = field(default_factory=dict)
+    pending_current: set[Requirement] = field(default_factory=set, init=False)
 
     def prepare(self, budget: Budget) -> None:
         """Satisfy the budget or refuse it, before a single verb has run."""
@@ -148,6 +149,8 @@ class Session:
             return
         missing = set()
         for requirement in budget.pins:
+            if requirement.kind != NEW_PIN:
+                continue
             secret, role = self.producer(requirement)
             producer = secret.get("pins", {}).get(role, {}) if secret else {}
             command = producer.get("command")
@@ -193,13 +196,10 @@ class Session:
         """
         deferred: list[tuple[Requirement, str]] = []
 
-        # `new-pin` first, so that a `pin` for an applet this same batch provisions can
-        # adopt the value provisioning is about to set. Producers are not idempotent --
-        # `diceware` run twice yields two different passphrases -- so resolving the `pin`
-        # independently would authenticate with a value the token was never given.
         ordered = sorted(
             requirements, key=lambda requirement: requirement.kind != NEW_PIN
         )
+        replacements = {item.value for item in ordered if item.kind == NEW_PIN}
 
         for requirement in ordered:
             secret, role = self.producer(requirement)
@@ -216,15 +216,18 @@ class Session:
                     self.hold(requirement, stored)
                     continue
 
-                replacement = self.secrets.get(f"{NEW_PIN}:{requirement.value}")
-
-                if replacement is not None:
-                    self.hold(requirement, replacement.decode())
+                if requirement.value in replacements:
+                    # A candidate isn't the current PIN, even if provisioning is planned.
+                    # Only a successfully published device-secret operation can confirm it.
+                    self.pending_current.add(requirement)
                     continue
 
-                if not self.allow_producers:
-                    deferred.append((requirement, f"{role} for {requirement.value}"))
-                    continue
+                if self.allow_producers and role not in secret.get("pins", {}):
+                    raise Refused(
+                        f"{requirement.describe()}: undeclared PIN role '{role}'"
+                    )
+                deferred.append((requirement, f"{role} for {requirement.value}"))
+                continue
 
             producer = secret.get("pins", {}).get(role)
 
@@ -246,18 +249,17 @@ class Session:
             deferred.append((requirement, f"{role} for {requirement.value}"))
 
         if deferred and not self.interactive:
+            remedy = (
+                "run interactively or provision the applet first"
+                if any(requirement.kind == PIN for requirement, _ in deferred)
+                else "declare a replacement PIN command, or run interactively"
+            )
             raise unpromptable(
                 ", ".join(requirement.describe() for requirement, _ in deferred),
-                "run interactively"
-                if not self.allow_producers
-                else "declare a producer for the applet, or run interactively",
+                remedy,
             )
 
         for requirement, text in deferred:
-            replacement = self.secrets.get(f"{NEW_PIN}:{requirement.value}")
-            if requirement.kind == PIN and replacement is not None:
-                self.hold(requirement, replacement.decode())
-                continue
             label = "replacement" if requirement.kind == NEW_PIN else "current"
             constraint = self.constraint(requirement)
             hint = f" ({constraint['description']})" if constraint else ""
@@ -370,6 +372,11 @@ class Session:
         held = {}
 
         for requirement in requirements:
+            if requirement in self.pending_current:
+                raise Refused(
+                    f"{requirement.describe()}: the replacement is not confirmed; "
+                    "provision the applet before authenticating"
+                )
             if requirement.name in self.secrets:
                 held[requirement.name] = self.secrets[requirement.name]
 
@@ -384,13 +391,14 @@ class Session:
         """
         if target.kind != DEVICE_SECRETS:
             return
-        requirements = [
+        requirements = {
             Requirement(PIN, name.removeprefix(f"{PIN}:"))
             for name in self.secrets
             if name.startswith(f"{PIN}:")
-            and name.removeprefix(f"{PIN}:").rpartition(".")[0] == target.name
-        ]
-        for requirement in requirements:
+        }
+        for requirement in requirements | self.pending_current:
+            if str(requirement.value).rpartition(".")[0] != target.name:
+                continue
             secret, role = self.producer(requirement)
             value = self.stored(secret, role) if secret else None
             if value is None:
@@ -399,6 +407,7 @@ class Session:
                     "stopping before downstream authentication"
                 )
             self.hold(requirement, value)
+            self.pending_current.discard(requirement)
 
     def unlock(self) -> None:
         """One prompt, for the one passphrase, and only if the vault is not already open."""
@@ -426,6 +435,7 @@ class Session:
     def discard(self) -> None:
         """Forget everything held for this invocation."""
         self.secrets.clear()
+        self.pending_current.clear()
 
     def __enter__(self) -> "Session":
         return self
