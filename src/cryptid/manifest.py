@@ -80,19 +80,57 @@ def evaluate(schema: Path) -> dict[str, Any]:
     if not schema.is_file():
         raise SchemaError(f"{schema} does not exist; there is no schema to read")
 
+    # Allow the selected entry and its directory, not the directory of a
+    # file-level symlink's destination. A symlink to a whole bundle works.
+    schema_dir = schema.parent.resolve()
+    schema = schema.resolve()
+    evaluator = Path(evaluator).resolve()
+    imports = [
+        "-I",
+        f"cryptid-evaluator={evaluator.parent}",
+        "-I",
+        f"cryptid-entry={schema}",
+    ]
+    # A flake may generate a single file directly in the store. That must not
+    # implicitly grant access to all other store paths (or the whole host).
+    if schema_dir not in (Path("/nix/store"), Path("/")):
+        imports += ["-I", f"cryptid-schema={schema_dir}"]
+
     argv = [
         "nix-instantiate",
         "--eval",
         "--strict",
         "--json",
+        "--store",
+        "dummy://",
+        "--restrict-eval",
+        "--option",
+        "pure-eval",
+        "false",
+        "--option",
+        "allow-import-from-derivation",
+        "false",
+        "--option",
+        "allow-unsafe-native-code-during-evaluation",
+        "false",
+        "--option",
+        "allowed-uris",
+        "",
+        "--option",
+        "experimental-features",
+        "",
+        *imports,
         "--argstr",
         "file",
-        str(schema.resolve()),
-        evaluator,
+        str(schema),
+        str(evaluator),
     ]
 
     try:
-        completed = subprocess.run(argv, capture_output=True)
+        # Nix treats lookup paths as read permissions under restricted evaluation.
+        completed = subprocess.run(
+            argv, capture_output=True, env=os.environ | {"NIX_PATH": ""}
+        )
     except OSError as error:
         raise SchemaError(f"nix-instantiate: {error}") from error
 

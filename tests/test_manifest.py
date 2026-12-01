@@ -237,7 +237,7 @@ class Evaluation(unittest.TestCase):
         self.addCleanup(patcher.stop)
 
     def answer(self, returncode=0, stdout=b"{}", stderr=b""):
-        def run(argv, capture_output=False):
+        def run(argv, **_):
             self.calls.append(argv)
             return subprocess.CompletedProcess(argv, returncode, stdout, stderr)
 

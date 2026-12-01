@@ -94,26 +94,21 @@
           export NIX_REMOTE=dummy://
           export NIX_STATE_DIR="$workdir/nix-state"
           export CRYPTID_HOME="$workdir/home"
+          unset CRYPTID_SCHEMA
             mkdir -p "$CRYPTID_HOME/schema" "$CRYPTID_HOME/public" "$CRYPTID_HOME/private"
-            schema_json=$(realpath "$schema" | jq -R .)
 
             # Fixtures can declare `luks`, whose `status` insists on a real
-            # `/dev/mapper` node this has no business standing up. `default.nix`
-            # forces `age-tarball`; SCHEMA.nix is untouched on disk. Backend choice
-            # is not what this simulator proves.
-            if [ "''${CRYPTID_SIMULATION_USE_DOUBLE_SERIAL:-}" = 1 ]; then
-              printf '%s\n' \
-                "let original = import (builtins.toPath $schema_json); in" \
-                'original // {' \
-                '  vault = original.vault // { provider = "age-tarball"; };' \
-                '  devices = builtins.mapAttrs (_: device: device // { serial = "12345678"; }) original.devices;' \
-                '}' > "$CRYPTID_HOME/schema/default.nix"
-            else
-              printf '%s\n' \
-                "let original = import (builtins.toPath $schema_json); in" \
-                'original // { vault = original.vault // { provider = "age-tarball"; }; }' \
-                > "$CRYPTID_HOME/schema/default.nix"
-            fi
+            # `/dev/mapper` node. Evaluate the trusted fixture up front and write a
+            # self-contained declaration with the simulator's backend and serial.
+            nix-instantiate --eval --strict --json \
+              --option allow-import-from-derivation false "$(realpath "$schema")" |
+              jq --arg useDoubleSerial "''${CRYPTID_SIMULATION_USE_DOUBLE_SERIAL:-}" '
+                .vault.provider = "age-tarball" |
+                if $useDoubleSerial == "1" and .devices != null
+                then .devices |= map_values(.serial = "12345678")
+                else . end
+              ' > "$CRYPTID_HOME/schema/declaration.json"
+            echo 'builtins.fromJSON (builtins.readFile ./declaration.json)' > "$CRYPTID_HOME/schema/default.nix"
 
             # A real vault, not a bare `private/` posing as one: `run_apply` validates
             # the private tree's lineage against the current generation, so the marker
@@ -234,7 +229,7 @@
             --set READER_RUN \
               ${lib.getExe' config.packages.hardware-double-reader "hardware-double-reader"} \
             --set CRYPTID_RUN ${lib.getExe config.packages.cryptid} \
-            --set CRYPTID_SCHEMA_EVALUATOR ${config.cryptid.schemaEvaluator} \
+            --set CRYPTID_SCHEMA_EVALUATOR ${config.cryptid.schemaEvaluator}/eval.nix \
             --set SSH_ASKPASS ${lib.getExe simulatedSshAskpass} \
             --set SSH_ASKPASS_REQUIRE force
           '';

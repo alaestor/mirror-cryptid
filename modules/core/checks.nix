@@ -100,7 +100,7 @@ top@{ inputs, ... }:
         pkgs.runCommandLocal "check-plugin-bundle" { } ''
           export HOME=$TMPDIR NIX_STATE_DIR=$TMPDIR/nix-state
           ${lib.getExe' pkgs.nix "nix-instantiate"} --eval --strict --json \
-            --argstr file ${file} ${config.cryptid.schemaEvaluator} > manifest.json
+            --argstr file ${file} ${config.cryptid.schemaEvaluator}/eval.nix > manifest.json
           diff -u <(${jq} -S . ${expected}) <(${jq} -S . manifest.json)
 
           cd ${bin}
@@ -125,6 +125,47 @@ top@{ inputs, ... }:
         in
         pkgs.runCommandLocal "check-schema" { } ''
           printf '%s\n' ${lib.escapeShellArg corpus} > $out
+        '';
+
+      checks.schema-runtime =
+        let
+          declaration = ''
+            { schemaVersion = 1; vault.provider = "age-tarball"; }
+          '';
+          singleFile = pkgs.writeText "cryptid-test-schema.nix" declaration;
+          storeEscape = pkgs.writeText "cryptid-test-external-import.nix" "import ${singleFile}";
+          cryptid = lib.getExe config.packages.cryptid;
+        in
+        pkgs.runCommandLocal "check-schema-runtime" { } ''
+          export HOME=$TMPDIR NIX_STATE_DIR=$TMPDIR/nix-state
+          export NIX_REMOTE=unix:///no-nix-daemon
+          export NIX_PATH="outside=$PWD/outside"
+          mkdir state source outside
+          printf '%s\n' '${lib.trim declaration}' > source/fragment.nix
+          cp source/fragment.nix outside/fragment.nix
+          printf '%s\n' 'import ./fragment.nix' > source/default.nix
+          ln -s "$PWD/source" state/schema
+
+          ${cryptid} --home state vault status | grep -F 'age-tarball: no vault'
+          CRYPTID_SCHEMA=missing.nix ${cryptid} --home state --schema ${singleFile} vault status |
+            grep -F 'age-tarball: no vault'
+
+          refuse() {
+            if ${cryptid} --home state --schema "$1" vault status > result 2>&1; then
+              echo "schema unexpectedly evaluated: $1" >&2
+              exit 1
+            fi
+            grep -F "$2" result || { cat result >&2; exit 1; }
+          }
+          ln -s ../outside/fragment.nix source/escape.nix
+          printf '%s\n' 'import ./escape.nix' > source/refuse-symlink.nix
+          refuse source/refuse-symlink.nix 'forbidden in restricted mode'
+          refuse ${storeEscape} 'forbidden in restricted mode'
+          printf '%s\n' 'import <outside/fragment.nix>' > source/refuse-nix-path.nix
+          refuse source/refuse-nix-path.nix 'was not found in the Nix search path'
+          printf '%s\n' 'import (builtins.fetchTarball "https://127.0.0.1:1/denied.tar.gz")' > source/refuse-fetch.nix
+          refuse source/refuse-fetch.nix 'forbidden in restricted mode'
+          touch $out
         '';
 
       # `checks.schema` above only proves each `refused/` fixture fails *some* way --
@@ -203,11 +244,11 @@ top@{ inputs, ... }:
         export NIX_STATE_DIR=$TMPDIR/nix-state
         nix-instantiate --eval --strict --json \
           --argstr file ${../../tests/schema/valid/full.nix} \
-          ${config.cryptid.schemaEvaluator} > "$CRYPTID_TEST_MANIFEST"
+          ${config.cryptid.schemaEvaluator}/eval.nix > "$CRYPTID_TEST_MANIFEST"
         export CRYPTID_TEST_DIAGNOSTIC_MANIFEST=$TMPDIR/diagnostic-manifest.json
         nix-instantiate --eval --strict --json \
           --argstr file ${../../tests/schema/valid/metadata-diagnostic.nix} \
-          ${config.cryptid.schemaEvaluator} > "$CRYPTID_TEST_DIAGNOSTIC_MANIFEST"
+          ${config.cryptid.schemaEvaluator}/eval.nix > "$CRYPTID_TEST_DIAGNOSTIC_MANIFEST"
         cd ${inputs.self}
         PYTHONPATH=src ${lib.getExe config.packages.hardware-double-python} -m unittest discover \
           --start-directory tests --top-level-directory tests

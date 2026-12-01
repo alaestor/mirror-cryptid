@@ -11,6 +11,13 @@ Cryptid at it without moving or replacing the app home:
 cryptid --home /var/lib/cryptid --schema /etc/cryptid/system.nix plan alice/primary
 ```
 
+The schema must be self-contained. Relative imports can read files in its
+directory, including when that directory is deployed as a symlink to a Nix store
+bundle. Runtime evaluation does not fetch inputs, build derivations, or contact
+the Nix daemon. If the configuration depends on flake inputs or NixOS settings,
+assemble those values into the schema at build time. Do not put decrypted
+secrets in the schema or the Nix store.
+
 This declaration creates an offline PGP certification key:
 
 ```nix

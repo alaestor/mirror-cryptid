@@ -38,7 +38,7 @@ in
     import shlex
 
     home = "/var/lib/cryptid-test"
-    cli = f"cryptid --home {home}"
+    cli = f"NIX_REMOTE=unix:///no-nix-daemon cryptid --home {home} --schema ${schema}"
     initial = "disposable-original-passphrase"
     replacement = "disposable-replacement-passphrase"
 
@@ -46,11 +46,11 @@ in
         return f"CRYPTID_VAULT_PASSPHRASE={shlex.quote(passphrase)} {cli} vault {verb}"
 
     machine.start()
-    machine.succeed(f"install -d -m 700 {home}/schema")
-    machine.succeed(f"install -m 644 ${schema} {home}/schema/default.nix")
+    machine.succeed(f"install -d -m 700 {home}")
 
     with subtest("a wrong passphrase leaves the original generation and permits retry"):
         machine.succeed(with_passphrase(initial, "init"))
+        machine.succeed(f"test ! -e {home}/schema")
         before = machine.succeed(f"{cli} vault status").strip()
         assert before.startswith("luks: closed ("), before
         image = before.removeprefix("luks: closed (").removesuffix(")")
