@@ -5,10 +5,13 @@
   module,
 }:
 drv:
+let
+  validated = import ./_plugin-name.nix name;
+in
 drv.overrideAttrs (old: {
-  pname = "cryptid-plugin-${name}";
+  pname = "cryptid-plugin-${validated}";
   postInstall = ''
     ${old.postInstall or ""}
-    install -D -m444 ${module} "$out/share/cryptid/${name}/plugin.nix"
+    install -D -m444 ${lib.escapeShellArg "${module}"} "$out/share/cryptid/${validated}/plugin.nix"
   '';
 })

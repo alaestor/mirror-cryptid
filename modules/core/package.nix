@@ -26,7 +26,7 @@ top@{ ... }:
             ${lib.concatStringsSep "\n            " (
               map (
                 pkg:
-                "${lib.strings.escapeNixIdentifier (pluginName pkg)} = ${pkg}/share/cryptid/${pluginName pkg}/plugin.nix;"
+                "${lib.strings.escapeNixIdentifier (pluginName pkg)} = ${builtins.toJSON "${pkg}/share/cryptid/${pluginName pkg}/plugin.nix"};"
               ) config.cryptid.pluginPackages
             )}
           };

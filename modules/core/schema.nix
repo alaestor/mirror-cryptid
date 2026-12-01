@@ -30,7 +30,7 @@
         pluginName =
           pkg:
           if lib.hasPrefix pluginPrefix pkg.pname then
-            lib.removePrefix pluginPrefix pkg.pname
+            import ../lib/_plugin-name.nix (lib.removePrefix pluginPrefix pkg.pname)
           else
             throw "cryptid: plugin package '${pkg.pname}' is not named `${pluginPrefix}<name>`";
 

@@ -85,6 +85,25 @@ top@{ inputs, ... }:
               "pluginPackages"
               "devicePluginPackages"
             ];
+          buildName =
+            name:
+            (builtins.tryEval (
+              (top.config.flake.lib.mkCryptidPlugin {
+                inherit name;
+                module = ../plugins/_schema/age.nix;
+              } pkgs.hello).pname
+            )).success;
+          menus =
+            first: second:
+            (builtins.tryEval (
+              top.config.flake.lib.evalSchema {
+                file = ../../tests/schema/valid/full.nix;
+                plugins = top.config.flake.modules.cryptidPlugin // {
+                  alpha = first;
+                  beta = second;
+                };
+              }
+            )).success;
         in
         assert
           evaluate "official" "thirdparty" "device" == [
@@ -101,6 +120,18 @@ top@{ inputs, ... }:
             false
             false
           ];
+        assert
+          evaluate "official" "bad name" "device" == [
+            false
+            false
+          ];
+        assert buildName "sample-plugin2";
+        assert !buildName "bad name";
+        assert menus { recipes.sample = { }; } {
+          mechanisms.sample = { };
+        };
+        assert !menus { recipes.sample = { }; } { recipes.sample = { }; };
+        assert !menus { mechanisms.sample = { }; } { mechanisms.sample = { }; };
         pkgs.runCommandLocal "check-plugin-names" { } "touch $out";
 
       checks.schema =

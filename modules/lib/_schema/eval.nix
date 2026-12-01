@@ -121,11 +121,28 @@ let
     ) credentials
   );
 
-  # `type` rather than merged into one flat namespace, so two plugins are free to publish
+  # Groups and outputs reference these menus by bare name. Check ownership
+  # before evaluating a declaration so two modules cannot silently merge.
   recipes = lib.mapAttrs (_: plugin: plugin.recipes) composed;
-
-  # `outputs.<name>.mechanism` counterpart of `recipes` above. Keyed the same way and for
   mechanisms = lib.mapAttrs (_: plugin: plugin.mechanisms) composed;
+
+  menuCollisions =
+    kind: menus:
+    let
+      claims = lib.concatLists (
+        lib.mapAttrsToList (plugin: menu: map (name: { inherit plugin name; }) (lib.attrNames menu)) menus
+      );
+      owners = lib.groupBy (claim: claim.name) claims;
+      collisions = lib.filterAttrs (_: entries: lib.length entries > 1) owners;
+    in
+    lib.mapAttrsToList (
+      name: entries:
+      "${kind} '${name}' is published by multiple plugins: ${
+        lib.concatMapStringsSep ", " (entry: entry.plugin) entries
+      }"
+    ) collisions;
+
+  compositionErrors = menuCollisions "recipe" recipes ++ menuCollisions "mechanism" mechanisms;
 
   top =
     (lib.evalModules {
@@ -475,7 +492,9 @@ let
       }) provisionedDevices;
     };
 in
-if refusals == [ ] then
+if compositionErrors != [ ] then
+  throw ("cryptid: ambiguous plugin composition:\n" + lib.concatStringsSep "\n" compositionErrors)
+else if refusals == [ ] then
   manifest
 else
   throw (
