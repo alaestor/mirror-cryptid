@@ -130,7 +130,9 @@ class OutputFreshness(unittest.TestCase):
                     )
                 else:
                     wanted = (
-                        module._wanted(home, config, credential["config"]["userids"])
+                        module._wanted(
+                            home, config, credential["config"]["userids"], schema
+                        )
                         if module is certify
                         else module._wanted(home, config)
                     )
