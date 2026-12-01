@@ -21,6 +21,10 @@ from .errors import Refused
 
 EXPIRY = re.compile(r"\A(?P<count>\d+)(?P<unit>y|mo|w|d)\Z")
 EXPIRY_SQ_UNIT = {"y": "y", "mo": "m", "w": "w", "d": "d"}
+PUBLIC_KEY_PACKET = re.compile(
+    r"^Public-(?:Key|Subkey) Packet,[^\n]*\n(.*?)(?=^\S|\Z)", re.M | re.S
+)
+CURVE = re.compile(r"^\s*Curve:\s*(\S+)\s*$", re.M)
 
 
 def sq_expiration(value: str) -> str:
@@ -111,6 +115,20 @@ def inspect(
     observed["userids"] = USERID.findall(prose)
     primary = FIELDS["fingerprint"].search(prose)
     observed["fingerprint"] = primary.group(1) if primary else None
+
+    if observed["algorithm"] == "ECDH":
+        # P-256 and Curve25519 both appear as "ECDH, 256 bits" in sq inspect.
+        fingerprint = (
+            observed["fingerprint"] if purpose == "certification" else block.split()[0]
+        )
+        dump = tool.sq(work, "packet", "dump", "--mpis", str(material))
+        for packet in PUBLIC_KEY_PACKET.finditer(dump):
+            content = packet.group(1)
+            key = FIELDS["fingerprint"].search(content)
+            if key is not None and key.group(1) == fingerprint:
+                curve = CURVE.search(content)
+                observed["curve"] = curve.group(1) if curve else None
+                break
 
     return observed
 

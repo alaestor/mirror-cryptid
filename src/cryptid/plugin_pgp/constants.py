@@ -29,11 +29,6 @@ CIPHER_SUITES = {
     "rsa4096": "rsa4k",
 }
 
-ALGORITHMS = {
-    "EdDSA": "ed25519",
-    "RSA": "rsa4096",
-}
-
 KEY = "key.pgp"
 CERT = "cert.pgp"
 
@@ -47,6 +42,7 @@ REVOKE_MESSAGE = ""
 FIELDS = {
     "fingerprint": re.compile(r"^\s*Fingerprint:\s*(\S+)\s*$", re.MULTILINE),
     "algorithm": re.compile(r"^\s*Public-key algo:\s*(.+?)\s*$", re.MULTILINE),
+    "bits": re.compile(r"^\s*Public-key size:\s*(\d+) bits\s*$", re.MULTILINE),
     "created": re.compile(r"^\s*Creation time:\s*(.+?)\s*$", re.MULTILINE),
     "expires": re.compile(r"^\s*Expiration time:\s*(.+?)\s*$", re.MULTILINE),
     "flags": re.compile(r"^\s*Key flags:\s*(.+?)\s*$", re.MULTILINE),

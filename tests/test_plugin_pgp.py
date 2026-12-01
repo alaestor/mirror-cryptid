@@ -669,9 +669,9 @@ class Subkey(Plugin):
         self.run_verb("apply", TARGET)
         self.run_verb("apply", SUBKEY_TARGET)
         findings = self.run_verb("probe", SUBKEY_TARGET)["findings"]
-        messages = "\n".join(finding["message"] for finding in findings)
-        self.assertIn("rsa4096", messages)
-        self.assertNotIn("algorithm is 'ed25519'", messages)
+        algorithm = next(f for f in findings if f["name"] == "pgp-algorithm-agrees")
+        self.assertEqual(algorithm["level"], "ok")
+        self.assertIn("rsa4096", algorithm["message"])
         self.assertTrue(
             any(
                 finding["name"] == "pgp-expiry-imminent"
@@ -679,6 +679,32 @@ class Subkey(Plugin):
                 for finding in findings
             )
         )
+
+    def test_probe_recognizes_the_encryption_member_of_cv25519(self):
+        self.run_verb("apply", TARGET)
+        self.run_verb("apply", SUBKEY_TARGET)
+
+        answer = self.run_verb("probe", SUBKEY_TARGET)
+
+        self.assertEqual(answer["observed"]["certificate"]["curve"], "Curve25519")
+        algorithm = next(
+            f for f in answer["findings"] if f["name"] == "pgp-algorithm-agrees"
+        )
+        self.assertEqual(algorithm["level"], "ok")
+
+    def test_probe_rejects_a_smaller_rsa_key_than_declared(self):
+        self.schema["credentials"][SUBKEY_TARGET]["config"]["algorithm"] = "rsa4096"
+        self.run_verb("apply", TARGET)
+        with patch.dict(plugin_pgp.mint.CIPHER_SUITES, rsa4096="rsa2k"):
+            self.run_verb("apply", SUBKEY_TARGET)
+
+        answer = self.run_verb("probe", SUBKEY_TARGET)
+
+        algorithm = next(
+            f for f in answer["findings"] if f["name"] == "pgp-algorithm-agrees"
+        )
+        self.assertEqual(algorithm["level"], "problem")
+        self.assertIn("rsa2048", algorithm["message"])
 
     def test_recovery_describes_the_encryption_subkey(self):
         self.run_verb("apply", TARGET)

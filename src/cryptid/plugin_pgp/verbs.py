@@ -12,7 +12,6 @@ from ..home import Home
 from ..manual import Command, Step, generation_listing
 from . import group, landing, mechanism, mint, scope, tool
 from .constants import (
-    ALGORITHMS,
     APPLET,
     CERT,
     CIPHER_SUITES,
@@ -622,10 +621,21 @@ def facts(observed: dict[str, Any]) -> dict[str, Any]:
     if certificate is None:
         return {"exists": False, "algorithm": None, "expires": None}
 
+    family, bits = certificate["algorithm"], certificate.get("bits")
+    algorithm = None
+    if family == "RSA" and bits is not None:
+        algorithm = f"rsa{bits}"
+    elif family == "EdDSA" and bits == "256":
+        algorithm = "ed25519"
+    elif family == "ECDH" and bits == "256":
+        if certificate.get("curve") == "Curve25519":
+            algorithm = "ed25519"  # the encryption member of the cv25519 suite
+        else:
+            algorithm = certificate.get("curve")
+
     return {
         "exists": True,
-        # `sq inspect` names the algorithm family; the schema names the curve. They are the
-        "algorithm": ALGORITHMS.get(certificate["algorithm"]),
+        "algorithm": algorithm,
         "expires": expires(certificate["expires"]),
         "fingerprint": certificate["fingerprint"],
     }
