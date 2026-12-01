@@ -515,22 +515,33 @@ def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
     attributes = target["attributes"]
     device = target["name"]
     members = sorted(attributes["members"])
+    output = payload_filename(attributes["output"])
     home = Home(Path(request["home"]["root"]))
     box = home.prospective("secret", "yubikey", device)
 
     observed: dict[str, Any] = {"generation": None, "roles": None}
     merged: dict[str, str] | None = None
+    findings: list[dict[str, str]] = []
 
     if home.vault_is_open:
         current = generations.current(box)
         observed["generation"] = current.name if current else None
 
         if current is not None:
-            merged = roles.read(current.path / attributes["output"])
-            observed["roles"] = sorted(merged)
+            path = current.path / output
+            if path.is_file():
+                merged = roles.read(path)
+                observed["roles"] = sorted(merged)
+            else:
+                findings.append(
+                    {
+                        "level": "problem",
+                        "message": f"{current.name} does not contain the declared file {output}; apply to rebuild it",
+                        "name": "yubikey-materialization-missing",
+                    }
+                )
 
-    exists: bool | None = observed["generation"] is not None
-    findings: list[dict[str, str]] = []
+    exists: bool | None = merged is not None
 
     if not home.vault_is_open:
         # See the sibling `probe`'s comment: `None`, not `False` -- this file has no

@@ -1171,6 +1171,20 @@ class MaterializationVerbs(unittest.TestCase):
 
         self.assertTrue(any(f["level"] == "problem" for f in answer["findings"]))
 
+    def test_probe_reports_a_renamed_output_as_missing(self):
+        self.provision_applet("openpgp", admin="12345678")
+        self.provision_applet("piv", pin="123456")
+        verbs.materialization_apply(self.request())
+        self.target["attributes"]["output"] = "renamed.env"
+
+        answer = verbs.probe(self.request())
+
+        self.assertFalse(answer["facts"]["exists"])
+        self.assertIsNotNone(answer["observed"]["generation"])
+        self.assertEqual(
+            answer["findings"][0]["name"], "yubikey-materialization-missing"
+        )
+
     def test_export_is_refused_the_file_is_entirely_secret(self):
         with self.assertRaises(Refused):
             verbs.export(self.request())
