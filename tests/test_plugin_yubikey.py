@@ -28,6 +28,22 @@ from cryptid.plugin_yubikey.errors import Refused
 
 
 class LiteralRoles(unittest.TestCase):
+    def test_control_characters_cannot_create_additional_roles(self):
+        for separator in ("\r", "\x00", "\x85", "\u2028", "\u2029"):
+            value = f"actual-pin{separator}admin=injected"
+            with self.subTest(separator=repr(separator)):
+                with self.assertRaises(LayoutRefused):
+                    roles.render({"user": value})
+                with self.assertRaises(LayoutRefused):
+                    roles.parse(f"user={value}\n")
+
+    def test_read_does_not_normalize_carriage_returns_into_record_separators(self):
+        with tempfile.TemporaryDirectory() as directory:
+            payload = Path(directory) / "secrets.env"
+            payload.write_bytes(b"user=actual-pin\radmin=injected\n")
+            with self.assertRaises(LayoutRefused):
+                roles.read(payload)
+
     def test_data_and_native_read_preserve_shell_metacharacters_and_spaces(self):
         values = {
             "management-key": "  words ' \" $HOME $(printf injected) `echo bad`  "
@@ -674,22 +690,26 @@ class PlanAndApply(unittest.TestCase):
         # never at `plan` time.
         self.home.private.mkdir(exist_ok=True)
 
-        with patch.object(
-            tool,
-            "oct",
-            side_effect=oct_card_answers(),
+        for invalid in (
+            "short",
+            "12345678\radmin=bad",
+            "12345678\u2028bad",
+            "12345678\x00",
         ):
-            with self.assertRaises(Refused) as refusal:
+            with (
+                self.subTest(invalid=repr(invalid)),
+                patch.object(provision, "resolve_identifier") as identify,
+                self.assertRaisesRegex(Refused, "the 'admin' value"),
+            ):
                 verbs.apply(
                     self.request(
                         **{
-                            "new-pin:yubikey-primary.openpgp.admin": deliver("short"),
-                            "new-pin:yubikey-primary.openpgp.user": deliver("123456"),
+                            "new-pin:yubikey-primary.openpgp.admin": deliver(invalid),
                         }
                     )
                 )
 
-        self.assertIn("admin", str(refusal.exception))
+            identify.assert_not_called()
 
     def test_apply_refuses_when_a_producer_never_delivered(self):
         self.home.private.mkdir(exist_ok=True)

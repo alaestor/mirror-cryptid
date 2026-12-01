@@ -310,7 +310,6 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         }
     rotation = _is_rotation(home, device, applet, names)
     retries = _retry_policy(attributes, artifact, rotation)
-    identifier = _identifier(applet, attributes)
     delivered = request.get("secrets", {})
     new_values: dict[str, str] = {}
 
@@ -333,6 +332,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 
         new_values[role] = value
 
+    identifier = _identifier(applet, attributes)
     current_values: dict[str, str] = {}
 
     if rotation:
@@ -502,7 +502,7 @@ def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
         observed["generation"] = current.name if current else None
 
         if current is not None:
-            merged = roles.parse((current.path / attributes["output"]).read_text())
+            merged = roles.read(current.path / attributes["output"])
             observed["roles"] = sorted(merged)
 
     exists: bool | None = observed["generation"] is not None

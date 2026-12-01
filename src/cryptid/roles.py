@@ -1,5 +1,6 @@
 """A secret artifact whose payload is a map of role names to values."""
 
+import re
 from pathlib import Path
 
 from . import generations
@@ -9,18 +10,20 @@ from .home import Refused
 FILE = "secrets.env"
 
 SEPARATOR = "="
+UNSAFE_CHARACTERS = r"\x00-\x1f\x7f-\x9f\u2028\u2029"
+UNSAFE = re.compile(f"[{UNSAFE_CHARACTERS}]")
 
 
 def render(values: dict[str, str]) -> str:
     """The payload text for one generation. Sorted, so a rewrite of the same values is
     byte-identical and a diff between generations shows only what actually changed."""
     for role, value in values.items():
-        if not role or SEPARATOR in role or "\n" in role:
-            raise Refused(f"'{role}' is not a usable role name")
+        if not role or SEPARATOR in role or UNSAFE.search(role):
+            raise Refused(f"{role!r} is not a usable role name")
 
-        if "\n" in value:
+        if UNSAFE.search(value):
             raise Refused(
-                f"the value for '{role}' spans lines; it cannot be stored here"
+                f"the value for '{role}' contains a control character or line separator"
             )
 
     return "".join(f"{role}{SEPARATOR}{values[role]}\n" for role in sorted(values))
@@ -31,7 +34,11 @@ def parse(text: str) -> dict[str, str]:
     by hand during a recovery reads back the way its author expects."""
     values: dict[str, str] = {}
 
-    for number, line in enumerate(text.splitlines(), start=1):
+    for number, line in enumerate(text.split("\n"), start=1):
+        if UNSAFE.search(line):
+            raise Refused(
+                f"line {number} contains a control character or line separator"
+            )
         stripped = line.strip()
 
         if not stripped or stripped.startswith("#"):
@@ -46,6 +53,11 @@ def parse(text: str) -> dict[str, str]:
         values[role.strip()] = value
 
     return values
+
+
+def read(payload: Path) -> dict[str, str]:
+    # Preserve CR bytes for the parser instead of normalizing them to valid separators.
+    return parse(payload.read_bytes().decode())
 
 
 def current(artifact: Path) -> dict[str, str] | None:
@@ -71,4 +83,4 @@ def current(artifact: Path) -> dict[str, str] | None:
             f"{generation.name} holds no {FILE}; it is not a role-keyed secret"
         )
 
-    return parse(payload.read_text())
+    return read(payload)

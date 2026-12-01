@@ -2,6 +2,8 @@
 
 import re
 
+from ..roles import UNSAFE_CHARACTERS
+
 # The applets this segment provisions. A `provision.<applet>` block naming anything else
 OPENPGP = "openpgp"
 PIV = "piv"
@@ -10,10 +12,13 @@ APPLETS = (OPENPGP, PIV)
 # One entry per PIN-like value an applet needs, keyed by the name a `pins.<name>` block
 PIN_CONSTRAINTS: dict[str, dict[str, tuple[re.Pattern[str], str]]] = {
     OPENPGP: {
-        "user": (re.compile(r".{6,}"), "6 or more characters, at most 127 UTF-8 bytes"),
+        "user": (
+            re.compile(rf"[^{UNSAFE_CHARACTERS}]{{6,}}"),
+            "6 or more characters, at most 127 UTF-8 bytes, no controls or line breaks",
+        ),
         "admin": (
-            re.compile(r".{8,}"),
-            "8 or more characters, at most 127 UTF-8 bytes",
+            re.compile(rf"[^{UNSAFE_CHARACTERS}]{{8,}}"),
+            "8 or more characters, at most 127 UTF-8 bytes, no controls or line breaks",
         ),
     },
     PIV: {
