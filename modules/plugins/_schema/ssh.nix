@@ -192,30 +192,32 @@
                 device: landing:
                 let
                   landingConfig = landing.config;
-                  fidoComplete = lib.all (value: value != null) [
+                  fido = [
                     landingConfig.discoverable
                     landingConfig.application
                     landingConfig.verifyRequired
                     landingConfig.touchRequired
                   ];
-                  pivComplete = lib.all (value: value != null) [
+                  piv = [
                     landingConfig.slot
                     landingConfig.pinPolicy
                     landingConfig.touchPolicy
                   ];
+                  complete = lib.all (value: value != null);
+                  empty = lib.all (value: value == null);
+                  serial = config.devices.${device}.serial or null;
                 in
                 [
                   {
-                    assertion =
-                      landing.recipe != "generate-on-card" || (config.devices.${device}.serial or null) != null;
+                    assertion = landing.recipe != "generate-on-card" || (serial != null && serial != "");
                     message = "SSH FIDO2 landing '${credential}'.'${device}' requires a device serial";
                   }
                   {
-                    assertion = landing.recipe != "generate-on-card" || (fidoComplete && !pivComplete);
+                    assertion = landing.recipe != "generate-on-card" || (complete fido && empty piv);
                     message = "SSH FIDO2 landing '${credential}'.'${device}' requires only discoverable, application, verifyRequired, and touchRequired";
                   }
                   {
-                    assertion = landing.recipe != "copy-to-piv" || (pivComplete && !fidoComplete);
+                    assertion = landing.recipe != "copy-to-piv" || (complete piv && empty fido);
                     message = "SSH PIV landing '${credential}'.'${device}' requires only slot, pinPolicy, and touchPolicy";
                   }
                 ]

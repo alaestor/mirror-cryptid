@@ -73,6 +73,8 @@
   pgp-stale-irreversible-acknowledgement = "stale acknowledgement";
   settings-unknown-diagnostic = "does not have";
   ssh-group-mutually-encryptable = "does not publish";
+  ssh-fido2-with-piv-option = "requires only discoverable, application, verifyRequired, and touchRequired";
+  ssh-piv-with-fido2-option = "requires only slot, pinPolicy, and touchPolicy";
   ssh-unsupported-purpose = "does not implement";
   undeclared-identity = "not declared";
   undeclared-option = "Did you mean";
