@@ -360,7 +360,7 @@ def run_plan(home: Home, targets: list[str], print_commands: bool = False) -> in
     manifest = Manifest.read(home)
     start = manifest.resolve_all(targets)
     resolved = cascade.scheduled(
-        ordering.by_applet(cascade.downstream(start, manifest), home), manifest
+        ordering.by_applet(cascade.downstream(start, manifest, home), home), manifest
     )
     print_cascade(start, resolved)
 
@@ -460,7 +460,7 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     print_scope(manifest, targets)
     start = manifest.resolve_all(targets)
     resolved = cascade.scheduled(
-        ordering.by_applet(cascade.downstream(start, manifest), home), manifest
+        ordering.by_applet(cascade.downstream(start, manifest, home), home), manifest
     )
     print_cascade(start, resolved)
 

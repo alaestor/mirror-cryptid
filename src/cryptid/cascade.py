@@ -1,6 +1,7 @@
 """`cascade`: the downstream closure `apply` re-derives alongside what was named."""
 
-from . import artifact
+from . import artifact, generations
+from .home import Home
 from .manifest import Manifest, Target
 
 
@@ -55,22 +56,8 @@ def dependencies(target: Target, manifest: Manifest) -> set[str]:
         certified_by = (attributes.get("config") or {}).get("certifiedBy")
         return _producer(certified_by, manifest) if certified_by else set()
     if target.kind == "outputs":
-        declared = {
-            name
-            for kind in ("groups", "outputs")
-            for name in manifest.data.get(kind, {})
-        }
-        declared.update(
-            f"{name}.{side}"
-            for name in manifest.data.get("credentials", {})
-            for side in ("private", "public")
-        )
         return set().union(
-            *(
-                _producer(value, manifest)
-                for value in (attributes.get("config") or {}).values()
-                if isinstance(value, str) and value in declared
-            )
+            *(_producer(name, manifest) for name in attributes.get("inputs", []))
         )
     if target.kind == "materializations":
         return {f"{target.name}.{applet}" for applet in attributes.get("members", [])}
@@ -102,25 +89,55 @@ def scheduled(targets: tuple[Target, ...], manifest: Manifest) -> tuple[Target, 
     return tuple(emitted)
 
 
-def downstream(start: tuple[Target, ...], manifest: Manifest) -> tuple[Target, ...]:
-    """The given targets, plus every group one of them feeds — transitively."""
+def _has_device_secret(target: Target, home: Home) -> bool:
+    secret = target.attributes
+    box = home.prospective(
+        secret["class"], secret["type"], f"{secret['device']}/{secret['applet']}"
+    )
+    return generations.current(box) is not None
+
+
+def downstream(
+    start: tuple[Target, ...], manifest: Manifest, home: Home
+) -> tuple[Target, ...]:
+    """The given targets, plus every derived group and PIN file they feed."""
     resolved = list(start)
     seen = {target.name for target in resolved}
     available = set().union(*(produced(target, manifest) for target in resolved))
+    derived = [
+        manifest.resolve(name)
+        for kind in ("groups", "materializations")
+        for name in manifest.data.get(kind, {})
+        if name not in seen
+    ]
     changed = True
 
     while changed:
         changed = False
 
-        for name, group in manifest.data.get("groups", {}).items():
-            if name in seen:
+        for target in derived:
+            if target.name in seen:
                 continue
 
-            if any(member["name"] in available for member in group["members"]):
-                target = manifest.resolve(name)
-                resolved.append(target)
-                seen.add(name)
-                available.update(produced(target, manifest))
-                changed = True
+            inputs = (
+                {member["name"] for member in target.attributes["members"]}
+                if target.kind == "groups"
+                else dependencies(target, manifest)
+            )
+            if not inputs & available:
+                continue
+            if target.kind == "materializations" and home.vault_is_open:
+                # An incomplete PIN file must not prevent provisioning applets one at
+                # a time. With the vault closed, report the potential cascade instead.
+                unselected = inputs - available
+                if any(
+                    not _has_device_secret(manifest.resolve(name), home)
+                    for name in unselected
+                ):
+                    continue
+            resolved.append(target)
+            seen.add(target.name)
+            available.update(produced(target, manifest))
+            changed = True
 
     return tuple(resolved)

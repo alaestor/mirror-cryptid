@@ -1,10 +1,16 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-from cryptid import cascade
+from cryptid import cascade, generations, roles
+from cryptid.home import Home
 from cryptid.manifest import Manifest
 
 
 class Scheduling(unittest.TestCase):
+    def setUp(self):
+        self.home = Home(Path(self.enterContext(TemporaryDirectory())))
+
     def test_landing_follows_a_side_qualified_software_source(self):
         manifest = Manifest(
             {
@@ -67,13 +73,16 @@ class Scheduling(unittest.TestCase):
                     "sealed": {
                         "type": "age",
                         "plugin": "age",
+                        "inputs": ["recipients"],
                         "config": {"recipients": "recipients"},
                     }
                 },
             }
         )
 
-        resolved = cascade.downstream((manifest.resolve("alice/key"),), manifest)
+        resolved = cascade.downstream(
+            (manifest.resolve("alice/key"),), manifest, self.home
+        )
 
         self.assertEqual(
             [target.name for target in resolved], ["alice/key", "recipients"]
@@ -99,8 +108,12 @@ class Scheduling(unittest.TestCase):
             }
         )
 
-        credential = cascade.downstream((manifest.resolve("alice/key"),), manifest)
-        landing = cascade.downstream((manifest.resolve("alice/key/token"),), manifest)
+        credential = cascade.downstream(
+            (manifest.resolve("alice/key"),), manifest, self.home
+        )
+        landing = cascade.downstream(
+            (manifest.resolve("alice/key/token"),), manifest, self.home
+        )
 
         self.assertEqual([target.name for target in credential], ["alice/key"])
         self.assertEqual(
@@ -115,7 +128,8 @@ class Scheduling(unittest.TestCase):
                     "sealed": {
                         "type": "age",
                         "plugin": "age",
-                        "config": {"material": "alice/key.private"},
+                        "inputs": ["alice/key.private"],
+                        "config": {"nested": {"material": ["alice/key.private"]}},
                     }
                 },
             }
@@ -125,6 +139,47 @@ class Scheduling(unittest.TestCase):
         self.assertEqual(
             [target.name for target in cascade.scheduled(targets, manifest)],
             ["alice/key", "sealed"],
+        )
+
+    def test_changed_applet_cascades_its_own_pin_file(self):
+        manifest = Manifest(
+            {
+                "deviceSecrets": {
+                    f"daily.{applet}": {
+                        "class": "secret",
+                        "type": "yubikey",
+                        "device": "daily",
+                        "applet": applet,
+                    }
+                    for applet in ("openpgp", "piv")
+                },
+                "materializations": {
+                    "daily": {
+                        "materializedBy": "yubikey",
+                        "members": ["openpgp", "piv"],
+                    },
+                    "backup": {"materializedBy": "yubikey", "members": ["piv"]},
+                },
+            }
+        )
+        self.home.private.mkdir()
+        piv = manifest.resolve("daily.piv")
+        openpgp = manifest.resolve("daily.openpgp")
+        self.assertEqual(cascade.downstream((piv,), manifest, self.home), (piv,))
+        both = cascade.downstream((piv, openpgp), manifest, self.home)
+        self.assertEqual(
+            [target.name for target in both], ["daily.piv", "daily.openpgp", "daily"]
+        )
+
+        path = self.home.artifact("secret", "yubikey", "daily/openpgp")
+        with generations.stage(path) as staged:
+            (staged.path / roles.FILE).write_text("user=123456\n")
+            staged.commit()
+
+        resolved = cascade.downstream((piv,), manifest, self.home)
+        self.assertEqual([target.name for target in resolved], ["daily.piv", "daily"])
+        self.assertEqual(
+            cascade.scheduled(tuple(reversed(resolved)), manifest), resolved
         )
 
     def test_group_follows_an_explicit_public_artifact_selector(self):
@@ -186,7 +241,7 @@ class Scheduling(unittest.TestCase):
             ["alice/key", "alice/key/token", "operators"],
         )
 
-    def test_an_output_follows_each_declared_input_in_its_config(self):
+    def test_an_output_follows_each_declared_input(self):
         manifest = Manifest(
             {
                 "credentials": {
@@ -206,6 +261,7 @@ class Scheduling(unittest.TestCase):
                     "sealed": {
                         "type": "age",
                         "plugin": "age",
+                        "inputs": ["alice/key.private", "recipients"],
                         "config": {
                             "material": "alice/key",
                             "recipients": "recipients",
