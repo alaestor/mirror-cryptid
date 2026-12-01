@@ -602,6 +602,42 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _proof_requirements(
+    scoped: dict[str, Any], observed: dict[str, Any], *, admin: bool = False
+) -> list[Any]:
+    """Disclose authentication and possible physical presence for native operations."""
+    device, purpose = scoped["device"], scoped["purpose"]
+    needs: list[Any] = ["vault-unlocked", {"card-present": device}]
+    if admin:
+        needs.append({"pin": f"{device}.{APPLET}.admin"})
+
+    uses = []
+    if purpose != "authentication":
+        uses.append(PURPOSE_SLOT[purpose][0])
+    if scoped["recipe"] == GENERATE_ON_CARD:
+        # Reconstructing the live certificate also makes the primary sign.
+        uses.append("signature_key")
+    if uses:
+        needs.append({"pin": f"{device}.{APPLET}.user"})
+        # One allowance per native operation; an unknown policy may ask for
+        # touch, and a cached policy may satisfy more than one operation.
+        touches = sum(
+            (observed.get(slot) or {}).get("touch_policy") != "Off" for slot in uses
+        )
+        if touches:
+            needs.append({"touch": touches})
+    return needs
+
+
+def landing_proof_plan(request: dict[str, Any]) -> dict[str, Any]:
+    scoped = check_landing_scope(request["target"], request["schema"])
+    observed = status(resolve_identifier(scoped["serial"]))
+    slot, _ = PURPOSE_SLOT[scoped["purpose"]]
+    if not (observed.get(slot) or {}).get("fingerprint"):
+        return {"requires": []}
+    return {"requires": _proof_requirements(scoped, observed)}
+
+
 def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     """What `apply` would do, from the same read-only decision `apply` makes -- `oct."""
     scoped = check_landing_scope(request["target"], request["schema"])
@@ -619,11 +655,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         and generations.current(scope.secret_artifact(home, credential)) is None
     ):
         return {
-            "requires": [
-                "vault-unlocked",
-                {"pin": f"{scoped['device']}.{APPLET}.admin"},
-                {"pin": f"{scoped['device']}.{APPLET}.user"},
-            ],
+            "requires": _proof_requirements(scoped, {}, admin=True),
             "actions": [
                 {
                     "kind": "generative",
@@ -650,11 +682,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         and mints_on(request["schema"], scoped["certified_by"], scoped["device"])
     ):
         return {
-            "requires": [
-                "vault-unlocked",
-                {"pin": f"{scoped['device']}.{APPLET}.admin"},
-                {"pin": f"{scoped['device']}.{APPLET}.user"},
-            ],
+            "requires": _proof_requirements(scoped, {}),
             "actions": [
                 {
                     "kind": "derived",
@@ -670,18 +698,12 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     scoped = decision["scoped"]
 
     device = scoped["device"]
-    proof_requires = ["vault-unlocked", {"pin": f"{device}.{APPLET}.user"}]
-
     if decision["shape"] == "noop":
-        # No action, but not free: a standalone `cryptid proof` over an already-landed
-        # keyset still authenticates to the card, and it spends this plan's budget to do
-        # it. Declaring nothing here is what made `proof` after `apply` refuse itself.
-        return {"requires": proof_requires, "actions": []}
+        return {"requires": [], "actions": []}
 
     if decision["shape"] == "adopt":
         return {
-            # A standalone `cryptid proof` on an adopted landing still runs
-            "requires": proof_requires,
+            "requires": _proof_requirements(scoped, decision["observed"]),
             "actions": [
                 {
                     "kind": "derived",
@@ -710,12 +732,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
 
     if decision["shape"] == "import":
         return {
-            # The User PIN here is `landing_apply`'s own proof gate's, not `import`'s own
-            "requires": [
-                "vault-unlocked",
-                {"pin": f"{device}.{APPLET}.admin"},
-                {"pin": f"{device}.{APPLET}.user"},
-            ],
+            "requires": _proof_requirements(scoped, decision["observed"], admin=True),
             "actions": [
                 {
                     "kind": "derived",
@@ -744,11 +761,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     action = {"kind": "generative", "destructive": True, "summary": summary}
 
     return {
-        "requires": [
-            "vault-unlocked",
-            {"pin": f"{device}.{APPLET}.admin"},
-            {"pin": f"{device}.{APPLET}.user"},
-        ],
+        "requires": _proof_requirements(scoped, decision["observed"], admin=True),
         "actions": [action],
     }
 

@@ -48,12 +48,16 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
             "secret": [KEY],
             "public": [CERT],
         },
-        # `plan`/`apply`/`proof` share one ceiling across both `credentials` and
         "requires": {
-            "plan": ["vault-unlocked", {"pin": True}],
-            "apply": ["vault-unlocked", {"pin": True}],
-            "proof-plan": ["vault-unlocked", {"pin": True}],
-            "proof": ["vault-unlocked", {"pin": True}],
+            **{
+                verb: [
+                    "vault-unlocked",
+                    {"pin": True},
+                    {"card-present": True},
+                    {"touch": True},
+                ]
+                for verb in ("plan", "apply", "proof-plan", "proof")
+            },
             "probe": [{"card-present": True}],
         },
         "applet": APPLET,
@@ -83,13 +87,9 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
 def proof_plan(request: dict[str, Any]) -> dict[str, Any]:
     """A landed PGP key may authenticate to the card during proof."""
     target = request["target"]
-    if target["kind"] != "landings":
-        return {"requires": ["vault-unlocked"]}
-
-    scoped = landing.check_landing_scope(target, request["schema"])
-    return {
-        "requires": ["vault-unlocked", {"pin": f"{scoped['device']}.{APPLET}.user"}]
-    }
+    if target["kind"] == "landings":
+        return landing.landing_proof_plan(request)
+    return {"requires": ["vault-unlocked"]}
 
 
 def plan(request: dict[str, Any]) -> dict[str, Any]:

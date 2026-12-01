@@ -253,13 +253,15 @@ class Describe(Plugin):
         # shapes at once rather than only the credential one.
         requires = plugin_pgp.verbs.describe({})["requires"]
 
-        for verb in ("plan", "apply", "proof"):
+        for verb in ("plan", "apply", "proof-plan", "proof"):
             kinds = {
                 entry if isinstance(entry, str) else next(iter(entry))
                 for entry in requires[verb]
             }
             self.assertIn("vault-unlocked", kinds)
             self.assertIn("pin", kinds)
+            self.assertIn("card-present", kinds)
+            self.assertIn("touch", kinds)
 
     def test_names_the_applet_a_landing_lands_on(self):
         # `plugins.applet` reads this to scope a reset's blast radius; a card
@@ -2330,12 +2332,20 @@ class Landing(LandingFixtures, Plugin):
         self.assertIn("cannot be undone by cryptid", str(refusal.exception))
 
     def test_a_slot_already_recorded_and_matching_is_a_noop(self):
+        self.open_vault()
         fingerprint = "SIG0000000000000000000000000000000000AA"
         self.seed_record("alice/primary/yubikey-primary", fingerprint)
 
-        with self.mock_oct({0: {"signature_key": landing_slot(fingerprint, "Cached")}}):
+        observed = {"signature_key": landing_slot(fingerprint, "Cached")}
+        with self.mock_oct({0: observed, 1: observed, 2: observed}):
+            planned = self.run_verb("plan", "alice/primary/yubikey-primary")
+            proof = self.run_verb("proof-plan", "alice/primary/yubikey-primary")
             applied = self.run_verb("apply", "alice/primary/yubikey-primary")
 
+        self.assertEqual(planned, {"requires": [], "actions": []})
+        self.assertIn({"pin": f"{LANDING_DEVICE}.openpgp.user"}, proof["requires"])
+        self.assertIn({"card-present": LANDING_DEVICE}, proof["requires"])
+        self.assertIn({"touch": 2}, proof["requires"])
         self.assertEqual(applied["actions"], [])
 
     def test_a_populated_slot_with_no_record_is_adopted_without_regenerating(self):
@@ -2612,8 +2622,9 @@ class Landing(LandingFixtures, Plugin):
         planned = plugin_pgp.landing.landing_plan(request)
 
         self.assertIn("once it has been minted", planned["actions"][0]["summary"])
-        self.assertIn({"pin": f"{LANDING_DEVICE}.openpgp.user"}, planned["requires"])
+        self.assertNotIn({"pin": f"{LANDING_DEVICE}.openpgp.user"}, planned["requires"])
         self.assertIn({"pin": f"{LANDING_DEVICE}.openpgp.admin"}, planned["requires"])
+        self.assertIn({"card-present": LANDING_DEVICE}, planned["requires"])
 
     def test_an_empty_slot_plans_a_copy_from_the_vault(self):
         self.declare_copy_to_card()
@@ -2626,9 +2637,15 @@ class Landing(LandingFixtures, Plugin):
         self.assertEqual(planned["actions"][0]["kind"], "derived")
         self.assertIn("copy", planned["actions"][0]["summary"])
         self.assertTrue(planned["actions"][0]["destructive"])
-        # The import itself needs no User PIN, but the proof gate now runs
-        # after `import` completes and does -- `requires` carries it regardless.
-        self.assertIn({"pin": f"{LANDING_DEVICE}.openpgp.user"}, planned["requires"])
+        # AUT verifies the binding without asking the key to sign or decrypt.
+        self.assertEqual(
+            planned["requires"],
+            [
+                "vault-unlocked",
+                {"card-present": LANDING_DEVICE},
+                {"pin": f"{LANDING_DEVICE}.openpgp.admin"},
+            ],
+        )
 
     def test_apply_imports_the_named_fingerprint_into_its_own_slot_only(self):
         self.declare_copy_to_card()
