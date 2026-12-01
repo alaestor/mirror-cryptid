@@ -2017,6 +2017,7 @@ class Landing(LandingFixtures, Plugin):
             child.update(original)
 
     def test_subkey_plan_accepts_promised_public_artifact_from_primary_landing(self):
+        self.open_vault()
         request = self.request("plan", "alice/card-decrypt/yubikey-primary")
         request["promised"] = ["alice/primary.public"]
         with patch.object(
@@ -2033,12 +2034,13 @@ class Landing(LandingFixtures, Plugin):
                 plugin_pgp.landing.resolve_identifier("9999999")
 
     def test_an_empty_slot_plans_a_joint_generate_with_its_sibling(self):
+        self.open_vault()
         with self.mock_oct({0: {}}):
             planned = self.run_verb("plan", "alice/primary/yubikey-primary")
 
         self.assertEqual(planned["actions"][0]["kind"], "generative")
         self.assertIn("jointly with encryption", planned["actions"][0]["summary"])
-        self.assertNotIn("destructive", planned["actions"][0])
+        self.assertTrue(planned["actions"][0]["destructive"])
 
     def test_apply_generates_jointly_and_records_only_its_own_slot(self):
         secrets, _ = plugins.deliver(
@@ -2251,6 +2253,7 @@ class Landing(LandingFixtures, Plugin):
         self.assertEqual(paths[0].read_text(), certificate)
 
     def test_generating_the_primary_refuses_when_a_sibling_slot_is_occupied(self):
+        self.open_vault()
         # SIG is empty; DEC's own slot is already populated, and unrecorded. The primary's
         # `generate` would write DEC too (`--no-dec` follows from `keyset_members`, which
         # sees `alice/card-decrypt` declared here), so `apply`/`plan` refuse outright
@@ -2265,6 +2268,7 @@ class Landing(LandingFixtures, Plugin):
         self.assertIn("alice/card-decrypt", str(refusal.exception))
 
     def test_a_subkey_landing_never_mints_on_an_empty_slot(self):
+        self.open_vault()
         # `alice/card-decrypt` can adopt or drift, but it never calls `generate` itself
         # -- an empty slot with nothing else to do is a refusal, not a plan.
         with self.mock_oct({0: {}}):
@@ -2406,6 +2410,20 @@ class Landing(LandingFixtures, Plugin):
 
         self.assertIn("no vault-resident secret", str(refusal.exception))
 
+    def test_copy_to_card_defers_planning_while_closed(self):
+        self.declare_copy_to_card()
+        request = self.request("plan", "alice/card-auth/yubikey-primary")
+        with patch.object(
+            plugin_pgp.tool, "oct", side_effect=AssertionError("no card access")
+        ):
+            for promised in ([], ["alice/card-auth"]):
+                with self.subTest(promised=promised):
+                    request["promised"] = promised
+                    self.assertEqual(
+                        plugin_pgp.landing.landing_plan(request),
+                        {"requires": ["vault-unlocked"], "actions": []},
+                    )
+
     def test_copy_to_card_plans_against_a_credential_this_batch_promises(self):
         # A batch that mints the credential and lands it plans both before either runs,
         # so the refusal above would make the pair impossible to apply in one go.
@@ -2430,6 +2448,7 @@ class Landing(LandingFixtures, Plugin):
 
         self.assertEqual(planned["actions"][0]["kind"], "derived")
         self.assertIn("copy", planned["actions"][0]["summary"])
+        self.assertTrue(planned["actions"][0]["destructive"])
         # The import itself needs no User PIN, but the proof gate now runs
         # after `import` completes and does -- `requires` carries it regardless.
         self.assertIn({"pin": f"{LANDING_DEVICE}.openpgp.user"}, planned["requires"])
@@ -2522,6 +2541,7 @@ class Landing(LandingFixtures, Plugin):
             mutate.assert_not_called()
 
     def test_matching_key_does_not_hide_a_touch_policy_change(self):
+        self.open_vault()
         fingerprint = "OLD-FINGERPRINT"
         self.seed_record("alice/primary/yubikey-primary", fingerprint)
         for verb in ("plan", "apply"):

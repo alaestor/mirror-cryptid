@@ -1607,13 +1607,15 @@ class Landing(unittest.TestCase):
         )
         self.assertIn({"pin": f"{LANDING_DEVICE}.piv.pin"}, planned["requires"])
 
-    def test_closed_vault_plan_is_conditional_not_mutation_authority(self):
-        with self.mock_identity(present=False):
+    def test_closed_vault_defers_planning_without_inspecting_the_slot(self):
+        with patch.object(
+            plugin_age.landing, "observe", side_effect=AssertionError("no card access")
+        ):
             answer = self.run_verb("plan")
-        self.assertFalse(answer["actions"][0]["destructive"])
-        self.assertIn("recheck", answer["actions"][0]["summary"])
+        self.assertEqual(answer, {"requires": ["vault-unlocked"], "actions": []})
 
     def test_a_prior_applet_reset_prevents_adopting_the_key_it_wipes(self):
+        self.home.private.mkdir()
         stub, recipient = landing_expected()
         request = self.request("plan")
         request["prior_destructive"] = [f"{LANDING_DEVICE}.piv"]
@@ -1777,6 +1779,7 @@ class Landing(unittest.TestCase):
             mutate.assert_not_called()
 
     def test_vanished_recorded_key_requires_investigation(self):
+        self.home.private.mkdir()
         self.seed_record(*landing_expected())
         with (
             self.mock_identity(present=False),
@@ -1821,6 +1824,7 @@ class Landing(unittest.TestCase):
         )
 
     def test_matching_identity_does_not_hide_declared_policy_changes(self):
+        self.home.private.mkdir()
         stub, recipient = landing_expected()
         self.seed_record(stub, recipient)
         self.schema["landings"][LANDING_NAME]["config"]["touchPolicy"] = "always"

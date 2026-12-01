@@ -583,6 +583,9 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     """What `apply` would do, from the same read-only decision `apply` makes -- `oct."""
     scoped = check_landing_scope(request["target"], request["schema"])
     home = Home(Path(request["home"]["root"]))
+    if not home.vault_is_open:
+        return {"requires": ["vault-unlocked"], "actions": []}
+
     credential = scoped["credential"]
 
     # `_decide` refuses a `copy-to-card` whose credential has no vault-resident secret,
@@ -693,6 +696,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
             "actions": [
                 {
                     "kind": "derived",
+                    "destructive": True,
                     "summary": (
                         f"copy the vault-resident {scoped['purpose']} key from "
                         f"'{scoped['credential']}' onto {device}"
@@ -714,7 +718,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     if extra:
         summary += f", jointly with {', '.join(extra)}"
 
-    action: dict[str, Any] = {"kind": "generative", "summary": summary}
+    action = {"kind": "generative", "destructive": True, "summary": summary}
 
     return {
         "requires": [
@@ -738,7 +742,7 @@ def _pin(request: dict[str, Any], device: str, role: str) -> str:
 
 
 def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
-    """Land the subkey, or adopt/no-op per `_decide` -- never generative and destructive."""
+    """Land the key, or adopt/no-op per `_decide`; card writes are destructive."""
     decision = _decide(request)
     scoped = decision["scoped"]
     target = request["target"]
@@ -863,6 +867,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             "actions": [
                 {
                     "kind": "derived",
+                    "destructive": True,
                     "summary": (
                         f"copied {slot.get('fingerprint')} onto "
                         f"{decision['identifier']} as {committed.name}"
@@ -940,7 +945,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         committed = staged.commit()
 
     summary = f"generated {slot.get('fingerprint')} on {decision['identifier']} as {committed.name}"
-    action: dict[str, Any] = {"kind": "generative", "summary": summary}
+    action = {"kind": "generative", "destructive": True, "summary": summary}
 
     return {
         "requires": [],

@@ -290,7 +290,11 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
-    """What `apply` would do, from the same read-only decision `apply` makes -- like."""
+    """Plan a landing only when the vault is available for reconciliation."""
+    if not Home(Path(request["home"]["root"])).vault_is_open:
+        check_landing_scope(request["target"], request["schema"])
+        return {"requires": ["vault-unlocked"], "actions": []}
+
     decision = _decide(request)
     scoped = decision["scoped"]
     if f"{scoped['device']}.{APPLET}" in request.get("prior_destructive", []):
@@ -324,7 +328,6 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         )
 
     device = scoped["device"]
-    closed = not Home(Path(request["home"]["root"])).vault_is_open
     return {
         "requires": [
             *proof_requirements(scoped),
@@ -334,14 +337,9 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         "actions": [
             {
                 "kind": "generative",
-                "destructive": not closed,
+                "destructive": True,
                 "summary": (
-                    (
-                        "after opening the vault, recheck the slot before generation: "
-                        if closed
-                        else ""
-                    )
-                    + f"generate a P-256 identity in slot {scoped['slot']} of "
+                    f"generate a P-256 identity in slot {scoped['slot']} of "
                     f"{device} (serial {scoped['serial']})"
                 ),
             }
