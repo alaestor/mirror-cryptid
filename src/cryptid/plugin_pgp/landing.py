@@ -1171,9 +1171,7 @@ def landing_proof(
         gnupg.mkdir(mode=0o700)
 
         try:
-            # `gpg`, not `sq`, and only here: `sq encrypt` emits a v6 PKESK to any
-            # `sq`-generated certificate, which `oct decrypt` cannot read at all --
-            # `tool.gpg_invocation`'s own docstring has the whole finding. Armored
+            # GnuPG emits the packet format oct decrypt can read; sq uses v6 PKESK.
             encrypted.write_text(
                 tool.gpg(
                     gnupg,

@@ -392,6 +392,45 @@ class Apply(Plugin):
         self.assertNotEqual(key, certificate)
         self.assertNotIn(b"PRIVATE KEY", certificate)
 
+    def test_secret_packets_with_public_armor_never_leave_the_vault(self):
+        run = plugin_pgp.tool.run
+
+        def corrupt_export(argv):
+            if "delete" not in argv or "--cert-file=" not in " ".join(argv):
+                return run(argv)
+            key = Path(
+                next(
+                    arg.removeprefix("--cert-file=")
+                    for arg in argv
+                    if arg.startswith("--cert-file=")
+                )
+            )
+            candidate = Path(
+                next(
+                    arg.removeprefix("--output=")
+                    for arg in argv
+                    if arg.startswith("--output=")
+                )
+            )
+            self.assertTrue(candidate.is_relative_to(self.home.private))
+            candidate.write_bytes(
+                key.read_bytes().replace(
+                    b"PGP PRIVATE KEY BLOCK", b"PGP PUBLIC KEY BLOCK"
+                )
+            )
+            return ""
+
+        with (
+            patch.object(plugin_pgp.tool, "run", side_effect=corrupt_export),
+            self.assertRaisesRegex(
+                plugin_pgp.errors.Refused, "still carries the secret key"
+            ),
+        ):
+            self.run_verb("apply")
+
+        self.assertIsNone(self.public())
+        self.assertIsNone(self.secret())
+
     def test_the_userids_come_from_the_credentials_own_config(self):
         userid = "-Operator <offline@example.test>"
         self.schema["credentials"][TARGET]["config"]["userids"] = [userid]

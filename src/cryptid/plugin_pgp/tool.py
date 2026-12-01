@@ -27,8 +27,19 @@ def oct(*args: str) -> str:
 
 
 def gpg_invocation(home: Path, *args: str) -> list[str]:
-    """One `gpg` argv, with an explicit, ephemeral homedir, for the one job `sq` cannot."""
-    return ["gpg", "--homedir", str(home), "--batch", "--yes", "--quiet", *args]
+    """Run public-only proof commands without an agent or key retrieval."""
+    return [
+        "gpg",
+        "--no-options",
+        "--homedir",
+        str(home),
+        "--no-autostart",
+        "--no-auto-key-retrieve",
+        "--batch",
+        "--yes",
+        "--quiet",
+        *args,
+    ]
 
 
 def gpg(home: Path, *args: str) -> str:

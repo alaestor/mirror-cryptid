@@ -235,7 +235,6 @@ def _proof(revoked: Path, home: Home, config: dict[str, Any]) -> tuple[bool, str
             sq_home.mkdir(mode=0o700)
             gpg_home = work / "gpg"
             gpg_home.mkdir(mode=0o700)
-            flags = ("--no-options", "--no-autostart", "--no-auto-key-retrieve")
             # The cert store exports public packets only. A bare revocation needs
             # the original certificate's bindings before a consumer can import it.
             for index, source in enumerate((certificate, revoked)):
@@ -250,10 +249,10 @@ def _proof(revoked: Path, home: Home, config: dict[str, Any]) -> tuple[bool, str
                     "--output",
                     str(public),
                 )
-                tool.gpg(gpg_home, *flags, "--import", str(public))
+                tool.gpg(gpg_home, "--import", str(public))
                 if index == 0:
                     baseline = tool.gpg(
-                        gpg_home, *flags, "--with-colons", "--list-keys", fingerprint
+                        gpg_home, "--with-colons", "--list-keys", fingerprint
                     )
                     if _is_revoked(baseline, fingerprint):
                         return (
@@ -261,9 +260,7 @@ def _proof(revoked: Path, home: Home, config: dict[str, Any]) -> tuple[bool, str
                             "the reference certificate is already revoked; cannot attribute revocation to the candidate",
                             fingerprint,
                         )
-            listed = tool.gpg(
-                gpg_home, *flags, "--with-colons", "--list-keys", fingerprint
-            )
+            listed = tool.gpg(gpg_home, "--with-colons", "--list-keys", fingerprint)
     except Refused as error:
         return False, f"revocation consumer check failed: {error}", fingerprint
 

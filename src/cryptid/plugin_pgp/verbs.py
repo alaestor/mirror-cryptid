@@ -284,6 +284,25 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     return _apply_subkey(home, target, attributes, request.get("schema", {}))
 
 
+def _stage_public_certificate(
+    work: Path, candidate: Path, destination: Path
+) -> dict[str, Any]:
+    # Do not let a bad export put secret packets in even an unpublished public
+    # directory. Armor alone is a label, not evidence that the packets are public.
+    data = candidate.read_bytes()
+    if not data.startswith(b"-----BEGIN PGP PUBLIC KEY BLOCK-----"):
+        raise Refused("the extracted certificate is not an armored public key")
+    packets = tool.sq(work, "packet", "dump", str(candidate))
+    if any(
+        line.startswith(("Secret-Key Packet", "Secret-Subkey Packet"))
+        for line in packets.splitlines()
+    ):
+        raise Refused("the extracted certificate still carries the secret key")
+    observed = scope.inspect(work, candidate)
+    destination.write_bytes(data)
+    return observed
+
+
 def _recover_certificate(
     home: Home, orphan: generations.Generation, public: Path
 ) -> dict[str, Any]:
@@ -305,13 +324,11 @@ def _recover_certificate(
         with generations.stage(
             public, written=orphan.written, operation=orphan.metadata().operation
         ) as staged_public:
-            certificate = staged_public.path / CERT
+            certificate = work / CERT
             tool.run(mint.strip_secret(tool_home, key, certificate))
-
-            if certificate.read_bytes() == key.read_bytes():
-                raise Refused("the extracted certificate still carries the secret key")
-
-            observed = scope.inspect(tool_home, certificate)
+            observed = _stage_public_certificate(
+                tool_home, certificate, staged_public.path / CERT
+            )
             published = staged_public.commit()
 
     return {
@@ -384,7 +401,7 @@ def _apply_primary(
             ) as staged_public,
         ):
             key = staged_secret.path / KEY
-            certificate = staged_public.path / CERT
+            certificate = work / CERT
 
             for argv in mint.mint(
                 tool_home,
@@ -396,10 +413,9 @@ def _apply_primary(
             ):
                 tool.run(argv)
 
-            if certificate.read_bytes() == key.read_bytes():
-                raise Refused("the extracted certificate still carries the secret key")
-
-            observed = scope.inspect(tool_home, certificate)
+            observed = _stage_public_certificate(
+                tool_home, certificate, staged_public.path / CERT
+            )
 
             minted = staged_secret.commit()
             published = staged_public.commit()
@@ -477,17 +493,16 @@ def _apply_subkey(
             ) as staged_public,
         ):
             key = staged_secret.path / KEY
-            certificate = staged_public.path / CERT
+            certificate = work / CERT
 
             for argv in mint.mint_subkey(
                 tool_home, primary_key, key, certificate, attributes
             ):
                 tool.run(argv)
 
-            if certificate.read_bytes() == key.read_bytes():
-                raise Refused("the extracted certificate still carries the secret key")
-
-            observed = scope.inspect(tool_home, certificate)
+            observed = _stage_public_certificate(
+                tool_home, certificate, staged_public.path / CERT
+            )
 
             minted = staged_secret.commit()
             published = staged_public.commit()
