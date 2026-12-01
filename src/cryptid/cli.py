@@ -179,11 +179,21 @@ def open_vault(home: Home) -> vault.Vault:
 
 
 def refresh(
-    home: Home, container: vault.Vault, artifact_steps: list[Step] | None = None
+    home: Home,
+    container: vault.Vault,
+    artifact_steps: list[Step] | None = None,
+    *,
+    keep_artifacts: bool = False,
 ) -> None:
     """Rewrite `RECOVERY.md`, because something that it describes has just changed."""
     try:
-        recovery.write(Manifest.read(home), home, container, artifact_steps)
+        recovery.write(
+            Manifest.read(home),
+            home,
+            container,
+            artifact_steps,
+            keep_artifacts=keep_artifacts,
+        )
     except (*FAILURES, OSError) as failure:
         print(
             f"cryptid: {home.recovery} was not regenerated: {failure}", file=sys.stderr
@@ -215,19 +225,26 @@ def run_vault(home: Home, verb: str, assume_yes: bool = False) -> int:
             print(container.status().describe())
         case "close":
             artifact_steps = None
-            if container.status().is_open:
+            before = container.status()
+            if before.is_open:
                 vault.validate_lineage(home, container)
                 try:
                     artifact_steps = recovery.steps(Manifest.read(home), home)
                 except (*FAILURES, OSError) as failure:
                     print(
-                        f"cryptid: {home.recovery} was not regenerated: {failure}",
+                        f"cryptid: artifact recovery instructions could not be refreshed: {failure}",
                         file=sys.stderr,
                     )
             container.close()
-            if artifact_steps is not None:
-                refresh(home, container, artifact_steps)
-            print(container.status().describe())
+            after = container.status()
+            if artifact_steps is not None or before.container != after.container:
+                refresh(
+                    home,
+                    container,
+                    artifact_steps,
+                    keep_artifacts=artifact_steps is None,
+                )
+            print(after.describe())
         case "rekey":
             replacement = vault.prompt_passphrase(
                 getpass.getpass, "replacement passphrase: ", confirm=True

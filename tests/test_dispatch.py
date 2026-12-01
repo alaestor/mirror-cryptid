@@ -15,7 +15,7 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
-from cryptid import cli, generations, plugins, roles, session, vault
+from cryptid import cli, generations, plugins, recovery, roles, session, vault
 from cryptid.home import Home
 from cryptid.manifest import Manifest, Target
 from cryptid.manual import Command, Step
@@ -160,6 +160,23 @@ class Container(Vault):
                 )
             ],
         )
+
+
+class PublishingContainer(Container):
+    generation = "old"
+
+    @property
+    def container(self):
+        return self.home.vault_directory / self.generation / self.filename
+
+    def close(self):
+        self.home.private.rmdir()
+        self.generation = "new"
+        super().close()
+
+    def rekey(self, passphrase, replacement):
+        self.generation = "new"
+        super().rekey(passphrase, replacement)
 
 
 def answer(name, requires=(), actions=()):
@@ -896,6 +913,12 @@ class Surface(Plugged):
     def test_public_apply_succeeds_without_opening_the_vault(self):
         self.vault.is_open = False
         self.answers(actions=DERIVED)
+        recovery.write(
+            Manifest(MANIFEST_WITH_GROUP),
+            self.home,
+            self.vault,
+            [Step("Recorded secret path", commands=(Command(("pretend", "sign")),))],
+        )
         with patch.object(
             cli.Manifest, "read", return_value=Manifest(MANIFEST_WITH_GROUP)
         ):
@@ -903,6 +926,10 @@ class Surface(Plugged):
         self.assertEqual(code, 0)
         self.assertFalse(self.vault.is_open)
         self.assertIn("apply", [call["verb"] for call in self.calls()])
+        written = self.home.recovery.read_text()
+        self.assertIn("Recorded secret path", written)
+        self.assertIn("pretend sign", written)
+        self.assertEqual(self.home.recovery.stat().st_mode & 0o777, 0o644)
 
     def test_apply_plans_every_target_before_it_applies_any(self):
         self.answers(actions=DERIVED)
@@ -1110,19 +1137,7 @@ class Surface(Plugged):
         self.assertFalse(self.home.recovery.exists())
 
     def test_close_uses_new_vault_generation_and_open_vault_recovery_steps(self):
-        class RotatingContainer(Container):
-            generation = "old"
-
-            @property
-            def container(self):
-                return self.home.vault_directory / self.generation / self.filename
-
-            def close(self):
-                self.home.private.rmdir()
-                self.generation = "new"
-                super().close()
-
-        self.vault = RotatingContainer(self.home, is_open=True)
+        self.vault = PublishingContainer(self.home, is_open=True)
         self.home.private.mkdir()
         observed = []
 
@@ -1143,6 +1158,42 @@ class Surface(Plugged):
         self.assertNotIn("/vault/old/vault.fake", written)
         self.assertIn("alice/primary: private artifact is available", written)
         self.assertFalse(self.home.vault_is_open)
+
+    def test_close_updates_container_path_when_artifact_recovery_fails(self):
+        self.vault = PublishingContainer(self.home, is_open=True)
+        self.home.private.mkdir()
+        recovery.write(Manifest(MANIFEST), self.home, self.vault, [Step("Known key")])
+
+        with (
+            patch.object(vault, "validate_lineage"),
+            patch.object(
+                plugins, "steps", side_effect=plugins.PluginError("unavailable")
+            ),
+        ):
+            code, _ = self.invoke("vault", "close")
+
+        self.assertEqual(code, 0)
+        self.assertIn("could not be refreshed", self.errors)
+        written = self.home.recovery.read_text()
+        self.assertIn("/vault/new/vault.fake", written)
+        self.assertNotIn("/vault/old/vault.fake", written)
+        self.assertIn("Known key", written)
+
+    def test_rekey_updates_the_container_path_without_losing_secret_instructions(self):
+        self.vault = PublishingContainer(self.home)
+        recovery.write(Manifest(MANIFEST), self.home, self.vault, [Step("Known key")])
+
+        with (
+            patch.dict(os.environ, {vault.PASSPHRASE_ENV: "old"}),
+            patch.object(cli.getpass, "getpass", side_effect=["new", "new"]),
+        ):
+            code, _ = self.invoke("vault", "rekey")
+
+        self.assertEqual(code, 0)
+        written = self.home.recovery.read_text()
+        self.assertIn("/vault/new/vault.fake", written)
+        self.assertNotIn("/vault/old/vault.fake", written)
+        self.assertIn("Known key", written)
 
     def test_failed_close_keeps_the_existing_runbook(self):
         class FailedContainer(Container):

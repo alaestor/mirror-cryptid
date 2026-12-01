@@ -38,6 +38,7 @@ class Recipes(unittest.TestCase):
             "date",
             "cp",
             "awk",
+            "env",
         ):
             executable = shutil.which(name)
             self.assertIsNotNone(executable, f"native recovery tool missing: {name}")

@@ -19,6 +19,8 @@ written down.
 Paths are absolute and as they were when this was written. If the directory has been moved
 or copied elsewhere, substitute the new location throughout.
 """
+CONTENTS = "## What is inside\n"
+CLOSING = "## Put the container away\n"
 
 
 def steps(manifest: Manifest, home: Home) -> list[Step]:
@@ -30,11 +32,24 @@ def steps(manifest: Manifest, home: Home) -> list[Step]:
     ]
 
 
+def saved_contents(home: Home) -> str | None:
+    """Keep the last artifact snapshot intact when it cannot be refreshed safely."""
+    try:
+        previous = home.recovery.read_text()
+    except FileNotFoundError:
+        return None
+    _, opening, after = previous.partition(f"\n{CONTENTS}")
+    contents, closing, _ = after.rpartition(f"\n{CLOSING}")
+    return contents.removeprefix("\n") if opening and closing else None
+
+
 def render(
     manifest: Manifest,
     home: Home,
     container: Vault,
     artifact_steps: Sequence[Step] | None = None,
+    *,
+    keep_artifacts: bool = False,
 ) -> str:
     """The whole document, as text.
 
@@ -46,14 +61,27 @@ def render(
 
     sections = [f"# Recovery\n\n{PREAMBLE}", "## The container\n"]
     sections += [section(step) for step in plan.opening]
-    sections.append("## What is inside\n")
+    sections.append(CONTENTS)
 
-    contents = artifact_steps if artifact_steps is not None else steps(manifest, home)
-    sections += [section(step) for step in contents]
+    if artifact_steps is not None:
+        sections += [section(step) for step in artifact_steps]
+    else:
+        saved = (
+            saved_contents(home) if keep_artifacts or not home.vault_is_open else None
+        )
+        if saved is not None:
+            if saved:
+                sections.append(saved)
+        elif keep_artifacts:
+            sections.append(
+                "Artifact instructions were unavailable when this vault was closed.\n"
+            )
+        else:
+            sections += [section(step) for step in steps(manifest, home)]
 
     # `closing` is deliberately last: a plugin above may still need the container open
     # (e.g. importing a secret key out of `private/`), so the backend's own teardown
-    sections.append("## Put the container away\n")
+    sections.append(CLOSING)
     sections += [section(step) for step in plan.closing]
 
     return "\n".join(sections).rstrip() + "\n"
@@ -84,6 +112,8 @@ def write(
     home: Home,
     container: Vault,
     artifact_steps: Sequence[Step] | None = None,
+    *,
+    keep_artifacts: bool = False,
 ) -> None:
     """Put it beside the container it opens, in the clear, where it survives the vault."""
     home.recovery.parent.mkdir(parents=True, exist_ok=True)
@@ -92,7 +122,16 @@ def write(
     )
     try:
         with os.fdopen(descriptor, "w") as output:
-            output.write(render(manifest, home, container, artifact_steps))
+            output.write(
+                render(
+                    manifest,
+                    home,
+                    container,
+                    artifact_steps,
+                    keep_artifacts=keep_artifacts,
+                )
+            )
+            os.fchmod(output.fileno(), 0o644)
             output.flush()
             os.fsync(output.fileno())
         os.replace(temporary, home.recovery)

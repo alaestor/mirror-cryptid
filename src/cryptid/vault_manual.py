@@ -121,7 +121,7 @@ mapper=$2
 test -f "$working"
 test ! -L "$working"
 if [ -e "/dev/mapper/$mapper" ]; then
-    backing=$(LC_ALL=C sudo cryptsetup status "$mapper" | awk '$1 == "device:" {print $2}')
+    backing=$(sudo env LC_ALL=C cryptsetup status "$mapper" | awk '$1 == "device:" {print $2}')
     attached=$(sudo losetup -j "$working" --noheadings --output NAME)
     test -n "$backing"
     test "$backing" = "$attached"
