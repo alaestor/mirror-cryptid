@@ -286,7 +286,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def _recover_certificate(
-    orphan: generations.Generation, public: Path
+    home: Home, orphan: generations.Generation, public: Path
 ) -> dict[str, Any]:
     """`apply`'s repair path for both primary and subkey: `orphan` was minted and stripped
     to a certificate once already; only that certificate never committed. Rerun `key
@@ -294,7 +294,9 @@ def _recover_certificate(
     never `key generate`/`key subkey add` again, which would mint a second key."""
     key = orphan.path / KEY
 
-    with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
+    with tempfile.TemporaryDirectory(
+        dir=home.private, prefix="cryptid-pgp."
+    ) as scratch:
         work = Path(scratch)
         scope.gate(work)
 
@@ -353,7 +355,7 @@ def _apply_primary(
     public = scope.public_artifact(home, target["name"])
 
     if (orphan := generations.orphaned(secret, public)) is not None:
-        return _recover_certificate(orphan, public)
+        return _recover_certificate(home, orphan, public)
 
     if (existing := generations.current(secret)) is not None:
         return {
@@ -362,7 +364,9 @@ def _apply_primary(
             "summary": f"{target['name']} already exists as {existing.name}",
         }
 
-    with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
+    with tempfile.TemporaryDirectory(
+        dir=home.private, prefix="cryptid-pgp."
+    ) as scratch:
         work = Path(scratch)
         scope.gate(work)
 
@@ -443,7 +447,7 @@ def _apply_subkey(
     public = scope.public_artifact(home, target["name"])
 
     if (orphan := generations.orphaned(secret, public)) is not None:
-        return _recover_certificate(orphan, public)
+        return _recover_certificate(home, orphan, public)
 
     if (existing := generations.current(secret)) is not None:
         return {

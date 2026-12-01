@@ -173,7 +173,9 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
             ),
         }
 
-    with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
+    with tempfile.TemporaryDirectory(
+        dir=home.private, prefix="cryptid-pgp."
+    ) as scratch:
         tool_home = Path(scratch) / "sq-home"
         tool_home.mkdir()
 

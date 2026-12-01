@@ -60,6 +60,22 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def command(tool_home: Path, key: Path, revoked: Path) -> list[str]:
+    return tool.invocation(
+        tool_home,
+        "key",
+        "revoke",
+        "--cert-file",
+        str(key),
+        "--reason",
+        REVOKE_REASON,
+        "--message",
+        REVOKE_MESSAGE,
+        "--output",
+        str(revoked),
+    )
+
+
 def apply(request: dict[str, Any]) -> dict[str, Any]:
     """Revoke `material`'s current secret key, prove the certificate names it, then commit."""
     target = request["target"]
@@ -92,21 +108,10 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     with generations.stage(revoked_box) as staged:
         revoked = staged.path / REVOCATION
 
-        tool.run(
-            [
-                "sq",
-                "key",
-                "revoke",
-                "--cert-file",
-                str(key),
-                "--reason",
-                REVOKE_REASON,
-                "--message",
-                REVOKE_MESSAGE,
-                "--output",
-                str(revoked),
-            ]
-        )
+        with tempfile.TemporaryDirectory(
+            dir=home.private, prefix="cryptid-revoke."
+        ) as scratch:
+            tool.run(command(Path(scratch), key, revoked))
 
         proved, reason, fingerprint = _proof(revoked, home, config)
         if not proved:

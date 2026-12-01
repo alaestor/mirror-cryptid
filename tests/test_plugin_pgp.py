@@ -1374,7 +1374,15 @@ class Mechanism(Plugin):
         self.assertEqual(planned["actions"][0]["kind"], "generative")
 
     def test_apply_revokes_material_and_the_certificate_names_it(self):
-        applied = self.run_verb("apply", "revoked")
+        with patch.object(plugin_pgp.tool, "run", wraps=plugin_pgp.tool.run) as run:
+            applied = self.run_verb("apply", "revoked")
+
+        (invocation,) = [
+            call.args[0] for call in run.call_args_list if "revoke" in call.args[0]
+        ]
+        self.assertEqual(invocation[1], "--home")
+        self.assertTrue(Path(invocation[2]).is_relative_to(self.home.private))
+        self.assertFalse(Path(invocation[2]).exists())
 
         self.assertEqual(applied["actions"][0]["kind"], "generative")
         certificate = self.revoked().path / plugin_pgp.constants.REVOCATION
@@ -1581,7 +1589,15 @@ class Certify(Plugin):
         self.assertIn(DELEGATE_USERID, planned["actions"][0]["summary"])
 
     def test_apply_writes_a_certification_carrying_no_secret_material(self):
-        applied = self.run_verb("apply", "agent-certified")
+        with patch.object(plugin_pgp.tool, "run", wraps=plugin_pgp.tool.run) as run:
+            applied = self.run_verb("apply", "agent-certified")
+
+        (invocation,) = [
+            call.args[0] for call in run.call_args_list if "add" in call.args[0]
+        ]
+        self.assertEqual(invocation[1], "--home")
+        self.assertTrue(Path(invocation[2]).is_relative_to(self.home.private))
+        self.assertFalse(Path(invocation[2]).exists())
 
         self.assertEqual(applied["actions"][0]["kind"], "generative")
         self.assertIn(b"BEGIN PGP PUBLIC KEY BLOCK", self.certification().read_bytes())

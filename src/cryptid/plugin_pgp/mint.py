@@ -11,7 +11,6 @@ from .constants import (
     CERT,
     CIPHER_SUITES,
     KEY,
-    PRINTED_HOME,
     SUBKEY_CAPABILITY,
 )
 from .errors import Refused
@@ -164,19 +163,24 @@ def mint_commands(
     differs, since `apply`'s is a temporary directory nobody could type.
     """
     secret, public = prospective(home, name)
+    work = secret / "sq-home"
     generate, strip = mint(
-        PRINTED_HOME,
+        work,
         secret / KEY,
         public / CERT,
-        PRINTED_HOME / "rev-cert.pgp",
+        work / "rev-cert.pgp",
         attributes,
         identities,
     )
 
     return [
         {
-            "argv": ["mkdir", "-p", str(PRINTED_HOME), str(secret), str(public)],
-            "summary": "a scratch home for sq, and the directories the material lands in",
+            "argv": ["mkdir", "-p", str(secret), str(public)],
+            "summary": "the directories the material lands in",
+        },
+        {
+            "argv": ["mkdir", "-m", "700", str(work)],
+            "summary": "a fresh sq home inside the vault",
         },
         {
             "argv": generate,
@@ -184,7 +188,7 @@ def mint_commands(
         },
         {"argv": strip, "summary": "strip the secret halves, leaving the certificate"},
         {
-            "argv": ["rm", "-rf", str(PRINTED_HOME.parent)],
+            "argv": ["rm", "-rf", "--", str(work)],
             "summary": "sq's scratch home holds a copy of the key; it does not survive",
         },
     ]
@@ -196,14 +200,19 @@ def mint_subkey_commands(
     """The subkey mint and secret-filtering sequence as `plan` prints it."""
     key = primary_key(home, name, certified_by)
     secret, public = prospective(home, name)
+    work = secret / "sq-home"
     generate, isolate, strip = mint_subkey(
-        PRINTED_HOME, key, secret / KEY, public / CERT, attributes
+        work, key, secret / KEY, public / CERT, attributes
     )
 
     return [
         {
-            "argv": ["mkdir", "-p", str(PRINTED_HOME), str(secret), str(public)],
-            "summary": "a scratch home for sq, and the directories the material lands in",
+            "argv": ["mkdir", "-p", str(secret), str(public)],
+            "summary": "the directories the material lands in",
+        },
+        {
+            "argv": ["mkdir", "-m", "700", str(work)],
+            "summary": "a fresh sq home inside the vault",
         },
         {
             "argv": generate,
@@ -212,7 +221,7 @@ def mint_subkey_commands(
         {"argv": isolate, "summary": "remove the certification primary's secret half"},
         {"argv": strip, "summary": "strip the secret halves, leaving the certificate"},
         {
-            "argv": ["rm", "-rf", str(PRINTED_HOME.parent)],
+            "argv": ["rm", "-rf", "--", str(work)],
             "summary": "sq's scratch home holds a copy of the key; it does not survive",
         },
     ]

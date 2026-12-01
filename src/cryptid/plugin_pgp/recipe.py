@@ -2,16 +2,14 @@
 
 from .. import artifact
 from ..manual import Command, Step
-from ..recipe import authentication, destination, emitted, input_path, prepare
-from . import certify, group, landing, mint, scope, tool
+from ..recipe import authentication, destination, emitted, home_of, input_path, prepare
+from . import certify, group, landing, mint, revoke, scope, tool
 from .constants import (
     CERT,
     CERTIFICATION,
     KEY,
     PURPOSE_TOUCH_SLOT,
     REVOCATION,
-    REVOKE_MESSAGE,
-    REVOKE_REASON,
 )
 
 
@@ -79,64 +77,47 @@ def recipe(request: dict) -> dict:
         )
     if target["kind"] == "outputs":
         out = destination(request, attrs["class"])
+        work = home_of(request).private / ".pgp-output-sq-home"
         config = attrs["config"]
         if attrs["mechanism"] == "pgp-revoke":
             source = input_path(
                 request, artifact.credential_name(config["material"]) + ".private", KEY
             )
-            commands = (
-                Command(
-                    (
-                        "sq",
-                        "key",
-                        "revoke",
-                        "--cert-file",
-                        str(source),
-                        "--reason",
-                        REVOKE_REASON,
-                        "--message",
-                        REVOKE_MESSAGE,
-                        "--output",
-                        str(out / REVOCATION),
-                    )
-                ),
-            )
+            command = revoke.command(work, source, out / REVOCATION)
             body = (
                 "Creates a revocation certificate without changing the source key. "
                 "Validate it by importing only the original public certificate and this revocation "
                 "into a fresh GnuPG home, then require revoked validity for the exact primary fingerprint."
             )
         else:
-            work = out / "sq-home"
             certifier = input_path(
                 request, artifact.credential_name(config["certifier"]) + ".private", KEY
             )
             material = input_path(
                 request, artifact.credential_name(config["material"]) + ".public", CERT
             )
-            commands = (
-                Command(("mkdir", "-m", "700", str(work))),
-                Command(
-                    tuple(
-                        tool.invocation(
-                            work,
-                            "pki",
-                            "vouch",
-                            "add",
-                            f"--certifier-file={certifier}",
-                            f"--cert-file={material}",
-                            *(
-                                f"--userid={u}"
-                                for u in certify._userids(request, config)
-                            ),
-                            f"--output={out / CERTIFICATION}",
-                        )
-                    )
-                ),
+            command = tool.invocation(
+                work,
+                "pki",
+                "vouch",
+                "add",
+                f"--certifier-file={certifier}",
+                f"--cert-file={material}",
+                *(f"--userid={u}" for u in certify._userids(request, config)),
+                f"--output={out / CERTIFICATION}",
             )
             body = "Reads the certifier's secret and material's public certificate; writes a public certification."
         return emitted(
-            prepare(out), Step("Produce the declared output", body, commands)
+            prepare(out),
+            Step(
+                "Produce the declared output",
+                body,
+                (
+                    Command(("mkdir", "-m", "700", str(work))),
+                    Command(tuple(command)),
+                    Command(("rm", "-rf", "--", str(work))),
+                ),
+            ),
         )
     scoped = landing.check_landing_scope(target, schema)
     public = destination(request, "public")

@@ -12,6 +12,7 @@ made it happen would be worse than no answer at all.
 
 import re
 import unittest
+from pathlib import Path
 
 from cryptid import explain, generations, luks, manifest, plugin_pgp, recovery
 from cryptid.age import AgeTarball
@@ -114,12 +115,13 @@ class PrintedIsRun(Plugin):
         The generation directory carries the second it was written in, and `apply`'s `sq`
         home is a temporary directory. Every other word has to match exactly.
         """
-        homes = (str(plugin_pgp.constants.PRINTED_HOME), self.tool_home)
+        homes = (self.printed_home, self.tool_home)
 
         return [
-            GENERATION.sub("GENERATION", word)
-            .replace(homes[0], "TOOLHOME")
-            .replace(homes[1] or "\0", "TOOLHOME")
+            GENERATION.sub(
+                "GENERATION",
+                word.replace(homes[0], "TOOLHOME").replace(homes[1], "TOOLHOME"),
+            )
             for word in argv
         ]
 
@@ -150,6 +152,12 @@ class PrintedIsRun(Plugin):
             plugin_pgp.verbs.apply(self.request("apply"))
 
         self.assertEqual(len(printed), 2)
+        self.printed_home = printed[0][2]
+        for tool_home in (self.printed_home, self.tool_home):
+            self.assertTrue(
+                Path(tool_home).is_relative_to(self.home.private), tool_home
+            )
+        self.assertFalse(Path(self.tool_home).exists())
         self.assertEqual(
             [self.normalize(argv) for argv in printed],
             [self.normalize(argv) for argv in performed],
