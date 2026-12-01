@@ -178,6 +178,8 @@ def request(
     promised: tuple[str, ...] = (),
     prior_destructive: tuple[str, ...] = (),
     progress: int | None = None,
+    *,
+    operation: str | None = None,
 ) -> bytes:
     """The message a plugin is handed. Paths, never file contents; fds, never secrets.
 
@@ -209,6 +211,7 @@ def request(
             "prior_destructive": list(prior_destructive),
             "secrets": secrets,
             "progress": progress,
+            **({"operation": operation} if operation is not None else {}),
         }
     ).encode()
 
@@ -253,6 +256,8 @@ def call(
     secrets: dict[str, bytes] | None = None,
     promised: tuple[str, ...] = (),
     prior_destructive: tuple[str, ...] = (),
+    *,
+    operation: str | None = None,
 ) -> dict[str, Any]:
     """Invoke one plugin verb for one target, and hand back what it said."""
     if verb not in VERBS and verb not in (CARD_PRESENT, "recipe"):
@@ -284,6 +289,7 @@ def call(
                 promised,
                 prior_destructive,
                 progress,
+                operation=operation,
             ),
             capture_output=True,
             pass_fds=descriptors,

@@ -148,6 +148,11 @@ class Invocation(Plugged):
         with self.assertRaises(OSError):
             os.fstat(descriptor)
 
+    def test_recipe_receives_the_requested_operation(self):
+        self.answers()
+        plugins.call("recipe", target(), SCHEMA, self.home, operation="renew")
+        self.assertEqual(self.verb_calls()[0]["request"]["operation"], "renew")
+
     def test_a_closed_vault_is_reported_as_no_private_tree_rather_than_a_path(self):
         self.answers()
 

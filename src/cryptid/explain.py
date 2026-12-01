@@ -34,7 +34,7 @@ def explain(
     ]
 
     if "recipe" in described.get("verbs", []):
-        answered = plugins.call("recipe", target, manifest, home)
+        answered = plugins.call("recipe", target, manifest, home, operation=operation)
         try:
             steps = tuple(Step.parse(entry) for entry in answered["steps"])
         except (KeyError, TypeError, ValueError) as error:
