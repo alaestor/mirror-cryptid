@@ -17,6 +17,7 @@ class GenerationListing(unittest.TestCase):
                 timestamp = "20260101T000000" if number < 12 else "20250101T000000"
                 (box / f"{timestamp}@{number}").mkdir()
             (box / "landing.json").write_text("{}")
+            (box / "20260101T000001@13.staging").mkdir()
             command = generation_listing(box)
             result = subprocess.run(
                 command.argv, capture_output=True, text=True, check=True

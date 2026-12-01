@@ -14,7 +14,9 @@ def generation_listing(box: Path, summary: str = "") -> "Command":
             "-eu",
             "-c",
             'test -d "$1"; for path in "$1"/????????T??????@*; do '
-            'test -d "$path" || continue; printf \'%s\\n\' "${path##*/}"; '
+            'test -d "$path" || continue; name=${path##*/}; '
+            'case "${name#*@}" in ""|*[!0-9]*) continue;; esac; '
+            "printf '%s\\n' \"$name\"; "
             "done | sort -t @ -k2,2n",
             "list-generations",
             str(box),
