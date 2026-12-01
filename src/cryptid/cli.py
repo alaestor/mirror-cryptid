@@ -490,6 +490,8 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
             and answer.target.name in named
         ):
             raise Refused(f"{answer.target.name}: {answer.deferred}")
+        if not answer.deferred:
+            plugins.precheck("apply", answer, answer.target.plugin, home)
     budget = session.Budget.of(answers)
     interaction = session.Session(
         home, container, manifest, interactive=sys.stdin.isatty()

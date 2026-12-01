@@ -10,6 +10,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from subprocess import CompletedProcess
 from unittest.mock import patch
 
 from cryptid import plugins
@@ -117,12 +118,16 @@ class Invocation(Plugged):
         self.home = Home(self.root / "home")
         self.home.create()
 
+    def verb_calls(self):
+        return [call for call in self.calls() if call["verb"] != "describe"]
+
     def test_a_plugin_is_told_the_target_and_where_the_home_is(self):
         self.answers(actions=[{"kind": "derived", "summary": "regenerate"}])
 
         answer = plugins.ask("plan", target(), SCHEMA, self.home)
 
-        [call] = self.calls()
+        description, call = self.calls()
+        self.assertEqual(description["verb"], "describe")
         self.assertEqual(call["verb"], "plan")
         self.assertEqual(call["request"]["target"]["name"], "alice/primary")
         self.assertEqual(call["request"]["home"]["root"], str(self.home.root))
@@ -139,7 +144,7 @@ class Invocation(Plugged):
             output.seek(0)
             self.assertEqual(output.read(), "public phase notice\n")
         self.assertIsInstance(answer, dict)
-        descriptor = self.calls()[0]["request"]["progress"]
+        descriptor = self.verb_calls()[0]["request"]["progress"]
         with self.assertRaises(OSError):
             os.fstat(descriptor)
 
@@ -148,13 +153,13 @@ class Invocation(Plugged):
 
         plugins.ask("plan", target(), SCHEMA, self.home)
 
-        self.assertIsNone(self.calls()[0]["request"]["home"]["private"])
+        self.assertIsNone(self.verb_calls()[0]["request"]["home"]["private"])
 
         self.home.private.mkdir(mode=0o700)
         plugins.ask("plan", target(), SCHEMA, self.home)
 
         self.assertEqual(
-            self.calls()[1]["request"]["home"]["private"], str(self.home.private)
+            self.verb_calls()[1]["request"]["home"]["private"], str(self.home.private)
         )
 
     def test_plan_receives_preceding_promised_outputs(self):
@@ -165,7 +170,7 @@ class Invocation(Plugged):
         )
 
         self.assertEqual(
-            self.calls()[0]["request"]["promised"], ["alice/root", "recipients"]
+            self.verb_calls()[0]["request"]["promised"], ["alice/root", "recipients"]
         )
 
     def test_plan_receives_preceding_destructive_targets(self):
@@ -180,7 +185,7 @@ class Invocation(Plugged):
         )
 
         self.assertEqual(
-            self.calls()[0]["request"]["prior_destructive"],
+            self.verb_calls()[0]["request"]["prior_destructive"],
             ["yubikey-test.piv"],
         )
 
@@ -189,7 +194,7 @@ class Invocation(Plugged):
 
         plugins.ask("apply", target(), SCHEMA, self.home, pin=PIN)
 
-        [call] = self.calls()
+        [call] = self.verb_calls()
         self.assertEqual(call["secrets"]["pin"], PIN.decode())
         # What crossed the boundary is a number, not the material.
         self.assertIsInstance(call["request"]["secrets"]["pin"], int)
@@ -217,6 +222,28 @@ class Invocation(Plugged):
         with self.assertRaises(plugins.PluginError):
             plugins.ask("plan", target(), SCHEMA, self.home)
 
+    def test_success_with_no_json_is_a_failure(self):
+        plugins.described("fake", self.home)
+        empty = CompletedProcess([], 0, stdout=b"", stderr=b"")
+        with (
+            patch.object(plugins.subprocess, "run", return_value=empty),
+            self.assertRaisesRegex(plugins.PluginError, "answered no usable JSON"),
+        ):
+            plugins.call("apply", target(), SCHEMA, self.home)
+
+    def test_no_verb_bypasses_contract_negotiation(self):
+        self.answers(contract=2.0)
+        verbs = (*plugins.VERBS, "recipe", plugins.CARD_PRESENT)
+        for verb in verbs:
+            with (
+                self.subTest(verb=verb),
+                self.assertRaisesRegex(plugins.PluginError, "answered contract 2.0"),
+            ):
+                plugins.call(verb, target(), SCHEMA, self.home)
+        self.assertEqual(
+            [call["verb"] for call in self.calls()], ["describe"] * len(verbs)
+        )
+
     def test_a_plugin_that_is_not_installed_names_what_was_missing(self):
         missing = Target("x", "credentials", "absent", {"type": "absent"})
 
@@ -240,7 +267,7 @@ class Invocation(Plugged):
 
         plugins.ask("plan", output, SCHEMA, self.home)
 
-        self.assertEqual(self.calls()[0]["verb"], "plan")
+        self.assertEqual(self.verb_calls()[0]["verb"], "plan")
 
     def test_prove_asks_the_plugin_and_parses_the_tri_state(self):
         self.answers(proof="proved", reason="the round trip succeeded")
@@ -249,7 +276,7 @@ class Invocation(Plugged):
 
         self.assertEqual(proved.result, "proved")
         self.assertEqual(proved.reason, "the round trip succeeded")
-        self.assertEqual(self.calls()[0]["verb"], "proof")
+        self.assertEqual(self.verb_calls()[0]["verb"], "proof")
 
     def test_a_malformed_proof_answer_is_a_plugin_error_not_a_crash(self):
         self.answers(proof="maybe")

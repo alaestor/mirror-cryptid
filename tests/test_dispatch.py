@@ -843,7 +843,7 @@ class Surface(Plugged):
         code, printed = self.invoke("plan", "alice/primary")
 
         self.assertEqual(code, 0)
-        self.assertEqual([call["verb"] for call in self.calls()], ["plan", "describe"])
+        self.assertEqual([call["verb"] for call in self.calls()], ["describe", "plan"])
         self.assertIn("mint a new key", printed)
 
     def test_plan_marks_consequential_work_differently_from_routine_work(self):
@@ -891,6 +891,22 @@ class Surface(Plugged):
         with patch.object(plugins, "ceiling", return_value={"plan": ()}):
             code, _ = self.invoke("apply", "alice/primary")
         self.assertEqual(code, 1)
+        self.assertNotIn("apply", [call["verb"] for call in self.calls()])
+
+    def test_apply_refuses_to_prepare_a_requirement_outside_its_apply_ceiling(self):
+        self.answers(requires=["vault-unlocked"], actions=DERIVED)
+        with (
+            patch.object(
+                plugins,
+                "ceiling",
+                return_value={"plan": (plugins.Requirement("vault-unlocked"),)},
+            ),
+            patch.object(session.Session, "prepare") as prepare,
+        ):
+            code, _ = self.invoke("apply", "--yes", "alice/primary")
+        self.assertEqual(code, 1)
+        self.assertIn("apply for 'alice/primary' answered requires beyond", self.errors)
+        prepare.assert_not_called()
         self.assertNotIn("apply", [call["verb"] for call in self.calls()])
 
     def test_apply_does_not_unlock_vault_even_with_passphrase_and_yes(self):
@@ -1329,8 +1345,8 @@ class Prove(Plugged):
 
         called = [call["verb"] for call in self.calls()]
 
-        self.assertEqual(called[:3], ["proof-plan", "proof-plan", "proof-plan"])
-        self.assertEqual(called[3], "describe")
+        self.assertEqual(called[0], "describe")
+        self.assertEqual(called[1:4], ["proof-plan", "proof-plan", "proof-plan"])
         self.assertEqual(called[4:], ["proof", "proof", "proof"])
 
     def test_proof_does_not_use_apply_requirements(self):
@@ -1344,7 +1360,7 @@ class Prove(Plugged):
 
         self.assertEqual(code, 0)
         self.assertEqual(
-            [call["verb"] for call in self.calls()], ["proof-plan", "describe", "proof"]
+            [call["verb"] for call in self.calls()], ["describe", "proof-plan", "proof"]
         )
 
     def test_missing_current_pin_refuses_without_running_its_producer(self):
@@ -1372,7 +1388,7 @@ class Prove(Plugged):
 
         self.assertEqual(code, 1)
         self.assertEqual(
-            [call["verb"] for call in self.calls()], ["proof-plan", "describe"]
+            [call["verb"] for call in self.calls()], ["describe", "proof-plan"]
         )
 
     def test_stored_current_pin_is_delivered_to_proof(self):
@@ -1656,7 +1672,7 @@ class Destruction(Plugged):
             code, _ = self.invoke("apply", "yubikey-primary.openpgp")
         self.assertEqual(code, 1)
         self.assertEqual(self.prompts, [])
-        self.assertEqual([call["verb"] for call in self.calls()], ["plan", "describe"])
+        self.assertEqual([call["verb"] for call in self.calls()], ["describe", "plan"])
 
     def test_the_confirmation_names_the_actual_generative_operation(self):
         self.answers(actions=GENERATIVE, applet="openpgp")

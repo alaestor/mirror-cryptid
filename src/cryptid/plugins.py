@@ -261,6 +261,9 @@ def call(
     if verb not in VERBS and verb not in (CARD_PRESENT, "recipe"):
         raise PluginError(f"'{verb}' is not a plugin verb")
 
+    if verb != "describe":
+        described(target.plugin, home)
+
     executable = EXECUTABLE.format(type=target.plugin)
     named, descriptors = deliver(secrets or {})
 
@@ -300,8 +303,8 @@ def call(
         raise PluginError(f"{executable} {verb} {target.name}: {detail or 'failed'}")
 
     try:
-        answered = json.loads(completed.stdout or b"{}")
-    except json.JSONDecodeError as error:
+        answered = json.loads(completed.stdout)
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
         raise PluginError(
             f"{executable} {verb} answered no usable JSON: {error}"
         ) from error
@@ -310,6 +313,15 @@ def call(
         raise PluginError(
             f"{executable} {verb} answered {type(answered).__name__}, not an object"
         )
+
+    if verb == "describe":
+        contract = answered.get("contract")
+        if type(contract) is not int or contract not in KNOWN_CONTRACTS:
+            known = ", ".join(str(version) for version in KNOWN_CONTRACTS)
+            raise PluginError(
+                f"{target.plugin} describe answered contract {contract!r}; this cryptid "
+                f"knows {known}"
+            )
 
     return answered
 
@@ -323,17 +335,7 @@ def described(target_type: str, home: Home) -> dict[str, Any]:
     `type` actually touched, never one per target or per verb.
     """
     target = Target(name="", kind="credentials", type=target_type, attributes={})
-    answer = call("describe", target, Manifest({}), home)
-    contract = answer.get("contract")
-
-    if contract not in KNOWN_CONTRACTS:
-        known = ", ".join(str(version) for version in KNOWN_CONTRACTS)
-        raise PluginError(
-            f"{target_type} describe answered contract {contract!r}; this cryptid "
-            f"knows {known}"
-        )
-
-    return answer
+    return call("describe", target, Manifest({}), home)
 
 
 def present(target_type: str, serial: str, home: Home) -> str:

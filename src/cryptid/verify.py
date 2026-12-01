@@ -360,7 +360,7 @@ def check(target: Target, manifest: Manifest, home: Home) -> list[Finding]:
 
     facts = answered.get("facts", {})
 
-    described = plugins.call("describe", target, manifest, home)
+    described = plugins.described(target.plugin, home)
     secret_files = described.get("artifacts", {}).get("secret", [])
 
     findings += declared_exists(target, facts, home, manifest.data)

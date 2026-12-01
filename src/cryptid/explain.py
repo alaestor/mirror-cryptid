@@ -19,7 +19,7 @@ def explain(
     target: Target, operation: str, manifest: Manifest, home: Home
 ) -> list[str]:
     """One target, one operation, as lines to print."""
-    described = plugins.call("describe", target, manifest, home)
+    described = plugins.described(target.plugin, home)
     known = operations(described)
 
     if operation not in known:
