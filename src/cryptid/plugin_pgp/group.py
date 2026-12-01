@@ -1,6 +1,7 @@
 """Materializing a group: merging members' current certificates, and the `plan`/`apply`/
 `probe`/`recover` a group answers for itself rather than sharing with a lone credential."""
 
+import json
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -8,8 +9,8 @@ from typing import Any
 from .. import artifact, generations
 from ..home import Home, payload_filename
 from ..manual import Command, Step, generation_listing
-from . import scope, tool
-from .constants import CERT, FINGERPRINT, PRINTED_HOME
+from . import outputs, scope, tool
+from .constants import CERT, FINGERPRINT, INPUTS, PRINTED_HOME
 from .errors import NotReady, Refused
 
 
@@ -69,6 +70,25 @@ def group_box(home: Home, target: dict[str, Any]) -> Path:
     return home.prospective(target["attributes"]["class"], "pgp", target["name"])
 
 
+def group_inputs(home: Home, members: list[str], certificates: list[Path]) -> dict:
+    return {
+        "members": [
+            [name, str(certificate.relative_to(home.root))]
+            for name, certificate in zip(members, certificates, strict=True)
+        ]
+    }
+
+
+def group_current(
+    current: generations.Generation | None, output: str, inputs: dict
+) -> bool:
+    return (
+        current is not None
+        and (current.path / output).is_file()
+        and outputs.recorded(current) == inputs
+    )
+
+
 def merge_commands(
     home: Home, target: dict[str, Any], certificates: list[Path]
 ) -> list[dict[str, Any]]:
@@ -99,22 +119,25 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     target = request["target"]
     attributes = target["attributes"]
     home = Home(Path(request["home"]["root"]))
+    output = payload_filename(attributes["output"])
+    members = member_names(attributes["members"])
+    promised = request.get("promised", [])
+    requires = ["vault-unlocked"] if attributes["class"] == "secret" else []
 
     try:
-        certificates = group_certificates(
-            home, member_names(target["attributes"]["members"]), request["schema"]
-        )
+        certificates = group_certificates(home, members, request["schema"])
     except NotReady as error:
-        members = member_names(attributes["members"])
         missing = []
         for member in members:
             try:
                 group_certificates(home, [member], request["schema"])
             except NotReady:
                 missing.append(member)
-        if missing and set(missing) <= set(request.get("promised", [])):
+        if missing and all(
+            artifact.promised_side(promised, member, "public") for member in missing
+        ):
             return {
-                "requires": [],
+                "requires": requires,
                 "actions": [
                     {
                         "kind": "derived",
@@ -123,7 +146,7 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
                 ],
             }
         return {
-            "requires": [],
+            "requires": requires,
             "actions": [
                 {
                     "kind": "derived",
@@ -132,8 +155,17 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
             ],
         }
 
+    changing = any(
+        artifact.promised_side(promised, member, "public") for member in members
+    )
+    current = generations.current(group_box(home, target))
+    if not changing and group_current(
+        current, output, group_inputs(home, members, certificates)
+    ):
+        return {"requires": [], "actions": []}
+
     return {
-        "requires": [],
+        "requires": requires,
         "actions": [
             {
                 "kind": "derived",
@@ -141,7 +173,11 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
                     f"merge {len(certificates)} member certificate(s) into "
                     f"{target['attributes']['output']}"
                 ),
-                "commands": merge_commands(home, target, certificates),
+                **(
+                    {}
+                    if changing
+                    else {"commands": merge_commands(home, target, certificates)}
+                ),
             }
         ],
     }
@@ -156,13 +192,13 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
     """
     target = request["target"]
     attributes = target["attributes"]
-    payload_filename(attributes["output"])
+    output = payload_filename(attributes["output"])
+    members = member_names(attributes["members"])
     home = Home(Path(request["home"]["root"]))
+    box = home.artifact(attributes["class"], "pgp", target["name"])
 
     try:
-        certificates = group_certificates(
-            home, member_names(attributes["members"]), request["schema"]
-        )
+        certificates = group_certificates(home, members, request["schema"])
     except NotReady as error:
         return {
             "requires": [],
@@ -174,15 +210,17 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
             ],
         }
 
-    box = home.artifact(attributes["class"], "pgp", target["name"])
+    inputs = group_inputs(home, members, certificates)
+    if group_current(generations.current(box), output, inputs):
+        return {"requires": [], "actions": []}
 
     with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
         tool_home = Path(scratch) / "sq-home"
         tool_home.mkdir()
 
         with generations.stage(box) as staged:
-            output = staged.path / attributes["output"]
-            tool.run(merge(tool_home, output, certificates))
+            tool.run(merge(tool_home, staged.path / output, certificates))
+            (staged.path / INPUTS).write_text(json.dumps(inputs) + "\n")
             committed = staged.commit()
 
     return {
@@ -224,10 +262,9 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
     findings: list[dict[str, str]] = []
 
     if observed["fingerprints"] is not None:
+        members = member_names(attributes["members"])
         try:
-            certificates = group_certificates(
-                home, member_names(attributes["members"]), request["schema"]
-            )
+            certificates = group_certificates(home, members, request["schema"])
         except Refused as error:
             findings.append(
                 {
@@ -247,7 +284,9 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
                     }
                 )
 
-            if expected != observed["fingerprints"]:
+            if expected != observed["fingerprints"] or not group_current(
+                current, attributes["output"], group_inputs(home, members, certificates)
+            ):
                 findings.append(
                     {
                         "level": "problem",

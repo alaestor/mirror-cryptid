@@ -1233,6 +1233,41 @@ class Group(Plugin):
         self.assertEqual(planned["requires"], [])
         self.assertEqual(planned["actions"][0]["kind"], "derived")
 
+    def test_a_secret_destination_requires_the_vault_even_for_public_inputs(self):
+        self.schema["groups"]["signers"]["class"] = "secret"
+        shutil.rmtree(self.home.private)
+
+        answer = self.run_verb("plan", "signers")
+
+        self.assertEqual(answer["requires"], ["vault-unlocked"])
+
+    def test_group_converges_and_rebuilds_after_a_member_is_republished(self):
+        self.run_verb("apply", "signers")
+        before = self.merged()
+        self.assertEqual(self.run_verb("plan", "signers")["actions"], [])
+        self.assertEqual(self.run_verb("apply", "signers")["actions"], [])
+        self.assertEqual(self.merged(), before)
+
+        member = GROUP_MEMBERS[0]
+        request = self.request("plan", "signers")
+        request["promised"] = [f"{member}.public"]
+        planned = plugin_pgp.verbs.plan(request)
+        self.assertNotIn("commands", planned["actions"][0])
+
+        box = self.home.artifact("public", "pgp", member)
+        certificate = generations.current(box).path / "cert.pgp"
+        with generations.stage(box) as stage:
+            shutil.copyfile(certificate, stage.path / "cert.pgp")
+
+        self.assertTrue(
+            any(
+                f["level"] == "problem"
+                for f in self.run_verb("probe", "signers")["findings"]
+            )
+        )
+        self.run_verb("apply", "signers")
+        self.assertGreater(self.merged().number, before.number)
+
     def test_apply_merges_every_member_certificate(self):
         applied = self.run_verb("apply", "signers")
 
