@@ -56,7 +56,11 @@ prepare() {
   mkdir -p -- "${secret_dir%/*}"
   mkdir -- "$secret_dir"
   created_secret_dir=$secret_dir
-  (umask 022; mkdir -p -- "${public_dir%/*}"; mkdir -- "$public_dir")
+  (
+    umask 022
+    mkdir -p -- "${public_dir%/*}"
+    mkdir -- "$public_dir"
+  )
   created_public_dir=$public_dir
   secret_stage=$(mktemp -d "$secret_dir/.staging.XXXXXXXX")
   public_stage=$(mktemp -d "$public_dir/.staging.XXXXXXXX")
