@@ -3,11 +3,10 @@
 Cryptid declares cryptographic credentials and applies their lifecycle. It keeps private artifacts in an encrypted vault, writes public artifacts to the app home, and records generations so that `verify` can compare the declaration with observed state.
 
 This is pre-release software. One production-derived run completed on a disposable
-secondary YubiKey, but it needed manual retries and a test-only PIN helper. It used
-`age-tarball` rather than production LUKS. Do not use Cryptid to provision or reset a
-token that holds credentials you need. See the
-[live-run record](plan/14-v0-1-0-acceptance/02-live-fire-on-real-hardware.md) before
-relying on its hardware behavior.
+secondary YubiKey, with manual retries and a test-only PIN helper. It used
+`age-tarball`; LUKS is tested separately in a VM. Do not use Cryptid to provision
+or reset a token that holds credentials you need. See the
+[hardware warning](docs/operation.md#hardware-warning) for what these tests establish.
 
 ## Start here
 

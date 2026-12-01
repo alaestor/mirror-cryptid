@@ -125,8 +125,8 @@ while the current value is known. Losing either value leaves destructive applet 
 the recovery path, which deletes every credential in that applet. `cryptid plan` states
 this consequence on the command that changes the value.
 
-The [secondary-token run](../plan/14-v0-1-0-acceptance/02-live-fire-on-real-hardware.md)
-proved the production-derived credential and landing operations on one YubiKey. It
-used `age-tarball`, not LUKS, and did not establish exact touch-policy enforcement,
-attestation, hardware entropy, or behavior on other firmware. Simulated checks do not
-close those gaps. See [development](development.md) for what the double does cover.
+A rehearsal on one disposable YubiKey exercised production-derived credential and
+landing operations with an `age-tarball` vault. A separate VM test exercises real
+LUKS, including rekey and manual recovery. Neither establishes exact touch-policy
+enforcement, attestation, hardware entropy, or behavior on other firmware. See
+[development](development.md) for what the double covers.
