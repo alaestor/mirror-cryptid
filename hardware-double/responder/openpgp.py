@@ -73,6 +73,7 @@ _SLOTS = ("sig", "dec", "aut")
 _TAG_UIF = {0xD6: "sig", 0xD7: "dec", 0xD8: "aut"}
 _TOUCH_POLICY_LENGTH = 2
 _DEFAULT_TOUCH_POLICY = bytes([0x00, 0x00])
+_FIXED_TOUCH_POLICIES = {0x02, 0x04}
 
 # Section 4.4.3.12: the PUT DATA key-import shape, keyed by ('P1', 'P2') the same way
 _TAG_PUT_DATA_KEY_IMPORT = 0x3FFF
@@ -128,21 +129,21 @@ _AID = (
 class _Password:
     value: str
     retries_left: int = _DEFAULT_RETRIES
-    verified: bool = False
+    verified: set[int] = field(default_factory=set)
     retry_limit: int = _DEFAULT_RETRIES
 
     def blocked(self) -> bool:
         return self.retries_left == 0
 
-    def check(self, candidate: str) -> bool:
+    def check(self, candidate: str, mode: int) -> bool:
         if self.blocked():
             return False
         if candidate == self.value:
             self.retries_left = self.retry_limit
-            self.verified = True
+            self.verified.add(mode)
             return True
         self.retries_left -= 1
-        self.verified = False
+        self.verified.clear()
         return False
 
 
@@ -189,10 +190,12 @@ class OpenPGPApplet:
         one session -- across which `pcscd` resets the card between disconnects -- found
         the second invocation's own just-changed PIN already gone; see 06's session
         notes on the virtual reader."""
-        self.pw1.verified = False
-        self.pw3.verified = False
+        self.pw1.verified.clear()
+        self.pw3.verified.clear()
 
     def handle(self, apdu: CommandAPDU) -> bytes:
+        if self._terminated and apdu.ins != 0x44:
+            return response(b"", SW_CONDITIONS_NOT_SATISFIED)
         if apdu.ins == 0xF1:
             # Yubico GET VERSION uses BCD bytes, unlike PIV's binary encoding.
             return response(bytes([0x05, 0x03, 0x00]), SW_OK)
@@ -315,6 +318,9 @@ class OpenPGPApplet:
                 return response(b"", SW_SECURITY_NOT_SATISFIED)
             if len(apdu.data) != _TOUCH_POLICY_LENGTH:
                 return response(b"", SW_INCORRECT_PARAMETERS)
+            current = self.touch_policies[touch_policy_slot]
+            if current[0] in _FIXED_TOUCH_POLICIES and apdu.data != current:
+                return response(b"", SW_CONDITIONS_NOT_SATISFIED)
             self.touch_policies[touch_policy_slot] = apdu.data
             return response(b"", SW_OK)
         fingerprint_slot = _TAG_FINGERPRINT.get(tag)
@@ -419,20 +425,20 @@ class OpenPGPApplet:
         if pw is None:
             return response(b"", SW_WRONG_P1P2)
         if apdu.p1 == 0xFF:
-            pw.verified = False
+            pw.verified.discard(apdu.p2)
             return response(b"", SW_OK)
         if apdu.p1 != 0x00:
             return response(b"", SW_WRONG_P1P2)
         if not apdu.data:
             if pw.blocked():
                 return response(b"", SW_AUTH_METHOD_BLOCKED)
-            if pw.verified:
+            if apdu.p2 in pw.verified:
                 return response(b"", SW_OK)
             return response(b"", sw_retries_remaining(pw.retries_left))
         if pw.blocked():
             return response(b"", SW_AUTH_METHOD_BLOCKED)
         candidate = apdu.data.decode("utf-8", errors="replace")
-        if pw.check(candidate):
+        if pw.check(candidate, apdu.p2):
             return response(b"", SW_OK)
         if pw.blocked():
             return response(b"", SW_AUTH_METHOD_BLOCKED)
@@ -444,20 +450,21 @@ class OpenPGPApplet:
             return response(b"", SW_WRONG_P1P2)
         if pw.blocked():
             return response(b"", SW_AUTH_METHOD_BLOCKED)
-        old_len = len(pw.value)
-        if len(apdu.data) <= old_len:
+        old_len = len(pw.value.encode())
+        minimum = 8 if apdu.p2 == 0x83 else 6
+        if not minimum <= len(apdu.data) - old_len <= 0x7F:
             return response(b"", SW_INCORRECT_PARAMETERS)
         old = apdu.data[:old_len].decode("utf-8", errors="replace")
         new = apdu.data[old_len:].decode("utf-8", errors="replace")
         if old != pw.value:
             pw.retries_left -= 1
-            pw.verified = False
+            pw.verified.clear()
             if pw.blocked():
                 return response(b"", SW_AUTH_METHOD_BLOCKED)
             return response(b"", sw_retries_remaining(pw.retries_left))
         pw.value = new
         pw.retries_left = pw.retry_limit
-        pw.verified = True
+        pw.verified = {apdu.p2}
         return response(b"", SW_OK)
 
     def _terminate_df(self, apdu: CommandAPDU) -> bytes:
@@ -511,7 +518,7 @@ class OpenPGPApplet:
         # PSO: COMPUTE DIGITAL SIGNATURE (INS '2A', P1 'B6'... no -- P1 '9E' P2 '9A'),
         if apdu.p1 != 0x9E or apdu.p2 != 0x9A:
             return response(b"", SW_INS_NOT_SUPPORTED)
-        if not self.pw1.verified:
+        if 0x81 not in self.pw1.verified:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
         private_key = self.private_keys.get("sig")
         if not isinstance(private_key, ed25519.Ed25519PrivateKey):
@@ -521,7 +528,7 @@ class OpenPGPApplet:
 
     def _decipher(self, apdu: CommandAPDU) -> bytes:
         # PSO: DECIPHER (P1 '80' P2 '86'), section 7.2.11 -- PW1 mode 82, a separate
-        if not self.pw1.verified:
+        if 0x82 not in self.pw1.verified:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
         try:
             outer = decode_tlv(apdu.data)

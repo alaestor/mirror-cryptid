@@ -97,8 +97,23 @@ class OpenPGPVerify(unittest.TestCase):
         applet = OpenPGPApplet()
         self.assertEqual(applet.handle(_c(0x00, 0x20, 0x00, 0x82)), b"\x63\xc3")
 
+    def test_user_verification_modes_are_independent_but_share_retries(self):
+        applet = OpenPGPApplet()
+        self.assertEqual(applet.handle(_c(0, 0x20, 0, 0x81, b"123456")), SW_OK)
+        self.assertEqual(applet.handle(_c(0, 0x20, 0, 0x82)), b"\x63\xc3")
+        self.assertEqual(applet.handle(_c(0, 0x20, 0, 0x82, b"000000")), b"\x63\xc2")
+        self.assertEqual(applet.handle(_c(0, 0x20, 0, 0x81)), b"\x63\xc2")
+
 
 class OpenPGPChangeReferenceData(unittest.TestCase):
+    def test_refuses_short_replacements_without_changing_the_pin(self):
+        for mode, original in ((0x81, b"123456"), (0x83, b"12345678")):
+            with self.subTest(mode=mode):
+                applet = OpenPGPApplet()
+                reply = applet.handle(_c(0, 0x24, 0, mode, original + b"1"))
+                self.assertEqual(reply, SW_INCORRECT_PARAMETERS)
+                self.assertEqual(applet.handle(_c(0, 0x20, 0, mode, original)), SW_OK)
+
     def test_user_pin_change_then_new_pin_verifies(self):
         applet = OpenPGPApplet()
         self.assertEqual(
@@ -126,6 +141,7 @@ class OpenPGPFactoryReset(unittest.TestCase):
         self.assertTrue(applet.subkeys["sig"])
 
         self.assertEqual(applet.handle(_c(0x00, 0xE6, 0x00, 0x00)), SW_OK)
+        self.assertEqual(applet.handle(_c(0, 0x47, 0x81, 0, b"\xb6\x00")), b"\x69\x85")
         self.assertEqual(applet.handle(_c(0x00, 0x44, 0x00, 0x00)), SW_OK)
 
         self.assertEqual(applet.subkeys, {})
@@ -307,6 +323,17 @@ class OpenPGPTouchPolicy(unittest.TestCase):
         applet.handle(_c(0x00, 0xDA, 0x00, 0xD6, bytes([0x02, 0x00])))
         applet.reset()
         self.assertEqual(applet.touch_policies["sig"], bytes([0x00, 0x00]))
+
+    def test_fixed_policies_cannot_be_relaxed_without_reset(self):
+        for fixed in (b"\x02\x20", b"\x04\x20"):
+            with self.subTest(policy=fixed):
+                applet = OpenPGPApplet()
+                applet.handle(_c(0, 0x20, 0, 0x83, b"12345678"))
+                self.assertEqual(applet.handle(_c(0, 0xDA, 0, 0xD6, fixed)), SW_OK)
+                self.assertEqual(
+                    applet.handle(_c(0, 0xDA, 0, 0xD6, b"\x00\x20")), b"\x69\x85"
+                )
+                self.assertEqual(applet.touch_policies["sig"], fixed)
 
 
 def _key_import_body(crt_tag: int, scalar: bytes) -> bytes:
@@ -503,12 +530,12 @@ class OpenPGPDecipher(unittest.TestCase):
 
     def test_requires_user_pin(self):
         applet = OpenPGPApplet()
-        private_key = self._import_dec_key(applet)
+        self._import_dec_key(applet)
+        applet.handle(_c(0, 0x20, 0, 0x81, b"123456"))  # signing only
         cipher = self._cipher_do(X25519PrivateKey.generate().public_key())
         self.assertEqual(
             applet.handle(_c(0x00, 0x2A, 0x80, 0x86, cipher))[-2:], b"\x69\x82"
         )
-        del private_key  # unused past the auth check this test actually makes
 
     def test_requires_an_imported_dec_key(self):
         applet = OpenPGPApplet()
