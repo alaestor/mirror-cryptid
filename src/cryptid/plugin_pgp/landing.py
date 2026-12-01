@@ -63,9 +63,16 @@ def resolve_identifier(serial: str) -> str:
 def status(identifier: str) -> dict[str, Any]:
     """`oct status` for one card -- read without a PIN, so `probe` and the read-only half
     of `plan`/`apply` stay touchless."""
-    return json.loads(
+    observed = json.loads(
         tool.oct("--output-format", "json", "status", "--card", identifier)
     )
+    # oct prints lowercase hex; use the same canonical form as sq for comparisons
+    # and records. This does not change which key a fingerprint identifies.
+    for key in {slot for slot, _ in PURPOSE_SLOT.values()}:
+        slot = observed.get(key)
+        if slot is not None and (fingerprint := slot.get("fingerprint")) is not None:
+            slot["fingerprint"] = fingerprint.upper()
+    return observed
 
 
 def check_landing_scope(
@@ -902,7 +909,9 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             if slot.get("fingerprint") != decision["fingerprint"]:
                 raise Refused(
                     f"oct admin import ran, but {decision['identifier']} did not report "
-                    f"the expected {scoped['purpose']} key; nothing was recorded. The slot's key "
+                    f"the expected {scoped['purpose']} key {decision['fingerprint']} "
+                    f"(read back {slot.get('fingerprint') or 'no fingerprint'}); "
+                    "nothing was recorded. The slot's key "
                     "material was already imported onto the device -- this cannot be "
                     "undone by cryptid, only by re-provisioning the slot"
                 )

@@ -153,9 +153,9 @@ def purpose_fingerprint(work: Path, material: Path, purpose: str) -> str:
         if match is None:
             raise Refused(f"sq inspect reported no fingerprint for {material}")
 
-        return match.group(1)
+        return match.group(1).upper()
 
-    return purpose_block(prose, material, purpose).split()[0]
+    return purpose_block(prose, material, purpose).split()[0].upper()
 
 
 def gate(work: Path) -> None:

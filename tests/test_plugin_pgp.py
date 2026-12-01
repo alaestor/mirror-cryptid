@@ -2511,7 +2511,7 @@ class Landing(LandingFixtures, Plugin):
 
     def test_apply_imports_the_named_fingerprint_into_its_own_slot_only(self):
         self.declare_copy_to_card()
-        fingerprint = "AUT0000000000000000000000000000000000DD"
+        fingerprint = "A123456789ABCDEF0123456789ABCDEF0123456D"
         self.seed_credential("alice/card-auth", fingerprint)
 
         secrets, _ = plugins.deliver(
@@ -2520,8 +2520,8 @@ class Landing(LandingFixtures, Plugin):
                 f"pin:{LANDING_DEVICE}.openpgp.user": b"123456",
             }
         )
-        before_touch = {"authentication_key": landing_slot(fingerprint, "On")}
-        after = {"authentication_key": landing_slot(fingerprint, "Off")}
+        before_touch = {"authentication_key": landing_slot(fingerprint.lower(), "On")}
+        after = {"authentication_key": landing_slot(fingerprint.lower(), "Off")}
 
         with (
             self.mock_oct({0: {}, 1: before_touch, 2: before_touch, 3: after}),
