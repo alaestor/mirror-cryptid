@@ -159,6 +159,13 @@ def parser() -> argparse.ArgumentParser:
     conforms.add_argument(
         "fixture", metavar="FIXTURE", type=Path, help="a target/schema fixture, as JSON"
     )
+    conforms.add_argument(
+        "--tier",
+        action="append",
+        choices=(conformance.SIMULATED,),
+        default=[],
+        help="enable simulated hardware checks; only use inside the isolated harness",
+    )
 
     container = commands.add_parser("vault", help="the vault's own lifecycle")
     container.add_argument(
@@ -708,7 +715,7 @@ def main(argv: list[str] | None = None) -> int:
             case "selftest":
                 return selftest.main()
             case "conformance":
-                return conformance.main([str(arguments.fixture)])
+                return conformance.run_fixture(arguments.fixture, tiers=arguments.tier)
             case "vault":
                 if arguments.verb == "status":
                     return run_vault(home, arguments.verb)

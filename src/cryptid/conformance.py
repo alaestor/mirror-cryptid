@@ -3,7 +3,6 @@
 import json
 import hashlib
 import os
-import sys
 import tempfile
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -418,37 +417,13 @@ def load_fixture(
     return target.plugin, target, manifest, secrets, verbs
 
 
-def main(argv: list[str] | None = None) -> int:
-    args = list(argv if argv is not None else sys.argv[1:])
+def run_fixture(path: Path, *, tiers: list[str]) -> int:
     print(
         "Conformance checks wire responses and synthetic app-home read-only behavior. "
         "It does not establish convergence, recovery, cryptographic capability, or physical-token acceptance."
     )
 
-    enabled_tiers = set(tiers_from_env())
-    fixtures: list[str] = []
-    index = 0
-    while index < len(args):
-        if args[index] == "--tier":
-            if index + 1 >= len(args):
-                print(
-                    "usage: cryptid conformance [--tier TIER]... FIXTURE.json",
-                    file=sys.stderr,
-                )
-                return 2
-            enabled_tiers.add(args[index + 1])
-            index += 2
-            continue
-        fixtures.append(args[index])
-        index += 1
-
-    if len(fixtures) != 1:
-        print(
-            "usage: cryptid conformance [--tier TIER]... FIXTURE.json", file=sys.stderr
-        )
-        return 2
-
-    plugin_type, target, manifest, secrets, verbs = load_fixture(Path(fixtures[0]))
+    plugin_type, target, manifest, secrets, verbs = load_fixture(path)
 
     with tempfile.TemporaryDirectory(prefix="cryptid-conformance.") as directory:
         report = run(
@@ -456,7 +431,7 @@ def main(argv: list[str] | None = None) -> int:
             target,
             manifest,
             Path(directory),
-            enabled_tiers=frozenset(enabled_tiers),
+            enabled_tiers=tiers_from_env().union(tiers),
             secrets=secrets,
             verbs=verbs,
         )

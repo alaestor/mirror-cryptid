@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 from pathlib import Path
 
-from cryptid import conformance, plugins
+from cryptid import cli, conformance, plugins
 from cryptid.manifest import Manifest, Target
 
 from fakes import Plugged
@@ -215,9 +215,20 @@ class Run(Plugged):
 
 class Fixture(unittest.TestCase):
     def test_rejects_extra_fixture_arguments(self):
-        with patch.object(conformance, "load_fixture") as load:
-            self.assertEqual(conformance.main(["one.json", "two.json"]), 2)
-            load.assert_not_called()
+        with (
+            patch.object(conformance, "run_fixture") as run,
+            self.assertRaises(SystemExit) as error,
+        ):
+            cli.main(["conformance", "one.json", "two.json"])
+        self.assertEqual(error.exception.code, 2)
+        run.assert_not_called()
+
+    def test_cli_exposes_the_simulated_tier(self):
+        with patch.object(conformance, "run_fixture", return_value=0) as run:
+            self.assertEqual(
+                cli.main(["conformance", "--tier", "simulated", "fixture.json"]), 0
+            )
+        run.assert_called_once_with(Path("fixture.json"), tiers=["simulated"])
 
     def test_load_fixture_reads_a_target_and_schema(self):
         with tempfile.TemporaryDirectory() as directory:
