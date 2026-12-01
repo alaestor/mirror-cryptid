@@ -354,8 +354,7 @@ def _proof(
                         "authenticate",
                         "--cert",
                         material["fingerprint"],
-                        "--userid",
-                        userid,
+                        f"--userid={userid}",
                     )
                 )
             except Refused:

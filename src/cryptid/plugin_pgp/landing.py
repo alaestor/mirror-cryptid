@@ -297,7 +297,7 @@ def generate_command(
         argv.append("--no-aut")
 
     for userid in userids:
-        argv += ["--userid", userid]
+        argv.append(f"--userid={userid}")
 
     argv.append(OCT_ALGORITHMS[algorithm])
 
@@ -347,8 +347,7 @@ def pubkey_command(identifier: str, userid: str) -> list[str]:
         identifier,
         "--user-pin",
         "{user}",
-        "--userid",
-        userid,
+        f"--userid={userid}",
     ]
 
 
@@ -1265,7 +1264,7 @@ def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
         ),
         commands=(
             Command(
-                ("oct", "pubkey", "--card", identifier, "--userid", userids[0])
+                ("oct", "pubkey", "--card", identifier, f"--userid={userids[0]}")
                 if userids
                 else ("oct", "pubkey", "--card", identifier),
                 "prompts for the User PIN",

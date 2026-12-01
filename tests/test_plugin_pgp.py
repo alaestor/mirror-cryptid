@@ -391,12 +391,12 @@ class Apply(Plugin):
         self.assertNotIn(b"PRIVATE KEY", certificate)
 
     def test_the_userids_come_from_the_credentials_own_config(self):
+        userid = "-Operator <offline@example.test>"
+        self.schema["credentials"][TARGET]["config"]["userids"] = [userid]
         self.run_verb("apply")
         observed = self.run_verb("probe")["observed"]["certificate"]
 
-        self.assertEqual(
-            observed["userids"], self.schema["credentials"][TARGET]["config"]["userids"]
-        )
+        self.assertEqual(observed["userids"], [userid])
 
     def test_both_halves_share_a_write_timestamp(self):
         # They are one minting, so they read back as one even though they live in two trees
@@ -2089,7 +2089,7 @@ class Landing(LandingFixtures, Plugin):
         # calls (this landing's purpose is `certification`, i.e. the SIG functional
         # check) after `apply`'s own generate -- read the first call, not the last.
         argv = run_fd_paths.call_args_list[0].args[0]
-        self.assertIn("--userid", argv)
+        self.assertTrue(any(arg.startswith("--userid=") for arg in argv))
         self.assertNotIn("--no-dec", argv)
         self.assertIn("--no-aut", argv)
         run.assert_not_called()

@@ -58,7 +58,7 @@ def mint(
     ]
 
     for identity in identities:
-        generate += ["--userid", identity]
+        generate.append(f"--userid={identity}")
 
     if attributes.get("expiry") is not None:
         generate += ["--expiration", attributes["expiry"]]
