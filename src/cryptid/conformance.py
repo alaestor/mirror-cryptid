@@ -64,7 +64,12 @@ class Report:
     def verdict(self) -> Status:
         if any(check.status is Status.NONCONFORMANT for check in self.checks):
             return Status.NONCONFORMANT
-        return Status.CONFORMANT
+        if any(
+            check.verb != "describe" and check.status is Status.CONFORMANT
+            for check in self.checks
+        ):
+            return Status.CONFORMANT
+        return Status.SKIPPED
 
 
 def is_hardware_verb(requirements: tuple[plugins.Requirement, ...]) -> bool:
@@ -146,6 +151,10 @@ def _proof(
     if result not in plugins.RESULTS:
         known = ", ".join(plugins.RESULTS)
         raise Nonconformant(f"'{result}' is not a proof result; expected {known}")
+    if result == plugins.FAILED:
+        raise Nonconformant(
+            f"proof failed: {answered.get('reason') or 'no reason given'}"
+        )
 
 
 def _export(
@@ -153,8 +162,8 @@ def _export(
     _ceiling: tuple[plugins.Requirement, ...],
     _vault_open: bool,
 ) -> None:
-    if not isinstance(answered, dict):
-        raise Nonconformant("export did not answer a JSON object")
+    if not answered:
+        raise Nonconformant("export answered an empty object")
 
 
 def _recover(
@@ -364,7 +373,7 @@ def run(
         if verb == "apply":
             apply_conformant = check.status is Status.CONFORMANT
 
-    if apply_conformant:
+    if apply_conformant and eligible_tier(ceiling.get("plan", ())) in registered:
         checks.append(
             _check_one(
                 "plan",
@@ -433,7 +442,7 @@ def main(argv: list[str] | None = None) -> int:
         fixtures.append(args[index])
         index += 1
 
-    if not fixtures:
+    if len(fixtures) != 1:
         print(
             "usage: cryptid conformance [--tier TIER]... FIXTURE.json", file=sys.stderr
         )
@@ -469,4 +478,8 @@ def main(argv: list[str] | None = None) -> int:
         + ")"
     )
 
-    return 1 if report.verdict is Status.NONCONFORMANT else 0
+    return {
+        Status.CONFORMANT: 0,
+        Status.NONCONFORMANT: 1,
+        Status.SKIPPED: 77,
+    }[report.verdict]

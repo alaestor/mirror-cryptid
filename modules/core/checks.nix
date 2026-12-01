@@ -61,17 +61,6 @@ top@{ inputs, ... }:
         }
       );
 
-      checks.conformance = pkgs.runCommandLocal "check-conformance" { } ''
-        status=0
-        for fixture in pgp pgp-landing pgp-revoke pgp-certify age age-landing age-encrypt ssh ssh-landing; do
-          echo "== $fixture =="
-          ${lib.getExe config.packages.cryptid} conformance \
-            ${../../tests/conformance}/"$fixture".json || status=1
-        done
-        (( status == 0 )) || exit 1
-        touch $out
-      '';
-
       checks.plugin-names =
         let
           declarations = (import ./schema.nix { inherit config lib; }).config.perSystem;

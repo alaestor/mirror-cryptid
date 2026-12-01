@@ -92,15 +92,14 @@ class Run(Plugged):
 
         report = self.run_report()
 
-        # apply's ceiling now includes 'pin', so it is skipped rather than run at fake
-        # tier, and a skip never turns the aggregate nonconformant.
+        # Every verb's ceiling includes 'pin', so only describe runs at fake tier.
         skipped = [
             check
             for check in report.checks
             if check.verb == "apply" and check.status is conformance.Status.SKIPPED
         ]
         self.assertTrue(skipped)
-        self.assertEqual(report.verdict, conformance.Status.CONFORMANT)
+        self.assertEqual(report.verdict, conformance.Status.SKIPPED)
 
     def test_a_destructive_plan_with_the_vault_shut_is_nonconformant(self):
         self.answers(
@@ -182,6 +181,30 @@ class Run(Plugged):
 
         self.assertEqual(report.verdict, conformance.Status.NONCONFORMANT)
 
+    def test_a_functional_proof_failure_is_not_a_pass(self):
+        self.answers(proof="failed", reason="round trip did not match")
+        report = self.run_report()
+        (failure,) = [check for check in report.checks if check.verb == "proof"]
+        self.assertEqual(failure.status, conformance.Status.NONCONFORMANT)
+        self.assertIn("round trip did not match", failure.detail)
+
+    def test_empty_export_is_nonconformant(self):
+        self.answers(proof="proved")
+        original = plugins.call
+
+        def exchange(verb, *args):
+            return {} if verb == "export" else original(verb, *args)
+
+        with patch.object(plugins, "call", side_effect=exchange):
+            report = self.run_report()
+        self.assertEqual(report.verdict, conformance.Status.NONCONFORMANT)
+        self.assertTrue(
+            any(
+                check.detail == "export answered an empty object"
+                for check in report.checks
+            )
+        )
+
     def test_gibberish_is_nonconformant_not_a_crash(self):
         self.answers(proof="proved", gibberish="probe")
 
@@ -191,6 +214,11 @@ class Run(Plugged):
 
 
 class Fixture(unittest.TestCase):
+    def test_rejects_extra_fixture_arguments(self):
+        with patch.object(conformance, "load_fixture") as load:
+            self.assertEqual(conformance.main(["one.json", "two.json"]), 2)
+            load.assert_not_called()
+
     def test_load_fixture_reads_a_target_and_schema(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "fixture.json"

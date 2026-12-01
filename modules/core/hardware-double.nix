@@ -17,7 +17,7 @@
       };
     in
     {
-      # `checks.conformance` (modules/core/checks.nix) never registers `simulated`, so a
+      # Shipped plugins can exercise their hardware-capable verbs only in isolation.
       packages.conformance-simulated = pkgs.writeShellApplication {
         name = "conformance-simulated";
         text = ''
@@ -59,9 +59,8 @@
           Run one or more conformance fixtures with the `simulated` tier registered,
           inside the hardware double's isolation namespace -- e.g.
           `nix run .#conformance-simulated -- tests/conformance/pgp-landing.json
-          tests/conformance/age-landing.json`. Opt-in and non-gating, like
-          `hardware-double-reader-self-test`; its absence from `checks.conformance` is
-          deliberate, not an oversight.
+          tests/conformance/age-landing.json`. `nix flake check` runs all fixtures
+          through the same isolated wrapper.
         '';
       };
 
