@@ -88,10 +88,8 @@ def declared_exists(
     target: Target, facts: dict, home: Home, schema: dict | None = None
 ) -> list[Finding]:
     """Every declared artifact exists, and the secret half is reported rather than assumed."""
-    if (
-        schema is not None
-        and artifact.generated_landing(schema, target.name) is not None
-    ):
+    landing = artifact.generated_landing(schema or {}, target.name)
+    if landing is not None and target.kind == "credentials":
         # The material was never meant to be here: its generating landing produces
         # the public artifact and is verified in its own right. Probing the
         # credential can only ever report an absence, which is not a finding.
@@ -105,6 +103,21 @@ def declared_exists(
         ]
 
     exists = facts.get("exists")
+    if (
+        landing is not None
+        and target.kind == "artifacts"
+        and target.attributes.get("class") == "public"
+    ):
+        # Verify this side's stored public payload, not just the recipe or a
+        # passive observation of a token that happens to be present.
+        current = generations.current(home.prospective("public", target.type, landing))
+        exists = False
+        try:
+            if current is not None:
+                current.primary(target.attributes.get("payload"))
+                exists = True
+        except Refused:
+            pass
 
     if exists is None:
         if target.kind == "landings":
@@ -178,7 +191,7 @@ def no_secret_outside_the_vault(
         public = home.artifact(
             "public", target.type, box_name(target, schema, "public")
         )
-    except Refused:
+    except (Refused, ValueError):
         return []
 
     leaked = [
@@ -277,7 +290,7 @@ def rotation_overdue(
     target: Target, home: Home, schema: dict | None = None
 ) -> list[Finding]:
     """`rotationCadence`: "`verify` reports on it and stops there."."""
-    if target.kind != "credentials":
+    if target.kind not in ("credentials", "artifacts"):
         return []
 
     cadence = parse_cadence(target.attributes["policy"]["rotationCadence"])
@@ -285,7 +298,12 @@ def rotation_overdue(
         return []
 
     current = None
-    for artifact_class in ("secret", "public"):
+    sides = (
+        (target.attributes["class"],)
+        if target.kind == "artifacts"
+        else ("secret", "public")
+    )
+    for artifact_class in sides:
         try:
             artifact = home.artifact(
                 artifact_class, target.type, box_name(target, schema, artifact_class)

@@ -152,7 +152,10 @@ class Located(unittest.TestCase):
         with self.assertRaises(Refused) as refusal:
             path.locate(self.home, self.manifest, "alice/primary/token1")
 
-        self.assertIn("unknown artifact class 'None'", str(refusal.exception))
+        self.assertIn(
+            "choose an artifact side: 'alice/primary/token1.public'",
+            str(refusal.exception),
+        )
 
     def test_a_pgp_landings_public_side_resolves(self):
         newest = self.build(
@@ -238,7 +241,7 @@ class Located(unittest.TestCase):
                 }
                 schema = Manifest(
                     {
-                        "credentials": {name: {"type": kind}},
+                        "credentials": {name: {"type": kind, "class": "secret"}},
                         "artifacts": {f"{name}.public": declaration},
                         "landings": {
                             landing: {
@@ -253,6 +256,8 @@ class Located(unittest.TestCase):
                 )
                 old = self.build("public", kind, landing, payload, "20250101T000000")
                 newest = self.build("public", kind, landing, payload, "20250601T000000")
+                with self.assertRaisesRegex(Refused, rf"use '{name}\.public'"):
+                    path.locate(self.home, schema, name)
                 self.assertEqual(
                     path.locate(self.home, schema, f"{name}.public").file,
                     newest.path / payload,

@@ -38,12 +38,28 @@ def generations_of(
     target = manifest.resolve(name)
     artifact_class = target.attributes.get("class")
 
+    if target.kind == "landings" and artifact_class is None:
+        selectors = ", ".join(
+            repr(f"{name}.{side}")
+            for side in sorted(target.attributes.get("artifacts", {}))
+        )
+        detail = (
+            f"choose an artifact side: {selectors}"
+            if selectors
+            else "it declares no artifact sides"
+        )
+        raise Refused(f"'{name}' names a landing; {detail}")
+
+    try:
+        owner = artifact.box_name(target, manifest.data)
+    except ValueError as error:
+        public = f"{artifact.credential_name(target.name)}.public"
+        raise Refused(f"{error}; use '{public}' for the public artifact") from error
+
     if artifact_class == "secret" and not home.vault_is_open:
         raise Refused(f"'{target.name}' is secret-class and the vault is not open")
 
-    box = home.prospective(
-        artifact_class, target.type, artifact.box_name(target, manifest.data)
-    )
+    box = home.prospective(artifact_class, target.type, owner)
     found = read(box)
 
     if not found:

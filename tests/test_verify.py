@@ -254,6 +254,41 @@ class DeclaredExistsTriState(unittest.TestCase):
         self.assertEqual([finding.level for finding in findings], [verify.Level.OK])
         self.assertIn("its landing", findings[0].message)
 
+    def test_generated_public_selector_requires_the_stored_payload(self):
+        credential = "alice/card-login"
+        landing = f"{credential}/token"
+        target = manifest.Target(
+            name=f"{credential}.public",
+            kind="artifacts",
+            type="fake",
+            attributes={
+                "credential": credential,
+                "class": "public",
+                "payload": "key.pub",
+            },
+        )
+        schema = {
+            "landings": {
+                landing: {"credential": credential, "recipe": "generate-on-card"}
+            }
+        }
+        box = self.home.prospective("public", "fake", landing)
+        with generations.stage(box) as stage:
+            (stage.path / "landing.json").touch()
+        self.assertEqual(
+            verify.declared_exists(target, {"exists": True}, self.home, schema)[
+                0
+            ].level,
+            verify.Level.PROBLEM,
+        )
+        (stage.generation.path / "key.pub").touch()
+        self.assertEqual(
+            verify.declared_exists(target, {"exists": False}, self.home, schema)[
+                0
+            ].level,
+            verify.Level.OK,
+        )
+
     def test_a_landings_exists_none_does_not_blame_the_vault(self):
         # A landing's `exists: null` has nothing to do with the vault -- the
         # token may simply not be present, or its applet may need a PIN cryptid does not
@@ -438,6 +473,22 @@ class RotationOverdue(unittest.TestCase):
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0].level, verify.Level.WARNING)
         self.assertIn("past its 13mo cadence", findings[0].message)
+
+    def test_past_cadence_still_applies_to_a_side_selector(self):
+        old = (datetime.now(UTC) - timedelta(days=400)).strftime(generations.TIMESTAMP)
+        self.create(old)
+        target = manifest.Target(
+            name="alice/primary.public",
+            kind="artifacts",
+            type="fake",
+            attributes={"class": "public", "policy": {"rotationCadence": "13mo"}},
+        )
+
+        findings = verify.rotation_overdue(target, self.home)
+
+        self.assertEqual(
+            [finding.level for finding in findings], [verify.Level.WARNING]
+        )
 
     def test_invalid_hand_edited_metadata_uses_the_generation_timestamp(self):
         old = (datetime.now(UTC) - timedelta(days=400)).strftime(generations.TIMESTAMP)
