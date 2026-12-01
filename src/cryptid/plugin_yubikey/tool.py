@@ -1,9 +1,9 @@
 """Running `ykman` and `oct`, and nothing else. Every other module reaches them through."""
 
-import os
 import shlex
 import subprocess
 
+from .. import fd_paths
 from .errors import Refused
 
 
@@ -49,34 +49,12 @@ def run_stdin(argv: list[str], lines: list[str]) -> str:
 
 
 def run_fd_paths(argv: list[str], secrets: dict[str, str]) -> str:
-    """Run one invocation whose argv contains a `/proc/self/fd/<n>` placeholder token per
-    entry in `secrets` (keyed by that token, e.g. `"{old}"`) -- `oct`'s own off-argv,
-    off-disk mechanism: each value is written into an anonymous pipe just for this call
-    and handed to the child by descriptor, substituted into the path argument its
-    `--*-pin-old`/`--*-pin-new` flags take. The value never touches a disk."""
-    substituted = list(argv)
-    read_ends: list[int] = []
-
+    """Give oct PINs through anonymous pipes rather than argv or files."""
     try:
-        for token, value in secrets.items():
-            reader, writer = os.pipe()
-            os.write(writer, value.encode())
-            os.close(writer)
-            os.set_inheritable(reader, True)
-            read_ends.append(reader)
-            substituted = [
-                arg.replace(token, f"/proc/self/fd/{reader}") for arg in substituted
-            ]
-
-        try:
-            completed = subprocess.run(
-                substituted, capture_output=True, pass_fds=read_ends
-            )
-        except OSError as error:
-            raise Refused(f"{substituted[0]}: {error}") from error
-    finally:
-        for reader in read_ends:
-            os.close(reader)
+        with fd_paths.substitute(argv, secrets) as (substituted, fds):
+            completed = subprocess.run(substituted, capture_output=True, pass_fds=fds)
+    except OSError as error:
+        raise Refused(f"{argv[0]}: {error}") from error
 
     return _finish(substituted, completed)
 
