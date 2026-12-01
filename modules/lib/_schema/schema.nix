@@ -247,11 +247,13 @@ let
 
   declared = name: isCredentialArtifact name || config.groups ? ${name} || config.outputs ? ${name};
 
-  # An output's edges are its declared inputs; a credential's are whatever its plugin's
+  # Outputs depend on inputs, groups on members, and credentials on plugin references.
   edgesOf =
     name:
     if config.outputs ? ${name} then
       config.outputs.${name}.inputs
+    else if config.groups ? ${name} then
+      map (member: member.name) config.groups.${name}.members
     else if credentialEdges ? ${name} then
       credentialEdges.${name}
     else
@@ -259,9 +261,9 @@ let
 
   producers =
     name:
-    lib.filter (input: config.outputs ? ${input} || credentialEdges ? ${input}) (
-      map (input: if isCredentialArtifact input then credentialOf input else input) (edgesOf name)
-    );
+    lib.filter (
+      input: config.outputs ? ${input} || config.groups ? ${input} || credentialEdges ? ${input}
+    ) (map (input: if isCredentialArtifact input then credentialOf input else input) (edgesOf name));
 
   reachable =
     seen: name:
