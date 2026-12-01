@@ -1,4 +1,5 @@
 {
+  identity-selector-collision = "target selector collision: signers";
   cross-kind-collision = "target selector collision";
   duplicate-provisioning-leading-zero = "duplicate provisioning owners";
   duplicate-provisioning = "duplicate provisioning owners";

@@ -232,6 +232,7 @@ let
   ];
   selectorClaims =
     lib.concatMap (kind: lib.attrNames manifest.${kind}) targetKinds
+    ++ lib.attrNames top.identities
     ++ lib.concatLists (
       lib.mapAttrsToList (
         name: landing: map (side: "${name}.${side}") (lib.attrNames landing.artifacts)
