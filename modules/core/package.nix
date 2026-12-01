@@ -78,6 +78,8 @@ top@{ ... }:
         cryptid.tools = {
           # Native PGP subkey filtering is shared with standalone shell recipes.
           sh = pkgs.bash;
+          bash = pkgs.bash;
+          chmod = pkgs.coreutils;
           ln = pkgs.coreutils;
           mkdir = pkgs.coreutils;
           mktemp = pkgs.coreutils;

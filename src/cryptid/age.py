@@ -6,8 +6,10 @@ import pty
 import shutil
 import subprocess
 import tempfile
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
+from typing import BinaryIO
 
 from .home import Home
 from . import vault_manual
@@ -39,90 +41,148 @@ class AgeTarball(Vault):
         # A process that did not open the vault asks for the passphrase itself, at close.
         self.prompt = prompt
 
-    def run(self, argv: list[str]) -> subprocess.CompletedProcess:
-        """Invoke a pinned tool that has no passphrase to be told."""
-        try:
-            completed = subprocess.run(argv, capture_output=True)
-        except OSError as error:
-            raise VaultError(f"{argv[0]}: {error}") from error
-
-        if completed.returncode != 0:
-            detail = completed.stderr.decode(errors="replace").strip()
-            raise VaultError(f"{argv[0]}: {detail or completed.returncode}")
-
-        return completed
-
-    def age(self, argv: list[str], passphrase: str, prompts: int) -> None:
-        """Invoke `age`, typing the passphrase at a pty rather than putting it in argv."""
+    @contextmanager
+    def age_process(
+        self,
+        argv: list[str],
+        passphrase: str,
+        prompts: int,
+        *,
+        stdout: int = subprocess.DEVNULL,
+        pass_fds: tuple[int, ...] = (),
+    ) -> Iterator[subprocess.Popen[bytes]]:
+        """Type into a private PTY; the archive travels on a separate descriptor."""
         validate_passphrase(passphrase)
+        line = passphrase.encode() + b"\n"
+        if len(line) > 4096:
+            raise VaultError("the age vault passphrase is too long for its terminal")
+        # Diagnostics have a separate anonymous file so they cannot block the data pipe.
+        with tempfile.TemporaryFile() as errors:
+            controlling, terminal = pty.openpty()
+            try:
+                try:
+                    process = subprocess.Popen(
+                        argv,
+                        stdin=terminal,
+                        stdout=stdout,
+                        stderr=errors,
+                        pass_fds=pass_fds,
+                        start_new_session=True,
+                    )
+                finally:
+                    os.close(terminal)
 
-        controlling, terminal = pty.openpty()
+                with process:
+                    try:
+                        data = memoryview(line * prompts)
+                        while data:
+                            written = os.write(controlling, data)
+                            if not written:
+                                raise VaultError("age: could not write to the terminal")
+                            data = data[written:]
+                        yield process
+                    except BaseException:
+                        process.kill()
+                        raise
+            except OSError as error:
+                raise VaultError(f"age: {error}") from error
+            finally:
+                os.close(controlling)
 
-        try:
-            process = subprocess.Popen(
-                argv,
-                stdin=terminal,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.PIPE,
-                start_new_session=True,
-            )
-        except OSError as error:
-            os.close(controlling)
-            raise VaultError(f"{argv[0]}: {error}") from error
-        finally:
-            # The child holds its own copy; keeping ours open would hold the line up.
-            os.close(terminal)
+            errors.seek(0)
+            self.check("age", process.returncode, errors.read())
 
-        try:
-            # Canonical mode queues these whether or not `age` has reached its prompt yet,
-            os.write(controlling, (f"{passphrase}\n" * prompts).encode())
-            _, stderr = process.communicate()
-        finally:
-            os.close(controlling)
-
-        if process.returncode != 0:
+    @staticmethod
+    def check(tool: str, code: int, stderr: bytes) -> None:
+        if code:
             detail = stderr.decode(errors="replace").strip()
-            raise VaultError(f"age: {detail or process.returncode}")
+            raise VaultError(f"{tool}: {detail or code}")
+
+    def age(
+        self,
+        argv: list[str],
+        passphrase: str,
+        prompts: int,
+        *,
+        pass_fds: tuple[int, ...] = (),
+    ) -> None:
+        with self.age_process(argv, passphrase, prompts, pass_fds=pass_fds):
+            pass
+
+    def encrypt(self, source: BinaryIO, destination: Path, passphrase: str) -> None:
+        pipe = source.fileno()
+        self.age(
+            ["age", "--passphrase", "-o", str(destination), f"/proc/self/fd/{pipe}"],
+            passphrase,
+            PROMPTS["encrypt"],
+            pass_fds=(pipe,),
+        )
+
+    def decrypt(
+        self, source: Path, passphrase: str
+    ) -> AbstractContextManager[subprocess.Popen[bytes]]:
+        return self.age_process(
+            ["age", "--decrypt", str(source)],
+            passphrase,
+            PROMPTS["decrypt"],
+            stdout=subprocess.PIPE,
+        )
 
     def work(self) -> tempfile.TemporaryDirectory:
         """Scratch beside the container, so the commit at the end is a rename."""
         return tempfile.TemporaryDirectory(dir=self.home.root, prefix=".vault-work.")
 
     def seal(self, contents: Path, passphrase: str, destination: Path) -> None:
-        """Tar `contents`, encrypt it, and write the result to `destination`."""
+        """Stream the archive straight to encryption, without a plaintext tar file."""
         validate_passphrase(passphrase)
-        with self.work() as directory:
-            work = Path(directory)
-            tarball, sealed = work / "vault.tar", work / "vault.age"
-
-            self.run(["tar", "-cf", str(tarball), "-C", str(contents), "."])
-            self.age(
-                ["age", "--passphrase", "-o", str(sealed), str(tarball)],
-                passphrase,
-                PROMPTS["encrypt"],
-            )
-            self.verify(sealed, passphrase)
-
-            # `destination` is beside `vault/`'s other generations, on the same
-            os.replace(sealed, destination)
+        with tempfile.TemporaryFile() as errors:
+            try:
+                process = subprocess.Popen(
+                    ["tar", "-cf", "-", "-C", str(contents), "."],
+                    stdout=subprocess.PIPE,
+                    stderr=errors,
+                )
+            except OSError as error:
+                raise VaultError(f"tar: {error}") from error
+            with process:
+                assert process.stdout is not None
+                self.encrypt(process.stdout, destination, passphrase)
+            errors.seek(0)
+            self.check("tar", process.returncode, errors.read())
+        self.verify(destination, passphrase)
 
     def verify(self, source: Path, passphrase: str) -> None:
         """Read and authenticate the whole archive without saving any plaintext."""
         self.age(["age", "--decrypt", str(source)], passphrase, PROMPTS["decrypt"])
 
     def unseal(self, source: Path, contents: Path, passphrase: str) -> None:
-        """Decrypt `source` and extract it into `contents`, which must exist."""
-        with self.work() as directory:
-            work = Path(directory)
-            tarball = work / "vault.tar"
+        """Extract into staging; authenticate the whole stream before publication."""
+        with self.decrypt(source, passphrase) as process:
+            assert process.stdout is not None
+            with process.stdout as data:
+                try:
+                    unpack = subprocess.run(
+                        ["tar", "--no-same-owner", "-xpf", "-", "-C", str(contents)],
+                        stdin=data,
+                        capture_output=True,
+                    )
+                except OSError as error:
+                    raise VaultError(f"tar: {error}") from error
+                # tar can stop at its end marker before age has verified its last chunk.
+                while data.read(65536):
+                    pass
+        self.check("tar", unpack.returncode, unpack.stderr)
+        self.restrict(contents)
 
-            self.age(
-                ["age", "--decrypt", "-o", str(tarball), str(source)],
-                passphrase,
-                PROMPTS["decrypt"],
-            )
-            # `-p` because the archive's modes are the point: an unprivileged extract would
-            self.run(["tar", "-xpf", str(tarball), "-C", str(contents)])
+    @staticmethod
+    def restrict(contents: Path) -> None:
+        """Keep extracted content private, even when tar restores permissive modes."""
+        # GNU chmod -R doesn't follow symlinks found during traversal.
+        result = subprocess.run(
+            ["chmod", "-R", "go-rwx", "--", str(contents)], capture_output=True
+        )
+        AgeTarball.check("chmod", result.returncode, result.stderr)
+        contents.chmod(0o700)
 
     def init(self, passphrase: str) -> None:
         if self.generation is not None:
@@ -142,15 +202,15 @@ class AgeTarball(Vault):
         if self.status().is_open:
             raise VaultError("the vault is already open")
 
-        self.home.private.mkdir(mode=0o700)
-
-        try:
-            self.unseal(current.path / self.filename, self.home.private, passphrase)
-        except BaseException:
-            # A wrong passphrase must not leave a `private/` behind that every later
-            # `vault_is_open` check would read as an open vault.
-            shutil.rmtree(self.home.private, ignore_errors=True)
-            raise
+        if self.home.private.exists() or self.home.private.is_symlink():
+            raise VaultError(
+                "private/ already exists; inspect it before opening the vault"
+            )
+        with self.work() as directory:
+            contents = Path(directory) / "private"
+            contents.mkdir(mode=0o700)
+            self.unseal(current.path / self.filename, contents, passphrase)
+            os.replace(contents, self.home.private)
 
         self._passphrase = passphrase
 
@@ -182,12 +242,23 @@ class AgeTarball(Vault):
         # `private/` arrives with the vault and leaves with it, so the directory is the
         is_open = self.home.vault_is_open
         current = self.generation
+        staging = sorted(
+            path
+            for pattern in (".vault-work.*", ".vault-open.*")
+            for path in self.home.root.glob(pattern)
+            if path.is_dir() and not path.is_symlink()
+        )
 
         return Status(
             provider=self.provider,
             is_open=is_open,
             container=current.path / self.filename if current is not None else None,
             private=self.home.private if is_open else None,
+            warnings=tuple(
+                f"warning: vault staging may contain plaintext at {path}; "
+                "inspect after confirming no vault operation is running"
+                for path in staging
+            ),
         )
 
     def rekey(self, passphrase: str, replacement: str) -> None:
@@ -201,12 +272,16 @@ class AgeTarball(Vault):
         if self.status().is_open:
             raise VaultError("close the vault before changing its passphrase")
 
-        with self.work() as directory:
-            contents = Path(directory)
-            self.unseal(current.path / self.filename, contents, passphrase)
-            self.publish(
-                lambda destination: self.seal(contents, replacement, destination)
-            )
+        validate_passphrase(replacement)
+
+        def reseal(destination: Path) -> None:
+            with self.decrypt(current.path / self.filename, passphrase) as process:
+                assert process.stdout is not None
+                with process.stdout as data:
+                    self.encrypt(data, destination, replacement)
+            self.verify(destination, replacement)
+
+        self.publish(reseal)
 
     def recovery(self) -> Recovery:
         """Decrypt, extract, and the reverse. No root, no loop device, no mapper."""
@@ -232,7 +307,7 @@ class AgeTarball(Vault):
                         "Run this block as one command. It asks for the vault passphrase, "
                         "extracts into private staging, then publishes private/. A failure "
                         "retains staging for inspection. Stop other vault users first. "
-                        "Native requirements: age, tar, coreutils, and flock."
+                        "Native requirements: Bash, age, GNU tar, coreutils, and flock."
                     ),
                     commands=(vault_manual.age_open(self.home.root, self.container),),
                 ),

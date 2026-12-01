@@ -2,6 +2,7 @@
 
 import os
 import pty
+import shlex
 import shutil
 import subprocess
 import tempfile
@@ -25,6 +26,7 @@ class Recipes(unittest.TestCase):
         self.bin.mkdir()
         for name in (
             "sh",
+            "bash",
             "age",
             "tar",
             "flock",
@@ -111,15 +113,22 @@ class Recipes(unittest.TestCase):
     def test_age_encryption_verification_and_publication_failures_preserve_plaintext(
         self,
     ):
-        for failing_tool in ("age", "cmp", "mv"):
-            with self.subTest(tool=failing_tool):
+        for failure in ("tar", "encrypt", "verify", "mv"):
+            with self.subTest(failure=failure):
                 backend = self.age_material()
                 backend.open(PASSPHRASE)
                 (self.home.private / "key").write_text("unpublished")
                 old = backend.container
                 before = old.read_bytes()
+                failing_tool = "age" if failure in ("encrypt", "verify") else failure
                 original = (self.bin / failing_tool).resolve()
-                self.fake(failing_tool, "exit 23")
+                if failure == "verify":
+                    self.fake(
+                        "age",
+                        f'test "$1" != --decrypt || exit 23\nexec {shlex.quote(str(original))} "$@"',
+                    )
+                else:
+                    self.fake(failing_tool, "exit 23")
                 try:
                     result = self.execute(backend.recovery().closing[0].commands[0])
                 finally:
@@ -130,8 +139,9 @@ class Recipes(unittest.TestCase):
                 self.assertEqual(old.read_bytes(), before)
                 self.assertEqual((self.home.private / "key").read_text(), "unpublished")
                 self.assertIn(b"working data retained", result[2])
+                self.assertEqual(list(self.home.root.rglob("*.tar")), [])
                 # Keep each injected failure independent of the next copied home.
-                self.home = Home(self.root / ("next-" + failing_tool))
+                self.home = Home(self.root / ("next-" + failure))
                 self.home.create()
 
     def test_age_failed_open_does_not_publish_a_partial_private_tree(self):

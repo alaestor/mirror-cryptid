@@ -42,30 +42,32 @@ printf 'Published %s\\n' "$destination"
 """
 
 
-def command(script: str, root: Path, *arguments: str) -> Command:
-    return Command(
-        ("sh", "-eu", "-c", LOCK + script, "vault-recovery", str(root), *arguments)
-    )
+def command(
+    script: str, root: Path, *arguments: str, pipefail: bool = False
+) -> Command:
+    shell = ("bash", "-euo", "pipefail", "-c") if pipefail else ("sh", "-eu", "-c")
+    return Command((*shell, LOCK + script, "vault-recovery", str(root), *arguments))
 
 
 def age_open(root: Path, container: Path) -> Command:
     return command(
         """\
 test ! -e "$private"
+test ! -L "$private"
 stage=$(mktemp -d "$root/.vault-open.XXXXXX")
 trap 'if [ "$?" -ne 0 ]; then
     printf "Recovery stopped; working data retained at %s\\n" "$stage" >&2
 fi' 0
-age --decrypt -o "$stage/vault.tar" "$2"
 mkdir -m 700 -- "$stage/private"
-tar -xpf "$stage/vault.tar" -C "$stage/private"
+age --decrypt "$2" | tar --ignore-zeros --no-same-owner -xpf - -C "$stage/private"
 chmod -R go-rwx -- "$stage/private"
+chmod 700 -- "$stage/private"
 mv -T -- "$stage/private" "$private"
-rm -f -- "$stage/vault.tar"
 rmdir -- "$stage"
 """,
         root,
         str(container),
+        pipefail=True,
     )
 
 
@@ -78,17 +80,18 @@ test ! -L "$private"
         + STAGE
         + """\
 filename=vault.age
-tar -cf "$stage/vault.tar" -C "$private" .
-age --passphrase -o "$stage/$filename" "$stage/vault.tar"
-age --decrypt -o "$stage/check.tar" "$stage/$filename"
-cmp -- "$stage/vault.tar" "$stage/check.tar"
-rm -f -- "$stage/vault.tar" "$stage/check.tar"
+# Keep age's terminal input separate from the archive pipe.
+exec 3<&0
+tar -cf - -C "$private" . | age --passphrase -o "$stage/$filename" /proc/self/fd/4 4<&0 0<&3
+exec 3<&-
+age --decrypt "$stage/$filename" >/dev/null
 """
         + PUBLISH
         + """\
 rm -rf -- "$private"
 """,
         root,
+        pipefail=True,
     )
 
 

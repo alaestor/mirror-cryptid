@@ -30,6 +30,7 @@ GENERATION = re.compile(r"\d{8}T\d{6}@\d+(\.staging)?")
 # anything that only means something inside cryptid.
 ORDINARY = {
     "age",
+    "bash",
     "cryptsetup",
     "gpg",
     "ls",
@@ -37,6 +38,7 @@ ORDINARY = {
     "mount",
     "mv",
     "rm",
+    "sh",
     "sq",
     "sudo",
     "tar",
@@ -230,7 +232,7 @@ class Runbook(Plugin):
         ]
         for step in steps:
             for command in step.commands:
-                self.assertIn(command.argv[0], ORDINARY | {"sh"}, command.argv)
+                self.assertIn(command.argv[0], ORDINARY, command.argv)
 
     def test_it_never_tells_anyone_to_run_cryptid(self):
         # A recovery document that assumes the thing it is

@@ -87,6 +87,44 @@ class Lifecycle(Backed):
         self.assertEqual(restored.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.home.private.stat().st_mode & 0o777, 0o700)
 
+    def test_open_does_not_restore_world_readable_permissions_from_archive(self):
+        secret = self.with_material()
+        self.home.private.chmod(0o755)
+        secret.parent.chmod(0o755)
+        secret.chmod(0o644)
+        self.vault.close()
+
+        self.vault.open(PASSPHRASE)
+        self.assertEqual(self.home.private.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(secret.parent.stat().st_mode & 0o777, 0o700)
+        self.assertEqual(secret.stat().st_mode & 0o777, 0o600)
+
+    def test_interrupted_extraction_never_exposes_private_as_an_open_vault(self):
+        self.with_material()
+        self.vault.close()
+
+        def interrupt(contents):
+            self.assertEqual((contents / "sub" / "key").read_text(), "material")
+            self.assertFalse(self.vault.status().is_open)
+            self.assertEqual(list(self.home.root.rglob("*.tar")), [])
+            raise vault.VaultError("extraction interrupted")
+
+        with (
+            patch.object(self.vault, "restrict", side_effect=interrupt),
+            self.assertRaisesRegex(vault.VaultError, "extraction interrupted"),
+        ):
+            self.vault.open(PASSPHRASE)
+        self.assertFalse(self.home.private.exists())
+        self.assertEqual(self.vault.status().warnings, ())
+
+    def test_status_warns_about_potential_plaintext_staging_after_a_crash(self):
+        stale = self.home.root / ".vault-work.interrupted"
+        stale.mkdir()
+
+        status = self.vault.status()
+        self.assertFalse(status.is_open)
+        self.assertIn(f"may contain plaintext at {stale}", status.describe())
+
     def test_opening_a_vault_that_does_not_exist_is_refused(self):
         with self.assertRaises(vault.VaultError):
             self.vault.open(PASSPHRASE)
@@ -135,7 +173,7 @@ class Passphrases(Backed):
         self.assertFalse(self.vault.status().is_open)
 
     def test_invalid_passphrases_do_not_create_a_container(self):
-        for invalid in ("", "two\nlines", "erase\x7f", "interrupt\x03"):
+        for invalid in ("", "two\nlines", "erase\x7f", "interrupt\x03", "λ" * 2048):
             with self.subTest(invalid=invalid), self.assertRaises(vault.VaultError):
                 self.vault.init(invalid)
             self.assertEqual(self.vault.generations, [])
@@ -221,9 +259,10 @@ class Interruption(Backed):
         before = previous.read_bytes()
         original = self.vault.age
 
-        def corrupt_encryption(argv, passphrase, prompts):
-            original(argv, passphrase, prompts)
+        def corrupt_encryption(argv, passphrase, prompts, **kwargs):
+            original(argv, passphrase, prompts, **kwargs)
             if "--passphrase" in argv:
+                self.assertEqual(list(self.home.root.rglob("*.tar")), [])
                 sealed = Path(argv[argv.index("-o") + 1])
                 payload = sealed.read_bytes()
                 sealed.write_bytes(payload[:-1] + bytes([payload[-1] ^ 1]))

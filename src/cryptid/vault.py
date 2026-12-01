@@ -209,8 +209,12 @@ class Status:
     private: Path | None = None
     attached: bool = False
     pending: Path | None = None
+    warnings: tuple[str, ...] = ()
 
     def describe(self) -> str:
+        return "\n".join((self._summary(), *self.warnings))
+
+    def _summary(self) -> str:
         if self.is_open:
             return f"{self.provider}: open at {self.private}"
         if self.attached:
