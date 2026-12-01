@@ -99,6 +99,14 @@
               default = null;
               description = "The primary output filename, distinct from bookkeeping.";
             };
+            derived = lib.mkOption {
+              type = lib.types.bool;
+              default = false;
+              description = ''
+                Whether this output can be rebuilt automatically when a declared input
+                changes. Generative work must be explicitly selected.
+              '';
+            };
             config = lib.mkOption {
               type = lib.types.deferredModule;
               default = { };

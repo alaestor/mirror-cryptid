@@ -46,6 +46,7 @@
   recipes.mutually-encryptable = { };
 
   mechanisms.age-encrypt = {
+    derived = true;
     payload = "sealed.age";
     config =
       { lib, ... }:

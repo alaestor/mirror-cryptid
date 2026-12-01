@@ -128,6 +128,7 @@ class Answer:
     target: Target
     requires: tuple[Requirement, ...]
     actions: tuple[Action, ...]
+    deferred: str | None = None
 
     @property
     def commands(self) -> tuple[Command, ...]:
@@ -399,12 +400,23 @@ def ask(
         verb, target, manifest, home, secrets or None, promised, prior_destructive
     )
 
+    deferred = answered.get("deferred")
+    if deferred is not None and (
+        verb != "plan"
+        or not isinstance(deferred, str)
+        or not deferred.strip()
+        or answered.get("actions")
+        or answered.get("requires")
+    ):
+        raise PluginError(f"{verb} {target.name}: invalid deferral")
+
     return Answer(
         target=target,
         requires=tuple(
             Requirement.parse(entry) for entry in answered.get("requires", [])
         ),
         actions=tuple(Action.parse(entry) for entry in answered.get("actions", [])),
+        deferred=deferred,
     )
 
 

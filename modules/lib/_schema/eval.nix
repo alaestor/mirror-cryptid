@@ -382,10 +382,13 @@ let
 
       outputs = lib.mapAttrs (
         name: output:
+        let
+          mechanism = mechanisms.${output.plugin}.${output.mechanism};
+        in
         output
         // {
+          inherit (mechanism) derived payload;
           type = artifactType name;
-          payload = mechanisms.${output.plugin}.${output.mechanism}.payload;
           directory = "${tree output.class}/${artifactType name}";
         }
       ) top.outputs;

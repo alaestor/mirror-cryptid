@@ -138,15 +138,7 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
                     }
                 ],
             }
-        return {
-            "requires": [],
-            "actions": [
-                {
-                    "kind": "derived",
-                    "summary": f"{error}; deferring the merge until every member exists",
-                }
-            ],
-        }
+        return {"deferred": f"{error}; waiting for all members"}
 
     content = merged_text(members, recipients)
 

@@ -113,10 +113,23 @@ def mechanism_plan(request: dict[str, Any]) -> dict[str, Any]:
     sealed_box = _prospective(home, schema, target["name"])
     current = generations.current(sealed_box)
     wanted = _current_inputs(home, schema, config)
+    inputs = (config["material"], config["recipients"])
+    promised = set(request.get("promised", []))
+
+    if wanted is None and home.vault_is_open:
+        missing = [
+            name
+            for name in dict.fromkeys(inputs)
+            if name not in promised
+            and generations.current(_prospective(home, schema, name)) is None
+        ]
+        if missing:
+            return {"deferred": "waiting for " + ", ".join(missing)}
 
     if (
         current is not None
         and wanted is not None
+        and not promised.intersection(inputs)
         and (current.path / SEALED).is_file()
         and _recorded(current) == wanted
     ):
@@ -126,7 +139,7 @@ def mechanism_plan(request: dict[str, Any]) -> dict[str, Any]:
         "requires": proof_requirements(request),
         "actions": [
             {
-                "kind": "generative",
+                "kind": "derived",
                 "summary": (
                     f"seal '{config['material']}' to '{config['recipients']}' as "
                     f"{SEALED}, proved by a decrypt-and-compare before it commits"
@@ -144,18 +157,13 @@ def mechanism_apply(request: dict[str, Any]) -> dict[str, Any]:
     schema = request["schema"]
     home = Home(Path(request["home"]["root"]))
 
-    if not home.vault_is_open:
-        raise Refused("the vault is closed; sealing has nothing to write into")
-
-    material_file, _ = _current_file(home, schema, config["material"])
-    recipients_file, _ = _current_file(home, schema, config["recipients"])
+    sealed_box = _prospective(home, schema, target["name"])
     wanted = _current_inputs(home, schema, config)
-
-    sealed_box = home.artifact(attributes["class"], target["type"], target["name"])
     existing = generations.current(sealed_box)
 
     if (
         existing is not None
+        and wanted is not None
         and (existing.path / SEALED).is_file()
         and _recorded(existing) == wanted
     ):
@@ -164,6 +172,12 @@ def mechanism_apply(request: dict[str, Any]) -> dict[str, Any]:
             "actions": [],
             "summary": f"{target['name']} already seals {wanted['material']}/{wanted['recipients']} as {existing.name}",
         }
+
+    if not home.vault_is_open:
+        raise Refused("the vault is closed; sealing cannot prove the new ciphertext")
+
+    material_file, _ = _current_file(home, schema, config["material"])
+    recipients_file, _ = _current_file(home, schema, config["recipients"])
 
     with generations.stage(sealed_box) as staged:
         sealed = staged.path / SEALED
@@ -183,7 +197,7 @@ def mechanism_apply(request: dict[str, Any]) -> dict[str, Any]:
         "requires": [],
         "actions": [
             {
-                "kind": "generative",
+                "kind": "derived",
                 "summary": (
                     f"sealed '{config['material']}' to '{config['recipients']}' as "
                     f"{committed.name}/{SEALED}, proved by {opened_with}"

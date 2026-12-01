@@ -100,15 +100,15 @@ def _has_device_secret(target: Target, home: Home) -> bool:
 def downstream(
     start: tuple[Target, ...], manifest: Manifest, home: Home
 ) -> tuple[Target, ...]:
-    """The given targets, plus every derived group and PIN file they feed."""
+    """The given targets, plus the derived artifacts they feed."""
     resolved = list(start)
     seen = {target.name for target in resolved}
     available = set().union(*(produced(target, manifest) for target in resolved))
     derived = [
         manifest.resolve(name)
-        for kind in ("groups", "materializations")
-        for name in manifest.data.get(kind, {})
-        if name not in seen
+        for kind in ("groups", "materializations", "outputs")
+        for name, attributes in manifest.data.get(kind, {}).items()
+        if name not in seen and (kind != "outputs" or attributes.get("derived"))
     ]
     changed = True
 
@@ -119,11 +119,12 @@ def downstream(
             if target.name in seen:
                 continue
 
-            inputs = (
-                {member["name"] for member in target.attributes["members"]}
-                if target.kind == "groups"
-                else dependencies(target, manifest)
-            )
+            if target.kind == "groups":
+                inputs = {member["name"] for member in target.attributes["members"]}
+            elif target.kind == "outputs":
+                inputs = set(target.attributes["inputs"])
+            else:
+                inputs = dependencies(target, manifest)
             if not inputs & available:
                 continue
             if target.kind == "materializations" and home.vault_is_open:

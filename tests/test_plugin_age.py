@@ -31,7 +31,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import cryptid
-from cryptid import generations, manifest, plugin_age, plugins
+from cryptid import cli, generations, manifest, plugin_age, plugins
 from cryptid.home import Home
 from cryptid.plugin_age import tool
 from cryptid.plugin_age.errors import Refused
@@ -986,6 +986,8 @@ def mechanism_schema() -> dict:
                 "mechanism": "age-encrypt",
                 "plugin": "age",
                 "type": "age",
+                "derived": True,
+                "inputs": ["alice/primary.private", "recipients"],
                 "class": "secret",
                 "config": {
                     "material": "alice/primary.private",
@@ -1019,16 +1021,16 @@ class Mechanism(Plugin):
     def material_bytes(self):
         return (self.material().path / plugin_age.constants.IDENTITY).read_bytes()
 
-    def test_plan_before_anything_is_sealed_is_generative_and_needs_the_vault(self):
+    def test_plan_before_anything_is_sealed_is_derived_and_needs_the_vault(self):
         planned = self.run_verb("plan", "sealed")
 
         self.assertEqual(planned["requires"], ["vault-unlocked"])
-        self.assertEqual(planned["actions"][0]["kind"], "generative")
+        self.assertEqual(planned["actions"][0]["kind"], "derived")
 
     def test_apply_seals_material_to_recipients_and_it_decrypts_back(self):
         applied = self.run_verb("apply", "sealed")
 
-        self.assertEqual(applied["actions"][0]["kind"], "generative")
+        self.assertEqual(applied["actions"][0]["kind"], "derived")
         blob = self.sealed().path / plugin_age.constants.SEALED
         self.assertTrue(blob.is_file())
 
@@ -1050,7 +1052,7 @@ class Mechanism(Plugin):
 
         applied = self.run_verb("apply", "sealed")
 
-        self.assertEqual(applied["actions"][0]["kind"], "generative")
+        self.assertEqual(applied["actions"][0]["kind"], "derived")
         self.assertEqual(self.run_verb("proof", "sealed")["result"], "proved")
 
     def test_apply_records_the_input_generations_it_sealed(self):
@@ -1104,7 +1106,7 @@ class Mechanism(Plugin):
 
     def test_a_re_apply_with_no_change_commits_nothing(self):
         first = self.run_verb("apply", "sealed")
-        self.assertEqual(first["actions"][0]["kind"], "generative")
+        self.assertEqual(first["actions"][0]["kind"], "derived")
         before = self.sealed().name
 
         second = self.run_verb("apply", "sealed")
@@ -1116,6 +1118,83 @@ class Mechanism(Plugin):
         answered = self.run_verb("probe", "sealed")
 
         self.assertEqual(answered["facts"]["exists"], False)
+
+    def test_plan_budgets_resealing_before_scheduled_material_changes(self):
+        self.run_verb("apply", "sealed")
+        unchanged = self.run_verb("plan", "sealed")
+        self.assertEqual(unchanged["actions"], [])
+
+        request = self.request("plan", "sealed")
+        request["promised"] = ["alice/primary.private"]
+        planned = plugin_age.verbs.plan(request)
+        self.assertEqual(planned["actions"][0]["kind"], "derived")
+        self.assertEqual(planned["requires"], ["vault-unlocked"])
+
+    def test_apply_refuses_an_explicit_output_without_its_inputs(self):
+        self.on_path()
+        self.schema["credentials"]["alice/missing"] = credential()
+        output = self.schema["outputs"]["sealed"]
+        output["config"]["recipients"] = "alice/missing.public"
+        output["inputs"] = ["alice/primary.private", "alice/missing.public"]
+        with (
+            patch("cryptid.cli.Manifest.read", return_value=self.manifest),
+            patch("cryptid.cli.open_vault"),
+            patch("cryptid.cli.vault.validate_lineage"),
+            redirect_stdout(io.StringIO()),
+        ):
+            with self.assertRaisesRegex(
+                cli.Refused, "waiting for alice/missing.public"
+            ):
+                cli.run_apply(self.home, ["sealed"], assume_yes=True)
+        self.assertIsNone(self.sealed())
+
+    def test_apply_reseals_after_recipients_are_complete(self):
+        self.on_path()
+        self.run_verb("apply", "sealed")
+        first = self.sealed()
+        for name in ("alice/second", "alice/third"):
+            self.schema["credentials"][name] = credential()
+            self.schema["groups"]["recipients"]["members"].append(
+                {"name": f"{name}.public"}
+            )
+
+        def run(command, name, **kwargs):
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(command(self.home, [name], **kwargs), 0)
+            return output.getvalue()
+
+        with (
+            patch("cryptid.cli.Manifest.read", return_value=self.manifest),
+            patch("cryptid.cli.open_vault") as vault,
+            patch("cryptid.cli.vault.validate_lineage"),
+            patch("cryptid.cli.refresh"),
+        ):
+            vault.return_value.status.return_value.is_open = True
+            deferred = run(cli.run_apply, "alice/second", assume_yes=True)
+            self.assertIn("DEFER sealed: waiting for recipients", deferred)
+            self.assertEqual(self.sealed(), first)
+
+            planned = run(cli.run_plan, "alice/third")
+            self.assertIn("DERIVE sealed: seal", planned)
+            run(cli.run_apply, "alice/third", assume_yes=True)
+            rebuilt = self.sealed()
+            self.assertEqual(rebuilt.number, first.number + 1)
+
+            recipient = generations.current(
+                self.home.artifact("secret", "age", "alice/third")
+            )
+            opened = tool.run(
+                [
+                    "age",
+                    "-d",
+                    "-i",
+                    str(recipient.path / plugin_age.constants.IDENTITY),
+                    str(rebuilt.path / plugin_age.constants.SEALED),
+                ]
+            )
+            self.assertEqual(opened, self.material_bytes())
+            run(cli.run_apply, "alice/third", assume_yes=True)
+            self.assertEqual(self.sealed(), rebuilt)
 
     def test_probe_after_sealing_reports_currency(self):
         self.run_verb("apply", "sealed")
@@ -1278,7 +1357,7 @@ class Mechanism(Plugin):
         applied = plugins.ask("apply", target, self.manifest, self.home)
 
         self.assertTrue((self.sealed().path / plugin_age.constants.SEALED).is_file())
-        self.assertTrue(applied.is_generative)
+        self.assertEqual(applied.actions[0].kind, "derived")
 
 
 class Tool(unittest.TestCase):

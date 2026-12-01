@@ -303,6 +303,8 @@ def report(
     threatened = endangerment(answers, manifest, home)
 
     for answer in answers:
+        if answer.deferred:
+            print(f"DEFER {answer.target.name}: {answer.deferred}")
         for action in answer.actions:
             mark = "CREATE" if action.kind == GENERATIVE else "DERIVE"
             mark = "MUTATE" if action.destructive else mark
@@ -336,16 +338,29 @@ def planned(
     answers: list[plugins.Answer] = []
     promised: set[str] = set()
     prior_destructive: set[str] = set()
+    deferred: set[str] = set()
     for target in targets:
-        answer = plugins.ask(
-            "plan",
-            target,
-            manifest,
-            home,
-            promised=tuple(sorted(promised)),
-            prior_destructive=tuple(sorted(prior_destructive)),
+        waiting = (
+            cascade.dependencies(target, manifest) & deferred
+            if target.kind == "outputs" and target.attributes.get("derived")
+            else set()
         )
+        if waiting:
+            answer = plugins.Answer(
+                target, (), (), deferred="waiting for " + ", ".join(sorted(waiting))
+            )
+        else:
+            answer = plugins.ask(
+                "plan",
+                target,
+                manifest,
+                home,
+                promised=tuple(sorted(promised)),
+                prior_destructive=tuple(sorted(prior_destructive)),
+            )
         answers.append(answer)
+        if answer.deferred:
+            deferred.add(target.name)
         if answer.is_destructive:
             prior_destructive.add(target.name)
         if answer.actions:
@@ -466,6 +481,14 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
 
     # `plan` first, always: it is the verb that cannot mutate, and its answer is where the
     answers = planned(resolved, manifest, home)
+    named = {target.name for target in start}
+    for answer in answers:
+        if (
+            answer.deferred
+            and answer.target.kind == "outputs"
+            and answer.target.name in named
+        ):
+            raise Refused(f"{answer.target.name}: {answer.deferred}")
     budget = session.Budget.of(answers)
     interaction = session.Session(
         home, container, manifest, interactive=sys.stdin.isatty()
@@ -474,6 +497,7 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
 
     completed: list[str] = []
     report(answers, budget, manifest, home)
+    answers = [answer for answer in answers if not answer.deferred]
 
     interaction.preflight(budget)
 

@@ -59,7 +59,9 @@ class Scheduling(unittest.TestCase):
             ["z-primary/token", "a-child/token"],
         )
 
-    def test_public_artifact_cascades_to_derived_group_but_not_generative_output(self):
+    def test_cascade_follows_groups_and_derived_outputs_but_not_generative_outputs(
+        self,
+    ):
         manifest = Manifest(
             {
                 "credentials": {"alice/key": {"type": "age", "config": {}}},
@@ -73,9 +75,21 @@ class Scheduling(unittest.TestCase):
                     "sealed": {
                         "type": "age",
                         "plugin": "age",
+                        "derived": True,
                         "inputs": ["recipients"],
-                        "config": {"recipients": "recipients"},
-                    }
+                    },
+                    "outer": {
+                        "type": "age",
+                        "plugin": "age",
+                        "derived": True,
+                        "inputs": ["sealed"],
+                    },
+                    "revoked": {
+                        "type": "pgp",
+                        "plugin": "pgp",
+                        "derived": False,
+                        "inputs": ["alice/key.private"],
+                    },
                 },
             }
         )
@@ -85,7 +99,8 @@ class Scheduling(unittest.TestCase):
         )
 
         self.assertEqual(
-            [target.name for target in resolved], ["alice/key", "recipients"]
+            [target.name for target in resolved],
+            ["alice/key", "recipients", "sealed", "outer"],
         )
 
     def test_a_card_generated_public_artifact_cascades_from_its_landing(self):

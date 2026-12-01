@@ -20,6 +20,11 @@ producers only when preparing replacement PINs.
 Apply never unlocks the vault. Open it explicitly before applying vault-dependent
 changes, even when using `--yes`. Public-only changes can run with the vault closed.
 
+`plan` and `apply` include downstream derived artifacts, including `age-encrypt`
+outputs. Resealing waits for its inputs and proves the new ciphertext before storing
+it. It does not export or deploy the result. OpenPGP certification and revocation
+still require explicitly naming their outputs.
+
 `proof TARGET` tests a declared joint operation, such as encrypting to every member of a group. `verify` and `proof` take no target to mean every name the schema declares; `plan` and `apply` always require an explicit list. `explain TARGET` prints the declared rule, inputs, outputs, and commands. `path TARGET` prints an applied artifact's current path. `path` never copies or deploys it.
 
 ## Native recipes and proof results

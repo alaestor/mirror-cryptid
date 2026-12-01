@@ -53,6 +53,16 @@ let
     plugins = testPlugins;
     inherit backends;
   };
+  outputs =
+    (evalSchema {
+      file = ./valid/full.nix;
+      plugins = testPlugins;
+      inherit backends;
+    }).outputs;
+
+  outputFailures =
+    lib.optional (!outputs.sealed-revocation.derived) "age-encrypt is not marked derived"
+    ++ lib.optional outputs.revoked-primary.derived "OpenPGP revocation is marked derived";
 
   originFailures =
     let
@@ -84,7 +94,7 @@ let
       !(pivImported.artifacts ? "alice/piv-sign.private")
     ) "PIV-imported credential lacks a vault private artifact";
 
-  failures = wronglyRefused ++ wronglyAccepted ++ originFailures;
+  failures = wronglyRefused ++ wronglyAccepted ++ originFailures ++ outputFailures;
 in
 if failures == [ ] then
   "${toString (lib.length accepted)} accepted, ${toString (lib.length refused)} refused"
