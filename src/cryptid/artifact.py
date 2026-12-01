@@ -19,8 +19,7 @@ def promised_side(promised: Collection[str], selector: str, side: str) -> bool:
 
 
 def generated_landing(schema: dict[str, Any], credential: str) -> str | None:
-    """Return the unique landing that mints ``credential``, if one is declared."""
-    credential = credential_name(credential)
+    """Return the unique landing that mints the named credential (not a selector)."""
     producers = [
         name
         for name, landing in schema.get("landings", {}).items()
@@ -31,8 +30,7 @@ def generated_landing(schema: dict[str, Any], credential: str) -> str | None:
 
 
 def credential_artifact_name(schema: dict[str, Any], credential: str, side: str) -> str:
-    """Return the declaration whose recipe produces one credential side."""
-    credential = credential_name(credential)
+    """Return the producer of one side of an already resolved credential name."""
     landing = generated_landing(schema, credential)
     if landing:
         if side in schema["landings"][landing].get("artifacts", {}):
@@ -50,8 +48,9 @@ def box_name(
     if target.kind == "deviceSecrets":
         return f"{target.attributes['device']}/{target.attributes['applet']}"
     if target.kind in ("artifacts", "credentials"):
-        credential = target.attributes.get("credential", target.name)
         return credential_artifact_name(
-            schema or {}, credential, side or target.attributes.get("class", "public")
+            schema or {},
+            target.dispatch_identity[1],
+            side or target.attributes.get("class", "public"),
         )
     return target.name

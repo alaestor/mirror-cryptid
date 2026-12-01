@@ -95,8 +95,11 @@ def check_landing_scope(
     purpose = credential["purpose"]
 
     if recipe == GENERATE_ON_CARD:
-        primary = artifact.credential_name(
-            credential["config"].get("certifiedBy") or attributes["credential"]
+        certified_by = credential["config"].get("certifiedBy")
+        primary = (
+            artifact.credential_name(certified_by)
+            if certified_by
+            else attributes["credential"]
         )
         if primary not in schema["credentials"]:
             raise Refused(f"'{target['name']}' names an undeclared primary '{primary}'")

@@ -23,11 +23,8 @@ def input_path(request: dict, name: str, filename: str) -> Path:
     schema, home = request["schema"], home_of(request)
     resolved = Manifest(schema).resolve(name)
     attrs = resolved.attributes
-    side = attrs.get("class", "public")
-    owner = name
-    if artifact.credential_name(name) in schema.get("credentials", {}):
-        side = "secret" if name.endswith(".private") else "public"
-        owner = artifact.credential_artifact_name(schema, name, side)
+    side = "public" if resolved.kind == "credentials" else attrs.get("class", "public")
+    owner = artifact.box_name(resolved, schema, side)
     box = home.prospective(side, resolved.type, owner)
     current = (
         generations.current(box) if side != "secret" or home.vault_is_open else None

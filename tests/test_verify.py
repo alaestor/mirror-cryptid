@@ -479,7 +479,11 @@ class RotationOverdue(unittest.TestCase):
             name="alice/primary.public",
             kind="artifacts",
             type="fake",
-            attributes={"class": "public", "policy": {"rotationCadence": "13mo"}},
+            attributes={
+                "credential": "alice/primary",
+                "class": "public",
+                "policy": {"rotationCadence": "13mo"},
+            },
         )
 
         findings = verify.rotation_overdue(target, self.home)

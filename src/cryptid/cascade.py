@@ -11,10 +11,14 @@ def _producer(name: str, manifest: Manifest) -> set[str]:
         "outputs", {}
     ):
         return {name}
-    landing = artifact.generated_landing(manifest.data, name)
+    credential = (
+        name
+        if name in manifest.data.get("credentials", {})
+        else artifact.credential_name(name)
+    )
+    landing = artifact.generated_landing(manifest.data, credential)
     if landing:
         return {landing}
-    credential = artifact.credential_name(name)
     # An operator may select either the recipe or a side-qualified artifact. Both
     # dispatch the same mint, so whichever is in this batch must precede its consumer.
     return {credential, f"{credential}.private", f"{credential}.public"}

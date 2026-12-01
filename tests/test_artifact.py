@@ -14,6 +14,16 @@ class CredentialArtifactName(unittest.TestCase):
             credential_artifact_name(schema, "alice/key", "public"), "alice/key"
         )
 
+    def test_a_resolved_credential_name_keeps_its_literal_suffix(self):
+        name = "alice/key.public"
+        schema = {"credentials": {name: {"type": "age"}}}
+
+        self.assertEqual(credential_artifact_name(schema, name, "public"), name)
+        self.assertEqual(
+            mechanism._prospective(Home(Path("/unused")), schema, f"{name}.public"),
+            Path(f"/unused/public/age/{name}"),
+        )
+
     def test_hardware_credential_artifacts_are_owned_by_its_landing(self):
         schema = {
             "credentials": {"alice/key": {"policy": {"maxExposure": "hardware"}}},

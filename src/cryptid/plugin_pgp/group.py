@@ -37,7 +37,9 @@ def group_certificates(
     certificates = []
 
     for member in members:
-        producer = artifact.credential_artifact_name(schema or {}, member, "public")
+        producer = artifact.credential_artifact_name(
+            schema or {}, artifact.credential_name(member), "public"
+        )
         public = generations.current(scope.public_artifact(home, producer))
 
         if public is None:

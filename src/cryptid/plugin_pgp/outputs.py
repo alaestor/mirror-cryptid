@@ -53,7 +53,9 @@ def current_certificate(
 ) -> Path:
     """`name`'s current public certificate -- touchless, reads only what a shut vault
     already exposes."""
-    producer = artifact.credential_artifact_name(schema or {}, name, "public")
+    producer = artifact.credential_artifact_name(
+        schema or {}, artifact.credential_name(name), "public"
+    )
     current = generations.current(scope.public_artifact(home, producer))
 
     if current is None or not (current.path / CERT).is_file():
@@ -66,7 +68,9 @@ def current_public_generation(
     home: Home, name: str, *, schema: dict[str, Any] | None = None
 ) -> str | None:
     """The generation `name`'s certificate is currently at, or `None` for none."""
-    producer = artifact.credential_artifact_name(schema or {}, name, "public")
+    producer = artifact.credential_artifact_name(
+        schema or {}, artifact.credential_name(name), "public"
+    )
     return _current_generation(home, "public", producer)
 
 

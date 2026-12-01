@@ -36,7 +36,9 @@ def group_recipients(
     recipients = []
 
     for member in members:
-        producer = artifact.credential_artifact_name(schema or {}, member, "public")
+        producer = artifact.credential_artifact_name(
+            schema or {}, artifact.credential_name(member), "public"
+        )
         public = generations.current(scope.public_artifact(home, producer))
 
         if public is None:
@@ -78,7 +80,7 @@ def proof_landings(request: dict[str, Any]) -> dict[str, dict[str, Any]]:
     schema = request["schema"]
     result = {}
     for member in member_names(request["target"]["attributes"]["members"]):
-        producer = artifact.generated_landing(schema, member)
+        producer = artifact.generated_landing(schema, artifact.credential_name(member))
         if producer and schema["landings"][producer].get("device"):
             result[member] = landing.check_landing_scope(
                 {"name": producer, "attributes": schema["landings"][producer]}, schema
@@ -217,7 +219,7 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
         if gated:
             producers = {
                 member: artifact.credential_artifact_name(
-                    request["schema"], member, "secret"
+                    request["schema"], artifact.credential_name(member), "secret"
                 )
                 for member in members
             }
@@ -329,7 +331,9 @@ def group_proof(request: dict[str, Any]) -> dict[str, Any]:
     output = current.path / attributes["output"]
     members = member_names(attributes["members"])
     producers = {
-        member: artifact.credential_artifact_name(request["schema"], member, "secret")
+        member: artifact.credential_artifact_name(
+            request["schema"], artifact.credential_name(member), "secret"
+        )
         for member in members
     }
     proved, reason = roundtrip.round_trip_group(

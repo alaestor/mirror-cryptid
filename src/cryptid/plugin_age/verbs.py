@@ -361,7 +361,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         return mechanism.mechanism_probe(request)
 
     home = Home(Path(request["home"]["root"]))
-    name = artifact.credential_name(target["name"])
+    name = target["name"]
     producer = artifact.generated_landing(request.get("schema", {}), name)
     public = generations.current(scope.public_artifact(home, producer or name))
 
@@ -503,7 +503,7 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     if target["kind"] == "outputs":
         return mechanism.mechanism_recover(request)
 
-    name = artifact.credential_name(target["name"])
+    name = target["name"]
     home = Home(Path(request["home"]["root"]))
 
     if producer := artifact.generated_landing(request.get("schema", {}), name):

@@ -53,7 +53,7 @@ def generations_of(
     try:
         owner = artifact.box_name(target, manifest.data)
     except ValueError as error:
-        public = f"{artifact.credential_name(target.name)}.public"
+        public = f"{target.dispatch_identity[1]}.public"
         raise Refused(f"{error}; use '{public}' for the public artifact") from error
 
     if artifact_class == "secret" and not home.vault_is_open:

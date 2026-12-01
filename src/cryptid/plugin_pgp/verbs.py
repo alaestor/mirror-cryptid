@@ -527,7 +527,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         return mechanism.mechanism_probe(request)
 
     home = Home(Path(request["home"]["root"]))
-    name = artifact.credential_name(target["name"])
+    name = target["name"]
     producer = artifact.generated_landing(request.get("schema", {}), name)
     public = generations.current(scope.public_artifact(home, producer or name))
 
@@ -595,7 +595,7 @@ def sole_certifier(
     target: dict[str, Any], schema: dict[str, Any]
 ) -> list[dict[str, str]]:
     """A `hardware`-exposure certification primary landed on one token only."""
-    name = artifact.credential_name(target["name"])
+    name = target["name"]
     if artifact.generated_landing(schema, name) is None:
         return []
 
@@ -783,7 +783,7 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     if target["kind"] == "outputs":
         return mechanism.mechanism_recover(request)
 
-    name = artifact.credential_name(target["name"])
+    name = target["name"]
     home = Home(Path(request["home"]["root"]))
 
     if producer := artifact.generated_landing(request.get("schema", {}), name):

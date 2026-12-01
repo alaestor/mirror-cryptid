@@ -88,7 +88,11 @@ def declared_exists(
     target: Target, facts: dict, home: Home, schema: dict | None = None
 ) -> list[Finding]:
     """Every declared artifact exists, and the secret half is reported rather than assumed."""
-    landing = artifact.generated_landing(schema or {}, target.name)
+    landing = (
+        artifact.generated_landing(schema or {}, target.dispatch_identity[1])
+        if target.kind in ("credentials", "artifacts")
+        else None
+    )
     exists = facts.get("exists")
     if (
         landing is not None
