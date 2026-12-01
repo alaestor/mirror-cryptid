@@ -1871,11 +1871,8 @@ class Landing(unittest.TestCase):
         with generations.stage(self.home.vault_directory) as staged:
             (staged.path / container.filename).write_text("synthetic vault")
         vault.record_lineage(self.home, container)
-        # A changed role set requires reset, despite an existing landing record.
-        with generations.stage(
-            self.home.artifact("secret", "yubikey", f"{LANDING_DEVICE}/piv")
-        ) as staged:
-            (staged.path / roles.FILE).write_text(roles.render({"pin": "654321"}))
+        # A retained landing may predate provisioning this applet in this vault.
+        # First provisioning still discloses the reset and must regenerate the landing.
         occupied = True
 
         def reset():
