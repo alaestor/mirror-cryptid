@@ -35,6 +35,7 @@
   group-output-dot = "output";
   devices-unselected-pin-producer = "names no producer";
   group-dangling-member = "must name declared credential artifacts";
+  empty-group = "group 'empty' must name at least one member";
   group-exposure-policy = "allows at most";
   group-incompatible-algorithms = "does not publish";
   pgp-group-mutually-encryptable = "does not publish";

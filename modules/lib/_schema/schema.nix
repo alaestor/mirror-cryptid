@@ -3,6 +3,7 @@
   lib,
   config,
   credentials,
+  credentialOf,
   vaultProviders,
   credentialEdges,
   recipes,
@@ -174,14 +175,6 @@ let
     ) config.devices
   );
 
-  credentialOf =
-    name:
-    let
-      public = lib.removeSuffix ".public" name;
-      private = lib.removeSuffix ".private" name;
-    in
-    if credentials ? ${public} then public else private;
-
   generatedOnCard =
     credential:
     lib.any (landing: landing.recipe == "generate-on-card") (
@@ -309,6 +302,10 @@ let
   groupAssertions = lib.concatLists (
     lib.mapAttrsToList (name: group: [
       {
+        assertion = group.members != [ ];
+        message = "group '${name}' must name at least one member";
+      }
+      {
         assertion = lib.all (member: isCredentialArtifact member.name) group.members;
         message = "group '${name}' must name declared credential artifacts: ${
           toString (
@@ -355,6 +352,10 @@ let
       {
         assertion = mechanismOwner output.mechanism != null;
         message = "output '${name}' selects mechanism '${output.mechanism}', which no installed plugin publishes";
+      }
+      {
+        assertion = output.inputs != [ ];
+        message = "output '${name}' must name at least one input";
       }
       {
         assertion = lib.all declared output.inputs;

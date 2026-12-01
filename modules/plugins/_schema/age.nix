@@ -147,6 +147,7 @@
       lib,
       config,
       credentials,
+      credentialOf,
       ...
     }:
     {
@@ -155,18 +156,10 @@
           lib.mapAttrsToList (
             name: group:
             let
-              members = lib.filter (
-                member: credentials ? ${lib.removeSuffix ".public" (lib.removeSuffix ".private" member.name)}
-              ) group.members;
-              ageMembers = lib.all (
-                member:
-                credentials.${lib.removeSuffix ".public" (lib.removeSuffix ".private" member.name)}.type == "age"
-              ) members;
+              members = lib.filter (member: credentials ? ${credentialOf member.name}) group.members;
+              ageMembers = lib.all (member: credentials.${credentialOf member.name}.type == "age") members;
               algorithms = lib.unique (
-                map (
-                  member:
-                  credentials.${lib.removeSuffix ".public" (lib.removeSuffix ".private" member.name)}.config.algorithm
-                ) members
+                map (member: credentials.${credentialOf member.name}.config.algorithm) members
               );
             in
             [
@@ -193,9 +186,7 @@
                 if config.groups ? ${recipientsName} then
                   lib.any (
                     member:
-                    (credentials.${lib.removeSuffix ".public" (lib.removeSuffix ".private" member.name)}.policy.maxExposure
-                    or "host-resident"
-                    ) != "host-resident"
+                    (credentials.${credentialOf member.name}.policy.maxExposure or "host-resident") != "host-resident"
                   ) config.groups.${recipientsName}.members
                 else if credentials ? ${recipientCredential} then
                   credentials.${recipientCredential}.policy.maxExposure != "host-resident"

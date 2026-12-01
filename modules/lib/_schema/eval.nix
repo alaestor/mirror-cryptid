@@ -17,6 +17,12 @@ let
     }).config;
 
   tree = class: if class == "secret" then "private" else "public";
+  credentialOf =
+    name:
+    if lib.hasSuffix ".private" name then
+      lib.removeSuffix ".private" name
+    else
+      lib.removeSuffix ".public" name;
 in
 { file }:
 let
@@ -119,6 +125,7 @@ let
       specialArgs = {
         inherit
           credentials
+          credentialOf
           vaultProviders
           credentialEdges
           recipes
@@ -306,8 +313,8 @@ let
   # An artifact's directory is cryptid's to decide, so it is derived rather than
   artifactType =
     name:
-    if credentials ? ${lib.removeSuffix ".public" (lib.removeSuffix ".private" name)} then
-      credentials.${lib.removeSuffix ".public" (lib.removeSuffix ".private" name)}.type
+    if credentials ? ${credentialOf name} then
+      credentials.${credentialOf name}.type
     else if top.groups ? ${name} then
       artifactType (lib.head top.groups.${name}.members).name
     else
