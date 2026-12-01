@@ -287,20 +287,8 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 def _stage_public_certificate(
     work: Path, candidate: Path, destination: Path
 ) -> dict[str, Any]:
-    # Do not let a bad export put secret packets in even an unpublished public
-    # directory. Armor alone is a label, not evidence that the packets are public.
-    data = candidate.read_bytes()
-    if not data.startswith(b"-----BEGIN PGP PUBLIC KEY BLOCK-----"):
-        raise Refused("the extracted certificate is not an armored public key")
-    packets = tool.sq(work, "packet", "dump", str(candidate))
-    if any(
-        line.startswith(("Secret-Key Packet", "Secret-Subkey Packet"))
-        for line in packets.splitlines()
-    ):
-        raise Refused("the extracted certificate still carries the secret key")
-    observed = scope.inspect(work, candidate)
-    destination.write_bytes(data)
-    return observed
+    tool.run(mint.publish_public(work, candidate, destination))
+    return scope.inspect(work, candidate)
 
 
 def _recover_certificate(
@@ -324,7 +312,7 @@ def _recover_certificate(
         with generations.stage(
             public, written=orphan.written, operation=orphan.metadata().operation
         ) as staged_public:
-            certificate = work / CERT
+            certificate = tool_home / CERT
             tool.run(mint.strip_secret(tool_home, key, certificate))
             observed = _stage_public_certificate(
                 tool_home, certificate, staged_public.path / CERT
@@ -401,7 +389,7 @@ def _apply_primary(
             ) as staged_public,
         ):
             key = staged_secret.path / KEY
-            certificate = work / CERT
+            certificate = tool_home / CERT
 
             for argv in mint.mint(
                 tool_home,
@@ -493,7 +481,7 @@ def _apply_subkey(
             ) as staged_public,
         ):
             key = staged_secret.path / KEY
-            certificate = work / CERT
+            certificate = tool_home / CERT
 
             for argv in mint.mint_subkey(
                 tool_home, primary_key, key, certificate, attributes

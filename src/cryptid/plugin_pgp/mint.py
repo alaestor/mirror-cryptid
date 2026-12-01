@@ -31,6 +31,47 @@ def strip_secret(tool_home: Path, key: Path, certificate: Path) -> list[str]:
     )
 
 
+def publish_public(tool_home: Path, candidate: Path, destination: Path) -> list[str]:
+    """Validate the private candidate before copying it into the public tree."""
+    return [
+        "sh",
+        "-eu",
+        "-c",
+        r"""
+refuse() { printf '%s\n' "$1" >&2; exit 1; }
+{
+    IFS= read -r armor || armor=
+    [ "$armor" = '-----BEGIN PGP PUBLIC KEY BLOCK-----' ] ||
+        refuse 'the extracted certificate is not an armored public key'
+    ended=no
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [ "$ended" = yes ]; then
+            [ -z "$line" ] || refuse 'unexpected data after the public key block'
+        else
+            case "$line" in
+                '-----END PGP PUBLIC KEY BLOCK-----') ended=yes ;;
+                '-----BEGIN '*|'-----END '*) refuse 'unexpected armor in the public key block' ;;
+            esac
+        fi
+    done
+    [ "$ended" = yes ] || refuse 'the public key block has no footer'
+} < "$2"
+packets=$(sq --home "$1" packet dump "$2")
+nl='
+'
+case "$nl$packets" in
+    *"$nl"Secret-Key\ Packet*|*"$nl"Secret-Subkey\ Packet*)
+        refuse 'the extracted certificate still carries the secret key' ;;
+esac
+cat -- "$2" > "$3"
+""".strip(),
+        "publish-openpgp-certificate",
+        str(tool_home),
+        str(candidate),
+        str(destination),
+    ]
+
+
 def mint(
     tool_home: Path,
     key: Path,
@@ -157,17 +198,14 @@ def mint_commands(
 ) -> list[dict[str, Any]]:
     """The mint sequence as `plan` prints it: the real one, plus its scaffolding.
 
-    The two `sq` invocations come from `mint`, unchanged, so they are the words `apply`
-    runs. Around them sit the directory creation and the cleanup that cryptid does in
-    Python and a person does in the shell — and `sq`'s scratch home is the one thing that
-    differs, since `apply`'s is a temporary directory nobody could type.
+    The tool invocations are the same as in apply, with a predictable scratch path.
     """
     secret, public = prospective(home, name)
     work = secret / "sq-home"
     generate, strip = mint(
         work,
         secret / KEY,
-        public / CERT,
+        work / CERT,
         work / "rev-cert.pgp",
         attributes,
         identities,
@@ -188,6 +226,10 @@ def mint_commands(
         },
         {"argv": strip, "summary": "strip the secret halves, leaving the certificate"},
         {
+            "argv": publish_public(work, work / CERT, public / CERT),
+            "summary": "check the packets before copying to the public directory",
+        },
+        {
             "argv": ["rm", "-rf", "--", str(work)],
             "summary": "sq's scratch home holds a copy of the key; it does not survive",
         },
@@ -202,7 +244,7 @@ def mint_subkey_commands(
     secret, public = prospective(home, name)
     work = secret / "sq-home"
     generate, isolate, strip = mint_subkey(
-        work, key, secret / KEY, public / CERT, attributes
+        work, key, secret / KEY, work / CERT, attributes
     )
 
     return [
@@ -220,6 +262,10 @@ def mint_subkey_commands(
         },
         {"argv": isolate, "summary": "remove the certification primary's secret half"},
         {"argv": strip, "summary": "strip the secret halves, leaving the certificate"},
+        {
+            "argv": publish_public(work, work / CERT, public / CERT),
+            "summary": "check the packets before copying to the public directory",
+        },
         {
             "argv": ["rm", "-rf", "--", str(work)],
             "summary": "sq's scratch home holds a copy of the key; it does not survive",

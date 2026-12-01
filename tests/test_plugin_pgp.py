@@ -431,6 +431,26 @@ class Apply(Plugin):
         self.assertIsNone(self.public())
         self.assertIsNone(self.secret())
 
+    def test_private_armor_appended_to_public_export_is_refused(self):
+        run = plugin_pgp.tool.run
+
+        def append_secret(argv):
+            result = run(argv)
+            if argv[0] == "sq" and argv[3:5] == ["key", "delete"]:
+                args = dict(arg.split("=", 1) for arg in argv[5:])
+                with Path(args["--output"]).open("ab") as candidate:
+                    candidate.write(Path(args["--cert-file"]).read_bytes())
+            return result
+
+        with (
+            patch.object(plugin_pgp.tool, "run", side_effect=append_secret),
+            self.assertRaisesRegex(plugin_pgp.errors.Refused, "unexpected data after"),
+        ):
+            self.run_verb("apply")
+
+        self.assertIsNone(self.public())
+        self.assertIsNone(self.secret())
+
     def test_the_userids_come_from_the_credentials_own_config(self):
         userid = "-Operator <offline@example.test>"
         self.schema["credentials"][TARGET]["config"]["userids"] = [userid]

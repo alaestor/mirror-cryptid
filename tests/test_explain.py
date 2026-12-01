@@ -132,6 +132,7 @@ class PrintedIsRun(Plugin):
             command["argv"]
             for command in action["commands"]
             if command["argv"][0] == "sq"
+            or "publish-openpgp-certificate" in command["argv"]
         ]
 
     def test_apply_runs_the_words_plan_printed(self):
@@ -148,12 +149,14 @@ class PrintedIsRun(Plugin):
             if argv[0] == "sq" and "inspect" not in argv:
                 performed.append(argv)
                 self.tool_home = argv[2]
+            elif "publish-openpgp-certificate" in argv:
+                performed.append(argv)
             return original(argv)
 
         with unittest.mock.patch.object(plugin_pgp.tool, "run", record):
             plugin_pgp.verbs.apply(self.request("apply"))
 
-        self.assertEqual(len(printed), 2)
+        self.assertEqual(len(printed), 3)
         self.printed_home = printed[0][2]
         for tool_home in (self.printed_home, self.tool_home):
             self.assertTrue(

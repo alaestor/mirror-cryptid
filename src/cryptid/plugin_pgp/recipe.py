@@ -32,7 +32,7 @@ def recipe(request: dict) -> dict:
             argv = mint.mint(
                 work,
                 secret / KEY,
-                public / CERT,
+                work / CERT,
                 secret / REVOCATION,
                 scoped,
                 scoped["userids"],
@@ -43,18 +43,21 @@ def recipe(request: dict) -> dict:
                 artifact.credential_name(scoped["certifiedBy"]) + ".private",
                 KEY,
             )
-            argv = mint.mint_subkey(work, source, secret / KEY, public / CERT, scoped)
+            argv = mint.mint_subkey(work, source, secret / KEY, work / CERT, scoped)
         return emitted(
             prepare(secret, public),
             Step(
                 "Mint key material and strip the public certificate",
                 "A subkey delivery file retains the public primary and bindings, "
                 "but replaces the certification primary's secret half with a dummy stub. "
-                f"Keep {secret / KEY} private; publish only {public / CERT}. "
-                "The private sq home remains below the secret generation, not in /tmp.",
+                f"Keep {secret / KEY} private; publish only {public / CERT}, after checking "
+                "that it contains no secret packets. Keep the sq home in the vault.",
                 (
                     Command(("mkdir", "-m", "700", str(work))),
                     *(Command(tuple(words)) for words in argv),
+                    Command(
+                        tuple(mint.publish_public(work, work / CERT, public / CERT))
+                    ),
                 ),
             ),
         )
