@@ -75,6 +75,9 @@ class LegacySshImport(unittest.TestCase):
         self.assertEqual(len(private), 1)
         self.assertEqual(len(public), 1)
         self.assertEqual(private[0].name, public[0].name)
+        self.assertEqual(private[0].stat().st_mode & 0o777, 0o700)
+        self.assertEqual(public[0].stat().st_mode & 0o777, 0o755)
+        self.assertEqual((public[0] / "metadata").stat().st_mode & 0o777, 0o644)
         self.assertEqual((private[0] / "key").read_bytes(), self.private.read_bytes())
         self.assertEqual(
             (public[0] / "key.pub").read_text().split()[:2],
@@ -82,24 +85,30 @@ class LegacySshImport(unittest.TestCase):
         )
         self.assertEqual(self.run_import().returncode, 1)
 
-    def test_refuses_mismatched_public_key_without_generation(self):
+    def test_refuses_mismatched_public_key_and_allows_retry(self):
+        original = self.public.read_bytes()
         self.public.write_text("ssh-ed25519 AAAAwrong test\n")
         result = self.run_import()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("does not match", result.stderr)
-        self.assertFalse(
-            list((self.home / "private/ssh/Alaestor/ssh-resident-bg").glob("*@*"))
-        )
+        for side in ("private", "public"):
+            self.assertFalse(
+                (self.home / side / "ssh/Alaestor/ssh-resident-bg").exists()
+            )
+        self.public.write_bytes(original)
+        self.assertEqual(self.run_import().returncode, 0)
 
     def test_ignores_non_timestamped_private_neighbor(self):
         (self.vault / "breakglass/breakglass-ssh.pub.backup").write_text("wrong\n")
         self.assertEqual(self.run_import().returncode, 0)
 
     def test_refuses_conflicting_public_destination(self):
-        (self.home / "public/ssh/Alaestor/ssh-resident-bg").mkdir(parents=True)
+        existing = self.home / "public/ssh/Alaestor/ssh-resident-bg"
+        existing.mkdir(parents=True)
         result = self.run_import()
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("already exists", result.stderr)
+        self.assertTrue(existing.is_dir())
 
     def test_refuses_closed_vault(self):
         (self.home / "private").rmdir()
@@ -317,8 +326,10 @@ class SecondaryReset(unittest.TestCase):
         fake.write_text(
             "#!/bin/sh\n"
             'printf \'%s\\n\' "$*" >> "$YTEST_LOG"\n'
-            "if [ \"$*\" = 'list --serials' ]; then\n"
-            "  printf '%s\\n' \"$YTEST_ATTACHED\"\n"
+            "if [ \"$*\" = 'list' ]; then\n"
+            "  printf 'YubiKey 5 [OTP+FIDO+CCID] Serial: %s\\n' \"$YTEST_ATTACHED\"\n"
+            '  [ -z "$YTEST_EXTRA" ] || printf "%s\\n" "$YTEST_EXTRA"\n'
+            '  exit "$YTEST_LIST_EXIT"\n'
             "fi\n"
             "if [ \"$*\" = '--device 33205814 fido reset' ]; then\n"
             '  exit "${YTEST_FIDO_EXIT:-0}"\n'
@@ -332,6 +343,8 @@ class SecondaryReset(unittest.TestCase):
         attached="33205814",
         answer="RESET 33205814\n",
         fido_exit="0",
+        extra="",
+        list_exit="0",
     ):
         return subprocess.run(
             ["bash", str(RESET), serial],
@@ -343,6 +356,8 @@ class SecondaryReset(unittest.TestCase):
                 "PATH": f"{self.root}:{os.environ['PATH']}",
                 "YTEST_LOG": str(self.log),
                 "YTEST_ATTACHED": attached,
+                "YTEST_EXTRA": extra,
+                "YTEST_LIST_EXIT": list_exit,
                 "YTEST_FIDO_EXIT": fido_exit,
             },
         )
@@ -354,16 +369,21 @@ class SecondaryReset(unittest.TestCase):
         self.assertNotEqual(self.run_reset(serial="27413718").returncode, 0)
         self.assertEqual(self.calls(), [])
         self.assertNotEqual(self.run_reset(attached="27413718").returncode, 0)
-        self.assertEqual(self.calls(), ["list --serials"])
+        self.assertEqual(self.calls(), ["list"])
         self.log.unlink()
         self.assertNotEqual(self.run_reset(answer="no\n").returncode, 0)
-        self.assertEqual(self.calls(), ["list --serials"])
+        self.assertEqual(self.calls(), ["list"])
+
+    def test_refuses_a_serialless_yubikey_or_a_failed_listing(self):
+        for options in ({"extra": "Security Key [FIDO]"}, {"list_exit": "1"}):
+            with self.subTest(options=options):
+                self.assertNotEqual(self.run_reset(**options).returncode, 0)
+                self.assertEqual(self.calls(), ["list"])
+                self.log.unlink()
 
     def test_stops_after_failed_fido_reset(self):
         self.assertNotEqual(self.run_reset(fido_exit="1").returncode, 0)
-        self.assertEqual(
-            self.calls(), ["list --serials", "--device 33205814 fido reset"]
-        )
+        self.assertEqual(self.calls(), ["list", "list", "--device 33205814 fido reset"])
 
     def test_runs_only_three_scoped_resets(self):
         result = self.run_reset()
@@ -371,9 +391,12 @@ class SecondaryReset(unittest.TestCase):
         self.assertEqual(
             self.calls(),
             [
-                "list --serials",
+                "list",
+                "list",
                 "--device 33205814 fido reset",
+                "list",
                 "--device 33205814 piv reset --force",
+                "list",
                 "--device 33205814 openpgp reset --force",
             ],
         )

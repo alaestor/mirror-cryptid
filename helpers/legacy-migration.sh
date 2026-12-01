@@ -48,12 +48,16 @@ prepare() {
   name=$2
   secret_dir=$home/private/$kind/$name
   public_dir=$home/public/$kind/$name
-  [[ ! -e $secret_dir && ! -e $public_dir ]] || {
+  [[ ! -e $secret_dir && ! -L $secret_dir && ! -e $public_dir && ! -L $public_dir ]] || {
     echo "destination $name already exists; refusing to overwrite or add a generation" >&2
     exit 1
   }
   umask 077
-  mkdir -p "$secret_dir" "$public_dir"
+  mkdir -p -- "${secret_dir%/*}"
+  mkdir -- "$secret_dir"
+  created_secret_dir=$secret_dir
+  (umask 022; mkdir -p -- "${public_dir%/*}"; mkdir -- "$public_dir")
+  created_public_dir=$public_dir
   secret_stage=$(mktemp -d "$secret_dir/.staging.XXXXXXXX")
   public_stage=$(mktemp -d "$public_dir/.staging.XXXXXXXX")
 }
@@ -62,8 +66,15 @@ cleanup() {
   if [[ -n ${gpg_home:-} && -d $gpg_home ]]; then
     GNUPGHOME=$gpg_home gpgconf --kill gpg-agent >/dev/null 2>&1 || true
   fi
-  [[ -z ${secret_stage:-} || ! -d $secret_stage ]] || rm -r -- "$secret_stage"
-  [[ -z ${public_stage:-} || ! -d $public_stage ]] || rm -r -- "$public_stage"
+  [[ -z ${secret_stage:-} || ! -d $secret_stage ]] || rm -r -- "$secret_stage" || true
+  [[ -z ${public_stage:-} || ! -d $public_stage ]] || rm -r -- "$public_stage" || true
+  # A published or pre-existing generation must never be removed by cleanup.
+  if [[ -n ${created_secret_dir:-} ]]; then
+    rmdir -- "$created_secret_dir" 2>/dev/null || true
+  fi
+  if [[ -n ${created_public_dir:-} ]]; then
+    rmdir -- "$created_public_dir" 2>/dev/null || true
+  fi
 }
 trap cleanup EXIT
 
@@ -78,6 +89,8 @@ commit_pair() {
     exit 1
   }
   # A crash between moves leaves a visible orphan for manual repair, not a rewrite.
+  chmod 644 "$public_stage/metadata"
+  chmod 755 "$public_stage"
   mv -- "$secret_stage" "$secret_dir/$generation"
   mv -- "$public_stage" "$public_dir/$generation"
   echo "Imported $name as generation $generation"
