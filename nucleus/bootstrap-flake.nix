@@ -11,7 +11,7 @@
   outputs =
     inputs:
     inputs.flake-parts.lib.mkFlake { inherit inputs; } {
-      imports = [ ./nucleus/flake-module.nix ]
+      imports = [ ./nucleus/flake-module.nix ./hardware-double/flake-module.nix ]
         ++ import ./nucleus/list-modules.nix ./modules;
     };
 }
