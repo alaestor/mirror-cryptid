@@ -91,8 +91,11 @@ top@{ ... }:
           # A LUKS container is useless without a filesystem in it and a way to attach
           "mkfs.ext4" = pkgs.e2fsprogs;
           mount = pkgs.util-linux;
+          mountpoint = pkgs.util-linux;
           umount = pkgs.util-linux;
+          awk = pkgs.gawk;
           age = pkgs.age;
+          age-keygen = pkgs.age;
           age-plugin-yubikey = pkgs.age-plugin-yubikey;
           # Core evaluates the app home's schema at runtime rather than carrying a copy
           nix-instantiate = pkgs.nix;
@@ -102,8 +105,6 @@ top@{ ... }:
           fido2-token = pkgs.libfido2;
           ykman = pkgs.yubikey-manager;
           yubico-piv-tool = pkgs.yubico-piv-tool;
-          paperkey = pkgs.paperkey;
-          qrencode = pkgs.qrencode;
         };
 
         packages.cryptid = pkgs.python3Packages.buildPythonApplication {

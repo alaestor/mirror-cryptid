@@ -9,20 +9,22 @@
 {
   perSystem =
     { pkgs, config, ... }:
+    let
+      development = [
+        config.packages.hardware-double-python
+        config.formatter
+        pkgs.expect
+        pkgs.ruff
+      ]
+      ++ builtins.attrValues (config.cryptid.tools // config.cryptid.ceremonyTools);
+    in
     {
       devShells.default = pkgs.mkShellNoCC {
-        packages = builtins.attrValues config.cryptid.tools ++ [
-          pkgs.python3
-          config.formatter
-        ];
+        packages = development;
       };
 
       devShells.cryptid = pkgs.mkShellNoCC {
-        packages = builtins.attrValues config.cryptid.tools ++ [
-          pkgs.python3
-          config.formatter
-          config.packages.cryptid
-        ];
+        packages = development ++ [ config.packages.cryptid ];
       };
 
       devShells.ceremony = pkgs.mkShellNoCC {
