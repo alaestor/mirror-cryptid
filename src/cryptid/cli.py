@@ -308,8 +308,7 @@ def report(
     if not home.vault_is_open:
         # Said once, in core's voice: the vault is shut for every target in the run or for
         print(
-            "planned with the vault closed; what apply does depends on what it finds "
-            "once the vault opens"
+            "planned with the vault closed; open it before applying vault-dependent changes"
         )
 
 
@@ -434,6 +433,13 @@ def stopped(completed: list[str], uncertain: str, pending: list[str]) -> None:
 
 def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     manifest = Manifest.read(home)
+    container = open_vault(home)
+    if home.vault_is_open:
+        if not container.status().is_open:
+            raise vault.VaultError(
+                "private/ exists without an open vault; inspect it before applying"
+            )
+        vault.validate_lineage(home, container)
     print_scope(manifest, targets)
     start = manifest.resolve_all(targets)
     resolved = cascade.scheduled(
@@ -444,14 +450,14 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     # `plan` first, always: it is the verb that cannot mutate, and its answer is where the
     answers = planned(resolved, manifest, home)
     budget = session.Budget.of(answers)
+    interaction = session.Session(
+        home, container, manifest, interactive=sys.stdin.isatty()
+    )
+    interaction.require_open(budget)
 
     completed: list[str] = []
     report(answers, budget, manifest, home)
 
-    container = open_vault(home)
-    interaction = session.Session(
-        home, container, manifest, interactive=sys.stdin.isatty()
-    )
     interaction.preflight(budget)
 
     if (
@@ -465,21 +471,15 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
             print("nothing was applied", file=sys.stderr)
             return 1
 
-    was_open = home.vault_is_open
-
     with interaction:
         try:
-            interaction.prepare(budget)
+            interaction.prepare(budget, unlock_vault=False)
         except BaseException:
             print(
                 f"preparation stopped; no targets attempted; vault is {'open' if home.vault_is_open else 'closed'}",
                 file=sys.stderr,
             )
             raise
-
-        # `prepare` is what may have just opened the vault; either way, whatever
-        # `private/` now holds has to be this vault generation's own, not a stale one
-        vault.reconcile_open(home, container, was_open)
 
         completed_destructive: set[str] = set()
         for index, answer in enumerate(answers):

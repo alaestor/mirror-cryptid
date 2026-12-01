@@ -119,8 +119,18 @@ class Session:
     secrets: dict[str, bytes] = field(default_factory=dict)
     pending_current: set[Requirement] = field(default_factory=set, init=False)
 
-    def prepare(self, budget: Budget) -> None:
+    def require_open(self, budget: Budget) -> None:
+        if budget.needs_vault and not (
+            self.home.vault_is_open and self.vault.status().is_open
+        ):
+            raise Refused(
+                "this apply needs an open vault; run cryptid vault open first"
+            )
+
+    def prepare(self, budget: Budget, *, unlock_vault: bool = True) -> None:
         """Satisfy the budget or refuse it, before a single verb has run."""
+        if not unlock_vault:
+            self.require_open(budget)
         self.preflight(budget)
         unsupported = [
             requirement
@@ -138,7 +148,7 @@ class Session:
             if requirement.kind == CARD_PRESENT
         )
 
-        if budget.needs_vault:
+        if budget.needs_vault and unlock_vault:
             self.unlock()
 
         self.resolve(budget.pins)

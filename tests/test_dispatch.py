@@ -875,6 +875,35 @@ class Surface(Plugged):
         self.assertEqual(code, 1)
         self.assertNotIn("apply", [call["verb"] for call in self.calls()])
 
+    def test_apply_does_not_unlock_vault_even_with_passphrase_and_yes(self):
+        self.vault.is_open = False
+        self.addCleanup(plugins.described.cache_clear)
+        for requirement in ("vault-unlocked", {"pin": "yubikey-primary.openpgp.user"}):
+            with (
+                self.subTest(requirement=requirement),
+                patch.dict(os.environ, {vault.PASSPHRASE_ENV: "available"}),
+                patch.object(session.Session, "prepare") as prepare,
+            ):
+                plugins.described.cache_clear()
+                self.answers(requires=[requirement], actions=GENERATIVE)
+                code, _ = self.invoke("apply", "--yes", "alice/primary")
+                self.assertEqual(code, 1)
+                self.assertIn("vault open first", self.errors)
+                prepare.assert_not_called()
+                self.assertFalse(self.vault.is_open)
+                self.assertNotIn("apply", [call["verb"] for call in self.calls()])
+
+    def test_public_apply_succeeds_without_opening_the_vault(self):
+        self.vault.is_open = False
+        self.answers(actions=DERIVED)
+        with patch.object(
+            cli.Manifest, "read", return_value=Manifest(MANIFEST_WITH_GROUP)
+        ):
+            code, _ = self.invoke("apply", "alice/pair")
+        self.assertEqual(code, 0)
+        self.assertFalse(self.vault.is_open)
+        self.assertIn("apply", [call["verb"] for call in self.calls()])
+
     def test_apply_plans_every_target_before_it_applies_any(self):
         self.answers(actions=DERIVED)
 
@@ -1540,11 +1569,15 @@ class Destruction(Plugged):
             applet="openpgp",
             requires=[{"new-pin": "yubikey-primary.openpgp.admin"}],
         )
-        with patch("cryptid.cli.Manifest.read", lambda _: Manifest(manifest)):
+        self.home.private.mkdir()
+        with (
+            patch("cryptid.cli.Manifest.read", lambda _: Manifest(manifest)),
+            patch.object(vault, "validate_lineage"),
+        ):
             code, _ = self.invoke("apply", "yubikey-primary.openpgp")
         self.assertEqual(code, 1)
         self.assertEqual(self.prompts, [])
-        self.assertNotIn("apply", [call["verb"] for call in self.calls()])
+        self.assertEqual([call["verb"] for call in self.calls()], ["plan", "describe"])
 
     def test_the_confirmation_names_the_actual_generative_operation(self):
         self.answers(actions=GENERATIVE, applet="openpgp")
