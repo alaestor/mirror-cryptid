@@ -7,8 +7,18 @@ import signal
 import subprocess
 import termios
 import time
+from contextlib import ExitStack, suppress
 
 from .errors import Refused
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    remaining = memoryview(data)
+    while remaining:
+        written = os.write(fd, remaining)
+        if not written:
+            raise OSError("write made no progress")
+        remaining = remaining[written:]
 
 
 def decrypt(identity: str, ciphertext: bytes, pin: str | None, serial: str) -> bytes:
@@ -23,11 +33,12 @@ def decrypt(identity: str, ciphertext: bytes, pin: str | None, serial: str) -> b
         or any(ord(character) < 32 or ord(character) == 127 for character in pin)
     ):
         raise Refused("PIV PIN is empty or contains a terminal control delimiter")
-    data = os.memfd_create("cryptid-age-ciphertext", os.MFD_CLOEXEC)
-    controlling, terminal = pty.openpty()
+    data = controlling = terminal = -1
     process = None
     try:
-        os.write(data, ciphertext)
+        data = os.memfd_create("cryptid-age-ciphertext", os.MFD_CLOEXEC)
+        controlling, terminal = pty.openpty()
+        _write_all(data, ciphertext)
         os.lseek(data, 0, os.SEEK_SET)
         settings = termios.tcgetattr(terminal)
         settings[3] &= ~termios.ECHO
@@ -83,7 +94,7 @@ def decrypt(identity: str, ciphertext: bytes, pin: str | None, serial: str) -> b
                                 raise Refused(
                                     "age requested the PIV PIN again; refusing an automatic retry"
                                 )
-                            os.write(controlling, (pin + "\n").encode())
+                            _write_all(controlling, (pin + "\n").encode())
                             answered = True
                             pending.clear()
                         if len(pending) > 8192:
@@ -103,11 +114,12 @@ def decrypt(identity: str, ciphertext: bytes, pin: str | None, serial: str) -> b
     except OSError as error:
         raise Refused(f"age PIV decryption could not run: {error}") from error
     finally:
-        if process is not None:
-            if process.poll() is None:
-                os.killpg(process.pid, signal.SIGKILL)
-            process.communicate()
-        os.close(controlling)
-        if terminal != -1:
-            os.close(terminal)
-        os.close(data)
+        with ExitStack() as descriptors:
+            for fd in (data, controlling, terminal):
+                if fd != -1:
+                    descriptors.callback(os.close, fd)
+            if process is not None:
+                if process.poll() is None:
+                    with suppress(ProcessLookupError):
+                        os.killpg(process.pid, signal.SIGKILL)
+                process.communicate()

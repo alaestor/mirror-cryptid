@@ -26,14 +26,14 @@ import stat
 import sys
 import tempfile
 import unittest
-from contextlib import contextmanager, redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout, suppress
 from pathlib import Path
 from unittest.mock import patch
 
 import cryptid
 from cryptid import cli, generations, manifest, plugin_age, plugins
 from cryptid.home import Home
-from cryptid.plugin_age import tool
+from cryptid.plugin_age import terminal, tool
 from cryptid.plugin_age.errors import Refused
 
 TARGET = "alice/laptop-age"
@@ -1494,6 +1494,62 @@ def landing_expected() -> tuple[str, str]:
     stub = plugin_age.p256.stub(int(LANDING_SERIAL), int(LANDING_SLOT, 16), compressed)
     recipient = plugin_age.p256.recipient(compressed)
     return stub, recipient
+
+
+class PivTerminal(unittest.TestCase):
+    def test_failed_pty_allocation_closes_the_ciphertext_descriptor(self):
+        fd = os.memfd_create("test-age-ciphertext")
+        try:
+            with (
+                patch.object(terminal.os, "memfd_create", return_value=fd),
+                patch.object(terminal.pty, "openpty", side_effect=OSError("no PTY")),
+                self.assertRaisesRegex(Refused, "no PTY"),
+            ):
+                terminal.decrypt("unused", b"disposable ciphertext", None, "1")
+            with self.assertRaises(OSError):
+                os.fstat(fd)
+        finally:
+            with suppress(OSError):
+                os.close(fd)
+
+    def test_process_exit_during_cleanup_does_not_hide_the_original_error(self):
+        fd = os.memfd_create("test-age-ciphertext")
+        pair = terminal.pty.openpty()
+        try:
+            with (
+                patch.object(terminal.os, "memfd_create", return_value=fd),
+                patch.object(terminal.pty, "openpty", return_value=pair),
+                patch.object(terminal.subprocess, "Popen") as popen,
+                patch.object(terminal.os, "killpg", side_effect=ProcessLookupError),
+                patch.object(
+                    terminal.selectors,
+                    "DefaultSelector",
+                    side_effect=OSError("selector failed"),
+                ),
+                self.assertRaisesRegex(Refused, "selector failed"),
+            ):
+                popen.return_value.poll.return_value = None
+                terminal.decrypt("unused", b"disposable ciphertext", None, "1")
+            for descriptor in (fd, *pair):
+                with self.assertRaises(OSError):
+                    os.fstat(descriptor)
+        finally:
+            for descriptor in (fd, *pair):
+                with suppress(OSError):
+                    os.close(descriptor)
+
+    def test_short_writes_are_retried(self):
+        reader, writer = os.pipe()
+        write = os.write
+        try:
+            with patch.object(
+                terminal.os, "write", side_effect=lambda fd, data: write(fd, data[:2])
+            ):
+                terminal._write_all(writer, b"one complete write")
+            self.assertEqual(os.read(reader, 100), b"one complete write")
+        finally:
+            os.close(reader)
+            os.close(writer)
 
 
 class PivPublicKey(unittest.TestCase):
