@@ -62,6 +62,13 @@ class Target:
 
         return self.type
 
+    @property
+    def dispatch_identity(self) -> tuple[str, str]:
+        """The kind and name sent to the plugin, independent of side selectors."""
+        if self.kind == "artifacts":
+            return "credentials", self.attributes["credential"]
+        return self.kind, self.name
+
 
 def evaluate(schema: Path) -> dict[str, Any]:
     """Evaluate a schema file into the manifest, by asking Nix."""
@@ -212,18 +219,26 @@ class Manifest:
     def resolve_all(self, names: list[str]) -> tuple[Target, ...]:
         """A multi-target invocation's list, in the order it was given.
 
-        Each name is expanded first — an identity fans out to many credentials — so
-        duplicates are caught on the expanded names, not the operator's literal words.
+        Expand identities and resolve selectors before checking that each target is
+        dispatched only once.
         """
         if not names:
             raise SchemaError("no target was named")
 
         expanded = [resolved for name in names for resolved in self.expand(name)]
 
-        seen: set[str] = set()
+        seen: dict[tuple[str, str], str] = {}
+        targets: list[Target] = []
         for name in expanded:
-            if name in seen:
-                raise SchemaError(f"'{name}' was named twice in one invocation")
-            seen.add(name)
+            target = self.resolve(name)
+            identity = target.dispatch_identity
+            if identity in seen:
+                previous = seen[identity]
+                detail = (
+                    repr(name) if name == previous else f"{previous!r} and {name!r}"
+                )
+                raise SchemaError(f"target was named twice in one invocation: {detail}")
+            seen[identity] = name
+            targets.append(target)
 
-        return tuple(self.resolve(name) for name in expanded)
+        return tuple(targets)

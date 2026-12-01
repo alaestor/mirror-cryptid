@@ -12,10 +12,11 @@ def walk(names: list[str], manifest: Manifest) -> tuple[Target, ...]:
     one ever be declared, would walk the same way.
     """
     ordered: list[Target] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
 
     def add(target: Target) -> None:
-        if target.name in seen:
+        identity = target.dispatch_identity
+        if identity in seen:
             return
 
         if target.kind == "groups":
@@ -23,7 +24,7 @@ def walk(names: list[str], manifest: Manifest) -> tuple[Target, ...]:
                 add(manifest.resolve(member["name"]))
 
         ordered.append(target)
-        seen.add(target.name)
+        seen.add(identity)
 
     for target in manifest.resolve_all(names):
         add(target)

@@ -169,6 +169,23 @@ class Resolution(unittest.TestCase):
         with self.assertRaises(manifest.SchemaError):
             self.manifest.resolve_all(["alice/primary", "alice/primary"])
 
+    def test_side_selectors_cannot_schedule_the_same_target_twice(self):
+        data = {
+            **self.manifest.data,
+            "landings": {"alice/card": {"type": "pgp", "artifacts": {"public": {}}}},
+        }
+        model = manifest.Manifest(data)
+        for names in (
+            ["alice/primary", "alice/primary.private"],
+            ["alice/primary.private", "alice/primary.public"],
+            ["alice/card", "alice/card.public"],
+        ):
+            with (
+                self.subTest(names=names),
+                self.assertRaisesRegex(manifest.SchemaError, "named twice"),
+            ):
+                model.resolve_all(names)
+
     def test_naming_nothing_is_refused(self):
         with self.assertRaises(manifest.SchemaError):
             self.manifest.resolve_all([])

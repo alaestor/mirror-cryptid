@@ -97,6 +97,24 @@ class Walk(unittest.TestCase):
             ["alice/one", "alice/two", "alice/pair"],
         )
 
+    def test_bare_proof_does_not_prove_a_groups_public_artifact_again(self):
+        manifest = Manifest(
+            {
+                **MANIFEST.data,
+                "groups": {
+                    "alice/pair": {
+                        "materializedBy": "fake",
+                        "members": [
+                            {"name": "alice/one.public"},
+                            {"name": "alice/two.public"},
+                        ],
+                    }
+                },
+            }
+        )
+        names = [target.name for target in manifest.declared()]
+        self.assertEqual([target.name for target in proof.walk(names, manifest)], names)
+
     def test_two_groups_sharing_a_member_still_prove_it_once(self):
         schema = dict(MANIFEST.data)
         schema["groups"] = {
