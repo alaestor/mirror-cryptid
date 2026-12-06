@@ -4,8 +4,12 @@ description = "Declarative credential lifecycle management"
 requires-python = ">=3.12"
 dynamic = ["version"]
 
-# Core is standard library only. See docs/adr/0036-double-may-use-a-real-crypto-library.md.
+# Core is standard library only. Built-in plugins that use Python libraries declare them
+# under optional-dependencies (bundled by package.nix). See docs/adr/0036-double-may-use-a-real-crypto-library.md.
 dependencies = []
+
+[project.optional-dependencies]
+ssh = ["yubikey-manager"]
 
 [project.scripts]
 cryptid = "cryptid.cli:main"

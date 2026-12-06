@@ -121,7 +121,7 @@
             # batch does not need sorting here: `cascade.scheduled` topologically orders
             # whatever `apply` is handed.
             # shellcheck disable=SC2016
-            names=$(
+            mapfile -t names < <(
               nix-instantiate --eval --strict --json \
                 --argstr file "$CRYPTID_HOME/schema/default.nix" \
                 "$CRYPTID_SCHEMA_EVALUATOR" \
@@ -136,7 +136,7 @@
                   '
             )
 
-            if [ -z "$names" ]; then
+            if [ "''${#names[@]}" -eq 0 ]; then
               printf 'schema-simulated: %s declares no target -- nothing to apply\n' "$schema" >&2
               exit 0
             fi
@@ -146,7 +146,7 @@
             # if cryptid were gone. Only `apply` and `proof` hold secrets, and only they
             # need a pty -- cryptid's prompted device secrets and age-plugin-yubikey's PIN
             # UI both insist on one.
-            # shellcheck disable=SC2086,SC2016
+            # shellcheck disable=SC2016
             exec "$HARNESS_RUN" -- "$READER_RUN" -- bash -c '
               set -e
               prompted() {
@@ -212,7 +212,7 @@
                 echo "schema-simulated: RECOVERY.md is missing:$missing" >&2
                 exit 1
               fi
-            ' bash $names
+            ' bash "''${names[@]}"
         '';
       };
 
@@ -262,33 +262,36 @@
             pkgs.nix
           ];
           text = ''
-            if [ "$#" -ne 1 ] || [ ! -f "$1" ]; then
-              echo 'usage: migration-simulated PRODUCTION-SCHEMA.nix' >&2
+            if [ "$#" -lt 1 ] || [ "$#" -gt 2 ] || [ ! -f "$1" ]; then
+              echo 'usage: migration-simulated SCHEMA.nix [PREAPPLY-TARGET]' >&2
               exit 2
             fi
             production=$(realpath -- "$1")
+            preapply="''${2:-''${CRYPTID_SIMULATION_PREAPPLY:-}}"
             production_literal=$(printf '%s' "$production" | jq -Rs .)
             scope=$(nix-instantiate --eval --strict --json --expr \
               "let s = import (builtins.toPath $production_literal); in {
                 vault = s.vault.provider;
-                devices = builtins.mapAttrs (_: d: d.serial) s.devices;
-                landings = builtins.mapAttrs (_: builtins.attrNames) s.landings;
+                devices = builtins.mapAttrs (_: d: d.serial) (s.devices or {});
+                landings = builtins.mapAttrs (_: builtins.attrNames) (s.landings or {});
               }")
             if ! jq -e '
               .vault == "luks"
-              and .devices == {"yubikey-primary": "33205814"}
-              and (.landings | length) == 5
-              and ([.landings[] | .[]] | all(. == "yubikey-primary"))
+              and (.devices | length) >= 1
+              and ([.devices[]] | all(type == "string" and length > 0))
+              and (.landings | length) >= 1
             ' >/dev/null <<<"$scope"; then
-              echo 'migration-simulated: expected one new-primary device and five landings' >&2
+              echo 'migration-simulated: expected a luks schema declaring at least one serialized device and landing' >&2
               exit 1
             fi
             export CRYPTID_SIMULATION_SYNTHETIC=1
             export CRYPTID_SIMULATION_USE_DOUBLE_SERIAL=1
-            export CRYPTID_SIMULATION_SEED=${seed}
-            export CRYPTID_SIMULATION_CHECK=${check}
-            export CRYPTID_SIMULATION_PREAPPLY=Alaestor/age-resident-bg
-            export CRYPTID_MIGRATION_IMPORTER=${importer}
+            export CRYPTID_SIMULATION_SEED=''${CRYPTID_SIMULATION_SEED:-${seed}}
+            export CRYPTID_SIMULATION_CHECK=''${CRYPTID_SIMULATION_CHECK:-${check}}
+            if [ -n "$preapply" ]; then
+              export CRYPTID_SIMULATION_PREAPPLY="$preapply"
+            fi
+            export CRYPTID_MIGRATION_IMPORTER=''${CRYPTID_MIGRATION_IMPORTER:-${importer}}
             export CRYPTID_MIGRATION_MOUNTPOINT_BIN=${syntheticMountpoint}/bin
             ${lib.getExe' config.packages.schema-simulated-wrapped "schema-simulated"} "$production"
           '';
@@ -341,8 +344,8 @@
           `nix run .#schema-simulated -- tests/schema/valid/protocol-v0.1.0.nix`.
           Verification one step past `nix-instantiate --eval`: real plugin dispatch, real
           (simulated) hardware presence checks, and material actually generated and landed
-          on the double, against a throwaway app home this run tears down on exit. Opt-in
-          and non-gating, like `conformance-simulated`.
+          on the double, against a throwaway app home this run tears down on exit. Also
+          exercised as part of `nix flake check` via `checks.schema-simulated`.
         '';
       };
 
