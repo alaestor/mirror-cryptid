@@ -37,14 +37,13 @@
         ];
         description = ''
           The concrete curve or key type, in this plugin's own vocabulary. Only this
-          plugin interprets it, equality across two curve names is a coincidence of
-          spelling, not compatibility, so it lives here rather than in the
-          shared base. See schema.md's "Algorithm compatibility".
+          plugin interprets it; equality across two curve names is a coincidence of
+          spelling, not compatibility, so it lives here rather than in the shared base.
         '';
       };
 
       options.expiry = lib.mkOption {
-        type = lib.types.nullOr (lib.types.strMatching "(never|[0-9]+(y|mo|w|d))");
+        type = lib.types.nullOr (lib.types.strMatching "(never|[1-9][0-9]*(y|mo|w|d))");
         default = null;
         description = ''
           The expiry OpenPGP itself carries, which is a different thing from
@@ -153,9 +152,6 @@
     "generate-on-card"
     "copy-to-card"
   ];
-
-  # (`constants.LANDING_RECORD`'s own comment: "never a secret-class stub"). The one file
-  landingHasSecret = false;
 
   landing =
     { lib, ... }:

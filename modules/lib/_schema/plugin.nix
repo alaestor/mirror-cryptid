@@ -1,4 +1,4 @@
-# The contract a credential plugin's schema module answers to. A plugin declares what it
+# Contract a credential plugin's schema module satisfies.
 { lib }:
 {
   options = {
@@ -150,19 +150,6 @@
         `config` layering a credential's plugin-owned options already use. A landing's
         shape does not vary with its `recipe`, so unlike
         a group's ingredient this is one fixed module, not one per recipe.
-      '';
-    };
-
-    landingHasSecret = lib.mkOption {
-      type = lib.types.bool;
-      default = true;
-      description = ''
-        Whether this plugin's landing writes a `secret`-class stub at all. True for every
-        plugin but `pgp`: `oct` keeps no keyring of its own to
-        derive a stub from, so a `pgp` landing's artifacts live wholly on the `public`
-        side. What lets `modules/lib/_schema/eval.nix` flatten a landing's addressable
-        names, `.secret`/`.public`, without core learning a per-plugin case to do it --
-        the plugin declares the fact, core reads it uniformly.
       '';
     };
 

@@ -84,9 +84,15 @@
   pgp-wrong-card-primary = "must be co-resident with its declared certification primary";
   settings-unknown-diagnostic = "does not have";
   ssh-group-mutually-encryptable = "does not publish";
+  ssh-fido2-application-whitespace = "is not of type";
+  ssh-fido2-duplicate-application = ''physical resource collision on serial 12345678 {"applet":"fido2","application":"ssh:shared"}'';
   ssh-fido2-with-piv-option = "requires only discoverable, application, verifyRequired, and touchRequired";
   ssh-piv-with-fido2-option = "requires only slot, pinPolicy, and touchPolicy";
   ssh-unsupported-purpose = "does not implement";
+  credential-zero-cadence = "is not of type";
+  device-provision-no-serial = "requires a device serial";
+  device-unknown-pin-role = "is not a known openpgp PIN role";
+  generate-on-card-cycle = "part of a dependency cycle";
   undeclared-identity = "not declared";
   undeclared-option = "Did you mean";
   unknown-type = "is not of type";

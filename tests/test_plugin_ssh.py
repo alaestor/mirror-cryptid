@@ -57,7 +57,7 @@ class PIVScope(unittest.TestCase):
                 "config": {
                     "slot": "9c",
                     "pinPolicy": "once",
-                    "touchPolicy": "off",
+                    "touchPolicy": "never",
                 },
             },
         }
@@ -178,7 +178,7 @@ class PIVScope(unittest.TestCase):
     def test_copy_to_piv_plan_marks_a_batched_import_as_destructive(self):
         with tempfile.TemporaryDirectory() as directory:
             Home(Path(directory)).private.mkdir()
-            self.target["attributes"]["config"]["touchPolicy"] = "on"
+            self.target["attributes"]["config"]["touchPolicy"] = "always"
             planned = piv.landing_plan(
                 {
                     "target": self.target,
@@ -207,7 +207,7 @@ class PIVScope(unittest.TestCase):
             )
 
     def test_copy_to_piv_imports_a_disposable_pem_copy(self):
-        self.target["attributes"]["config"]["touchPolicy"] = "on"
+        self.target["attributes"]["config"]["touchPolicy"] = "always"
         with tempfile.TemporaryDirectory() as directory:
             home = Home(Path(directory))
             home.private.mkdir()

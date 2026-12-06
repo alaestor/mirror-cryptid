@@ -1,4 +1,4 @@
-# The top level of the declaration language, and the checks that need to see more than one
+# Top-level declaration language and cross-target assertions.
 {
   lib,
   config,
@@ -16,25 +16,8 @@
   ...
 }:
 let
-  isPayloadFilename =
-    value:
-    value != ""
-    && !(lib.elem value [
-      "."
-      ".."
-      "metadata"
-      ".staging"
-      ".pending"
-      "inputs.json"
-    ])
-    && !(lib.hasInfix "/" value)
-    && !(lib.hasInfix "\\" value);
-
-  isArtifactName =
-    name:
-    lib.all (
-      segment: isPayloadFilename segment && segment != "current" && !(lib.hasInfix "@" segment)
-    ) (lib.splitString "/" name);
+  helpers = import ./helpers.nix { inherit lib; };
+  inherit (helpers) isPayloadFilename isArtifactName;
 
   declaredNameAssertions = lib.concatLists (
     lib.mapAttrsToList
@@ -67,6 +50,7 @@ let
     "yubikey-vault-closed-unreadable"
     "yubikey-provision-matches"
     "yubikey-materialization-unprovisioned"
+    "yubikey-materialization-missing"
     "yubikey-materialization"
   ]
   ++ pluginDiagnostics;
@@ -153,7 +137,19 @@ let
     ) config.devices
   );
 
-  # `deviceAssertions` above, because "unselected" is `prompt == false && command == null`
+  knownPinRoles = {
+    openpgp = [
+      "admin"
+      "user"
+    ];
+    piv = [
+      "management-key"
+      "pin"
+      "puk"
+    ];
+  };
+
+  # Each provisioned applet must name at least one valid PIN role with exactly one producer.
   pinProducerAssertions = lib.concatLists (
     lib.mapAttrsToList (
       device: declaration:
@@ -166,20 +162,33 @@ let
               message = "device '${device}' provision.${applet} must declare at least one PIN producer";
             }
           ]
-          ++ lib.mapAttrsToList (pin: producer: {
-            assertion = producer.prompt != (producer.command != null);
-            message = "device '${device}' provision.${applet}.pins.${pin} names no producer; declare exactly one of `prompt` or `command`";
-          }) settings.pins
+          ++ lib.concatLists (
+            lib.mapAttrsToList (
+              pin: producer:
+              lib.optional (knownPinRoles ? ${applet}) {
+                assertion = lib.elem pin knownPinRoles.${applet};
+                message = "device '${device}' provision.${applet}.pins.${pin} is not a known ${applet} PIN role; expected one of: ${
+                  toString knownPinRoles.${applet}
+                }";
+              }
+              ++ [
+                {
+                  assertion = producer.prompt != (producer.command != null);
+                  message =
+                    if producer.prompt && producer.command != null then
+                      "device '${device}' provision.${applet}.pins.${pin} declares both `prompt` and `command`; declare exactly one"
+                    else
+                      "device '${device}' provision.${applet}.pins.${pin} names no producer; declare exactly one of `prompt` or `command`";
+                }
+              ]
+            ) settings.pins
+          )
         ) declaration.provision
       )
     ) config.devices
   );
 
-  generatedOnCard =
-    credential:
-    lib.any (landing: landing.recipe == "generate-on-card") (
-      lib.attrValues (landingsByCredential.${credential} or { })
-    );
+  generatedOnCard = helpers.generatedOnCard landingsByCredential;
 
   isCredentialArtifact =
     name:
@@ -259,19 +268,7 @@ let
     in
     if owners == [ ] then null else lib.head owners;
 
-  # A reference's value shape decides its cardinality -- a credential-reference option can
-  referenceNames =
-    value:
-    if value == null then
-      [ ]
-    else if lib.isString value then
-      [ value ]
-    else if lib.isList value then
-      value
-    else if lib.isAttrs value then
-      lib.attrNames value
-    else
-      throw "mechanism reference resolved to a value of unsupported shape: ${toString value}";
+  referenceNames = helpers.referenceNames "mechanism";
 
   declared = name: isCredentialArtifact name || config.groups ? ${name} || config.outputs ? ${name};
 
@@ -289,9 +286,13 @@ let
 
   producers =
     name:
-    lib.filter (
-      input: config.outputs ? ${input} || config.groups ? ${input} || credentialEdges ? ${input}
-    ) (map (input: if isCredentialArtifact input then credentialOf input else input) (edgesOf name));
+    lib.filter
+      (input: config.outputs ? ${input} || config.groups ? ${input} || credentialEdges ? ${input})
+      (
+        map (input: if credentials ? ${credentialOf input} then credentialOf input else input) (
+          edgesOf name
+        )
+      );
 
   reachable =
     seen: name:
@@ -439,13 +440,14 @@ let
     ) landingsByCredential
   );
 
-  # Folded into the same graph `outputAssertions` walks, so a cycle through a credential
+  # Folded into the same dependency graph as outputs so cycles through credentials are refused.
   referenceAssertions = lib.concatLists (
-    lib.mapAttrsToList (name: edges: [
-      {
+    lib.mapAttrsToList (
+      name: edges:
+      let
         # A generated PGP subkey's `certifiedBy` names its co-resident primary as
         # a dependency, not a vault artifact. The PGP plugin checks co-residency.
-        assertion = lib.all (
+        isValidEdge =
           edge:
           declared edge
           || (
@@ -453,17 +455,21 @@ let
             && lib.hasSuffix ".private" edge
             && credentials ? ${credentialOf edge}
             && generatedOnCard (credentialOf edge)
-          )
-        ) edges;
-        message = "credential '${name}' has a reference naming an artifact that is not declared: ${
-          toString (lib.filter (edge: !declared edge) edges)
-        }";
-      }
-      {
-        assertion = !cyclic name;
-        message = "credential '${name}' is part of a dependency cycle";
-      }
-    ]) credentialEdges
+          );
+      in
+      [
+        {
+          assertion = lib.all isValidEdge edges;
+          message = "credential '${name}' has a reference naming an artifact that is not declared: ${
+            toString (lib.filter (edge: !isValidEdge edge) edges)
+          }";
+        }
+        {
+          assertion = !cyclic name;
+          message = "credential '${name}' is part of a dependency cycle";
+        }
+      ]
+    ) credentialEdges
   );
 in
 {

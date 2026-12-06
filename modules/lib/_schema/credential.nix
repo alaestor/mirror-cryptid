@@ -1,5 +1,5 @@
-# The shared credential base: the fields true of every credential regardless of type.
-# Anything one plugin needs and another would carry meaninglessly belongs in that plugin's
+# Shared credential base: fields common to every credential regardless of plugin type.
+# Plugin-specific options live in each plugin's `credential` module under `config`.
 {
   lib,
   credentialTypes,
@@ -34,7 +34,7 @@
         "hardware"
         "host-resident"
       ];
-      description = "Where the secret material is allowed to be. See threat-model.md.";
+      description = "Where the secret material is allowed to be (offline, hardware, or host-resident).";
     };
 
     host = lib.mkOption {
@@ -61,7 +61,7 @@
         inferred and nothing is conjured into existence. Exposition only -- it constrains
         nothing, is checked by nothing, and no proof depends on it; the compatibility
         guarantee comes from a group's recipe proof and only from there. It exists so
-        `explain` and `recover` can name which vault credential to reach for when a token
+        `explain` and `RECOVERY.md` can name which vault credential to reach for when a token
         is gone, which a group's undirected membership set cannot say.
       '';
     };
@@ -79,7 +79,7 @@
     };
 
     policy.rotationCadence = lib.mkOption {
-      type = lib.types.strMatching "(never|[0-9]+(y|mo|w|d))";
+      type = lib.types.strMatching "(never|[1-9][0-9]*(y|mo|w|d))";
       description = ''
         How often this credential is rotated: a bare duration, e.g. `"13mo"`. Mandatory
         with no default: every credential has a rotation policy even when it has no native

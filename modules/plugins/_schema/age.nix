@@ -3,6 +3,7 @@
   diagnostics = [
     "age-group-materialization"
     "age-landing-unrecorded"
+    "age-landing-orphaned"
     "age-landing-vanished"
     "age-landing-mismatch"
     "age-landing-matches"

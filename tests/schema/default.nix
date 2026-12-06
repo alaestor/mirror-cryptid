@@ -47,14 +47,20 @@ let
   pivImported = evalSchema {
     file = ./valid/landing-ssh-piv.nix;
   };
-  outputs =
-    (evalSchema {
-      file = ./valid/full.nix;
-    }).outputs;
+  full = evalSchema {
+    file = ./valid/full.nix;
+  };
+  outputs = full.outputs;
 
   outputFailures =
     lib.optional (!outputs.sealed-revocation.derived) "age-encrypt is not marked derived"
-    ++ lib.optional outputs.revoked-primary.derived "OpenPGP revocation is marked derived";
+    ++ lib.optional outputs.revoked-primary.derived "OpenPGP revocation is marked derived"
+    ++ lib.optional (
+      pivImported.landings."alice/piv-sign/token".artifacts ? secret
+    ) "SSH copy-to-piv landing must not emit a phantom secret artifact"
+    ++ lib.optional (
+      (full.groups.signers.directory or null) != "public/pgp" || full.groups.signers ? path
+    ) "groups must emit directory matching outputs instead of misleading path";
 
   serialFailures = lib.optional (
     [

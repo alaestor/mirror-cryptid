@@ -37,6 +37,7 @@ plugins
       private = "key";
       public = "key.pub";
     };
+    landingRecipes = [ "generate-on-card" ];
     purposes = [ "signing" ];
     references = [ [ "next" ] ];
     credential =

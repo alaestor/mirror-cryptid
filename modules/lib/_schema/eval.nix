@@ -5,6 +5,7 @@
   backends,
 }:
 let
+  helpers = import ./helpers.nix { inherit lib; };
   pluginContract = import ./plugin.nix { inherit lib; };
 
   evalPlugin =
@@ -17,12 +18,7 @@ let
     }).config;
 
   tree = class: if class == "secret" then "private" else "public";
-  credentialOf =
-    name:
-    if lib.hasSuffix ".private" name then
-      lib.removeSuffix ".private" name
-    else
-      lib.removeSuffix ".public" name;
+  inherit (helpers) credentialOf;
 
   # Ordered by how much of the world can reach the secret material.
   exposureRank = {
@@ -87,28 +83,12 @@ let
     ) perDevice
   ) (raw.landings or { });
 
-  generatedOnCard =
-    name:
-    lib.any (landing: landing.recipe == "generate-on-card") (
-      lib.attrValues (landingsByCredential.${name} or { })
-    );
+  generatedOnCard = helpers.generatedOnCard landingsByCredential;
 
   # Credential type -> the recipe names that type's plugin publishes for a landing
   landingRecipes = lib.mapAttrs (_: plugin: plugin.landingRecipes) composed;
 
-  # A reference's value shape decides its cardinality; the path itself is resolved
-  referenceNames =
-    value:
-    if value == null then
-      [ ]
-    else if lib.isString value then
-      [ value ]
-    else if lib.isList value then
-      value
-    else if lib.isAttrs value then
-      lib.attrNames value
-    else
-      throw "credential reference resolved to a value of unsupported shape: ${toString value}";
+  referenceNames = helpers.referenceNames "credential";
 
   credentialEdges = lib.filterAttrs (_: edges: edges != [ ]) (
     lib.mapAttrs (
@@ -251,13 +231,18 @@ let
       claim.serial
       claim.resource
     ]
-  ) provisioningClaims;
-  provisioningAssertions = lib.mapAttrsToList (_: claims: {
-    assertion = lib.length claims == 1;
-    message = "duplicate provisioning owners: ${
-      lib.concatMapStringsSep ", " (claim: claim.owner) claims
-    }";
-  }) provisioningOwners;
+  ) (lib.filter (claim: claim.serial != null && claim.serial != "") provisioningClaims);
+  provisioningAssertions =
+    map (claim: {
+      assertion = claim.serial != null && claim.serial != "";
+      message = "device provisioning '${claim.owner}' requires a device serial";
+    }) provisioningClaims
+    ++ lib.mapAttrsToList (_: claims: {
+      assertion = lib.length claims == 1;
+      message = "duplicate provisioning owners: ${
+        lib.concatMapStringsSep ", " (claim: claim.owner) claims
+      }";
+    }) provisioningOwners;
 
   # Check the expanded namespace, including implicit device targets and side aliases.
   targetKinds = [
@@ -368,6 +353,7 @@ let
         ]
         // {
           directory = "${tree credential.class}/${credential.type}";
+          inputs = credentialEdges.${name} or [ ];
         }
       ) credentials;
 
@@ -396,10 +382,10 @@ let
         name: group:
         group
         // {
-          # The owning plugin, derived once here rather than by every reader walking
+          # The owning plugin, derived once here rather than by every reader walking members.
           materializedBy = artifactType name;
           payload = group.output;
-          path = "${tree group.class}/${artifactType name}/${group.output}";
+          directory = "${tree group.class}/${artifactType name}";
         }
       ) top.groups;
 
@@ -416,47 +402,48 @@ let
         }
       ) top.outputs;
 
-      # `landings.<credential>.<device>`, flattened to one target per pair, named
-      # `<credential>/<device>` -- a slash-joined name resolves through
-      # `home.artifact_name` exactly as a credential's own does, which is what lets a
+      # Flatten `landings.<credential>.<device>` to `<credential>/<device>` targets.
       landings = lib.listToAttrs (
         lib.concatLists (
           lib.mapAttrsToList (
             credentialName: perDevice:
-            let
-              hasSecret = composed.${credentials.${credentialName}.type}.landingHasSecret;
-            in
-            lib.mapAttrsToList (deviceName: landing: {
-              name = "${credentialName}/${deviceName}";
-              value = landing // {
-                type = credentials.${credentialName}.type;
-                credential = credentialName;
-                device = deviceName;
-                serial = devices.${deviceName}.serial;
-                inputs = composed.${credentials.${credentialName}.type}.landingInputs {
-                  inherit
-                    lib
-                    landing
-                    credentialName
-                    deviceName
-                    ;
-                  credential = credentials.${credentialName};
-                };
-                artifacts =
-                  (lib.optionalAttrs hasSecret {
-                    secret = {
-                      class = "secret";
-                      payload = (composed.${credentials.${credentialName}.type}.landingPayloads landing).secret or null;
-                    };
-                  })
-                  // {
-                    public = {
-                      class = "public";
-                      payload = (composed.${credentials.${credentialName}.type}.landingPayloads landing).public or null;
-                    };
+            lib.mapAttrsToList (
+              deviceName: landing:
+              let
+                payloads = composed.${credentials.${credentialName}.type}.landingPayloads landing;
+              in
+              {
+                name = "${credentialName}/${deviceName}";
+                value = landing // {
+                  type = credentials.${credentialName}.type;
+                  credential = credentialName;
+                  device = deviceName;
+                  serial = devices.${deviceName}.serial;
+                  inputs = composed.${credentials.${credentialName}.type}.landingInputs {
+                    inherit
+                      lib
+                      landing
+                      credentialName
+                      deviceName
+                      ;
+                    credential = credentials.${credentialName};
                   };
-              };
-            }) perDevice
+                  artifacts =
+                    (lib.optionalAttrs (payloads ? secret) {
+                      secret = {
+                        class = "secret";
+                        payload = payloads.secret;
+                      };
+                    })
+                    // {
+                      public = {
+                        class = "public";
+                        payload = payloads.public or null;
+                      };
+                    };
+                };
+              }
+            ) perDevice
           ) landingsByCredential
         )
       );

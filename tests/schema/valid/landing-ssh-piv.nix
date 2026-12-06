@@ -14,6 +14,6 @@
     recipe = "copy-to-piv";
     config.slot = "9a";
     config.pinPolicy = "once";
-    config.touchPolicy = "on";
+    config.touchPolicy = "always";
   };
 }

@@ -18,7 +18,6 @@ from .errors import Refused
 
 RECIPE = "copy-to-piv"
 APPLET = "piv"
-YKMAN_TOUCH_POLICY = {"off": "never", "on": "always", "cached": "cached"}
 
 
 def check(target: dict[str, Any], schema: dict[str, Any]) -> dict[str, str]:
@@ -70,7 +69,7 @@ def _command(scoped: dict[str, str], private: Path) -> list[str]:
         "--pin-policy",
         scoped["pin_policy"],
         "--touch-policy",
-        YKMAN_TOUCH_POLICY[scoped["touch_policy"]],
+        scoped["touch_policy"],
         scoped["slot"],
         str(private),
     )
@@ -130,7 +129,7 @@ def _proof_requirements(scoped: dict[str, str]) -> list[Any]:
         {"card-present": device},
         {"pin": f"{device}.{APPLET}.pin"},
     ]
-    if scoped["touch_policy"] != "off":
+    if scoped["touch_policy"] != "never":
         needs.append({"touch": 1})
     return needs
 
@@ -406,7 +405,7 @@ def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
                     "-P '' -N '' -f COPY`, and import it with `ykman --device "
                     f"{scoped['serial']} piv keys import --pin-policy "
                     f"{scoped['pin_policy']} --touch-policy "
-                    f"{YKMAN_TOUCH_POLICY[scoped['touch_policy']]} {scoped['slot']} "
+                    f"{scoped['touch_policy']} {scoped['slot']} "
                     "COPY`. Supply the PIV management key when prompted. Delete COPY "
                     "before closing the vault. Then make the token sign a challenge "
                     "and verify it against the public line; a successful import "

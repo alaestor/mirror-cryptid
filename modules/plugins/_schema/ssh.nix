@@ -66,17 +66,28 @@
 
   landingResources =
     { landing, ... }:
-    if landing.recipe == "copy-to-piv" then
+    if landing.recipe == "copy-to-piv" && landing.config.slot != null then
       [
         {
           applet = "piv";
           slot = landing.config.slot;
         }
       ]
+    else if
+      landing.recipe == "generate-on-card"
+      && landing.config.discoverable == true
+      && landing.config.application != null
+    then
+      [
+        {
+          applet = "fido2";
+          application = landing.config.application;
+        }
+      ]
     else
       [ ];
 
-  # `ssh-keygen -sk`'s own flag vocabulary: `-O resident`, `-O application=`, `-O
+  # `ssh-keygen -sk` and `ykman piv` option vocabularies.
   landing =
     { lib, ... }:
     {
@@ -92,11 +103,11 @@
       };
 
       options.application = lib.mkOption {
-        type = lib.types.nullOr (lib.types.strMatching "ssh:.*");
+        type = lib.types.nullOr (lib.types.strMatching "ssh:[^[:space:]]*");
         default = null;
         description = ''
-          The FIDO2 application string. Must begin with `ssh:` -- what lets `ssh-keygen -K`
-          keep multiple resident credentials distinct. Mandatory, no default.
+          The FIDO2 application string. Must begin with `ssh:` with no whitespace -- what
+          lets `ssh-keygen -K` keep multiple resident credentials distinct. Mandatory, no default.
         '';
       };
 
@@ -163,8 +174,8 @@
       options.touchPolicy = lib.mkOption {
         type = lib.types.nullOr (
           lib.types.enum [
-            "off"
-            "on"
+            "never"
+            "always"
             "cached"
           ]
         );
