@@ -1,11 +1,10 @@
-"""The verbs core dispatches by name: `describe`, `plan`, `apply`, `probe`, `export`."""
+"""The verbs core dispatches by name for the YubiKey device plugin."""
 
-import json
-import os
+from collections.abc import Collection
 from pathlib import Path
 from typing import Any
 
-from .. import generations, plugins, roles
+from .. import _plugin_io, generations, plugins, roles
 from ..cards import decimal_serial
 from ..home import Home, Refused as LayoutRefused, payload_filename
 from ..manual import Command, Step, generation_listing
@@ -14,16 +13,16 @@ from .constants import (
     APPLETS,
     MATERIALIZATION_HEADER,
     OPENPGP,
-    PIV,
     PIN_CONSTRAINTS,
+    PIV,
     pin_constraints,
 )
-from .errors import Refused
+from .errors import AmbiguousCard, CardNotFound, Refused
 from .recipe import recipe
 
 
 def materialization_key(applet: str, role: str) -> str:
-    """One role's key inside the per-device materialization: namespaced by applet so two."""
+    """One role's key inside the per-device materialization, namespaced by applet."""
     return f"{applet.upper()}_{role.upper().replace('-', '_')}"
 
 
@@ -33,6 +32,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
         "contract": plugins.CONTRACT_VERSION,
         "operations": ["apply"],
         "applets": list(APPLETS),
+        "artifacts": {"secret": [roles.FILE]},
         "pins": {
             applet: list(constraints) for applet, constraints in PIN_CONSTRAINTS.items()
         },
@@ -46,10 +46,11 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
 
 
 def proof(request: dict[str, Any]) -> dict[str, Any]:
-    """A device secret's `proof` costs a retry decrement, not a touch, and only applies to."""
+    """Report proof applicability for YubiKey device secrets and materializations."""
     target = request["target"]
+    kind = target["kind"]
 
-    if target["kind"] != "deviceSecrets":
+    if kind == "materializations":
         return {
             "result": "not-applicable",
             "reason": (
@@ -58,14 +59,18 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
             ),
         }
 
+    if kind != "deviceSecrets":
+        raise Refused(f"'{kind}' is not a target this plugin proves")
+
     # Not `failed`: nothing was tried and found wanting. A permanent `failed` on every
     # provisioned applet makes a clean `cryptid proof` unreachable, which teaches an
     # operator to read past the one output that is supposed to gate the ceremony.
     return {
         "result": "not-applicable",
-        "reason": "no non-destructive PIN check exists: neither the pinned oct nor ykman "
-        "exposes one that does not also change or spend something on the token (verified "
-        "against both CLIs' full command trees, see this function's docstring)",
+        "reason": (
+            "no non-destructive PIN check exists: neither oct nor ykman exposes "
+            "one that does not also change state or spend retries on the token"
+        ),
     }
 
 
@@ -85,11 +90,11 @@ def _applets_for_serial(schema: dict[str, Any], serial: str) -> tuple[str, ...]:
 def _openpgp_state(serial: str) -> str:
     try:
         provision.resolve_identifier(OPENPGP, serial)
-    except Refused as error:
-        # `resolve_identifier` raises this exact message for "looked, nothing with that
-        if f"no oct card found with serial '{serial}'" in str(error):
-            return "absent"
-
+    except CardNotFound:
+        return "absent"
+    except AmbiguousCard:
+        return "ambiguous"
+    except Refused:
         return "unable-to-look"
 
     return "present"
@@ -101,12 +106,15 @@ def _piv_state(serial: str) -> str:
     except Refused:
         return "unable-to-look"
 
-    serials = {decimal_serial(line.strip()) for line in listing.splitlines()}
-    return "present" if serial in serials else "absent"
+    serials = [decimal_serial(line.strip()) for line in listing.splitlines()]
+    matches = serials.count(serial)
+    if matches > 1:
+        return "ambiguous"
+    return "present" if matches == 1 else "absent"
 
 
 def card_present(request: dict[str, Any]) -> dict[str, Any]:
-    """The tri-state settled: `present` / `absent` / `unable-to-look` for the."""
+    """Tri-state presence check (`present`, `absent`, or `unable-to-look`) for a serial."""
     serial = decimal_serial(request["target"]["attributes"].get("serial"))
 
     if serial is None:
@@ -118,6 +126,9 @@ def card_present(request: dict[str, Any]) -> dict[str, Any]:
         for applet in _applets_for_serial(request.get("schema", {}), serial)
         if applet in checks
     ]
+
+    if "ambiguous" in states:
+        return {"state": "unable-to-look"}
 
     if "present" in states:
         return {"state": "present"}
@@ -131,8 +142,7 @@ def card_present(request: dict[str, Any]) -> dict[str, Any]:
 def _device_and_applet(target: dict[str, Any]) -> tuple[str, str, dict[str, Any]]:
     if target["kind"] != "deviceSecrets":
         raise Refused(
-            f"'{target['kind']}' is not a target this plugin's plan/apply handles yet; "
-            "only a deviceSecrets target's initial provisioning is implemented"
+            f"'{target['kind']}' is not a target this plugin's plan/apply handles"
         )
 
     attributes = target["attributes"]
@@ -142,35 +152,62 @@ def _device_and_applet(target: dict[str, Any]) -> tuple[str, str, dict[str, Any]
     return device, applet, attributes
 
 
-def _identifier(applet: str, attributes: dict[str, Any]) -> str:
+def _serial(applet: str, attributes: dict[str, Any]) -> str:
+    serial = decimal_serial(attributes.get("serial"))
+    if serial is None:
+        raise Refused(
+            f"'{applet}' has no valid decimal serial to scope this operation to a single device"
+        )
+    return serial
+
+
+def _identifier(
+    applet: str, attributes: dict[str, Any], *, allow_offline: bool = False
+) -> str:
     """The device identifier `provision.py`'s commands are scoped by -- refused rather
     than proceeding unscoped, given that an already-provisioned real token can be on the
     same system as the one being provisioned, and neither `ykman` nor `oct` defaults to
     "the only token attached" in a way cryptid can rely on."""
-    serial = attributes.get("serial")
+    serial = _serial(applet, attributes)
+    try:
+        return provision.resolve_identifier(applet, serial)
+    except AmbiguousCard:
+        raise
+    except Refused:
+        if allow_offline and applet == OPENPGP:
+            return f"<card-for-serial-{serial}>"
+        raise
 
-    if not serial:
-        raise Refused(
-            f"'{applet}' has no serial to scope this operation to a single device"
-        )
 
-    return provision.resolve_identifier(applet, serial)
+def _retries_equal(declared: dict[str, Any], recorded: dict[str, Any]) -> bool:
+    return declared.keys() == recorded.keys() and all(
+        type(recorded[role]) is int and recorded[role] == declared[role]
+        for role in declared
+    )
 
 
-def _retry_policy(attributes: dict, artifact: Path, rotation: bool) -> dict:
-    retries = attributes.get("retries", {})
-    provision.check_retries(attributes["applet"], retries, attributes.get("pins", {}))
+def _retry_policy(
+    applet: str,
+    retries: dict[str, Any],
+    artifact: Path,
+    rotation: bool,
+) -> dict[str, Any]:
     if rotation:
         current = generations.current(artifact)
         assert current is not None
         path = current.path / provision.RETRY_POLICY
         try:
-            recorded = json.loads(path.read_text()) if path.exists() else {}
-        except (OSError, ValueError) as error:
+            recorded = (
+                _plugin_io.read_json_record(
+                    path, Refused, label=f"retry policy at {path}", optional=True
+                )
+                or {}
+            )
+        except Refused as error:
             raise Refused(
                 f"unreadable retry policy at {path}; inspect before authenticating"
             ) from error
-        if retries != recorded:
+        if not _retries_equal(retries, recorded):
             raise Refused(
                 "retry policy changed or is unrecorded; rotation cannot reset PINs to set retries. "
                 "Use a separately reviewed reprovisioning procedure"
@@ -178,15 +215,18 @@ def _retry_policy(attributes: dict, artifact: Path, rotation: bool) -> dict:
     return retries
 
 
-def read_secret(descriptor: int) -> str:
-    """The bytes core delivered under one descriptor, decoded. Read once: the descriptor
-    is a pipe, not a file, and there is nothing to seek back to."""
-    with os.fdopen(descriptor, "rb") as stream:
-        return stream.read().decode()
+def read_secret(
+    descriptor: int, *, label: str = "secret", allow_newlines: bool = False
+) -> str:
+    """Read one UTF-8 secret from an inherited descriptor."""
+    return _plugin_io.read_secret_fd(
+        descriptor, Refused, label=label, allow_newlines=allow_newlines
+    )
 
 
 def _refuse_a_shut_vault(home: Home) -> None:
-    """`plan` may overstate the work it would do and must never understate it, and it may."""
+    """Refuse planning a device secret while the vault is closed, because a rotation
+    cannot be distinguished from a destructive reset without reading current state."""
     if not home.vault_is_open:
         raise Refused(
             "the vault is shut, so what is already provisioned cannot be read, and a "
@@ -210,19 +250,40 @@ def _current_values(artifact: Path, names: list[str]) -> dict[str, str] | None:
     return existing
 
 
+def _validate_candidate_values(applet: str, values: dict[str, str]) -> None:
+    for role, value in values.items():
+        constraint = scope.check_pin_name(applet, role)
+        if not constraint.matches(value):
+            raise Refused(
+                f"the '{role}' value for {applet} does not conform: {constraint.description}"
+            )
+
+
 def _confirmed_pending(
-    artifact: Path, attributes: dict[str, Any], names: list[str]
+    artifact: Path,
+    serial: str,
+    applet: str,
+    retries: dict[str, Any],
+    names: list[str],
 ) -> bool:
-    saved = pending.load(artifact, attributes.get("serial"), attributes["applet"])
+    saved = pending.load(artifact, serial, applet)
     if saved is None:
         return False
-    if saved.get("retries", {}) != attributes.get("retries", {}):
+    saved_retries = saved.get("retries", {})
+    if not isinstance(saved_retries, dict) or not _retries_equal(
+        retries, saved_retries
+    ):
         raise Refused(
             "retry policy changed during pending provisioning; inspect before publication"
         )
+    candidate_path = artifact / pending.DIRECTORY / "candidate.env"
+    if candidate_path.is_symlink():
+        raise Refused(
+            "pending PIN candidates file is a symlink; inspect before publication"
+        )
     try:
-        candidate = roles.read(artifact / pending.DIRECTORY / "candidate.env")
-    except (OSError, ValueError, LayoutRefused) as error:
+        candidate = roles.read(candidate_path)
+    except (OSError, UnicodeDecodeError, ValueError, LayoutRefused) as error:
         raise Refused(
             "unreadable pending PIN candidates; inspect before publication"
         ) from error
@@ -230,20 +291,38 @@ def _confirmed_pending(
         raise Refused(
             "PIN roles changed during pending provisioning; inspect before publication"
         )
+    _validate_candidate_values(applet, candidate)
+    recorded_steps = set(saved["steps"])
+    if "reset" in recorded_steps:
+        expected_steps = {"reset", *names}
+        if retries:
+            expected_steps.add("retries")
+    else:
+        expected_steps = set(names)
+    if recorded_steps != expected_steps:
+        raise Refused(
+            "pending operation steps do not cover the declared provisioning; "
+            "inspect before publication"
+        )
     return True
 
 
+def _has_pending(box: Path) -> bool:
+    entry = box / pending.DIRECTORY
+    return entry.exists() or entry.is_symlink()
+
+
 def plan(request: dict[str, Any]) -> dict[str, Any]:
-    """What `apply` would do: a rotation if the applet is already provisioned with."""
+    """Plan provisioning or rotation for one applet, or publication of confirmed pending state."""
     device, applet, attributes = _device_and_applet(request["target"])
     names = sorted(attributes.get("pins", {}))
+    retries = attributes.get("retries", {})
     home = Home(Path(request["home"]["root"]))
     _refuse_a_shut_vault(home)
     artifact = scope.device_secret_artifact(home, device, applet)
-    provision.check_retries(
-        applet, attributes.get("retries", {}), attributes.get("pins", {})
-    )
-    if _confirmed_pending(artifact, attributes, names):
+    provision.check_retries(applet, retries, attributes.get("pins", {}))
+    serial = _serial(applet, attributes)
+    if _confirmed_pending(artifact, serial, applet, retries, names):
         return {
             "requires": ["vault-unlocked"],
             "actions": [
@@ -254,10 +333,10 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
             ],
         }
     rotation = _current_values(artifact, names) is not None
-    retries = _retry_policy(attributes, artifact, rotation)
+    _retry_policy(applet, retries, artifact, rotation)
     if rotation and not names:
         return {"requires": [], "actions": []}
-    identifier = _identifier(applet, attributes)
+    identifier = _identifier(applet, attributes, allow_offline=True)
 
     if rotation:
         return {
@@ -272,7 +351,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                     "kind": "generative",
                     "summary": (
                         f"rotate the {applet} applet on {device}: refresh "
-                        f"{', '.join(names) if names else 'nothing'}"
+                        f"{', '.join(names)}"
                         f"{provision.loss_consequence(applet, names)}"
                     ),
                     "commands": provision.printable_rotation_sequence(
@@ -284,9 +363,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
 
     commands = provision.printable_sequence(applet, names, identifier)
     if retries:
-        commands.insert(
-            1, provision.printable_retry(applet, attributes["serial"], retries)
-        )
+        commands.insert(1, provision.printable_retry(applet, serial, retries))
     return {
         "requires": [
             "vault-unlocked",
@@ -296,7 +373,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
         "actions": [
             {
                 "kind": "generative",
-                # Both axes, and they are independent: minting the values is generative,
+                # Both axes are independent: minting values is generative, and resetting is destructive.
                 "destructive": True,
                 "summary": (
                     f"provision the {applet} applet on {device}: reset it"
@@ -314,16 +391,16 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     """Journal provisioning intent before changing the token, then publish its secrets."""
     device, applet, attributes = _device_and_applet(request["target"])
     names = sorted(attributes.get("pins", {}))
+    retries = attributes.get("retries", {})
     home = Home(Path(request["home"]["root"]))
 
     if not home.vault_is_open:
         raise Refused("the vault is closed; a device secret has nowhere to go")
 
     artifact = scope.device_secret_artifact(home, device, applet)
-    provision.check_retries(
-        applet, attributes.get("retries", {}), attributes.get("pins", {})
-    )
-    if _confirmed_pending(artifact, attributes, names):
+    provision.check_retries(applet, retries, attributes.get("pins", {}))
+    serial = _serial(applet, attributes)
+    if _confirmed_pending(artifact, serial, applet, retries, names):
         minted = pending.finish(artifact)
         return {
             "requires": [],
@@ -336,7 +413,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         }
     existing = _current_values(artifact, names)
     rotation = existing is not None
-    retries = _retry_policy(attributes, artifact, rotation)
+    _retry_policy(applet, retries, artifact, rotation)
     if rotation and not names:
         return {"requires": [], "actions": []}
     delivered = request.get("secrets", {})
@@ -348,15 +425,12 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         if key not in delivered:
             raise Refused(f"{key} was not delivered; apply cannot provision without it")
 
-        value = read_secret(delivered[key])
-        pattern, description = scope.check_pin_name(applet, role)
+        value = read_secret(delivered[key], label=key, allow_newlines=True)
+        constraint = scope.check_pin_name(applet, role)
 
-        if (
-            not pattern.fullmatch(value)
-            or len(value.encode()) > pin_constraints()[applet][role]["maxBytes"]
-        ):
+        if not constraint.matches(value):
             raise Refused(
-                f"the '{role}' value for {applet} does not conform: {description}"
+                f"the '{role}' value for {applet} does not conform: {constraint.description}"
             )
 
         new_values[role] = value
@@ -364,6 +438,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     current_values: dict[str, str] = {}
 
     if rotation:
+        assert existing is not None
         for role in names:
             key = f"pin:{device}.{applet}.{role}"
 
@@ -373,7 +448,12 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
                     "token without the value in force"
                 )
 
-            current_values[role] = read_secret(delivered[key])
+            current_values[role] = read_secret(delivered[key], label=key)
+            if current_values[role] != existing[role]:
+                raise Refused(
+                    f"delivered '{key}' does not match the recorded vault value for "
+                    f"{device}.{applet}.{role}; stop before authenticating"
+                )
 
     identifier = _identifier(applet, attributes)
     if rotation:
@@ -385,11 +465,11 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         steps = provision.commands(applet, identifier, new_values)
         labels = ["reset", *names]
         if retries:
-            steps.insert(1, provision.retry_step(applet, attributes["serial"], retries))
+            steps.insert(1, provision.retry_step(applet, serial, retries))
             labels.insert(1, "retries")
     directory, record = pending.start(
         artifact,
-        attributes["serial"],
+        serial,
         applet,
         labels,
         existing or {},
@@ -421,8 +501,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def probe(request: dict[str, Any]) -> dict[str, Any]:
-    """Observed reality: which target kind decides whether that is one applet's device
-    secret or the derived per-device materialization."""
+    """Observed reality for one applet's device secret or the derived per-device file."""
     target = request["target"]
 
     if target["kind"] == "materializations":
@@ -434,32 +513,51 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
 
     observed: dict[str, Any] = {"generation": None, "roles": None}
 
-    if home.vault_is_open and (box / pending.DIRECTORY).exists():
+    if home.vault_is_open and _has_pending(box):
+        current = generations.current(box)
+        observed["generation"] = current.name if current else None
         return {
             "requires": [],
             "actions": [],
-            "observed": {"pending": str(box / pending.DIRECTORY)},
-            "facts": {"exists": None},
+            "observed": {**observed, "pending": str(box / pending.DIRECTORY)},
+            "facts": {"exists": current is not None},
             "findings": [
                 {
                     "level": "problem",
                     "name": "yubikey-provision-matches",
-                    "message": f"{device}.{applet} has pending hardware state; inspect {box / pending.DIRECTORY}; do not guess PINs or retry provisioning",
+                    "message": (
+                        f"{device}.{applet} has pending hardware state; inspect "
+                        f"{box / pending.DIRECTORY}; do not guess PINs or retry provisioning"
+                    ),
                 }
             ],
         }
 
+    findings: list[dict[str, str]] = []
+    secret_unreadable = False
+
     if home.vault_is_open:
         current = generations.current(box)
         observed["generation"] = current.name if current else None
-        secret = roles.current(box)
-        observed["roles"] = sorted(secret) if secret is not None else None
+        if current is not None:
+            try:
+                secret = roles.current(box)
+            except (LayoutRefused, OSError, UnicodeDecodeError) as error:
+                secret_unreadable = True
+                findings.append(
+                    {
+                        "level": "problem",
+                        "message": f"{device}.{applet}: unreadable device secret: {error}",
+                        "name": "yubikey-provision-matches",
+                    }
+                )
+            else:
+                observed["roles"] = sorted(secret) if secret is not None else None
 
     exists: bool | None = observed["generation"] is not None
-    findings: list[dict[str, str]] = []
 
     if not home.vault_is_open:
-        # A device secret has no public half -- unlike a credential's public/secret
+        # A device secret has no public half, so a closed vault leaves existence unknown.
         exists = None
         findings.append(
             {
@@ -471,11 +569,15 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
                 "name": "yubikey-vault-closed-unreadable",
             }
         )
-    elif exists:
+    elif exists and not secret_unreadable:
         declared = sorted(attributes.get("pins", {}))
+        retries = attributes.get("retries", {})
+        retry_ok = True
         try:
-            _retry_policy(attributes, box, rotation=True)
+            provision.check_retries(applet, retries, attributes.get("pins", {}))
+            _retry_policy(applet, retries, box, rotation=True)
         except Refused as error:
+            retry_ok = False
             findings.append(
                 {
                     "level": "problem",
@@ -492,7 +594,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
                     "name": "yubikey-provision-matches",
                 }
             )
-        else:
+        elif retry_ok:
             findings.append(
                 {
                     "level": "ok",
@@ -511,11 +613,17 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def _materialization_values(
-    home: Home, device: str, members: list[str]
+    home: Home,
+    device: str,
+    members: list[str],
+    *,
+    skip: Collection[str] = (),
 ) -> tuple[dict[str, str], list[str]]:
     values: dict[str, str] = {}
     missing = []
     for applet in members:
+        if applet in skip:
+            continue
         secret = roles.current(scope.device_secret_artifact(home, device, applet))
         if secret is None:
             missing.append(applet)
@@ -534,11 +642,16 @@ def _materialization_current(box: Path, output: str, payload: str) -> bool:
     if current is None:
         return False
     path = current.path / output
-    return path.is_file() and not path.is_symlink() and path.read_text() == payload
+    if not path.is_file() or path.is_symlink():
+        return False
+    try:
+        return path.read_bytes() == payload.encode("utf-8")
+    except OSError:
+        return False
 
 
 def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
-    """Observed reality of a device's materialization: does the file on disk still name."""
+    """Observed reality of a device's materialization against its member device secrets."""
     target = request["target"]
     attributes = target["attributes"]
     device = target["name"]
@@ -549,6 +662,7 @@ def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
 
     observed: dict[str, Any] = {"generation": None, "roles": None}
     merged: dict[str, str] | None = None
+    merged_bytes: bytes | None = None
     findings: list[dict[str, str]] = []
 
     if home.vault_is_open:
@@ -557,9 +671,27 @@ def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
 
         if current is not None:
             path = current.path / output
-            if path.is_file():
-                merged = roles.read(path)
-                observed["roles"] = sorted(merged)
+            if path.is_symlink():
+                findings.append(
+                    {
+                        "level": "problem",
+                        "message": f"{current.name}/{output} is a symlink; apply to rebuild it",
+                        "name": "yubikey-materialization",
+                    }
+                )
+            elif path.is_file():
+                try:
+                    merged_bytes = path.read_bytes()
+                    merged = roles.parse(merged_bytes.decode("utf-8"))
+                    observed["roles"] = sorted(merged)
+                except (OSError, UnicodeDecodeError, LayoutRefused) as error:
+                    findings.append(
+                        {
+                            "level": "problem",
+                            "message": f"{current.name}/{output} is unreadable: {error}; apply to rebuild it",
+                            "name": "yubikey-materialization",
+                        }
+                    )
             else:
                 findings.append(
                     {
@@ -572,7 +704,7 @@ def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
     exists: bool | None = merged is not None
 
     if not home.vault_is_open:
-        # See the sibling `probe`'s comment: `None`, not `False` -- this file has no
+        # No public half exists, so a closed vault leaves existence unknown.
         exists = None
         findings.append(
             {
@@ -585,28 +717,64 @@ def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
             }
         )
     else:
-        expected, unprovisioned = _materialization_values(home, device, members)
+        expected: dict[str, str] = {}
+        unprovisioned: list[str] = []
+        member_errors = False
+        for applet in members:
+            member_box = scope.device_secret_artifact(home, device, applet)
+            if _has_pending(member_box):
+                member_errors = True
+                findings.append(
+                    {
+                        "level": "problem",
+                        "message": (
+                            f"{device}.{applet} has pending hardware state at "
+                            f"{member_box / pending.DIRECTORY}; reconcile before trusting {output}"
+                        ),
+                        "name": "yubikey-materialization",
+                    }
+                )
+                continue
+            try:
+                secret = roles.current(member_box)
+            except (LayoutRefused, OSError, UnicodeDecodeError) as error:
+                member_errors = True
+                findings.append(
+                    {
+                        "level": "problem",
+                        "message": f"{device}.{applet} could not be read: {error}",
+                        "name": "yubikey-materialization",
+                    }
+                )
+                continue
+            if secret is None:
+                unprovisioned.append(applet)
+                continue
+            for role, value in secret.items():
+                expected[materialization_key(applet, role)] = value
 
         findings += [
             {
                 "level": "problem",
                 "message": (
                     f"{device}.{applet} has no device secret yet; "
-                    f"{attributes['output']} cannot reflect it"
+                    f"{output} cannot reflect it"
                 ),
                 "name": "yubikey-materialization-unprovisioned",
             }
             for applet in unprovisioned
         ]
 
-        if exists and not unprovisioned:
-            # Values are compared here, not only role names -- a rotated PIN with the
-            if expected != merged:
+        if exists and not unprovisioned and not member_errors:
+            # Compare values (and canonical payload bytes), not only role names.
+            if expected != merged or merged_bytes != _materialization_payload(
+                expected
+            ).encode("utf-8"):
                 findings.append(
                     {
                         "level": "problem",
                         "message": (
-                            f"{attributes['output']} does not match its members' "
+                            f"{output} does not match its members' "
                             "current device secrets; this needs a plan and an apply, "
                             "and verify will not heal it"
                         ),
@@ -618,8 +786,7 @@ def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
                     {
                         "level": "ok",
                         "message": (
-                            f"{attributes['output']} matches its members' current "
-                            "device secrets"
+                            f"{output} matches its members' current device secrets"
                         ),
                         "name": "yubikey-materialization",
                     }
@@ -645,13 +812,18 @@ def materialization_plan(request: dict[str, Any]) -> dict[str, Any]:
     home = Home(Path(request["home"]["root"]))
 
     if home.vault_is_open:
-        values, missing = _materialization_values(home, device, members)
         promised = set(request.get("promised", []))
-        if missing and not {f"{device}.{applet}" for applet in missing} <= promised:
+        promised_applets = {
+            applet for applet in members if f"{device}.{applet}" in promised
+        }
+        values, missing = _materialization_values(
+            home, device, members, skip=promised_applets
+        )
+        if missing:
             raise Refused(
                 f"{device} cannot be materialized yet: {', '.join(missing)} not provisioned"
             )
-        if not promised.intersection(f"{device}.{applet}" for applet in members):
+        if not promised_applets:
             box = scope.materialization_artifact(home, device)
             if _materialization_current(box, output, _materialization_payload(values)):
                 return {"requires": [], "actions": []}
@@ -662,8 +834,7 @@ def materialization_plan(request: dict[str, Any]) -> dict[str, Any]:
             {
                 "kind": "derived",
                 "summary": (
-                    f"merge {len(members)} applet('s) device secret(s) into "
-                    f"{attributes['output']}"
+                    f"merge {len(members)} applet('s) device secret(s) into {output}"
                 ),
             }
         ],
@@ -671,7 +842,7 @@ def materialization_plan(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def materialization_apply(request: dict[str, Any]) -> dict[str, Any]:
-    """Materialize the device: merge every declared applet's current device secret into."""
+    """Materialize the device: merge every declared applet's current device secret."""
     target = request["target"]
     attributes = target["attributes"]
     output = payload_filename(attributes["output"])
@@ -702,22 +873,42 @@ def materialization_apply(request: dict[str, Any]) -> dict[str, Any]:
         "actions": [
             {
                 "kind": "derived",
-                "summary": (
-                    f"materialized {device} as {minted.name}/{attributes['output']}"
-                ),
+                "summary": f"materialized {device} as {minted.name}/{output}",
             }
         ],
     }
 
 
 def export(request: dict[str, Any]) -> dict[str, Any]:
-    """Neither target kind has anything public to emit: a device secret is PIN-like."""
+    """Neither target kind has public material to emit; a device secret is PIN-like."""
     kind = request["target"]["kind"]
     raise Refused(f"a {kind} target has no public material to export")
 
 
+def _pending_recovery_step(device: str, applet: str, box: Path) -> Step:
+    pending_dir = box / pending.DIRECTORY
+    return Step(
+        title=f"{device}.{applet}: reconcile pending hardware state first",
+        body=(
+            f"An interrupted provisioning or rotation journal exists at `{pending_dir}`. "
+            "Do not guess PINs or re-run a reset. Inspect `operation.json` to see which "
+            "step was attempted, compare `current.env` and `candidate.env` literally, "
+            "and confirm the live token state with native tools before authenticating."
+        ),
+        commands=(
+            Command(
+                ("ls", "-la", str(pending_dir)), "inspect the pending journal directory"
+            ),
+            Command(
+                ("cat", str(pending_dir / pending.RECORD)),
+                "inspect recorded step status",
+            ),
+        ),
+    )
+
+
 def recover(request: dict[str, Any]) -> dict[str, Any]:
-    """How to use this device's material with cryptid gone, rendered from the artifacts."""
+    """How to use this device's material with cryptid gone, rendered from on-disk state."""
     target = request["target"]
 
     if target["kind"] == "materializations":
@@ -726,20 +917,40 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     device, applet, _ = _device_and_applet(target)
     home = Home(Path(request["home"]["root"]))
     box = home.prospective("secret", "yubikey", f"{device}/{applet}")
-    current = generations.current(box) if home.vault_is_open else None
 
-    if current is None:
+    if not home.vault_is_open:
         return {
             "steps": [
+                Step(
+                    title=f"{device}.{applet}: unlock the vault to read device secrets",
+                    body=(
+                        f"The vault is closed, so `{box}` could not be inspected when "
+                        "this guide was generated. After unlocking the vault, the latest "
+                        f"`<when>@<n>` directory under `{box}` holds `{roles.FILE}` as "
+                        "plain `role=value` data (never source or eval it)."
+                    ),
+                    commands=(generation_listing(box, "the versions of this file"),),
+                ).emit()
+            ]
+        }
+
+    steps: list[Step] = []
+    if _has_pending(box):
+        steps.append(_pending_recovery_step(device, applet, box))
+
+    current = generations.current(box)
+    if current is None:
+        if not steps:
+            steps.append(
                 Step(
                     title=f"{device}.{applet}: nothing has been provisioned yet",
                     body=(
                         "This applet is declared but has no device secret on file, so "
                         "there is nothing here to recover."
                     ),
-                ).emit()
-            ]
-        }
+                )
+            )
+        return {"steps": [step.emit() for step in steps]}
 
     where = Step(
         title=f"{device}.{applet}: where the material is",
@@ -751,6 +962,14 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
         commands=(generation_listing(box, "the versions of this file"),),
     )
 
+    payload = current.path / roles.FILE
+    role_names: list[str] = []
+    if payload.is_file() and not payload.is_symlink():
+        try:
+            role_names = sorted(roles.read(payload))
+        except (OSError, UnicodeDecodeError, LayoutRefused):
+            role_names = []
+
     read = Step(
         title=f"{device}.{applet}: read what it is",
         body=(
@@ -759,13 +978,11 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
             "as plain data. Never source or eval this file. The commands below select "
             "one literal value without interpreting shell syntax; their output is secret."
         ),
-        commands=tuple(
-            read_role_command(current.path / roles.FILE, role)
-            for role in sorted(roles.current(box) or {})
-        ),
+        commands=tuple(read_role_command(payload, role) for role in role_names),
     )
 
-    return {"steps": [step.emit() for step in (where, read)]}
+    steps.extend((where, read))
+    return {"steps": [step.emit() for step in steps]}
 
 
 def materialization_recover(request: dict[str, Any]) -> dict[str, Any]:
@@ -773,9 +990,27 @@ def materialization_recover(request: dict[str, Any]) -> dict[str, Any]:
     target = request["target"]
     attributes = target["attributes"]
     device = target["name"]
+    output_name = payload_filename(attributes["output"])
     home = Home(Path(request["home"]["root"]))
     box = home.prospective("secret", "yubikey", device)
-    current = generations.current(box) if home.vault_is_open else None
+
+    if not home.vault_is_open:
+        return {
+            "steps": [
+                Step(
+                    title=f"{device}: unlock the vault to read the materialized file",
+                    body=(
+                        f"The vault is closed, so `{box}` could not be inspected when "
+                        "this guide was generated. After unlocking the vault, the latest "
+                        f"`<when>@<n>` directory under `{box}` holds `{output_name}` as "
+                        "plain `KEY=value` data (never source or eval it)."
+                    ),
+                    commands=(generation_listing(box, "the versions of this file"),),
+                ).emit()
+            ]
+        }
+
+    current = generations.current(box)
 
     if current is None:
         return {
@@ -791,13 +1026,13 @@ def materialization_recover(request: dict[str, Any]) -> dict[str, Any]:
             ]
         }
 
-    output = current.path / attributes["output"]
+    output = current.path / output_name
 
     where = Step(
         title=f"{device}: where the material is",
         body=(
             f"Every version of this file is a directory named `<when>@<n>`, newest "
-            f"last, under {box}. It holds `{attributes['output']}`, one `KEY=value` "
+            f"last, under {box}. It holds `{output_name}`, one `KEY=value` "
             "line per PIN-like value across every provisioned applet, namespaced by "
             "applet so two applets never collide on a role name."
         ),

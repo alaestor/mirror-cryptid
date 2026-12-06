@@ -18,21 +18,43 @@ class CardLookupError(Exception):
     """The OpenPGP inventory did not identify exactly one matching card."""
 
 
+class CardNotFoundError(CardLookupError):
+    """No OpenPGP card matched the declared serial."""
+
+
+class MultipleCardsError(CardLookupError):
+    """More than one OpenPGP card reported the declared serial."""
+
+
 def openpgp_ident(oct: Callable[..., str], serial: str) -> str:
     # oct lists idents, not serials. The serial is the penultimate AID group
     # in its per-card info: RID AID version manufacturer serial RFU.
     wanted = decimal_serial(serial)
     if wanted is None:
         raise CardLookupError(f"invalid decimal card serial '{serial}'")
-    listing = json.loads(oct("--output-format", "json", "list", "--idents-only"))
+    try:
+        listing = json.loads(oct("--output-format", "json", "list", "--idents-only"))
+    except (json.JSONDecodeError, TypeError) as error:
+        raise CardLookupError(f"unreadable oct card listing: {error}") from error
+    if not isinstance(listing, dict) or not isinstance(listing.get("idents", []), list):
+        raise CardLookupError("unreadable oct card listing: expected JSON object")
     matches = []
     for ident in listing.get("idents", []):
-        info = json.loads(oct("--output-format", "json", "info", "--card", ident))
+        if not isinstance(ident, str):
+            continue
+        try:
+            info = json.loads(oct("--output-format", "json", "info", "--card", ident))
+        except (json.JSONDecodeError, TypeError) as error:
+            raise CardLookupError(
+                f"unreadable oct info for card '{ident}': {error}"
+            ) from error
+        if not isinstance(info, dict):
+            continue
         groups = str(info.get("application_id", "")).split()
         if len(groups) >= 2 and decimal_serial(groups[-2]) == wanted:
             matches.append(ident)
     if not matches:
-        raise CardLookupError(f"no oct card found with serial '{serial}'")
+        raise CardNotFoundError(f"no oct card found with serial '{serial}'")
     if len(matches) != 1:
-        raise CardLookupError(f"multiple oct cards report serial '{serial}'")
+        raise MultipleCardsError(f"multiple oct cards report serial '{serial}'")
     return matches[0]

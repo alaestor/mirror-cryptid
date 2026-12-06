@@ -1,19 +1,19 @@
-"""Running `ykman` and `oct`, and nothing else. Every other module reaches them through."""
+"""Running `ykman` and `oct` for the YubiKey device plugin."""
 
 import shlex
 import subprocess
 
-from .. import fd_paths
+from .. import _plugin_io, fd_paths
 from .errors import Refused
 
 
 def ykman_invocation(*args: str) -> list[str]:
-    """One `ykman` argv. Built rather than run, because `plan` prints these and `apply`."""
+    """Build one `ykman` argv so `plan` can display what `apply` will run."""
     return ["ykman", *args]
 
 
 def oct_invocation(*args: str) -> list[str]:
-    """One `oct` argv, for the same reason `ykman_invocation` is built rather than run."""
+    """Build one `oct` argv so `plan` can display what `apply` will run."""
     return ["oct", *args]
 
 
@@ -29,7 +29,7 @@ def run(argv: list[str]) -> str:
     """Run one built invocation carrying no secret material, and hand back what it
     printed."""
     try:
-        completed = subprocess.run(argv, capture_output=True)
+        completed = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True)
     except OSError as error:
         raise Refused(f"{argv[0]}: {error}") from error
 
@@ -37,22 +37,28 @@ def run(argv: list[str]) -> str:
 
 
 def run_stdin(argv: list[str], lines: list[str]) -> str:
-    """Run one invocation, feeding `lines` to it as successive lines on stdin -- `ykman`'s."""
-    payload = "".join(f"{line}\n" for line in lines).encode()
+    """Run one invocation, feeding `lines` to it as successive lines on stdin."""
 
-    try:
-        completed = subprocess.run(argv, input=payload, capture_output=True)
-    except OSError as error:
-        raise Refused(f"{argv[0]}: {error}") from error
+    def runner(command: list[str], payload: bytes) -> str:
+        try:
+            completed = subprocess.run(command, input=payload, capture_output=True)
+        except OSError as error:
+            raise Refused(f"{command[0]}: {error}") from error
+        return _finish(command, completed)
 
-    return _finish(argv, completed)
+    return _plugin_io.run_stdin(runner, argv, lines, Refused)
 
 
 def run_fd_paths(argv: list[str], secrets: dict[str, str]) -> str:
-    """Give oct PINs through anonymous pipes rather than argv or files."""
+    """Give oct PINs through private file descriptors rather than argv or files."""
     try:
         with fd_paths.substitute(argv, secrets) as (substituted, fds):
-            completed = subprocess.run(substituted, capture_output=True, pass_fds=fds)
+            completed = subprocess.run(
+                substituted,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                pass_fds=fds,
+            )
     except OSError as error:
         raise Refused(f"{argv[0]}: {error}") from error
 

@@ -25,7 +25,7 @@ from unittest.mock import Mock, patch
 from cryptid import generations, roles
 from cryptid.home import Home, Refused as LayoutRefused
 from cryptid.plugin_yubikey import cli, pending, provision, scope, tool, verbs
-from cryptid.plugin_yubikey.errors import Refused
+from cryptid.plugin_yubikey.errors import AmbiguousCard, CardNotFound, Refused
 
 
 class LiteralRoles(unittest.TestCase):
@@ -122,11 +122,12 @@ class Scope(unittest.TestCase):
             scope.check_pin_name("openpgp", "puk")
 
     def test_a_pin_constraint_is_a_pattern_and_a_description(self):
-        pattern, description = scope.check_pin_name("piv", "puk")
+        constraint = scope.check_pin_name("piv", "puk")
 
-        self.assertTrue(pattern.match("12345678"))
-        self.assertFalse(pattern.match("1234567"))
-        self.assertIn("8", description)
+        self.assertTrue(constraint.matches("12345678"))
+        self.assertFalse(constraint.matches("1234567"))
+        self.assertEqual(constraint.max_bytes, 8)
+        self.assertIn("8", constraint.description)
 
 
 class Verbs(unittest.TestCase):
@@ -135,6 +136,7 @@ class Verbs(unittest.TestCase):
 
         self.assertIn("openpgp", answer["applets"])
         self.assertIn("piv", answer["applets"])
+        self.assertEqual(answer["artifacts"], {"secret": [roles.FILE]})
         self.assertEqual(set(answer["pins"]["piv"]), {"pin", "puk", "management-key"})
 
     def test_proof_is_not_applicable_for_the_derived_materialization(self):
@@ -180,7 +182,7 @@ class CardPresent(unittest.TestCase):
         with patch.object(
             provision,
             "resolve_identifier",
-            side_effect=Refused("no oct card found with serial '1'"),
+            side_effect=CardNotFound("no oct card found with serial '1'"),
         ):
             answer = verbs.card_present(self.request(serial="1", schema=schema))
 
@@ -477,7 +479,9 @@ class PlanAndApply(unittest.TestCase):
                                     action(request)
                             self.assertEqual(hardware, after)
                             commands.assert_called_once()
-                            self.assertIsNone(verbs.probe(request)["facts"]["exists"])
+                            self.assertEqual(
+                                verbs.probe(request)["facts"]["exists"], rotation
+                            )
                             with self.assertRaises(LayoutRefused):
                                 roles.current(artifact)
 
@@ -1071,9 +1075,16 @@ class DeviceSecretVerbs(unittest.TestCase):
             verbs.export(self.request())
 
     def test_recover_says_nothing_provisioned_yet(self):
+        self.home.private.mkdir(exist_ok=True)
         answer = verbs.recover(self.request())
 
         self.assertIn("nothing", answer["steps"][0]["title"])
+
+    def test_recover_notes_closed_vault_with_prospective_path(self):
+        answer = verbs.recover(self.request())
+
+        self.assertIn("unlock the vault", answer["steps"][0]["title"])
+        self.assertIn("yubikey-primary/openpgp", answer["steps"][0]["body"])
 
     def test_recover_names_the_secret_payload_once_provisioned(self):
         self.provision()
@@ -1236,9 +1247,16 @@ class MaterializationVerbs(unittest.TestCase):
             verbs.export(self.request())
 
     def test_recover_says_nothing_materialized_yet(self):
+        self.home.private.mkdir(exist_ok=True)
         answer = verbs.recover(self.request())
 
         self.assertIn("nothing", answer["steps"][0]["title"])
+
+    def test_recover_notes_closed_vault_with_prospective_path(self):
+        answer = verbs.recover(self.request())
+
+        self.assertIn("unlock the vault", answer["steps"][0]["title"])
+        self.assertIn("yubikey-primary.env", answer["steps"][0]["body"])
 
     def test_recover_names_the_merged_file_once_materialized(self):
         self.provision_applet("openpgp", admin="12345678", user="123456")
@@ -1271,6 +1289,217 @@ class DescribeAndProof(unittest.TestCase):
         # `card-present` is this plugin's own dispatch table -- not `plugins.VERBS`,
         # which the conformance harness walks per-target and which `card-present`
         # deliberately sits outside of (see `plugins.py`'s own docstring for `CARD_PRESENT`).
+
+
+class Audit3Regressions(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.home = Home(Path(self.temporary.name))
+        self.home.private.mkdir()
+
+    def _device_target(self, applet="openpgp", serial="12345678", retries=None):
+        pins = (
+            {"admin": "p", "user": "p"}
+            if applet == "openpgp"
+            else {"pin": "p", "puk": "p", "management-key": "p"}
+        )
+        return {
+            "kind": "deviceSecrets",
+            "name": f"yubikey-primary.{applet}",
+            "attributes": {
+                "device": "yubikey-primary",
+                "applet": applet,
+                "serial": serial,
+                "pins": pins,
+                **({"retries": retries} if retries is not None else {}),
+            },
+        }
+
+    def _mat_target(self, members=("openpgp", "piv"), output="yubikey-primary.env"):
+        return {
+            "kind": "materializations",
+            "name": "yubikey-primary",
+            "attributes": {"members": list(members), "output": output},
+        }
+
+    def _req(self, target, **extra):
+        return {
+            "target": target,
+            "home": {"root": str(self.home.root), "private": None},
+            "schema": {},
+            "secrets": {},
+            **extra,
+        }
+
+    def test_cascaded_materialization_plan_skips_promised_pending_member(self):
+        # Given: openpgp has confirmed .pending and piv is provisioned cleanly.
+        openpgp = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        piv = scope.device_secret_artifact(self.home, "yubikey-primary", "piv")
+        with generations.stage(piv) as staged:
+            (staged.path / roles.FILE).write_text(
+                roles.render(
+                    {"pin": "123456", "puk": "12345678", "management-key": "00" * 24}
+                )
+            )
+            staged.commit()
+        directory, record = pending.start(
+            openpgp,
+            "12345678",
+            "openpgp",
+            ["reset", "admin", "user"],
+            {},
+            {"admin": "12345678", "user": "123456"},
+        )
+        record["steps"] = dict.fromkeys(record["steps"], "confirmed")
+        pending.write(directory, record)
+
+        # When: materialization_plan runs with openpgp promised by the earlier plan.
+        answer = verbs.materialization_plan(
+            self._req(self._mat_target(), promised=["yubikey-primary.openpgp"])
+        )
+
+        # Then: it succeeds instead of crashing on openpgp's .pending.
+        self.assertEqual(answer["actions"][0]["kind"], "derived")
+
+    def test_materialization_probe_and_recover_do_not_crash_on_pending_state(self):
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        with generations.stage(artifact) as staged:
+            (staged.path / roles.FILE).write_text(
+                roles.render({"admin": "12345678", "user": "123456"})
+            )
+            staged.commit()
+        pending.start(
+            artifact,
+            "12345678",
+            "openpgp",
+            ["admin", "user"],
+            {"admin": "12345678", "user": "123456"},
+            {"admin": "87654321", "user": "654321"},
+        )
+
+        mat_probe = verbs.materialization_probe(
+            self._req(self._mat_target(members=("openpgp",)))
+        )
+        self.assertTrue(
+            any(
+                f["level"] == "problem" and "pending" in f["message"]
+                for f in mat_probe["findings"]
+            )
+        )
+
+        rec = verbs.recover(self._req(self._device_target()))
+        self.assertTrue(
+            any("pending" in step["title"].lower() for step in rec["steps"])
+        )
+        self.assertGreaterEqual(len(rec["steps"]), 3)
+
+    def test_confirmed_pending_rejects_incomplete_steps_and_bad_candidates(self):
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        directory, record = pending.start(
+            artifact,
+            "12345678",
+            "openpgp",
+            ["reset"],
+            {},
+            {"admin": "12345678", "user": "123456"},
+        )
+        record["steps"] = {"reset": "confirmed"}
+        pending.write(directory, record)
+        with self.assertRaisesRegex(Refused, "do not cover"):
+            verbs.apply(self._req(self._device_target()))
+
+        # Valid steps, but candidate fails PIN constraints (too short).
+        record["steps"] = {
+            "reset": "confirmed",
+            "admin": "confirmed",
+            "user": "confirmed",
+        }
+        pending.write(directory, record)
+        (directory / "candidate.env").write_text(
+            roles.render({"admin": "short", "user": "123456"})
+        )
+        with self.assertRaisesRegex(Refused, "does not conform"):
+            verbs.apply(self._req(self._device_target()))
+
+    def test_rotation_rejects_mismatched_current_value_before_hardware(self):
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        with generations.stage(artifact) as staged:
+            (staged.path / roles.FILE).write_text(
+                roles.render({"admin": "12345678", "user": "123456"})
+            )
+            staged.commit()
+
+        req = self._req(
+            self._device_target(),
+            secrets={
+                "pin:yubikey-primary.openpgp.admin": deliver("WRONGPIN"),
+                "pin:yubikey-primary.openpgp.user": deliver("123456"),
+                "new-pin:yubikey-primary.openpgp.admin": deliver("87654321"),
+                "new-pin:yubikey-primary.openpgp.user": deliver("654321"),
+            },
+        )
+        with patch.object(provision, "resolve_identifier") as lookup:
+            with self.assertRaisesRegex(Refused, "does not match"):
+                verbs.apply(req)
+            lookup.assert_not_called()
+
+    def test_openpgp_plan_works_offline_with_placeholder_ident(self):
+        with patch.object(
+            provision, "resolve_identifier", side_effect=CardNotFound("no card")
+        ):
+            answer = verbs.plan(self._req(self._device_target()))
+        self.assertIn(
+            "<card-for-serial-12345678>", str(answer["actions"][0]["commands"])
+        )
+
+    def test_card_present_flags_duplicate_serials_as_unable_to_look(self):
+        schema = {
+            "devices": {
+                "d": {"serial": "123456", "provision": {"openpgp": {}, "piv": {}}}
+            }
+        }
+        req = {"target": {"attributes": {"serial": "123456"}}, "schema": schema}
+        with (
+            patch.object(
+                provision, "resolve_identifier", side_effect=AmbiguousCard("dup")
+            ),
+            patch.object(tool, "ykman", return_value="123456\n"),
+        ):
+            self.assertEqual(verbs.card_present(req)["state"], "unable-to-look")
+
+        with (
+            patch.object(provision, "resolve_identifier", return_value="0006:0001"),
+            patch.object(tool, "ykman", return_value="123456\n123456\n"),
+        ):
+            self.assertEqual(verbs.card_present(req)["state"], "unable-to-look")
+
+    def test_probe_suppresses_ok_when_retry_policy_drifts_and_rejects_bool_retries(
+        self,
+    ):
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        with generations.stage(artifact) as staged:
+            (staged.path / roles.FILE).write_text(
+                roles.render({"admin": "12345678", "user": "123456"})
+            )
+            (staged.path / provision.RETRY_POLICY).write_text(
+                json.dumps({"admin": True, "reset": 3, "user": 3})
+            )
+            staged.commit()
+
+        answer = verbs.probe(
+            self._req(self._device_target(retries={"admin": 1, "reset": 3, "user": 3}))
+        )
+        levels = [f["level"] for f in answer["findings"]]
+        self.assertIn("problem", levels)
+        self.assertNotIn("ok", levels)
+
+    def test_recipe_handles_null_serial_without_none_device_flag(self):
+        target = self._device_target(applet="piv", serial=None)
+        answer = verbs.recipe(self._req(target))
+        rendered = json.dumps(answer)
+        self.assertNotIn('--device", "None"', rendered)
+        self.assertIn("SERIAL", rendered)
 
 
 if __name__ == "__main__":

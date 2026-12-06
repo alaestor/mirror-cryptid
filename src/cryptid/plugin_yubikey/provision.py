@@ -1,14 +1,20 @@
-"""Provisioning one applet: reset it from stock, then set every PIN-like value it."""
+"""Provisioning one applet: reset from stock and set every declared PIN-like value."""
 
 from collections.abc import Callable
 from typing import Any
 
-from ..cards import CardLookupError, decimal_serial, openpgp_ident
-from . import tool
+from ..cards import (
+    CardLookupError,
+    CardNotFoundError,
+    MultipleCardsError,
+    decimal_serial,
+    openpgp_ident,
+)
+from . import scope, tool
 from .constants import OPENPGP, PIV
-from .errors import Refused
+from .errors import AmbiguousCard, CardNotFound, Refused
 
-# The well-known factory-default PIN-like value for each role, valid only immediately
+# Well-known factory defaults per applet role, valid only immediately after reset.
 DEFAULTS: dict[str, dict[str, str]] = {
     OPENPGP: {"user": "123456", "admin": "12345678"},
     PIV: {
@@ -23,6 +29,7 @@ RETRY_POLICY = "retries.json"
 
 
 def check_retries(applet: str, retries: dict, pins: dict) -> None:
+    scope.check_applet(applet)
     if not isinstance(retries, dict):
         raise Refused(f"invalid {applet} retries: expected a mapping")
     if not retries:
@@ -41,11 +48,19 @@ def check_retries(applet: str, retries: dict, pins: dict) -> None:
         )
 
 
+def _normalized_serial(serial: str | int | None) -> str:
+    normalized = decimal_serial(serial)
+    if normalized is None:
+        raise Refused(f"invalid decimal card serial '{serial}'")
+    return normalized
+
+
 def retry_command(applet: str, serial: str, retries: dict) -> list[str]:
+    scope.check_applet(applet)
     order = ("user", "reset", "admin") if applet == OPENPGP else ("pin", "puk")
     return tool.ykman_invocation(
         "--device",
-        serial,
+        _normalized_serial(serial),
         applet,
         "access",
         "set-retries",
@@ -85,14 +100,15 @@ def retry_summary(retries: dict) -> str:
 def resolve_identifier(applet: str, serial: str) -> str:
     """The --device serial for ykman or the --card ident for oct."""
     if applet == PIV:
-        normalized = decimal_serial(serial)
-        if normalized is None:
-            raise Refused(f"invalid decimal card serial '{serial}'")
-        return normalized
+        return _normalized_serial(serial)
 
     if applet == OPENPGP:
         try:
             return openpgp_ident(tool.oct, serial)
+        except CardNotFoundError as error:
+            raise CardNotFound(str(error)) from error
+        except MultipleCardsError as error:
+            raise AmbiguousCard(str(error)) from error
         except CardLookupError as error:
             raise Refused(str(error)) from error
 
@@ -106,14 +122,14 @@ def reset_command(applet: str, identifier: str) -> list[str]:
         return tool.oct_invocation("system", "factory-reset", "--card", identifier)
 
     if applet == PIV:
-        # `-f`/`--force`: unlike `oct system factory-reset`, `ykman piv reset` prompts
+        # `-f`/`--force`: unlike `oct system factory-reset`, `ykman piv reset` prompts interactively.
         return tool.ykman_invocation("--device", identifier, "piv", "reset", "-f")
 
     raise Refused(f"'{applet}' has no known reset sequence")
 
 
 def set_command(applet: str, role: str, identifier: str) -> list[str]:
-    """The argv for one role's set step, scoped to one device by `identifier`. Built."""
+    """Build the argv for one role's set step, scoped to one device by `identifier`."""
     if applet == OPENPGP and role == "user":
         return tool.oct_invocation(
             "pin",
@@ -228,7 +244,7 @@ def rotation_commands(
     current_values: dict[str, str],
     new_values: dict[str, str],
 ) -> list[Callable[[], str]]:
-    """The sequence `apply` runs for a rotation: no reset step, and every."""
+    """The sequence `apply` runs for a rotation: no reset step, using current values."""
     return [
         _set_step(applet, role, identifier, current_values[role], new_values[role])
         for role in sorted(new_values)
