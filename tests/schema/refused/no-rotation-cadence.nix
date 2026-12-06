@@ -9,6 +9,7 @@
     config = {
       algorithm = "ed25519";
       expiry = "13mo";
+      userids = [ "Alice Adams <alice@example.org>" ];
     };
   };
 }

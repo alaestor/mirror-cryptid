@@ -37,6 +37,7 @@
     policy.rotationCadence = "13mo";
     config = {
       algorithm = "ed25519";
+      canSign = true;
       userids = [ "Alice Adams <alice@example.org>" ];
     };
   };

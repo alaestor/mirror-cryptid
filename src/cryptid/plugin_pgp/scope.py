@@ -12,19 +12,20 @@ from .constants import (
     CIPHER_SUITES,
     EXPOSURE,
     FIELDS,
+    HEX_FINGERPRINT,
     PURPOSE,
-    PURPOSE_KEY_FLAG,
     SUBKEY_PURPOSES,
     USERID,
 )
 from .errors import Refused
 
-EXPIRY = re.compile(r"\A(?P<count>\d+)(?P<unit>y|mo|w|d)\Z")
+EXPIRY = re.compile(r"\A(?P<count>[1-9]\d*)(?P<unit>y|mo|w|d)\Z")
 EXPIRY_SQ_UNIT = {"y": "y", "mo": "m", "w": "w", "d": "d"}
 PUBLIC_KEY_PACKET = re.compile(
     r"^Public-(?:Key|Subkey) Packet,[^\n]*\n(.*?)(?=^\S|\Z)", re.M | re.S
 )
 CURVE = re.compile(r"^\s*Curve:\s*(\S+)\s*$", re.M)
+SUBKEY_SPLIT = re.compile(r"(?m)^\s*Subkey:\s*")
 
 
 def sq_expiration(value: str) -> str:
@@ -45,9 +46,10 @@ def sq_expiration(value: str) -> str:
 
 
 def check_scope(target: dict[str, Any]) -> dict[str, Any]:
-    """Refuse the credentials this segment does not implement, before anything happens."""
+    """Refuse credentials this plugin does not implement before anything happens."""
     attributes = {**target["attributes"], **target["attributes"].get("config", {})}
     purpose = attributes["purpose"]
+    can_sign = bool(attributes.get("canSign", False))
 
     if purpose == PURPOSE:
         if attributes["policy"]["maxExposure"] not in (EXPOSURE, "hardware"):
@@ -59,6 +61,11 @@ def check_scope(target: dict[str, Any]) -> dict[str, Any]:
         if not attributes["userids"]:
             raise Refused(f"'{target['name']}' declares no user IDs to mint under")
     elif purpose in SUBKEY_PURPOSES:
+        if can_sign:
+            raise Refused(
+                f"'{target['name']}' is a {purpose} subkey and cannot set canSign; "
+                "only certification primaries opt into signing capability"
+            )
         if attributes["policy"]["maxExposure"] not in (
             EXPOSURE,
             "hardware",
@@ -87,6 +94,8 @@ def check_scope(target: dict[str, Any]) -> dict[str, Any]:
             f"plugin cannot mint; it knows {known}"
         )
 
+    attributes["canSign"] = can_sign
+
     if attributes.get("expiry") is not None:
         attributes["expiry"] = sq_expiration(attributes["expiry"])
 
@@ -99,6 +108,15 @@ def secret_artifact(home: Home, name: str) -> Path:
 
 def public_artifact(home: Home, name: str) -> Path:
     return home.artifact("public", "pgp", name)
+
+
+def _subkey_fingerprint(block: str, material: Path, purpose: str) -> str:
+    tokens = block.split()
+    if not tokens or not HEX_FINGERPRINT.fullmatch(tokens[0]):
+        raise Refused(
+            f"sq inspect reported an unrecognized {purpose} subkey fingerprint for {material}"
+        )
+    return tokens[0].upper()
 
 
 def inspect(
@@ -119,7 +137,9 @@ def inspect(
     if observed["algorithm"] == "ECDH":
         # P-256 and Curve25519 both appear as "ECDH, 256 bits" in sq inspect.
         fingerprint = (
-            observed["fingerprint"] if purpose == "certification" else block.split()[0]
+            observed["fingerprint"]
+            if purpose == "certification"
+            else _subkey_fingerprint(block, material, purpose)
         )
         dump = tool.sq(work, "packet", "dump", "--mpis", str(material))
         for packet in PUBLIC_KEY_PACKET.finditer(dump):
@@ -135,18 +155,18 @@ def inspect(
 
 def purpose_block(prose: str, material: Path, purpose: str) -> str:
     """Select the key serving the requested purpose, without mixing key fields."""
-    blocks = prose.split("Subkey:")
+    blocks = SUBKEY_SPLIT.split(prose)
     if purpose == "certification":
         return blocks[0]
-    if purpose not in PURPOSE_KEY_FLAG:
+    if purpose not in SUBKEY_PURPOSES:
         raise Refused(
             f"no key in {material} could serve an unknown purpose '{purpose}'"
         )
     for block in blocks[1:]:
         flags = FIELDS["flags"].search(block)
-        if flags is not None and PURPOSE_KEY_FLAG[purpose] in flags.group(1):
+        if flags is not None and purpose in flags.group(1):
             return block
-    raise Refused(f"{material} carries no {purpose} subkey to land")
+    raise Refused(f"{material} carries no {purpose} subkey")
 
 
 def purpose_fingerprint(work: Path, material: Path, purpose: str) -> str:
@@ -156,29 +176,26 @@ def purpose_fingerprint(work: Path, material: Path, purpose: str) -> str:
     `inspect`'s own `fingerprint` field is the primary's, always: `FIELDS` takes the
     first `Fingerprint:` line and a certificate's subkeys are printed under `Subkey:`
     instead. That is right for a lone credential, whose identity *is* its primary, and
-    wrong for a landing, which uploads one specific key into one specific card slot --
-    handing `oct admin import --dec-fp` a primary's fingerprint makes it upload the
-    primary (an EdDSA certification key) into the DEC slot, algorithm attributes and
-    all, which then fails every decryption while `status` still reports a fingerprint
-    the certificate really does contain. Found against the hardware double, where the
-    card's DEC slot read back as `EdDSA (Ed25519)` after an ECDH landing.
+    wrong for a landing, which uploads one specific key into one specific card slot.
     """
     prose = tool.sq(work, "inspect", str(material))
 
     if purpose == "certification":
         match = FIELDS["fingerprint"].search(prose)
 
-        if match is None:
-            raise Refused(f"sq inspect reported no fingerprint for {material}")
+        if match is None or not HEX_FINGERPRINT.fullmatch(match.group(1)):
+            raise Refused(f"sq inspect reported no valid fingerprint for {material}")
 
         return match.group(1).upper()
 
-    return purpose_block(prose, material, purpose).split()[0].upper()
+    return _subkey_fingerprint(
+        purpose_block(prose, material, purpose), material, purpose
+    )
 
 
 def gate(work: Path) -> None:
-    """'s gate: generative work does not proceed on an unproven toolchain."""
-    # `selftest` builds its own tool home under whatever directory it is given, so it gets
+    """Toolchain gate: generative work does not proceed on an unproven toolchain."""
+    # `selftest` builds its own tool home under whatever directory it is given.
     scratch = work / "selftest"
     scratch.mkdir()
 

@@ -1205,7 +1205,7 @@ class Proof(Plugin):
         answered = self.run_verb("proof")
 
         self.assertEqual(answered["result"], "not-applicable")
-        self.assertIn("card subkeys", answered["reason"])
+        self.assertIn("card landings", answered["reason"])
 
     def test_plan_is_unchanged(self):
         # `proof` is a new verb, not a new precondition on an old one.
@@ -1633,6 +1633,7 @@ class Mechanism(Plugin):
         self.assertEqual(self.run_verb("proof", "revoked")["result"], "failed")
 
     def test_export_names_material_and_its_fingerprint(self):
+        self.run_verb("apply", "revoked")
         exported = self.run_verb("export", "revoked")
 
         self.assertEqual(exported["material"], "alice/primary.private")
@@ -1995,7 +1996,11 @@ def landing_schema() -> dict:
             "type": "pgp",
             "purpose": "certification",
             "policy": {"maxExposure": "hardware"},
-            "config": {"algorithm": "ed25519", "userids": LANDING_USERIDS},
+            "config": {
+                "algorithm": "ed25519",
+                "canSign": True,
+                "userids": LANDING_USERIDS,
+            },
         },
         "alice/card-decrypt": {
             "type": "pgp",
@@ -2240,7 +2245,7 @@ class Landing(LandingFixtures, Plugin):
             }
         )
         after = {
-            "signature_key": landing_slot("SIG0000000000000000000000000000000000AA"),
+            "signature_key": landing_slot("51600000000000000000000000000000000000AA"),
             "decryption_key": landing_slot("DEC0000000000000000000000000000000000BB"),
         }
         after_touch = {
@@ -2393,7 +2398,7 @@ class Landing(LandingFixtures, Plugin):
 
     def test_a_slot_already_recorded_and_matching_is_a_noop(self):
         self.open_vault()
-        fingerprint = "SIG0000000000000000000000000000000000AA"
+        fingerprint = "51600000000000000000000000000000000000AA"
         self.seed_record("alice/primary/yubikey-primary", fingerprint)
 
         observed = {"signature_key": landing_slot(fingerprint, "Cached")}
@@ -2409,7 +2414,7 @@ class Landing(LandingFixtures, Plugin):
         self.assertEqual(applied["actions"], [])
 
     def test_a_populated_slot_with_no_record_is_adopted_without_regenerating(self):
-        fingerprint = "SIG0000000000000000000000000000000000AA"
+        fingerprint = "51600000000000000000000000000000000000AA"
         # The proof gate now covers `adopt` too, so this landing's own proof runs --
         # it needs the User PIN (for `oct pubkey`/`oct sign`) even though adoption
         # itself writes nothing to the card.
@@ -2585,7 +2590,7 @@ class Landing(LandingFixtures, Plugin):
         self.assertIn("--sig-fp", argv)
 
     def test_probe_reports_a_key_the_plugin_has_no_record_of(self):
-        fingerprint = "SIG0000000000000000000000000000000000AA"
+        fingerprint = "51600000000000000000000000000000000000AA"
 
         with self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}):
             probed = self.run_verb("probe", "alice/primary/yubikey-primary")
@@ -2599,9 +2604,9 @@ class Landing(LandingFixtures, Plugin):
         # AUT is populated but no landing on this device declares an authentication
         # credential -- `alice/primary`'s own probe should surface it, since it
         # is the only `certification`-purpose landing on the device.
-        sig_fingerprint = "SIG0000000000000000000000000000000000AA"
+        sig_fingerprint = "51600000000000000000000000000000000000AA"
         self.seed_record("alice/primary/yubikey-primary", sig_fingerprint)
-        aut_fingerprint = "AUT0000000000000000000000000000000000CC"
+        aut_fingerprint = "AA700000000000000000000000000000000000CC"
 
         with self.mock_oct(
             {
@@ -2668,7 +2673,11 @@ class Landing(LandingFixtures, Plugin):
                     request["promised"] = promised
                     self.assertEqual(
                         plugin_pgp.landing.landing_plan(request),
-                        {"requires": ["vault-unlocked"], "actions": []},
+                        {
+                            "requires": ["vault-unlocked"],
+                            "actions": [],
+                            "deferred": "open the vault to plan this landing",
+                        },
                     )
 
     def test_copy_to_card_plans_against_a_credential_this_batch_promises(self):
@@ -2688,7 +2697,7 @@ class Landing(LandingFixtures, Plugin):
 
     def test_an_empty_slot_plans_a_copy_from_the_vault(self):
         self.declare_copy_to_card()
-        fingerprint = "AUT0000000000000000000000000000000000DD"
+        fingerprint = "AA700000000000000000000000000000000000DD"
         self.seed_credential("alice/card-auth", fingerprint)
 
         with self.mock_oct({0: {}}), self.mock_sq(fingerprint):
@@ -2766,7 +2775,7 @@ class Landing(LandingFixtures, Plugin):
 
     def test_a_copy_to_card_slot_already_matching_is_a_noop(self):
         self.declare_copy_to_card()
-        fingerprint = "AUT0000000000000000000000000000000000DD"
+        fingerprint = "AA700000000000000000000000000000000000DD"
         self.seed_credential("alice/card-auth", fingerprint)
         self.seed_record("alice/card-auth/yubikey-primary", fingerprint)
 
@@ -2780,7 +2789,8 @@ class Landing(LandingFixtures, Plugin):
 
     def test_source_rotation_requires_explicit_slot_replacement(self):
         self.declare_copy_to_card()
-        old, new = "OLD-FINGERPRINT", "NEW-FINGERPRINT"
+        old = "1111111111111111111111111111111111111111"
+        new = "2222222222222222222222222222222222222222"
         self.seed_credential("alice/card-auth", new)
         self.seed_record("alice/card-auth/yubikey-primary", old)
         for verb in ("plan", "apply"):
@@ -2848,7 +2858,7 @@ class LandingProof(LandingFixtures, Plugin):
         self.assertIn("userids", proved["reason"])
 
     def test_a_bad_binding_signature_fails(self):
-        fingerprint = "SIG0000000000000000000000000000000000AA"
+        fingerprint = "51600000000000000000000000000000000000AA"
         prose = f"Fingerprint: {fingerprint}\nInvalid: no binding\nBad Signatures: 1\n"
 
         with (
@@ -2870,7 +2880,7 @@ class LandingProof(LandingFixtures, Plugin):
         # instead of asking the card to reconstruct one, since there is no primary
         # secret on this card to do that reconstruction with.
         self.declare_copy_to_card()
-        fingerprint = "AUT0000000000000000000000000000000000DD"
+        fingerprint = "AA700000000000000000000000000000000000DD"
         self.seed_credential("alice/card-auth", fingerprint)
 
         with (
@@ -2892,7 +2902,7 @@ class LandingProof(LandingFixtures, Plugin):
 
     def test_authentication_requires_a_valid_binding_for_the_exact_slot_key(self):
         self.declare_copy_to_card()
-        fingerprint = "AUT0000000000000000000000000000000000DD"
+        fingerprint = "AA700000000000000000000000000000000000DD"
         self.seed_credential("alice/card-auth", fingerprint)
         primary = "Fingerprint: OTHER\n  Key flags: certification\n\n"
         for block in (
@@ -2912,7 +2922,7 @@ class LandingProof(LandingFixtures, Plugin):
             self.assertEqual(proved["result"], "failed")
 
     def test_certification_signs_and_verifies(self):
-        fingerprint = "SIG0000000000000000000000000000000000AA"
+        fingerprint = "51600000000000000000000000000000000000AA"
 
         with (
             self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}),
@@ -2934,7 +2944,7 @@ class LandingProof(LandingFixtures, Plugin):
         self.declare_copy_to_card()
         self.schema["credentials"]["alice/card-auth"]["purpose"] = "signing"
         self.manifest = manifest.Manifest(self.schema)
-        fingerprint = "SIG0000000000000000000000000000000000CC"
+        fingerprint = "51600000000000000000000000000000000000CC"
         self.seed_credential("alice/card-auth", fingerprint)
         with (
             self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}),
@@ -3025,7 +3035,7 @@ class LandingProof(LandingFixtures, Plugin):
         # check (`copy_to_card_refuses_before_the_source_credential_has_a_secret`),
         # since `proof` can be invoked standalone against an already-adopted slot.
         self.declare_copy_to_card()
-        fingerprint = "AUT0000000000000000000000000000000000DD"
+        fingerprint = "AA700000000000000000000000000000000000DD"
 
         with self.mock_oct({0: {"authentication_key": landing_slot(fingerprint)}}):
             proved = self.run_verb(
@@ -3069,7 +3079,7 @@ class LandingRecover(LandingFixtures, Plugin):
         self.assertIn("nothing here to recover", steps[0]["body"])
 
     def test_it_names_no_cryptid_verb(self):
-        fingerprint = "SIG0000000000000000000000000000000000AA"
+        fingerprint = "51600000000000000000000000000000000000AA"
 
         with self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}):
             commands = [
@@ -3085,7 +3095,7 @@ class LandingRecover(LandingFixtures, Plugin):
         )
 
     def test_the_certification_primary_names_oct_sign(self):
-        fingerprint = "SIG0000000000000000000000000000000000AA"
+        fingerprint = "51600000000000000000000000000000000000AA"
 
         with self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}):
             rendered = json.dumps(
@@ -3110,7 +3120,7 @@ class LandingRecover(LandingFixtures, Plugin):
         self.declare_copy_to_card()
         self.schema["credentials"]["alice/card-auth"]["purpose"] = "signing"
         self.manifest = manifest.Manifest(self.schema)
-        fingerprint = "SIG0000000000000000000000000000000000AA"
+        fingerprint = "51600000000000000000000000000000000000AA"
 
         with self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}):
             steps = self.run_verb("recover", "alice/card-auth/yubikey-primary")["steps"]
@@ -3127,7 +3137,7 @@ class LandingRecover(LandingFixtures, Plugin):
         self.assertIn("replacement card", steps[3]["body"])
 
     def test_a_certification_primary_with_no_recovery_pair_is_not_recoverable(self):
-        fingerprint = "SIG0000000000000000000000000000000000AA"
+        fingerprint = "51600000000000000000000000000000000000AA"
 
         with self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}):
             rendered = json.dumps(
@@ -3142,7 +3152,7 @@ class LandingRecover(LandingFixtures, Plugin):
             "recovery": "alice/laptop-pgp-bg"
         }
         self.manifest = manifest.Manifest(self.schema)
-        fingerprint = "SIG0000000000000000000000000000000000AA"
+        fingerprint = "51600000000000000000000000000000000000AA"
 
         with self.mock_oct({0: {"signature_key": landing_slot(fingerprint)}}):
             rendered = json.dumps(
@@ -3151,6 +3161,355 @@ class LandingRecover(LandingFixtures, Plugin):
 
         self.assertIn("alice/laptop-pgp-bg", rendered)
         self.assertNotIn("Not recoverable", rendered)
+
+
+class Audit3Regressions(LandingFixtures, Plugin):
+    """Regressions for Audit 03 PGP fixes (`canSign`, traps, probes, proofs, recipes)."""
+
+    def test_mint_passes_can_sign_or_cannot_sign(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base_target = {
+                "kind": "credentials",
+                "name": "alice/primary",
+                "attributes": credential("Alice <alice@example.org>"),
+            }
+            default_attrs = plugin_pgp.scope.check_scope(base_target)
+            default_cmd = plugin_pgp.mint.mint(
+                root,
+                root / "k",
+                root / "c",
+                root / "r",
+                default_attrs,
+                default_attrs["userids"],
+            )[0]
+            self.assertIn("--cannot-sign", default_cmd)
+            self.assertNotIn("--can-sign", default_cmd)
+
+            signing_target = {
+                "kind": "credentials",
+                "name": "alice/primary",
+                "attributes": {
+                    **credential("Alice <alice@example.org>"),
+                    "config": {
+                        **credential("Alice <alice@example.org>")["config"],
+                        "canSign": True,
+                    },
+                },
+            }
+            signing_attrs = plugin_pgp.scope.check_scope(signing_target)
+            signing_cmd = plugin_pgp.mint.mint(
+                root,
+                root / "k",
+                root / "c",
+                root / "r",
+                signing_attrs,
+                signing_attrs["userids"],
+            )[0]
+            self.assertIn("--can-sign", signing_cmd)
+            self.assertNotIn("--cannot-sign", signing_cmd)
+
+    def test_mint_subkey_trap_kills_safely_cleans_dollar_two_and_armors(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            commands = plugin_pgp.mint.mint_subkey(
+                root,
+                root / "primary.pgp",
+                root / "key.pgp",
+                root / "cert.pgp",
+                {"algorithm": "ed25519", "purpose": "encryption", "expiry": None},
+            )
+            script = commands[1][3]
+            self.assertIn("|| true; rm -rf --", script)
+            self.assertIn('"$2"', script.split("EXIT", 1)[0])
+            self.assertIn("--armor", script)
+
+    def test_scope_enforces_can_sign_rules(self):
+        schema = landing_schema()
+        schema["credentials"]["alice/primary"]["config"]["canSign"] = False
+        landing_target = {
+            "kind": "landings",
+            "name": "alice/primary/yubikey-primary",
+            "attributes": schema["landings"]["alice/primary/yubikey-primary"],
+        }
+        with self.assertRaises(plugin_pgp.errors.Refused):
+            plugin_pgp.landing.check_landing_scope(landing_target, schema)
+
+        sub = {
+            "kind": "credentials",
+            "name": "alice/sub",
+            "attributes": {
+                **subkey("alice/primary"),
+                "config": {**subkey("alice/primary")["config"], "canSign": True},
+            },
+        }
+        with self.assertRaises(plugin_pgp.errors.Refused):
+            plugin_pgp.scope.check_scope(sub)
+
+    def test_sole_certifier_warns_only_on_certification_primary(self):
+        schema = landing_schema()
+        primary_target = {
+            "kind": "credentials",
+            "name": "alice/primary",
+            "attributes": schema["credentials"]["alice/primary"],
+        }
+        subkey_target = {
+            "kind": "credentials",
+            "name": "alice/card-decrypt",
+            "attributes": schema["credentials"]["alice/card-decrypt"],
+        }
+        primary_findings = plugin_pgp.credential.sole_certifier(primary_target, schema)
+        self.assertEqual([f["name"] for f in primary_findings], ["sole-certifier"])
+        self.assertEqual(
+            plugin_pgp.credential.sole_certifier(subkey_target, schema), []
+        )
+
+    def test_declared_purposes_includes_copy_to_card_and_touch_filters_signing(self):
+        self.declare_copy_to_card()
+        self.assertIn(
+            "authentication",
+            plugin_pgp.card.declared_purposes(self.schema, "yubikey-primary"),
+        )
+        # A signing subkey pointing at the same primary must not overwrite SIG touch policy.
+        self.schema["credentials"]["alice/card-sign"] = {
+            **subkey("alice/primary", purpose="signing"),
+            "policy": {"maxExposure": "hardware"},
+        }
+        self.schema["landings"]["alice/card-sign/yubikey-primary"] = {
+            "type": "pgp",
+            "credential": "alice/card-sign",
+            "device": "yubikey-primary",
+            "recipe": "generate-on-card",
+            "config": {"touchPolicy": "Off"},
+        }
+        policies = plugin_pgp.card.keyset_touch_policies(
+            self.schema, "alice/primary", "yubikey-primary"
+        )
+        self.assertEqual(policies["certification"], "Cached")
+
+    def test_purpose_block_ignores_subkey_in_userid_and_rejects_short_fingerprint(self):
+        fp = "AABBCCDD00112233445566778899AABBCCDDEEFF"
+        prose = (
+            "OpenPGP Certificate.\n\n"
+            f"    Fingerprint: {fp}\n"
+            "    Key flags: certification\n"
+            "    UserID: Alice Subkey: fake <alice@example.org>\n"
+        )
+        block = plugin_pgp.scope.purpose_block(prose, Path("cert.pgp"), "certification")
+        self.assertIn("UserID: Alice Subkey: fake", block)
+        with patch.object(plugin_pgp.tool, "sq", return_value=prose):
+            self.assertEqual(
+                plugin_pgp.scope.purpose_fingerprint(
+                    Path("work"), Path("cert.pgp"), "certification"
+                ),
+                fp,
+            )
+        bad_prose = (
+            "OpenPGP Certificate.\n\n"
+            "    Fingerprint: NOTAHEXFP\n"
+            "    Key flags: certification\n"
+        )
+        with (
+            patch.object(plugin_pgp.tool, "sq", return_value=bad_prose),
+            self.assertRaises(plugin_pgp.errors.Refused),
+        ):
+            plugin_pgp.scope.purpose_fingerprint(
+                Path("work"), Path("cert.pgp"), "certification"
+            )
+
+    def test_copy_to_card_primary_proof_respects_can_sign(self):
+        fp = "11223344556677889900AABBCCDDEEFF11223344"
+        self.schema["credentials"]["alice/primary"] = {
+            **credential("Alice <alice@example.org>"),
+            "policy": {"maxExposure": "hardware"},
+            "config": {
+                **credential("Alice <alice@example.org>")["config"],
+                "canSign": False,
+            },
+        }
+        self.schema["landings"]["alice/primary/yubikey-primary"] = {
+            "type": "pgp",
+            "credential": "alice/primary",
+            "device": "yubikey-primary",
+            "recipe": "copy-to-card",
+            "serial": LANDING_SERIAL,
+            "config": {"touchPolicy": "On"},
+        }
+        self.manifest = manifest.Manifest(self.schema)
+        with generations.stage(
+            self.home.artifact("public", "pgp", "alice/primary"),
+            written="20260101T000000",
+        ) as staged:
+            (staged.path / plugin_pgp.constants.CERT).write_text(
+                "-----BEGIN PGP PUBLIC KEY BLOCK-----\nfake\n-----END PGP PUBLIC KEY BLOCK-----\n"
+            )
+
+        with self.mock_oct({0: {"signature_key": landing_slot(fp, touch_policy="On")}}):
+            plan_no_sign = self.run_verb("proof-plan", "alice/primary/yubikey-primary")
+        self.assertIn({"touch": 1}, plan_no_sign["requires"])
+
+        oct_calls: list[list[str]] = []
+
+        def fake_run_fd_paths(argv, secrets):
+            oct_calls.append(list(argv))
+            if argv[1] == "pubkey":
+                return "-----BEGIN PGP PUBLIC KEY BLOCK-----\nfake\n-----END PGP PUBLIC KEY BLOCK-----\n"
+            raise AssertionError(f"unexpected oct fd-path call: {argv}")
+
+        secrets, _ = plugins.deliver({f"pin:{LANDING_DEVICE}.openpgp.user": b"123456"})
+        with (
+            self.mock_oct({0: {"signature_key": landing_slot(fp, touch_policy="On")}}),
+            patch.object(
+                plugin_pgp.tool, "run_fd_paths", side_effect=fake_run_fd_paths
+            ),
+            patch.object(
+                plugin_pgp.tool, "sq", return_value=landing_inspect(fp, primary=True)
+            ),
+        ):
+            proved = self.run_verb("proof", "alice/primary/yubikey-primary", secrets)
+        self.assertEqual(proved["result"], "proved")
+        self.assertTrue(any(call[1] == "pubkey" for call in oct_calls))
+        self.assertFalse(any(call[1] == "sign" for call in oct_calls))
+
+        # Enabling canSign adds the detached signature proof (2 touches).
+        self.schema["credentials"]["alice/primary"]["config"]["canSign"] = True
+        self.manifest = manifest.Manifest(self.schema)
+        with self.mock_oct({0: {"signature_key": landing_slot(fp, touch_policy="On")}}):
+            plan_can_sign = self.run_verb("proof-plan", "alice/primary/yubikey-primary")
+        self.assertIn({"touch": 2}, plan_can_sign["requires"])
+
+    def test_copy_to_card_authentication_proof_plan_needs_no_vault_or_pin(self):
+        self.declare_copy_to_card()
+        fp = "AABBCCDD00112233445566778899AABBCCDDEEFF"
+        with self.mock_oct({0: {"authentication_key": landing_slot(fp)}}):
+            planned = self.run_verb("proof-plan", "alice/card-auth/yubikey-primary")
+        self.assertEqual(planned, {"requires": [{"card-present": "yubikey-primary"}]})
+
+    def test_absent_token_landing_probe_and_recover_do_not_crash(self):
+        fp = "AABBCCDD00112233445566778899AABBCCDDEEFF"
+        with generations.stage(
+            self.home.artifact("public", "pgp", "alice/primary/yubikey-primary"),
+            written="20260101T000000",
+        ) as staged:
+            plugin_pgp.card.write_record(staged.path, landing_slot(fp))
+
+        with patch.object(
+            plugin_pgp.card,
+            "resolve_identifier",
+            side_effect=plugin_pgp.errors.Refused("no OpenPGP card attached"),
+        ):
+            probed = self.run_verb("probe", "alice/primary/yubikey-primary")
+            self.assertIsNone(probed["facts"]["exists"])
+            self.assertEqual(probed["findings"], [])
+
+            recovered = self.run_verb("recover", "alice/primary/yubikey-primary")
+            rendered = json.dumps(recovered)
+            self.assertIn("CARD-ID", rendered)
+            self.assertIn(fp, rendered)
+
+    def test_copy_to_card_recover_uses_sq_inspect_not_oct_pubkey(self):
+        self.declare_copy_to_card()
+        fp = "AABBCCDD00112233445566778899AABBCCDDEEFF"
+        with self.mock_oct({0: {"authentication_key": landing_slot(fp)}}):
+            steps = self.run_verb("recover", "alice/card-auth/yubikey-primary")["steps"]
+        read_step = steps[1]
+        self.assertEqual(read_step["commands"][0]["argv"][:2], ["sq", "inspect"])
+        self.assertNotIn("oct pubkey", json.dumps(read_step))
+
+    def test_landing_probe_flags_algorithm_mismatch(self):
+        fp = "AABBCCDD00112233445566778899AABBCCDDEEFF"
+        slot = {
+            "fingerprint": fp,
+            "algorithm": "RSA 4096",
+            "touch_policy": "On",
+        }
+        with generations.stage(
+            self.home.artifact("public", "pgp", "alice/primary/yubikey-primary"),
+            written="20260101T000000",
+        ) as staged:
+            plugin_pgp.card.write_record(staged.path, slot)
+
+        with self.mock_oct({0: {"signature_key": slot}}):
+            probed = self.run_verb("probe", "alice/primary/yubikey-primary")
+        problems = [f for f in probed["findings"] if f["level"] == "problem"]
+        self.assertTrue(any("algorithm" in f["message"] for f in problems))
+
+    def test_closed_vault_certify_and_revoke_probes_emit_info_not_warning(self):
+        schema = {
+            "credentials": {
+                "alice/primary": credential("Alice <alice@example.org>"),
+                "bob/primary": credential("Bob <bob@example.org>"),
+            },
+            "outputs": {
+                "cert-out": {
+                    "type": "pgp",
+                    "mechanism": "pgp-certify",
+                    "class": "public",
+                    "config": {
+                        "material": "bob/primary.public",
+                        "certifier": "alice/primary.private",
+                    },
+                },
+                "rev-out": {
+                    "type": "pgp",
+                    "mechanism": "pgp-revoke",
+                    "class": "public",
+                    "config": {"material": "alice/primary.private"},
+                },
+            },
+        }
+        self.manifest = manifest.Manifest(schema)
+        self.schema = schema
+        with generations.stage(
+            self.home.artifact("public", "pgp", "cert-out"), written="20260101T000000"
+        ) as staged:
+            (staged.path / plugin_pgp.constants.CERTIFICATION).write_text("placeholder")
+        with generations.stage(
+            self.home.artifact("public", "pgp", "rev-out"), written="20260101T000000"
+        ) as staged:
+            (staged.path / plugin_pgp.constants.REVOCATION).write_text("placeholder")
+
+        for name in ("cert-out", "rev-out"):
+            probed = self.run_verb("probe", name)
+            self.assertEqual(probed["facts"]["exists"], True)
+            self.assertFalse(
+                [f for f in probed["findings"] if f["level"] == "warning"],
+                probed["findings"],
+            )
+            self.assertTrue(
+                any(
+                    f["name"] == "vault-closed-secret-unread" and f["level"] == "info"
+                    for f in probed["findings"]
+                ),
+                probed["findings"],
+            )
+
+    def test_recipes_clean_scratch_and_subkey_landing_is_pointer_only(self):
+        # For a vault-minted primary, verify no undeclared revocation.pgp and scratch cleanup.
+        vault_schema = {
+            "credentials": {"alice/primary": credential("Alice <alice@example.org>")}
+        }
+        self.schema = vault_schema
+        self.manifest = manifest.Manifest(vault_schema)
+        primary_recipe = self.run_verb("recipe", "alice/primary")
+        all_argv = [
+            cmd["argv"] for step in primary_recipe["steps"] for cmd in step["commands"]
+        ]
+        self.assertTrue(any(argv[:3] == ["rm", "-rf", "--"] for argv in all_argv))
+        self.assertNotIn(
+            "private/pgp/alice/primary/NEXT_GENERATION/revocation.pgp",
+            json.dumps(primary_recipe),
+        )
+
+        self.schema = landing_schema()
+        self.manifest = manifest.Manifest(self.schema)
+        subkey_landing_recipe = self.run_verb(
+            "recipe", "alice/card-decrypt/yubikey-primary"
+        )
+        self.assertEqual(len(subkey_landing_recipe["steps"]), 1)
+        self.assertIn(
+            "alice/primary/yubikey-primary", subkey_landing_recipe["steps"][0]["body"]
+        )
 
 
 if __name__ == "__main__":

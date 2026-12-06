@@ -6,7 +6,7 @@ delegated signing identity verifiable offline rather than merely asserted.
 """
 
 import json
-import tempfile
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -33,14 +33,10 @@ def _declared(request: dict[str, Any], name: str) -> dict[str, Any]:
 
 def _userids(request: dict[str, Any], config: dict[str, Any]) -> list[str]:
     """The user IDs this certification would bind, with every refusal this mechanism owns
-    made before anything is minted.
-
-    A certification says "this user ID belongs to the entity holding this certificate", so
-    all three refusals here are about there being a real, separate entity to say it about.
-    """
+    made before anything is minted."""
     material, certifier = config["material"], config["certifier"]
 
-    if material == certifier:
+    if artifact.credential_name(material) == artifact.credential_name(certifier):
         raise Refused(
             f"'{material}' is both the material and the certifier; a certificate "
             "certifying its own user ID states nothing a self-signature does not"
@@ -75,19 +71,23 @@ def _userids(request: dict[str, Any], config: dict[str, Any]) -> list[str]:
 
 
 def _wanted(
-    home: Home, config: dict[str, Any], userids: list[str], schema: dict[str, Any]
+    home: Home,
+    config: dict[str, Any],
+    userids: list[str],
+    schema: dict[str, Any],
+    *,
+    certifier_generation: str | None = None,
 ) -> dict[str, str] | None:
     """The input generations certifying right now would record, or `None` while either
-    side has yet to be minted.
-
-    The material's *public* generation and the certifier's *secret* one, because those are
-    the two things a fresh certification is actually made from: reissuing the material's
-    certificate or rotating the certifier both leave the statement stale.
-    """
+    side has yet to be minted."""
     material = outputs.current_public_generation(
         home, config["material"], schema=schema
     )
-    certifier = outputs.current_secret_generation(home, config["certifier"])
+    certifier = (
+        certifier_generation
+        if certifier_generation is not None
+        else outputs.current_secret_generation(home, config["certifier"])
+    )
 
     if material is None or certifier is None:
         return None
@@ -139,8 +139,8 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def apply(request: dict[str, Any]) -> dict[str, Any]:
-    """Vouch for `material`'s declared user IDs with `certifier`'s key, prove the binding
-    reads back, then commit."""
+    """Vouch for `material`'s declared user IDs with `certifier`'s key, validate and prove
+    the binding in private scratch, then copy to staging and commit."""
     target = request["target"]
     attributes = target["attributes"]
     config = attributes["config"]
@@ -153,7 +153,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
             "the vault is closed; certifying has nothing to read the certifier's key from"
         )
 
-    certifier_key, _ = outputs.current_secret_key(
+    certifier_key, certifier_generation = outputs.current_secret_key(
         home, config["certifier"], "there is nothing to certify with"
     )
     material_certificate = outputs.current_certificate(
@@ -162,7 +162,14 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         "there is nothing to certify",
         schema=request["schema"],
     )
-    wanted = _wanted(home, config, userids, request["schema"])
+    wanted = _wanted(
+        home,
+        config,
+        userids,
+        request["schema"],
+        certifier_generation=certifier_generation,
+    )
+    assert wanted is not None
 
     certified_box = home.artifact(attributes["class"], target["type"], target["name"])
     existing = generations.current(certified_box)
@@ -181,36 +188,31 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
             ),
         }
 
-    with tempfile.TemporaryDirectory(
-        dir=home.private, prefix="cryptid-pgp."
-    ) as scratch:
-        tool_home = Path(scratch) / "sq-home"
-        tool_home.mkdir()
+    with tool.sq_home(parent=home.private) as (scratch, tool_home):
+        candidate = scratch / CERTIFICATION
+
+        tool.run(
+            tool.invocation(
+                tool_home,
+                "pki",
+                "vouch",
+                "add",
+                f"--certifier-file={certifier_key}",
+                f"--cert-file={material_certificate}",
+                *(f"--userid={userid}" for userid in userids),
+                f"--output={candidate}",
+            )
+        )
+
+        outputs.validate_public_packets(tool_home, candidate, kind="certification")
+
+        proved, reason, fingerprint = _proof(candidate, home, request, config)
+        if not proved:
+            raise Refused(f"the certification failed its own proof: {reason}")
 
         with generations.stage(certified_box) as staged:
-            certification = staged.path / CERTIFICATION
-
-            tool.run(
-                tool.invocation(
-                    tool_home,
-                    "pki",
-                    "vouch",
-                    "add",
-                    f"--certifier-file={certifier_key}",
-                    f"--cert-file={material_certificate}",
-                    *(f"--userid={userid}" for userid in userids),
-                    f"--output={certification}",
-                )
-            )
-
-            if b"PRIVATE KEY" in certification.read_bytes():
-                raise Refused("the certification carries secret key material")
-
-            proved, reason, fingerprint = _proof(certification, home, request, config)
-            if not proved:
-                raise Refused(f"the certification failed its own proof: {reason}")
-
-            (staged.path / INPUTS).write_text(json.dumps(wanted))
+            shutil.copyfile(candidate, staged.path / CERTIFICATION)
+            outputs.write_recorded(staged.path, wanted)
             committed = staged.commit()
 
     return {
@@ -232,11 +234,23 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 def probe(request: dict[str, Any]) -> dict[str, Any]:
     """Observed reality: whether the certification still names the current inputs."""
     target = request["target"]
-    config = target["attributes"]["config"]
+    attributes = target["attributes"]
+    config = attributes["config"]
     home = outputs.home_of(request)
 
+    userids = _userids(request, config)
+
+    if attributes["class"] == "secret" and not home.vault_is_open:
+        return {
+            "requires": [],
+            "actions": [],
+            "observed": {"generation": None, "recorded": None, "wanted": None},
+            "facts": {"exists": None},
+            "findings": [],
+        }
+
     current = generations.current(outputs.box(home, target))
-    wanted = _wanted(home, config, _userids(request, config), request["schema"])
+    wanted = _wanted(home, config, userids, request["schema"])
 
     observed: dict[str, Any] = {
         "generation": current.name if current else None,
@@ -247,7 +261,18 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     findings: list[dict[str, str]] = []
 
     if current is not None:
-        if wanted is None:
+        if wanted is None and not home.vault_is_open:
+            findings.append(
+                {
+                    "level": "info",
+                    "message": (
+                        f"'{target['name']}' holds {current.name}; the vault is closed, "
+                        f"so currency against '{config['certifier']}' was not checked"
+                    ),
+                    "name": "vault-closed-secret-unread",
+                }
+            )
+        elif wanted is None:
             findings.append(
                 {
                     "level": "warning",
@@ -300,14 +325,6 @@ def _proof(
     """Read the certification back and confirm it binds the expected user IDs to the
     expected certifier.
 
-    `sq pki vouch add` exiting zero proves nothing about the file it wrote, and neither
-    does listing certifications: `sq pki vouch list` exits zero on a certificate carrying
-    none, and `sq inspect --certifications` prints them with "Certifications have NOT been
-    verified!" against them. So the check is an authentication instead, with the certifier
-    as the sole trust root and a keyring holding nothing but the certifier and the
-    certification itself. That fails unless a real, verifiable certification path exists
-    from that root to that user ID -- which is the statement this artifact exists to make.
-
     Touchless: the certifier's certificate and the certification are both public.
     """
     try:
@@ -323,31 +340,31 @@ def _proof(
             "there is nothing to prove the certification against",
             schema=request["schema"],
         )
+        certifier = outputs.inspect(certifier_certificate)
+        material = outputs.inspect(material_certificate)
+        observed = outputs.inspect(certification)
     except Refused as error:
         return False, str(error), ""
 
-    certifier = outputs.inspect(certifier_certificate)
-    material = outputs.inspect(material_certificate)
-    observed = outputs.inspect(certification)
+    certifier_fpr = certifier.get("fingerprint")
+    material_fpr = material.get("fingerprint")
+    if not certifier_fpr or not material_fpr:
+        return False, "could not read primary fingerprints to verify certification", ""
 
-    if observed.get("fingerprint") != material.get("fingerprint"):
+    if observed.get("fingerprint") != material_fpr:
         return (
             False,
             (
                 f"the certification's fingerprint ({observed.get('fingerprint')}) does "
-                f"not match '{config['material']}' ({material.get('fingerprint')})"
+                f"not match '{config['material']}' ({material_fpr})"
             ),
             "",
         )
 
-    with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
-        work = Path(scratch)
-        tool_home = work / "sq-home"
-        tool_home.mkdir()
-
+    with tool.sq_home() as (work, tool_home):
         keyring = work / "keyring.pgp"
         keyring.write_bytes(
-            certifier_certificate.read_bytes() + certification.read_bytes()
+            b"\n".join((certifier_certificate.read_bytes(), certification.read_bytes()))
         )
 
         for userid in userids:
@@ -358,11 +375,11 @@ def _proof(
                         "--keyring",
                         str(keyring),
                         "--trust-root",
-                        certifier["fingerprint"],
+                        certifier_fpr,
                         "pki",
                         "authenticate",
                         "--cert",
-                        material["fingerprint"],
+                        material_fpr,
                         f"--userid={userid}",
                     )
                 )
@@ -379,7 +396,7 @@ def _proof(
     return (
         True,
         f"{len(userids)} user ID(s) authenticate under the certifier",
-        certifier["fingerprint"],
+        certifier_fpr,
     )
 
 
@@ -411,9 +428,7 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def export(request: dict[str, Any]) -> dict[str, Any]:
-    """Emit the certification itself. Unlike a revocation, this artifact exists precisely
-    to be published -- a delegation nobody can read is a delegation nobody can verify --
-    and it is a certificate with a signature added, carrying no secret material."""
+    """Emit the certification itself."""
     target = request["target"]
     config = target["attributes"]["config"]
     home = outputs.home_of(request)
@@ -447,7 +462,8 @@ def export(request: dict[str, Any]) -> dict[str, Any]:
 def recover(request: dict[str, Any]) -> dict[str, Any]:
     """How to use and verify this certification with cryptid gone."""
     target = request["target"]
-    config = target["attributes"]["config"]
+    attributes = target["attributes"]
+    config = attributes["config"]
     home = outputs.home_of(request)
     name = target["name"]
 
@@ -467,14 +483,21 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
             ]
         }
 
+    storage_note = (
+        "stored inside the vault container because this output is `secret`-class, "
+        "so open the vault first to read it."
+        if attributes["class"] == "secret"
+        else "public, never encrypted, and safe to hand anyone."
+    )
+
     where = Step(
         title=f"{name}: where the certification is",
         body=(
             f"Every version is a directory named `<when>@<n>`, ordered by numeric `<n>` with the current generation last, under {box}. "
             f"`{CERTIFICATION}` is '{config['material']}'s own certificate with a "
-            f"third-party signature from '{config['certifier']}' added to it -- public, "
-            f"never encrypted, and safe to hand anyone. `{INPUTS}` records which "
-            "generation of each side it was made from and carries no secret material."
+            f"third-party signature from '{config['certifier']}' added to it -- {storage_note} "
+            f"`{INPUTS}` records which generation of each side it was made from and "
+            "carries no secret material."
         ),
         commands=(generation_listing(box, "the versions of this certification"),),
     )

@@ -75,6 +75,10 @@
   output-unsupported-paperkey = "no installed plugin publishes";
   output-unsupported-qr = "no installed plugin publishes";
   pgp-fixed-touch-without-acknowledgement = "allowIrreversible";
+  pgp-generate-on-card-expiry = "cannot declare a finite expiry";
+  pgp-generate-on-card-without-can-sign = "must set config.canSign = true";
+  pgp-primary-empty-userids = "must declare at least one user ID";
+  pgp-subkey-can-sign = "cannot set config.canSign";
   pgp-dec-slot-collision = ''physical resource collision on serial 12345678 {"applet":"openpgp","slot":"dec"}'';
   pgp-non-pgp-certifier = "requires certifiedBy to name the .private side of an OpenPGP certification primary";
   pgp-revoke-subkey = "requires an OpenPGP .private material artifact of a vault-resident certification primary";

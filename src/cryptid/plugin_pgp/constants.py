@@ -1,25 +1,50 @@
-"""Fixed vocabulary: the shapes this plugin knows, the filenames it owns, the patterns it
-reads `sq`'s prose with. Nothing here does anything; every other module reads these."""
+"""Fixed vocabulary: the shapes this plugin knows, the filenames it owns, and the
+patterns it reads `sq` and `oct` output with."""
 
 import re
+from dataclasses import dataclass
 from datetime import timedelta
-from pathlib import Path
 
 PURPOSE = "certification"
 EXPOSURE = "offline"
 
 SUBKEY_PURPOSES = ("signing", "encryption", "authentication")
 
-PURPOSE_KEY_FLAG = {
-    "signing": "signing",
-    "encryption": "encryption",
-    "authentication": "authentication",
-}
 
-SUBKEY_CAPABILITY = {
-    "signing": ["--can-sign"],
-    "encryption": ["--can-encrypt=universal"],
-    "authentication": ["--can-authenticate"],
+@dataclass(frozen=True)
+class PurposeSpec:
+    """Single source of truth for per-purpose OpenPGP flags and card slots."""
+
+    slot_key: str
+    touch_slot: str
+    import_flag: str
+    sq_capability: tuple[str, ...] = ()
+
+
+PURPOSES: dict[str, PurposeSpec] = {
+    "certification": PurposeSpec(
+        slot_key="signature_key",
+        touch_slot="SIG",
+        import_flag="--sig-fp",
+    ),
+    "signing": PurposeSpec(
+        slot_key="signature_key",
+        touch_slot="SIG",
+        import_flag="--sig-fp",
+        sq_capability=("--can-sign",),
+    ),
+    "encryption": PurposeSpec(
+        slot_key="decryption_key",
+        touch_slot="DEC",
+        import_flag="--dec-fp",
+        sq_capability=("--can-encrypt=universal",),
+    ),
+    "authentication": PurposeSpec(
+        slot_key="authentication_key",
+        touch_slot="AUT",
+        import_flag="--aut-fp",
+        sq_capability=("--can-authenticate",),
+    ),
 }
 
 WARNING_WINDOW = timedelta(days=30)
@@ -51,39 +76,16 @@ FIELDS = {
 USERID = re.compile(r"^\s*UserID:\s*(.+?)\s*$", re.MULTILINE)
 
 FINGERPRINT = re.compile(r"^\d+\.\s+([0-9A-Fa-f]{40})\s", re.MULTILINE)
-
-PRINTED_HOME = Path("/tmp/pgp-work/sq-home")
+HEX_FINGERPRINT = re.compile(r"\A[0-9A-Fa-f]{40}\Z")
 
 OPERATIONS = ("apply",)
 
 EXPIRES = re.compile(r"\A(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC")
 
-
 GENERATE_ON_CARD = "generate-on-card"
 COPY_TO_CARD = "copy-to-card"
 
 APPLET = "openpgp"
-
-PURPOSE_SLOT = {
-    "certification": ("signature_key", None),
-    "signing": ("signature_key", None),
-    "encryption": ("decryption_key", "--no-dec"),
-    "authentication": ("authentication_key", "--no-aut"),
-}
-
-PURPOSE_TOUCH_SLOT = {
-    "certification": "SIG",
-    "signing": "SIG",
-    "encryption": "DEC",
-    "authentication": "AUT",
-}
-
-PURPOSE_IMPORT_FLAG = {
-    "certification": "--sig-fp",
-    "signing": "--sig-fp",
-    "encryption": "--dec-fp",
-    "authentication": "--aut-fp",
-}
 
 OCT_ALGORITHMS = {
     "ed25519": "curve25519",

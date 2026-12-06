@@ -1,18 +1,17 @@
 """What every mechanism's verbs share: where an `outputs` target's generations live, the
-input generations it records, and reading one file back through `sq`.
+input generations it records, public packet validation, and reading one file back via `sq`.
 
 The per-mechanism half -- which `sq` invocation mints the artifact, and what counts as
 proof of it -- belongs to that mechanism's own module, never here.
 """
 
 import json
-import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import artifact, generations
+from .. import _plugin_io, artifact, generations
 from ..home import Home
-from . import scope
+from . import scope, tool
 from .constants import CERT, INPUTS, KEY
 from .errors import Refused
 
@@ -21,12 +20,10 @@ def home_of(request: dict[str, Any]) -> Home:
     return Home(Path(request["home"]["root"]))
 
 
-def inspect(material: Path) -> dict[str, Any]:
+def inspect(material: Path, purpose: str = "certification") -> dict[str, Any]:
     """`sq inspect` for one file, in a scratch home of its own."""
-    with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
-        work = Path(scratch) / "sq-home"
-        work.mkdir()
-        return scope.inspect(work, material)
+    with tool.sq_home() as (_, work):
+        return scope.inspect(work, material, purpose)
 
 
 def box(home: Home, target: dict[str, Any]) -> Path:
@@ -42,7 +39,7 @@ def current_secret_key(home: Home, name: str, purpose: str) -> tuple[Path, str]:
         scope.secret_artifact(home, artifact.credential_name(name))
     )
 
-    if current is None:
+    if current is None or not (current.path / KEY).is_file():
         raise Refused(f"'{name}' has not been minted yet; {purpose}")
 
     return current.path / KEY, current.name
@@ -53,8 +50,8 @@ def current_certificate(
 ) -> Path:
     """`name`'s current public certificate -- touchless, reads only what a shut vault
     already exposes."""
-    producer = artifact.credential_artifact_name(
-        schema or {}, artifact.credential_name(name), "public"
+    producer = _plugin_io.credential_artifact_name(
+        schema or {}, artifact.credential_name(name), "public", Refused
     )
     current = generations.current(scope.public_artifact(home, producer))
 
@@ -68,8 +65,8 @@ def current_public_generation(
     home: Home, name: str, *, schema: dict[str, Any] | None = None
 ) -> str | None:
     """The generation `name`'s certificate is currently at, or `None` for none."""
-    producer = artifact.credential_artifact_name(
-        schema or {}, artifact.credential_name(name), "public"
+    producer = _plugin_io.credential_artifact_name(
+        schema or {}, artifact.credential_name(name), "public", Refused
     )
     return _current_generation(home, "public", producer)
 
@@ -81,10 +78,7 @@ def current_secret_generation(home: Home, name: str) -> str | None:
 
 def _current_generation(home: Home, artifact_class: str, name: str) -> str | None:
     """Derived through `prospective` rather than `artifact`, because `plan` and `probe`
-    both read this and both have to answer with the vault shut: `artifact` refuses a
-    `secret` path there is nowhere to write to, which is right for `apply` and wrong here.
-    A shut vault simply has no generation to find, which is an answer rather than an
-    error."""
+    both read this and both have to answer with the vault shut."""
     current = generations.current(home.prospective(artifact_class, "pgp", name))
 
     return current.name if current else None
@@ -99,5 +93,27 @@ def recorded(generation: generations.Generation) -> dict[str, Any] | None:
 
     try:
         return json.loads(record.read_text())
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, UnicodeDecodeError, OSError):
         return None
+
+
+def write_recorded(directory: Path, payload: dict[str, Any]) -> None:
+    _plugin_io.write_json_record(directory / INPUTS, payload)
+
+
+def validate_public_packets(
+    work: Path,
+    candidate: Path,
+    *,
+    kind: str,
+    required_packets: tuple[str, ...] = ("Public-Key Packet",),
+) -> None:
+    """Refuse any secret packet before a private-scratch artifact is copied to `public/`."""
+    packets = tool.sq(work, "packet", "dump", str(candidate))
+    lines = packets.splitlines()
+    for line in lines:
+        if line.startswith(("Secret-Key Packet", "Secret-Subkey Packet")):
+            raise Refused(f"the {kind} carries secret key material")
+    for required in required_packets:
+        if not any(line.startswith(required) for line in lines):
+            raise Refused(f"the {kind} carries no {required}")

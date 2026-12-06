@@ -75,6 +75,17 @@
           `references` below, folded into the one dependency graph.
         '';
       };
+
+      options.canSign = lib.mkOption {
+        type = lib.types.bool;
+        default = false;
+        description = ''
+          Whether a certification primary also carries the OpenPGP signing capability
+          (`CS` rather than certify-only `C`). Defaults `false` on vault-minted primaries,
+          must be `true` on `generate-on-card` primaries (OpenPGP cards always mint the
+          SIG slot with both Certify and Sign), and is disallowed on subkeys.
+        '';
+      };
     };
 
   # `certifiedBy` names the primary that certifies it. `null` on a primary contributes no
@@ -245,12 +256,46 @@
               assertion = reference == null;
               message = "certification primary '${name}' may not set certifiedBy";
             }
+            {
+              assertion = credential.config.userids != [ ];
+              message = "certification primary '${name}' must declare at least one user ID in config.userids";
+            }
+            {
+              assertion = hasVaultPrivate name || credential.config.canSign;
+              message = "OpenPGP certification primary '${name}' uses generate-on-card and must set config.canSign = true: OpenPGP cards always mint the SIG slot with both Certify and Sign";
+            }
+            {
+              assertion =
+                hasVaultPrivate name || credential.config.expiry == null || credential.config.expiry == "never";
+              message = "OpenPGP credential '${name}' uses generate-on-card and cannot declare a finite expiry (${toString credential.config.expiry}); oct admin generate sets no expiry";
+            }
           ]
         else
           [
             {
               assertion = reference != null && lib.hasSuffix ".private" reference && isPrimary primary;
               message = "OpenPGP subkey '${name}' requires certifiedBy to name the .private side of an OpenPGP certification primary";
+            }
+            {
+              assertion = !credential.config.canSign;
+              message = "OpenPGP subkey '${name}' cannot set config.canSign; only certification primaries opt into signing capability";
+            }
+            {
+              assertion = !(credential.purpose == "signing" && !hasVaultPrivate name);
+              message = "OpenPGP signing subkey '${name}' cannot use generate-on-card; OpenPGP cards place the certification primary in the SIG slot";
+            }
+            {
+              assertion =
+                hasVaultPrivate name || credential.config.expiry == null || credential.config.expiry == "never";
+              message = "OpenPGP credential '${name}' uses generate-on-card and cannot declare a finite expiry (${toString credential.config.expiry}); oct admin generate sets no expiry";
+            }
+            {
+              assertion =
+                !(isPrimary primary && !hasVaultPrivate name)
+                || credential.config.algorithm == credentials.${primary}.config.algorithm;
+              message = "OpenPGP subkey '${name}' (${credential.config.algorithm}) must match its generate-on-card primary '${primary}' (${
+                credentials.${primary}.config.algorithm
+              })";
             }
           ]
           ++

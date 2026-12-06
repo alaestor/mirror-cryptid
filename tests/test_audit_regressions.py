@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 from cryptid import generations
 from cryptid.home import Home
-from cryptid.plugin_pgp import mint, verbs
+from cryptid.plugin_pgp import credential, mint
 
 
 def publish(home, side, kind, name, files):
@@ -39,15 +39,15 @@ class SecretScratch(unittest.TestCase):
                 raise KeyboardInterrupt
 
             with (
-                patch.object(verbs.scope, "gate"),
-                patch.object(verbs.mint, "mint_subkey", side_effect=interrupted),
+                patch.object(credential.scope, "gate"),
+                patch.object(credential.mint, "mint_subkey", side_effect=interrupted),
                 patch.object(
-                    verbs.tool, "run", side_effect=AssertionError("native call")
+                    credential.tool, "run", side_effect=AssertionError("native call")
                 ),
             ):
                 # Keep the real command builder available inside the interceptor.
                 with self.assertRaises(KeyboardInterrupt):
-                    verbs._apply_subkey(
+                    credential.apply_credential(
                         home,
                         {"name": "subkey"},
                         {

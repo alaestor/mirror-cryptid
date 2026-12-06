@@ -1,3 +1,29 @@
-"""The PGP credential plugin: a certify-only primary, and its revocation certificate."""
+"""OpenPGP credential, group, output, and card-landing plugin."""
 
-from .cli import main as main
+from . import (
+    cli,
+    constants,
+    errors,
+    group,
+    landing,
+    mechanism,
+    mint,
+    scope,
+    tool,
+    verbs,
+)
+from .cli import main
+
+__all__ = [
+    "cli",
+    "constants",
+    "errors",
+    "group",
+    "landing",
+    "main",
+    "mechanism",
+    "mint",
+    "scope",
+    "tool",
+    "verbs",
+]

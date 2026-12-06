@@ -1,5 +1,5 @@
-"""Minting a certify-only primary: the `sq` invocations, where the next generation lands,
-and the sequence `plan` prints around both."""
+"""Minting OpenPGP primaries and subkeys: the `sq` invocations, where the next generation
+lands, and the sequence `plan` prints around both."""
 
 from pathlib import Path
 from typing import Any
@@ -11,7 +11,7 @@ from .constants import (
     CERT,
     CIPHER_SUITES,
     KEY,
-    SUBKEY_CAPABILITY,
+    PURPOSES,
 )
 from .errors import Refused
 
@@ -21,7 +21,7 @@ def strip_secret(tool_home: Path, key: Path, certificate: Path) -> list[str]:
     of whatever `--cert-file` names and writes what remains, which is the certificate.
     Depends only on a key already on disk, primary or subkey alike, so this is also the
     whole of what a split-artifact `apply` reruns to recover a public half that never
-    committed, without minting anything new (T17/`generations.orphaned`)."""
+    committed, without minting anything new."""
     return tool.invocation(
         tool_home,
         "key",
@@ -62,6 +62,8 @@ nl='
 case "$nl$packets" in
     *"$nl"Secret-Key\ Packet*|*"$nl"Secret-Subkey\ Packet*)
         refuse 'the extracted certificate still carries the secret key' ;;
+    *"$nl"Public-Key\ Packet*) ;;
+    *) refuse 'the extracted certificate carries no public key packet' ;;
 esac
 cat -- "$2" > "$3"
 """.strip(),
@@ -80,14 +82,16 @@ def mint(
     attributes: dict[str, Any],
     identities: list[str],
 ) -> list[list[str]]:
-    """The `sq` invocations that mint a certify-only primary. Written once, here."""
+    """The `sq` invocations that mint a certification primary (with optional signing)."""
+    sign_flag = "--can-sign" if attributes.get("canSign") else "--cannot-sign"
     generate = [
         "key",
         "generate",
         "--own-key",
         "--without-password",
-        # A certify-only primary: no subkeys at all. `sq` adds signing, authentication,
-        "--cannot-sign",
+        # Explicitly set primary capabilities: sq otherwise adds signing, authentication,
+        # and encryption subkeys by default.
+        sign_flag,
         "--cannot-authenticate",
         "--cannot-encrypt",
         "--cipher-suite",
@@ -125,7 +129,7 @@ def mint_subkey(
         "add",
         f"--cert-file={primary_key}",
         "--without-password",
-        *SUBKEY_CAPABILITY[attributes["purpose"]],
+        *PURPOSES[attributes["purpose"]].sq_capability,
         "--cipher-suite",
         CIPHER_SUITES[attributes["algorithm"]],
         "--output",
@@ -148,12 +152,12 @@ def mint_subkey(
         "-c",
         'mkdir -m 700 -- "$1"; '
         "socket_home=$(mktemp -d /tmp/cryptid-gpg.XXXXXXXXXX); "
-        'trap \'gpgconf --homedir "$socket_home/keyring" --kill all; '
-        'rm -rf -- "$socket_home" "$1"\' EXIT; '
+        'trap \'gpgconf --homedir "$socket_home/keyring" --kill all >/dev/null 2>&1 || true; '
+        'rm -rf -- "$socket_home" "$1" "$2"\' EXIT; '
         'ln -s -- "$1" "$socket_home/keyring"; '
         'gpg --homedir "$socket_home/keyring" --batch --quiet --import "$2"; '
-        'gpg --homedir "$socket_home/keyring" --batch --export-secret-subkeys > "$3"; '
-        'test -s "$3"; rm -- "$2"',
+        'gpg --homedir "$socket_home/keyring" --batch --armor --export-secret-subkeys > "$3"; '
+        'test -s "$3"',
         "strip-primary-secret",
         str((tool_home / "gnupg").absolute()),
         str(complete),
@@ -167,13 +171,10 @@ def mint_subkey(
 
 
 def primary_key(home: Home, name: str, certified_by: str) -> Path:
-    """Where `certifiedBy`'s current secret key lives, vault-resident and already minted
-    — the one thing a subkey mint needs that a primary mint does not. `Refused` rather than
-    a missing-file error from `sq`, because "the primary has never been minted" is this
-    plugin's own fact to report, not a shell error a person has to translate."""
+    """Where `certifiedBy`'s current secret key lives, vault-resident and already minted."""
     current = generations.current(home.artifact("secret", "pgp", certified_by))
 
-    if current is None:
+    if current is None or not (current.path / KEY).is_file():
         raise Refused(
             f"'{name}' names certifiedBy '{certified_by}', which has not been minted yet"
         )
@@ -196,10 +197,7 @@ def prospective(home: Home, name: str) -> tuple[Path, Path]:
 def mint_commands(
     home: Home, name: str, attributes: dict[str, Any], identities: list[str]
 ) -> list[dict[str, Any]]:
-    """The mint sequence as `plan` prints it: the real one, plus its scaffolding.
-
-    The tool invocations are the same as in apply, with a predictable scratch path.
-    """
+    """The mint sequence as `plan` prints it: the real one, plus its scaffolding."""
     secret, public = prospective(home, name)
     work = secret / "sq-home"
     generate, strip = mint(

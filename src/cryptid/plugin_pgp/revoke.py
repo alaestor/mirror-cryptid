@@ -1,7 +1,7 @@
 """`pgp-revoke`: pre-generating a certification primary's revocation."""
 
 import json
-import tempfile
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -9,16 +9,35 @@ from .. import artifact, generations
 from ..home import Home
 from ..manual import Command, Step, generation_listing
 from . import outputs, tool
-from .constants import INPUTS, REVOCATION, REVOKE_MESSAGE, REVOKE_REASON
+from .constants import INPUTS, PURPOSE, REVOCATION, REVOKE_MESSAGE, REVOKE_REASON
 from .errors import Refused
 
 FINDING = "pgp-revoke-currency"
 
 
-def _wanted(home: Home, config: dict[str, Any]) -> dict[str, str] | None:
+def _check_material(request: dict[str, Any], config: dict[str, Any]) -> None:
+    material = config["material"]
+    name = artifact.credential_name(material)
+    credential = request["schema"].get("credentials", {}).get(name)
+    if credential is None:
+        raise Refused(f"'{material}' is not a declared credential")
+    if credential.get("purpose") != PURPOSE:
+        raise Refused(
+            f"'{material}' is a {credential.get('purpose')} credential; "
+            f"only a {PURPOSE} primary can be revoked with pgp-revoke"
+        )
+
+
+def _wanted(
+    home: Home, config: dict[str, Any], *, material_generation: str | None = None
+) -> dict[str, str] | None:
     """The input generation revoking right now would record, or `None` if the credential
     it names has never been minted."""
-    material = outputs.current_secret_generation(home, config["material"])
+    material = (
+        material_generation
+        if material_generation is not None
+        else outputs.current_secret_generation(home, config["material"])
+    )
 
     if material is None:
         return None
@@ -29,11 +48,11 @@ def _wanted(home: Home, config: dict[str, Any]) -> dict[str, str] | None:
 def plan(request: dict[str, Any]) -> dict[str, Any]:
     """What revoking would do. Never destructive: a fresh certificate does not touch the
     key it revokes, it only adds a generation when its input has moved on from the one
-    already revoked.
-    """
+    already revoked."""
     target = request["target"]
     config = target["attributes"]["config"]
     home = outputs.home_of(request)
+    _check_material(request, config)
 
     current = generations.current(outputs.box(home, target))
     wanted = _wanted(home, config)
@@ -80,19 +99,22 @@ def command(tool_home: Path, key: Path, revoked: Path) -> list[str]:
 
 
 def apply(request: dict[str, Any]) -> dict[str, Any]:
-    """Revoke `material`'s current secret key, prove the certificate names it, then commit."""
+    """Revoke `material`'s current secret key, validate and prove in private scratch,
+    then copy into staging and commit."""
     target = request["target"]
     attributes = target["attributes"]
     config = attributes["config"]
     home = outputs.home_of(request)
+    _check_material(request, config)
 
     if not home.vault_is_open:
         raise Refused("the vault is closed; revoking has nothing to read the key from")
 
-    key, _ = outputs.current_secret_key(
+    key, material_generation = outputs.current_secret_key(
         home, config["material"], "there is nothing to revoke"
     )
-    wanted = _wanted(home, config)
+    wanted = _wanted(home, config, material_generation=material_generation)
+    assert wanted is not None
 
     revoked_box = home.artifact(attributes["class"], target["type"], target["name"])
     existing = generations.current(revoked_box)
@@ -108,20 +130,27 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
             "summary": f"{target['name']} already revokes {wanted['material']} as {existing.name}",
         }
 
-    with generations.stage(revoked_box) as staged:
-        revoked = staged.path / REVOCATION
+    with tool.sq_home(parent=home.private, prefix="cryptid-revoke.") as (
+        scratch,
+        tool_home,
+    ):
+        candidate = scratch / REVOCATION
+        tool.run(command(tool_home, key, candidate))
+        outputs.validate_public_packets(
+            tool_home,
+            candidate,
+            kind="revocation certificate",
+            required_packets=("Signature Packet",),
+        )
 
-        with tempfile.TemporaryDirectory(
-            dir=home.private, prefix="cryptid-revoke."
-        ) as scratch:
-            tool.run(command(Path(scratch), key, revoked))
-
-        proved, reason, fingerprint = _proof(revoked, home, config)
+        proved, reason, fingerprint = _proof(candidate, home, config)
         if not proved:
             raise Refused(f"revocation certificate failed its own proof: {reason}")
 
-        (staged.path / INPUTS).write_text(json.dumps(wanted))
-        committed = staged.commit()
+        with generations.stage(revoked_box) as staged:
+            shutil.copyfile(candidate, staged.path / REVOCATION)
+            outputs.write_recorded(staged.path, wanted)
+            committed = staged.commit()
 
     return {
         "requires": [],
@@ -141,8 +170,19 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
 def probe(request: dict[str, Any]) -> dict[str, Any]:
     """Observed reality: whether the revocation certificate still names the current input."""
     target = request["target"]
-    config = target["attributes"]["config"]
+    attributes = target["attributes"]
+    config = attributes["config"]
     home = outputs.home_of(request)
+    _check_material(request, config)
+
+    if attributes["class"] == "secret" and not home.vault_is_open:
+        return {
+            "requires": [],
+            "actions": [],
+            "observed": {"generation": None, "recorded": None, "wanted": None},
+            "facts": {"exists": None},
+            "findings": [],
+        }
 
     current = generations.current(outputs.box(home, target))
     wanted = _wanted(home, config)
@@ -156,12 +196,23 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     findings: list[dict[str, str]] = []
 
     if current is not None:
-        if wanted is None:
+        if wanted is None and not home.vault_is_open:
+            findings.append(
+                {
+                    "level": "info",
+                    "message": (
+                        f"'{target['name']}' holds {current.name}; the vault is closed, "
+                        f"so currency against '{config['material']}' was not checked"
+                    ),
+                    "name": "vault-closed-secret-unread",
+                }
+            )
+        elif wanted is None:
             findings.append(
                 {
                     "level": "warning",
                     "message": (
-                        f"'{target['name']}' has been revoked from, but "
+                        f"'{target['name']}' holds a revocation certificate, but "
                         f"'{config['material']}' no longer exists to compare against"
                     ),
                     "name": FINDING,
@@ -206,10 +257,6 @@ def _proof(revoked: Path, home: Home, config: dict[str, Any]) -> tuple[bool, str
         certificate = outputs.current_certificate(
             home, config["material"], "there is nothing to compare against"
         )
-    except Refused as error:
-        return False, str(error), ""
-
-    try:
         material = outputs.inspect(certificate)
         observed = outputs.inspect(revoked)
     except Refused as error:
@@ -229,19 +276,16 @@ def _proof(revoked: Path, home: Home, config: dict[str, Any]) -> tuple[bool, str
 
     fingerprint = material["fingerprint"]
     try:
-        with tempfile.TemporaryDirectory(prefix="cryptid-revoke.") as scratch:
-            work = Path(scratch)
-            sq_home = work / "sq"
-            sq_home.mkdir(mode=0o700)
+        with tool.sq_home(prefix="cryptid-revoke.") as (work, sq_work):
             gpg_home = work / "gpg"
             gpg_home.mkdir(mode=0o700)
             # The cert store exports public packets only. A bare revocation needs
             # the original certificate's bindings before a consumer can import it.
             for index, source in enumerate((certificate, revoked)):
-                tool.sq(sq_home, "cert", "import", str(source))
+                tool.sq(sq_work, "cert", "import", str(source))
                 public = work / f"public-{index}.pgp"
                 tool.sq(
-                    sq_home,
+                    sq_work,
                     "cert",
                     "export",
                     "--cert",
@@ -297,7 +341,7 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
     if current is None or not (current.path / REVOCATION).is_file():
         return {
             "result": "failed",
-            "reason": f"'{target['name']}' has not been revoked from yet; there is nothing to prove",
+            "reason": f"'{target['name']}' has no revocation certificate yet; there is nothing to prove",
         }
 
     proved, reason, fingerprint = _proof(current.path / REVOCATION, home, config)
@@ -310,14 +354,14 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
 
 def export(request: dict[str, Any]) -> dict[str, Any]:
     """The credential's declared name and its certificate's own fingerprint -- never the
-    certificate's bytes: a revocation certificate is exactly what an attacker wants (the
-    revocation itself, not what it revokes), so export hands back only what a lone
-    credential's own `export` already hands back, never a shortcut around it. Touchless,
-    since the certificate it reads is public.
-    """
+    revocation certificate's bytes."""
     target = request["target"]
     config = target["attributes"]["config"]
     home = outputs.home_of(request)
+
+    current = generations.current(outputs.box(home, target))
+    if current is None or not (current.path / REVOCATION).is_file():
+        raise Refused(f"'{target['name']}' has no revocation certificate to export")
 
     certificate = outputs.current_certificate(
         home, config["material"], "there is nothing to compare against"
@@ -338,9 +382,10 @@ def export(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def recover(request: dict[str, Any]) -> dict[str, Any]:
-    """How to use this certificate with cryptid gone. Nothing here names cryptid or any."""
+    """How to use this revocation certificate with cryptid gone."""
     target = request["target"]
-    config = target["attributes"]["config"]
+    attributes = target["attributes"]
+    config = attributes["config"]
     home = outputs.home_of(request)
     name = target["name"]
 
@@ -351,34 +396,71 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
         return {
             "steps": [
                 Step(
-                    title=f"{name}: nothing has been revoked from yet",
-                    body="This output is declared but has never been revoked from, so there is nothing here to recover.",
+                    title=f"{name}: no revocation certificate has been generated yet",
+                    body=(
+                        "This output is declared but has never been generated, so there "
+                        "is nothing here to recover."
+                    ),
                 ).emit()
             ]
         }
+
+    storage_note = (
+        "stored inside the vault container because this output is `secret`-class, "
+        "so open the vault first before reading it."
+        if attributes["class"] == "secret"
+        else "plain and never encrypted."
+    )
 
     where = Step(
         title=f"{name}: where the revocation certificate is",
         body=(
             f"Every version is a directory named `<when>@<n>`, ordered by numeric `<n>` with the current generation last, under {box}. "
             f"`{REVOCATION}` is the certificate itself -- a standard OpenPGP revocation "
-            f"signature, plain and never encrypted. `{INPUTS}` records which generation "
+            f"signature, {storage_note} `{INPUTS}` records which generation "
             f"of '{config['material']}' it revokes and carries no secret material of its "
             "own."
         ),
         commands=(generation_listing(box, "the versions of this certificate"),),
     )
 
+    public_cert_hint = ""
+    public_cert_commands: list[Command] = []
+    try:
+        public_cert = outputs.current_certificate(
+            home, config["material"], "reference certificate"
+        )
+        public_cert_commands.append(
+            Command(
+                ("gpg", "--import", str(public_cert)),
+                "import the public certificate first so GnuPG can attach the revocation",
+            )
+        )
+    except Refused:
+        public_cert_hint = (
+            f" Ensure '{config['material']}'s public certificate is already imported in "
+            "GnuPG before importing this revocation signature."
+        )
+
+    public_note = (
+        "It lives inside the vault container because this output is `secret`-class."
+        if attributes["class"] == "secret"
+        else (
+            "It needs neither the secret key nor the container: anyone holding this file "
+            "can revoke, which is the trade a `public`-class declaration makes."
+        )
+    )
+
     use = Step(
         title=f"{name}: revoke '{config['material']}' with it",
         body=(
-            "Importing this certificate and publishing the result retires the key it "
-            "names permanently -- there is no undo, and OpenPGP revocation is monotonic. "
-            "It needs neither the secret key nor the container: anyone holding this file "
-            "can revoke, which is exactly the trade a `public`-class declaration makes "
-            "(threat-model.md)."
+            "Importing the public certificate and this revocation signature, then "
+            "publishing the merged result, retires the key it names permanently -- there "
+            f"is no undo, and OpenPGP revocation is monotonic. {public_note}"
+            f"{public_cert_hint}"
         ),
         commands=(
+            *public_cert_commands,
             Command(
                 ("gpg", "--import", str(current.path / REVOCATION)),
                 "revoke it, irreversibly",

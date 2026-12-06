@@ -9,6 +9,9 @@
     purpose = "certification";
     policy.maxExposure = "offline";
     policy.rotationCadence = "13mo";
-    config.expiry = "13mo";
+    config = {
+      expiry = "13mo";
+      userids = [ "Alice Adams <alice@example.org>" ];
+    };
   };
 }

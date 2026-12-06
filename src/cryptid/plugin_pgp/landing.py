@@ -1,63 +1,69 @@
-"""Landing an on-card keyset (SIG/DEC/AUT) on the OpenPGP applet: `plan`/`apply`/`probe`."""
+"""Landing OpenPGP keys (SIG/DEC/AUT) on the OpenPGP applet: `plan`, `apply`, `probe`,
+and `recover`."""
 
-import json
-import os
-import re
-import tempfile
 from pathlib import Path
 from typing import Any
 
 from .. import artifact, generations
-from ..cards import CardLookupError, openpgp_ident
-from ..home import Home
 from ..manual import Command, Step
-from . import scope, tool
+from . import card, landing_proof as _landing_proof_mod, outputs, scope, tool
+from .card import (
+    declared_purposes,
+    decrypt_command,
+    generate_command,
+    import_command,
+    keyset_members,
+    keyset_touch_policies,
+    mints_on,
+    pubkey_command,
+    resolve_identifier,
+    sign_command,
+    status,
+    touch_command,
+)
 from .constants import (
     APPLET,
-    AUT_PROOF_UNSUPPORTED,
-    BAD_SIGNATURES,
     CERT,
     COPY_TO_CARD,
-    FIELDS,
     GENERATE_ON_CARD,
     KEY,
     LANDING_RECORD,
     OCT_ALGORITHMS,
     PROOF_SAMPLE,
-    PURPOSE_IMPORT_FLAG,
-    PURPOSE_KEY_FLAG,
-    PURPOSE_SLOT,
-    PURPOSE_TOUCH_SLOT,
+    PURPOSES,
 )
 from .errors import Refused
 
-
-def resolve_identifier(serial: str) -> str:
-    try:
-        return openpgp_ident(tool.oct, serial)
-    except CardLookupError as error:
-        raise Refused(str(error)) from error
-
-
-def status(identifier: str) -> dict[str, Any]:
-    """`oct status` for one card -- read without a PIN, so `probe` and the read-only half
-    of `plan`/`apply` stay touchless."""
-    observed = json.loads(
-        tool.oct("--output-format", "json", "status", "--card", identifier)
-    )
-    # oct prints lowercase hex; use the same canonical form as sq for comparisons
-    # and records. This does not change which key a fingerprint identifies.
-    for key in {slot for slot, _ in PURPOSE_SLOT.values()}:
-        slot = observed.get(key)
-        if slot is not None and (fingerprint := slot.get("fingerprint")) is not None:
-            slot["fingerprint"] = fingerprint.upper()
-    return observed
+__all__ = [
+    "LANDING_RECORD",
+    "PROOF_SAMPLE",
+    "check_landing_scope",
+    "declared_purposes",
+    "decrypt_command",
+    "generate_command",
+    "import_command",
+    "keyset_members",
+    "keyset_touch_policies",
+    "landing_apply",
+    "landing_plan",
+    "landing_probe",
+    "landing_proof",
+    "landing_proof_plan",
+    "landing_recover",
+    "mints_on",
+    "pubkey_command",
+    "resolve_identifier",
+    "sign_command",
+    "status",
+    "touch_command",
+    "undeclared_on_card_keys",
+]
 
 
 def check_landing_scope(
     target: dict[str, Any], schema: dict[str, Any]
 ) -> dict[str, Any]:
-    """Refuse what this module does not implement, and fold the landing's own attributes."""
+    """Refuse unsupported landing shapes and fold the landing's attributes with its credential."""
     attributes = target["attributes"]
     recipe = attributes["recipe"]
 
@@ -72,6 +78,20 @@ def check_landing_scope(
         )
 
     purpose = credential["purpose"]
+    can_sign = bool(credential["config"].get("canSign", False))
+
+    if purpose != "certification" and can_sign:
+        raise Refused(
+            f"'{target['name']}' lands a {purpose} subkey with canSign = true; "
+            "only certification primaries opt into signing capability"
+        )
+
+    if recipe == GENERATE_ON_CARD and purpose == "certification" and not can_sign:
+        raise Refused(
+            f"'{target['name']}' lands a generate-on-card certification primary without "
+            "config.canSign = true; OpenPGP cards always mint the SIG slot with both "
+            "Certify and Sign capabilities"
+        )
 
     if recipe == GENERATE_ON_CARD:
         certified_by = credential["config"].get("certifiedBy")
@@ -111,10 +131,10 @@ def check_landing_scope(
             "an offline primary, which mints the backsig in the vault first"
         )
 
-    if purpose not in PURPOSE_SLOT:
+    if purpose not in PURPOSES:
         raise Refused(
             f"'{target['name']}' lands a '{purpose}' credential; this plugin lands only "
-            f"{', '.join(PURPOSE_SLOT)}"
+            f"{', '.join(PURPOSES)}"
         )
 
     if credential["policy"]["maxExposure"] == "offline":
@@ -141,264 +161,31 @@ def check_landing_scope(
         "device": attributes["device"],
         "serial": attributes["serial"],
         "purpose": purpose,
+        "can_sign": can_sign,
         "algorithm": credential["config"]["algorithm"],
         "userids": credential["config"]["userids"],
         "certified_by": artifact.credential_name(
             credential["config"].get("certifiedBy") or ""
         )
         or None,
-        "touch_policy": _touch_policy(target["name"], attributes["config"]),
+        "touch_policy": card.touch_policy(target["name"], attributes["config"]),
     }
 
 
-def _touch_policy(name: str, config: dict[str, Any]) -> str:
-    policy = config["touchPolicy"]
-    if policy == "Fixed" and config.get("allowIrreversible") is not True:
-        raise Refused(
-            f"'{name}' requires config.allowIrreversible = true for Fixed touch policy; "
-            "relaxing this policy requires deleting the private key"
-        )
-    return policy
-
-
-def keyset_members(schema: dict[str, Any], primary: str, device: str) -> dict[str, str]:
-    """The `encryption`/`authentication` subkey credentials this keyset's `primary` mints."""
-    found = {}
-
-    for landing in schema.get("landings", {}).values():
-        if (
-            landing["type"] != "pgp"
-            or landing["device"] != device
-            or landing["recipe"] != GENERATE_ON_CARD
-        ):
-            continue
-
-        credential = schema.get("credentials", {}).get(landing["credential"])
-
-        if credential is None or credential["purpose"] not in (
-            "encryption",
-            "authentication",
-        ):
-            continue
-
-        if (
-            artifact.credential_name(credential["config"].get("certifiedBy") or "")
-            or None
-        ) != primary:
-            continue
-
-        found[credential["purpose"]] = landing["credential"]
-
-    return found
-
-
-def keyset_touch_policies(
-    schema: dict[str, Any], primary: str, device: str
-) -> dict[str, str]:
-    """Touch policy for every landing minted by the primary's keyset action."""
-    policies = {}
-    credentials = schema.get("credentials", {})
-    for name, landing in schema.get("landings", {}).items():
-        if (
-            landing["type"] != "pgp"
-            or landing["device"] != device
-            or landing["recipe"] != GENERATE_ON_CARD
-        ):
-            continue
-
-        credential = credentials.get(landing["credential"])
-        if credential is None:
-            continue
-        if (
-            landing["credential"] != primary
-            and (
-                artifact.credential_name(credential["config"].get("certifiedBy") or "")
-                or None
-            )
-            != primary
-        ):
-            continue
-
-        policies[credential["purpose"]] = _touch_policy(name, landing["config"])
-
-    return policies
-
-
-def mints_on(schema: dict[str, Any], primary: str, device: str) -> bool:
-    """Whether `primary` has a `generate-on-card` landing on `device` -- the only landing
-    that mints, and so the only one a subkey's slot can be filled by."""
-    return any(
-        landing["type"] == "pgp"
-        and landing["device"] == device
-        and landing["recipe"] == GENERATE_ON_CARD
-        and landing["credential"] == primary
-        for landing in schema.get("landings", {}).values()
-    )
-
-
-def declared_purposes(schema: dict[str, Any], device: str) -> set[str]:
-    """Every `pgp` purpose this schema declares a `generate-on-card` landing for on."""
-    found = set()
-
-    for landing in schema.get("landings", {}).values():
-        if (
-            landing["type"] != "pgp"
-            or landing["device"] != device
-            or landing["recipe"] != GENERATE_ON_CARD
-        ):
-            continue
-
-        credential = schema.get("credentials", {}).get(landing["credential"])
-
-        if credential is not None and credential["purpose"] in PURPOSE_SLOT:
-            found.add(credential["purpose"])
-
-    return found
-
-
-def generate_command(
-    identifier: str,
-    output: Path,
-    userids: list[str],
-    algorithm: str,
-    include_dec: bool,
-    include_aut: bool,
-) -> list[str]:
-    """The `oct admin generate` argv. Built rather than run, so `plan` prints exactly what."""
-    argv = [
-        "oct",
-        "admin",
-        "--card",
-        identifier,
-        "--admin-pin",
-        "{admin}",
-        "generate",
-        "--output",
-        str(output),
-        "--user-pin",
-        "{user}",
-    ]
-
-    if not include_dec:
-        argv.append("--no-dec")
-
-    if not include_aut:
-        argv.append("--no-aut")
-
-    for userid in userids:
-        argv.append(f"--userid={userid}")
-
-    argv.append(OCT_ALGORITHMS[algorithm])
-
-    return argv
-
-
-def import_command(
-    identifier: str, keyfile: Path, purpose: str, fingerprint: str
-) -> list[str]:
-    """The `oct admin import` argv for `copy-to-card`. `--admin-pin` is `oct admin`'s own
-    flag, same placement as `generate_command`'s; there is no `--user-pin` for import at
-    all -- confirmed against `openpgp-card-tools`' own `commands/admin.rs`
-    (`import_command` calls `util::verify_to_admin` and nothing else, no
-    `ENTER_USER_PIN` on this path). Naming `fingerprint` on `PURPOSE_IMPORT_FLAG`'s flag
-    for this landing's own purpose is what keeps a subkey's `key.pgp` -- which carries its
-    `certifiedBy` primary's secret material too (`sq key subkey add`'s `--output` is the
-    whole updated keyring) -- from importing more of the file than this one role."""
-    return [
-        "oct",
-        "admin",
-        "--card",
-        identifier,
-        "--admin-pin",
-        "{admin}",
-        "import",
-        PURPOSE_IMPORT_FLAG[purpose],
-        fingerprint,
-        str(keyfile),
-    ]
-
-
-def pubkey_command(identifier: str, userid: str) -> list[str]:
-    """`oct pubkey`'s argv -- the live source `proof`'s binding check reads, in place of a
-    persisted certificate this plugin has nowhere honest to keep one (a `hardware`-
-    exposure credential wears no vault artifact of its own, this module's own docstring).
-    Confirmed against the hardware double: it reconstructs the keyset's certificate
-    live, from whatever key material the card currently holds, with a fresh,
-    individually valid self-signature over the primary UID and every subkey binding each
-    time it's called -- the User PIN alone authorizes it, no Admin session, and nothing on
-    the card is touched (`oct pubkey` is a sibling of `admin`, not a subcommand of it).
-    `--userid` is written into the reconstructed primary UID packet; only the credential's
-    first declared userid has been exercised, not every one of them."""
-    return [
-        "oct",
-        "pubkey",
-        "--card",
-        identifier,
-        "--user-pin",
-        "{user}",
-        f"--userid={userid}",
-    ]
-
-
-def sign_command(identifier: str, data: Path) -> list[str]:
-    """`oct sign detached`'s argv -- `proof`'s SIG functional check, over throwaway
-    material (`constants.PROOF_SAMPLE`), verified against the live-reconstructed
-    certificate via `sq verify`."""
-    return [
-        "oct",
-        "sign",
-        "--card",
-        identifier,
-        "--user-pin",
-        "{user}",
-        "detached",
-        str(data),
-    ]
-
-
-def decrypt_command(identifier: str, data: Path) -> list[str]:
-    """`oct decrypt`'s argv -- `proof`'s DEC functional check, round-tripping throwaway
-    material `sq encrypt` sealed to the live-reconstructed certificate."""
-    return ["oct", "decrypt", "--card", identifier, "--user-pin", "{user}", str(data)]
-
-
-def touch_command(identifier: str, slot: str, policy: str) -> list[str]:
-    """`oct admin touch`, scoped to the one slot this landing owns -- a sibling purpose's."""
-    return [
-        "oct",
-        "admin",
-        "--card",
-        identifier,
-        "--admin-pin",
-        "{admin}",
-        "touch",
-        "--key",
-        slot,
-        "--policy",
-        policy,
-    ]
-
-
-def _record(generation: generations.Generation | None) -> dict[str, Any] | None:
-    if generation is None:
+def _copy_source_fingerprint(home, scoped: dict[str, Any]) -> str | None:
+    public = generations.current(scope.public_artifact(home, scoped["credential"]))
+    if public is None or not (public.path / CERT).is_file():
         return None
-
-    path = generation.path / LANDING_RECORD
-
-    if not path.is_file():
-        return None
-
-    return json.loads(path.read_text())
+    with tool.sq_home() as (_, work):
+        return scope.purpose_fingerprint(work, public.path / CERT, scoped["purpose"])
 
 
 def _decide(request: dict[str, Any]) -> dict[str, Any]:
-    """The read-only half `plan` and `apply` share: what is on the card, what is already
-    recorded, and which of the three shapes above this landing is. Touches only `oct
-    status`, so it stays PIN-less."""
+    """Read-only decision shared by `plan` and `apply`. Touches only `oct status`."""
     target = request["target"]
     schema = request["schema"]
     scoped = check_landing_scope(target, schema)
-    home = Home(Path(request["home"]["root"]))
+    home = outputs.home_of(request)
 
     identifier = resolve_identifier(scoped["serial"])
     observed = status(identifier)
@@ -408,17 +195,23 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
     if reset_authorized and request.get("verb") == "plan":
         observed = {}
 
-    slot_key, skip_flag = PURPOSE_SLOT[scoped["purpose"]]
+    slot_key = PURPOSES[scoped["purpose"]].slot_key
     slot = observed.get(slot_key) or {}
     fingerprint = slot.get("fingerprint")
 
     box = scope.public_artifact(home, target["name"])
     recorded_generation = generations.current(box)
-    recorded = _record(recorded_generation)
+    recorded = card.read_record(recorded_generation)
 
     if fingerprint is not None and (
         recorded is None or recorded.get("fingerprint") == fingerprint
     ):
+        if not card.slot_algorithm_matches(scoped["algorithm"], slot.get("algorithm")):
+            raise Refused(
+                f"'{target['name']}' on {identifier} reports algorithm "
+                f"{slot.get('algorithm')!r}, not declared {scoped['algorithm']!r}; "
+                "reprovision the applet or declare the matching algorithm before applying"
+            )
         if slot.get("touch_policy") != scoped["touch_policy"]:
             raise Refused(
                 f"'{target['name']}' on {identifier} reports touch policy "
@@ -428,17 +221,11 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
                 "require key replacement; no replacement was authorized."
             )
         if scoped["recipe"] == COPY_TO_CARD:
-            public = generations.current(
-                scope.public_artifact(home, scoped["credential"])
-            )
-            if public is None or not (public.path / CERT).is_file():
+            desired = _copy_source_fingerprint(home, scoped)
+            if desired is None:
                 raise Refused(
                     f"'{target['name']}' cannot compare the occupied slot to the current "
                     "source certificate; restore that public artifact before applying"
-                )
-            with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
-                desired = scope.purpose_fingerprint(
-                    Path(scratch), public.path / CERT, scoped["purpose"]
                 )
             if desired != fingerprint:
                 raise Refused(
@@ -479,8 +266,8 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     if fingerprint is not None and recorded is not None:
-        # Drifted: the card no longer carries the key this landing's own record names.
-        # Not this function's problem to fix -- `probe` reports it, `apply` refuses,
+        # Drifted: the card no longer carries the key this landing's record names.
+        # `probe` reports it and `plan`/`apply` refuse rather than overwriting.
         return {
             "shape": "drifted",
             "scoped": scoped,
@@ -489,7 +276,7 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
             "recorded": recorded,
         }
 
-    # The slot is empty. `copy-to-card` stages the credential's own vault-resident secret
+    # The slot is empty. `copy-to-card` reads the credential's vault-resident secret key.
     if scoped["recipe"] == COPY_TO_CARD:
         secret = generations.current(scope.secret_artifact(home, scoped["credential"]))
 
@@ -500,23 +287,12 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
                 "first"
             )
 
-        public = generations.current(scope.public_artifact(home, scoped["credential"]))
-
-        if public is None or not (public.path / CERT).is_file():
+        desired = _copy_source_fingerprint(home, scoped)
+        if desired is None:
             raise Refused(
                 f"'{target['name']}' names credential '{scoped['credential']}', which has "
                 "no certificate to read a fingerprint from yet -- apply the credential "
                 "itself first"
-            )
-
-        with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
-            work = Path(scratch) / "sq-home"
-            work.mkdir()
-            # The *landed key's* fingerprint, not the certificate's own --
-            # `import_command` names it to `--dec-fp`/`--sig-fp`/`--aut-fp`, which is
-            # `oct`'s way of saying which key out of the file to upload, and for a
-            fingerprint = scope.purpose_fingerprint(
-                work, public.path / CERT, scoped["purpose"]
             )
 
         return {
@@ -526,10 +302,10 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
             "observed": observed,
             "box": box,
             "keyfile": secret.path / KEY,
-            "fingerprint": fingerprint,
+            "fingerprint": desired,
         }
 
-    # The slot is empty. Only the keyset's primary (`certification` purpose) may mint --
+    # The slot is empty. Only the keyset's primary (`certification` purpose) may mint.
     if scoped["purpose"] != "certification":
         raise Refused(
             f"'{target['name']}' is not on {identifier} yet, and this landing never "
@@ -556,7 +332,7 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
         if not present:
             continue
 
-        member_slot_key, _ = PURPOSE_SLOT[purpose]
+        member_slot_key = PURPOSES[purpose].slot_key
 
         if (observed.get(member_slot_key) or {}).get("fingerprint") is not None:
             occupied.append(members[purpose])
@@ -584,60 +360,49 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _proof_requirements(
-    scoped: dict[str, Any], observed: dict[str, Any], *, admin: bool = False
-) -> list[Any]:
-    """Disclose authentication and possible physical presence for native operations."""
-    device, purpose = scoped["device"], scoped["purpose"]
-    needs: list[Any] = ["vault-unlocked", {"card-present": device}]
-    if admin:
-        needs.append({"pin": f"{device}.{APPLET}.admin"})
-
-    uses = []
-    if purpose != "authentication":
-        uses.append(PURPOSE_SLOT[purpose][0])
-    if scoped["recipe"] == GENERATE_ON_CARD:
-        # Reconstructing the live certificate also makes the primary sign.
-        uses.append("signature_key")
-    if uses:
-        needs.append({"pin": f"{device}.{APPLET}.user"})
-        # One allowance per native operation; an unknown policy may ask for
-        # touch, and a cached policy may satisfy more than one operation.
-        touches = sum(
-            (observed.get(slot) or {}).get("touch_policy") != "Off" for slot in uses
-        )
-        if touches:
-            needs.append({"touch": touches})
-    return needs
-
-
 def landing_proof_plan(request: dict[str, Any]) -> dict[str, Any]:
-    scoped = check_landing_scope(request["target"], request["schema"])
-    observed = status(resolve_identifier(scoped["serial"]))
-    slot, _ = PURPOSE_SLOT[scoped["purpose"]]
-    if not (observed.get(slot) or {}).get("fingerprint"):
-        return {"requires": []}
-    return {"requires": _proof_requirements(scoped, observed)}
+    return _landing_proof_mod.landing_proof_plan(request, check_landing_scope)
+
+
+def landing_proof(
+    request: dict[str, Any],
+    *,
+    user_pin: str | None = None,
+    certificate_input: Path | None = None,
+    certificate_output: Path | None = None,
+) -> dict[str, Any]:
+    return _landing_proof_mod.landing_proof(
+        request,
+        check_landing_scope,
+        user_pin=user_pin,
+        certificate_input=certificate_input,
+        certificate_output=certificate_output,
+    )
 
 
 def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
-    """What `apply` would do, from the same read-only decision `apply` makes -- `oct."""
+    """What `apply` would do, from the same read-only decision `apply` makes."""
     scoped = check_landing_scope(request["target"], request["schema"])
-    home = Home(Path(request["home"]["root"]))
+    home = outputs.home_of(request)
     if not home.vault_is_open:
-        return {"requires": ["vault-unlocked"], "actions": []}
+        return {
+            "requires": ["vault-unlocked"],
+            "actions": [],
+            "deferred": "open the vault to plan this landing",
+        }
 
     credential = scoped["credential"]
+    promised = request.get("promised", [])
 
     # `_decide` refuses a `copy-to-card` whose credential has no vault-resident secret,
     # which is right for `apply` and wrong for a plan whose own batch is about to mint it.
     if (
         scoped["recipe"] == COPY_TO_CARD
-        and credential in request.get("promised", [])
+        and artifact.promised_side(promised, credential, "private")
         and generations.current(scope.secret_artifact(home, credential)) is None
     ):
         return {
-            "requires": _proof_requirements(scoped, {}, admin=True),
+            "requires": _landing_proof_mod.proof_requirements(scoped, {}, admin=True),
             "actions": [
                 {
                     "kind": "generative",
@@ -650,21 +415,17 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
             ],
         }
 
-    # The same correction for the other recipe: `oct admin generate` mints the whole
-    # keyset in one invocation, so a subkey's own `generate-on-card` landing
-    # never calls it. `_decide` is right to refuse that on an empty slot, and wrong when
-    # the primary's landing is in this very batch and about to fill it.
+    # `oct admin generate` mints the whole keyset in one invocation, so a subkey's own
+    # `generate-on-card` landing defers to its primary when both are in the same batch.
     if (
         scoped["recipe"] == GENERATE_ON_CARD
         and scoped["purpose"] != "certification"
-        and (
-            scoped["certified_by"] in request.get("promised", [])
-            or f"{scoped['certified_by']}.public" in request.get("promised", [])
-        )
+        and scoped["certified_by"] is not None
+        and artifact.promised_side(promised, scoped["certified_by"], "public")
         and mints_on(request["schema"], scoped["certified_by"], scoped["device"])
     ):
         return {
-            "requires": _proof_requirements(scoped, {}),
+            "requires": _landing_proof_mod.proof_requirements(scoped, {}),
             "actions": [
                 {
                     "kind": "derived",
@@ -685,7 +446,9 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
 
     if decision["shape"] == "adopt":
         return {
-            "requires": _proof_requirements(scoped, decision["observed"]),
+            "requires": _landing_proof_mod.proof_requirements(
+                scoped, decision["observed"]
+            ),
             "actions": [
                 {
                     "kind": "derived",
@@ -714,7 +477,9 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
 
     if decision["shape"] == "import":
         return {
-            "requires": _proof_requirements(scoped, decision["observed"], admin=True),
+            "requires": _landing_proof_mod.proof_requirements(
+                scoped, decision["observed"], admin=True
+            ),
             "actions": [
                 {
                     "kind": "derived",
@@ -743,81 +508,11 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     action = {"kind": "generative", "destructive": True, "summary": summary}
 
     return {
-        "requires": _proof_requirements(scoped, decision["observed"], admin=True),
+        "requires": _landing_proof_mod.proof_requirements(
+            scoped, decision["observed"], admin=True
+        ),
         "actions": [action],
     }
-
-
-def _pin(request: dict[str, Any], device: str, role: str) -> str:
-    key = f"pin:{device}.{APPLET}.{role}"
-    delivered = request.get("secrets", {})
-
-    if key not in delivered:
-        raise Refused(f"{key} was not delivered; apply cannot authenticate to the card")
-
-    with os.fdopen(delivered[key], "rb") as stream:
-        return stream.read().decode()
-
-
-def _set_touch_policies(
-    identifier: str,
-    policies: dict[str, str],
-    fingerprints: dict[str, str],
-    admin_pin: str,
-) -> dict[str, Any]:
-    """Set declared policies and verify every affected slot before publishing."""
-    try:
-        for purpose, policy in policies.items():
-            tool.run_fd_paths(
-                touch_command(identifier, PURPOSE_TOUCH_SLOT[purpose], policy),
-                {"{admin}": admin_pin},
-            )
-        observed = status(identifier)
-        for purpose, policy in policies.items():
-            slot = observed.get(PURPOSE_SLOT[purpose][0]) or {}
-            if slot.get("fingerprint") != fingerprints[purpose]:
-                raise Refused(f"unexpected {purpose} fingerprint on readback")
-            if slot.get("touch_policy") != policy:
-                raise Refused(
-                    f"{purpose} touch policy is {slot.get('touch_policy')!r}, "
-                    f"expected {policy!r}"
-                )
-    except Refused as error:
-        raise Refused(
-            f"could not set and verify touch policies on {identifier}: {error}. "
-            "Key material on the device has already changed; nothing was recorded"
-        ) from error
-    return observed
-
-
-def _binding_problem(prose: str, fingerprint: str, purpose: str) -> str | None:
-    bad = BAD_SIGNATURES.search(prose)
-    if bad and int(bad.group(1)) > 0:
-        return f"certificate carries {bad.group(1)} invalid binding signature(s)"
-
-    label = "Fingerprint" if purpose == "certification" else "Subkey"
-    flags_for_purpose = (
-        {"transport encryption", "data-at-rest encryption"}
-        if purpose == "encryption"
-        else {PURPOSE_KEY_FLAG.get(purpose, "certification")}
-    )
-    for block in re.split(r"\n[ \t]*\n", prose):
-        first, _, fields = block.strip().partition("\n")
-        if first.casefold().split() != [f"{label.lower()}:", fingerprint.casefold()]:
-            continue
-        if any(
-            line.lstrip().startswith(("Invalid:", "Revoked", "Expired"))
-            for line in fields.splitlines()
-        ):
-            return f"certificate marks {fingerprint} invalid, revoked, or expired"
-        flags = FIELDS["flags"].search(fields)
-        if not flags or not flags_for_purpose.intersection(
-            value.strip() for value in flags.group(1).split(",")
-        ):
-            return f"certificate has no valid {purpose} binding for {fingerprint}"
-        return None
-
-    return f"certificate carries no {purpose} key matching {fingerprint}"
 
 
 def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
@@ -852,7 +547,10 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         slot = decision["slot"]
         written = generations.now()
         with generations.stage(decision["box"], written=written) as staged:
-            proved = landing_proof(request, certificate_output=staged.path / CERT)
+            cert_dest = (
+                staged.path / CERT if scoped["recipe"] == GENERATE_ON_CARD else None
+            )
+            proved = landing_proof(request, certificate_output=cert_dest)
 
             if proved["result"] != "proved":
                 raise Refused(
@@ -860,15 +558,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                     f"so it was not adopted: {proved['reason']}"
                 )
 
-            (staged.path / LANDING_RECORD).write_text(
-                json.dumps(
-                    {
-                        "fingerprint": slot.get("fingerprint"),
-                        "algorithm": slot.get("algorithm"),
-                        "touch_policy": slot.get("touch_policy"),
-                    }
-                )
-            )
+            card.write_record(staged.path, slot)
             committed = staged.commit()
 
         return {
@@ -886,8 +576,8 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 
     if decision["shape"] == "import":
         device = scoped["device"]
-        admin_pin = _pin(request, device, "admin")
-        slot_key, _ = PURPOSE_SLOT[scoped["purpose"]]
+        admin_pin = card.read_pin(request, device, "admin")
+        slot_key = PURPOSES[scoped["purpose"]].slot_key
 
         with generations.stage(decision["box"]) as staged:
             argv = import_command(
@@ -922,23 +612,14 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                     "cannot be undone by cryptid, only by re-provisioning the slot"
                 )
 
-            observed = _set_touch_policies(
+            observed = card.set_touch_policies(
                 decision["identifier"],
                 {scoped["purpose"]: scoped["touch_policy"]},
                 {scoped["purpose"]: decision["fingerprint"]},
                 admin_pin,
             )
             slot = observed[slot_key]
-            (staged.path / LANDING_RECORD).write_text(
-                json.dumps(
-                    {
-                        "fingerprint": slot.get("fingerprint"),
-                        "algorithm": slot.get("algorithm"),
-                        "touch_policy": slot.get("touch_policy"),
-                    }
-                )
-            )
-
+            card.write_record(staged.path, slot)
             committed = staged.commit()
 
         return {
@@ -957,10 +638,10 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     device = scoped["device"]
-    admin_pin = _pin(request, device, "admin")
-    user_pin = _pin(request, device, "user")
+    admin_pin = card.read_pin(request, device, "admin")
+    user_pin = card.read_pin(request, device, "user")
 
-    slot_key, _ = PURPOSE_SLOT[scoped["purpose"]]
+    slot_key = PURPOSES[scoped["purpose"]].slot_key
 
     with generations.stage(decision["box"]) as staged:
         output = staged.path / "generate.pgp"
@@ -978,7 +659,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         policies = decision["touch_policies"]
         fingerprints = {}
         for purpose in policies:
-            slot = observed_after.get(PURPOSE_SLOT[purpose][0]) or {}
+            slot = observed_after.get(PURPOSES[purpose].slot_key) or {}
             fingerprint = slot.get("fingerprint")
             if not fingerprint:
                 raise Refused(
@@ -988,12 +669,13 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 )
             fingerprints[purpose] = fingerprint
 
-        # PIN to spend reconstructing a certificate live the way `landing_proof`'s own
-        # `oct pubkey` readback does below -- so this landing's box needs its own
-        output.rename(staged.path / CERT)
+        # Publish the certificate generated alongside the on-card keyset so downstream
+        # consumers and `probe` can inspect it without spending a User PIN on `oct pubkey`.
+        cert_path = staged.path / CERT
+        output.rename(cert_path)
 
-        # Same gate as the `import` shape above -- proved before this landing's own
-        proved = landing_proof(request, user_pin=user_pin)
+        # Prove the staged certificate and live card key before setting touch policies.
+        proved = landing_proof(request, user_pin=user_pin, certificate_input=cert_path)
 
         if proved["result"] != "proved":
             raise Refused(
@@ -1003,20 +685,11 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 "by cryptid, only by re-provisioning the slot"
             )
 
-        observed = _set_touch_policies(
+        observed = card.set_touch_policies(
             decision["identifier"], policies, fingerprints, admin_pin
         )
         slot = observed[slot_key]
-        (staged.path / LANDING_RECORD).write_text(
-            json.dumps(
-                {
-                    "fingerprint": slot.get("fingerprint"),
-                    "algorithm": slot.get("algorithm"),
-                    "touch_policy": slot.get("touch_policy"),
-                }
-            )
-        )
-
+        card.write_record(staged.path, slot)
         committed = staged.commit()
 
     summary = f"generated {slot.get('fingerprint')} on {decision['identifier']} as {committed.name}"
@@ -1029,195 +702,29 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def landing_proof(
-    request: dict[str, Any],
-    *,
-    user_pin: str | None = None,
-    certificate_output: Path | None = None,
-) -> dict[str, Any]:
-    """Prove a landing per : certification binding, plus a per-purpose function."""
-    target = request["target"]
-    schema = request["schema"]
-    scoped = check_landing_scope(target, schema)
-    identifier = resolve_identifier(scoped["serial"])
-
-    slot_key, _ = PURPOSE_SLOT[scoped["purpose"]]
-    slot = (status(identifier).get(slot_key)) or {}
-    fingerprint = slot.get("fingerprint")
-
-    if fingerprint is None:
-        return {
-            "result": "failed",
-            "reason": f"'{target['name']}' is not on {identifier} yet; there is nothing to prove",
-        }
-
-    live_reconstruction = scoped["recipe"] == GENERATE_ON_CARD
-    vault_pubkey_path: Path | None = None
-
-    if live_reconstruction:
-        # `oct pubkey --userid` writes into the *primary's* UID packet, regardless of
-        if scoped["purpose"] == "certification":
-            userids = scoped["userids"]
-        else:
-            primary = schema.get("credentials", {}).get(scoped["certified_by"] or "")
-            userids = (primary or {}).get("config", {}).get("userids")
-
-        if not userids:
-            return {
-                "result": "failed",
-                "reason": (
-                    f"'{target['name']}' has no certification primary's userids to "
-                    "reconstruct a certificate under"
-                ),
-            }
-    else:
-        home = Home(Path(request["home"]["root"]))
-        public = generations.current(scope.public_artifact(home, scoped["credential"]))
-
-        if public is None or not (public.path / CERT).is_file():
-            return {
-                "result": "failed",
-                "reason": (
-                    f"'{target['name']}' names credential '{scoped['credential']}', "
-                    "which has no vault-resident certificate to prove this card's key "
-                    "against yet"
-                ),
-            }
-
-        vault_pubkey_path = public.path / CERT
-
-    with tempfile.TemporaryDirectory(prefix="cryptid-pgp.") as scratch:
-        scratch_path = Path(scratch)
-        work = scratch_path / "sq-home"
-        work.mkdir()
-
-        if live_reconstruction:
-            if user_pin is None:
-                user_pin = _pin(request, scoped["device"], "user")
-
-            pubkey_path = scratch_path / "pubkey.pgp"
-
-            try:
-                pubkey_path.write_text(
-                    tool.run_fd_paths(
-                        pubkey_command(identifier, userids[0]), {"{user}": user_pin}
-                    )
-                )
-            except Refused as failure:
-                return {
-                    "result": "failed",
-                    "reason": f"could not read {identifier}'s certificate back: {failure}",
-                }
-        else:
-            assert vault_pubkey_path is not None
-            pubkey_path = vault_pubkey_path
-
-        prose = tool.sq(work, "inspect", str(pubkey_path))
-
-        if certificate_output is not None:
-            # The caller stages this copy with the record and publishes neither unless
-            # the binding and private-use checks below succeed.
-            certificate_output.write_bytes(pubkey_path.read_bytes())
-
-        if problem := _binding_problem(prose, fingerprint, scoped["purpose"]):
-            return {
-                "result": "failed",
-                "reason": f"{identifier}: {problem}",
-            }
-
-        binding = f"{fingerprint} is bound by a valid certification on {identifier}"
-
-        if scoped["purpose"] == "authentication":
-            return {"result": "proved", "reason": f"{binding}; {AUT_PROOF_UNSUPPORTED}"}
-
-        sample = scratch_path / "sample"
-        sample.write_bytes(PROOF_SAMPLE)
-
-        if user_pin is None:
-            user_pin = _pin(request, scoped["device"], "user")
-
-        if scoped["purpose"] in ("certification", "signing"):
-            signature = scratch_path / "sample.sig"
-
-            try:
-                signature.write_text(
-                    tool.run_fd_paths(
-                        sign_command(identifier, sample), {"{user}": user_pin}
-                    )
-                )
-                tool.sq(
-                    work,
-                    "verify",
-                    "--signer-file",
-                    str(pubkey_path),
-                    "--signature-file",
-                    str(signature),
-                    str(sample),
-                )
-            except Refused as failure:
-                return {
-                    "result": "failed",
-                    "reason": f"{identifier}'s SIG key failed to sign or verify: {failure}",
-                }
-
-            return {
-                "result": "proved",
-                "reason": f"{binding}; a real signature verified",
-            }
-
-        encrypted = scratch_path / "sample.enc"
-
-        gnupg = scratch_path / "gnupg"
-        gnupg.mkdir(mode=0o700)
-
-        try:
-            # GnuPG emits the packet format oct decrypt can read; sq uses v6 PKESK.
-            encrypted.write_text(
-                tool.gpg(
-                    gnupg,
-                    "--armor",
-                    "--recipient-file",
-                    str(pubkey_path),
-                    "--encrypt",
-                    "--output",
-                    "-",
-                    str(sample),
-                )
-            )
-            decrypted = tool.run_fd_paths(
-                decrypt_command(identifier, encrypted), {"{user}": user_pin}
-            )
-        except Refused as failure:
-            return {
-                "result": "failed",
-                "reason": f"{identifier}'s DEC key failed to decrypt: {failure}",
-            }
-
-        if decrypted.encode() != PROOF_SAMPLE:
-            return {
-                "result": "failed",
-                "reason": (
-                    f"{identifier} decrypted something other than what was encrypted to it"
-                ),
-            }
-
-        return {"result": "proved", "reason": f"{binding}; a real round trip decrypted"}
-
-
 def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
-    """How to reach a landed slot with cryptid gone: what `oct` (and, for AUT, `gpg`) do."""
+    """How to reach a landed slot with cryptid gone, even when the token is absent."""
     target = request["target"]
     schema = request["schema"]
     scoped = check_landing_scope(target, schema)
     name = target["name"]
     credential = schema.get("credentials", {}).get(scoped["credential"], {})
-    home = Home(Path(request["home"]["root"]))
+    home = outputs.home_of(request)
 
-    identifier = resolve_identifier(scoped["serial"])
-    observed_status = status(identifier)
-    slot_key, _ = PURPOSE_SLOT[scoped["purpose"]]
-    slot = observed_status.get(slot_key) or {}
-    fingerprint = slot.get("fingerprint")
+    box = scope.public_artifact(home, name)
+    recorded = card.read_record(generations.current(box))
+
+    identifier: str
+    fingerprint: str | None
+    try:
+        identifier = resolve_identifier(scoped["serial"])
+        observed_status = status(identifier)
+        slot_key = PURPOSES[scoped["purpose"]].slot_key
+        slot = observed_status.get(slot_key) or {}
+        fingerprint = slot.get("fingerprint")
+    except Refused:
+        identifier = f"CARD-ID (serial {scoped['serial']})"
+        fingerprint = recorded.get("fingerprint") if recorded else None
 
     if fingerprint is None:
         return {
@@ -1225,8 +732,8 @@ def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
                 Step(
                     title=f"{name}: nothing has been landed yet",
                     body=(
-                        "This landing is declared but its slot is empty, so there is "
-                        "nothing here to recover."
+                        "This landing is declared but has no recorded or observed key in "
+                        "its slot, so there is nothing here to recover."
                     ),
                 ).emit()
             ]
@@ -1251,30 +758,67 @@ def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
         commands=(Command(("oct", "status", "--card", identifier)),),
     )
 
-    if scoped["purpose"] == "certification":
-        userids = scoped["userids"]
-    else:
-        primary = schema.get("credentials", {}).get(scoped["certified_by"] or "", {})
-        userids = primary.get("config", {}).get("userids") or []
-
-    read = Step(
-        title=f"{name}: read what it is",
-        body=(
-            "`oct pubkey` reconstructs a fresh, individually valid certificate live "
-            f"from whatever {identifier} currently holds -- the User PIN authorizes it, "
-            f"nothing else -- and it carries the fingerprint {fingerprint}."
-        ),
-        commands=(
-            Command(
-                ("oct", "pubkey", "--card", identifier, f"--userid={userids[0]}")
-                if userids
-                else ("oct", "pubkey", "--card", identifier),
-                "prompts for the User PIN",
+    if scoped["recipe"] == COPY_TO_CARD:
+        public_box = scope.public_artifact(home, scoped["credential"])
+        current_public = generations.current(public_box)
+        cert_path = (
+            current_public.path / CERT
+            if current_public is not None
+            else public_box / "CURRENT" / CERT
+        )
+        read = Step(
+            title=f"{name}: read what it is",
+            body=(
+                "The public certificate lives on disk in the credential's public "
+                f"generation and carries fingerprint {fingerprint}. Inspect it without "
+                "touching the card or opening the vault."
             ),
-        ),
-    )
+            commands=(Command(("sq", "inspect", str(cert_path))),),
+        )
+    else:
+        if scoped["purpose"] == "certification":
+            userids = scoped["userids"]
+        else:
+            primary = schema.get("credentials", {}).get(
+                scoped["certified_by"] or "", {}
+            )
+            userids = primary.get("config", {}).get("userids") or []
 
-    if scoped["purpose"] in ("certification", "signing"):
+        read = Step(
+            title=f"{name}: read what it is",
+            body=(
+                "`oct pubkey` reconstructs a fresh, individually valid certificate live "
+                f"from whatever {identifier} currently holds -- the User PIN authorizes it, "
+                f"nothing else -- and it carries the fingerprint {fingerprint}."
+            ),
+            commands=(
+                Command(
+                    (
+                        "oct",
+                        "pubkey",
+                        "--card",
+                        identifier,
+                        *(f"--userid={uid}" for uid in userids),
+                    )
+                    if userids
+                    else ("oct", "pubkey", "--card", identifier),
+                    "prompts for the User PIN",
+                ),
+            ),
+        )
+
+    if scoped["purpose"] == "certification" and not scoped["can_sign"]:
+        use = Step(
+            title=f"{name}: use it",
+            body=(
+                "This certification primary is certify-only (`canSign = false`), loaded "
+                "in the card's SIG slot. Use `oct pubkey` or GnuPG (`gpg --card-status`) "
+                "to issue certifications; the User PIN authorizes it and touch policy "
+                "applies as declared."
+            ),
+            commands=(Command(("gpg", "--card-status")),),
+        )
+    elif scoped["purpose"] in ("certification", "signing"):
         use = Step(
             title=f"{name}: use it",
             body=(
@@ -1362,51 +906,102 @@ def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
-    """Observed reality of one landing: what `oct status` reports for this slot, against
-    what was last recorded here. PIN-less, like the credential plugin's own `probe`."""
+    """Observed reality of one landing: what `oct status` reports for this slot against
+    what was last recorded. PIN-less, and returns `exists: None` when the card is absent."""
     target = request["target"]
     schema = request["schema"]
     scoped = check_landing_scope(target, schema)
-    home = Home(Path(request["home"]["root"]))
-
-    identifier = resolve_identifier(scoped["serial"])
-    observed_status = status(identifier)
-    slot_key, _ = PURPOSE_SLOT[scoped["purpose"]]
-    slot = observed_status.get(slot_key) or {}
+    home = outputs.home_of(request)
 
     box = scope.public_artifact(home, target["name"])
     current = generations.current(box)
-    recorded = _record(current)
+    recorded = card.read_record(current)
+
+    try:
+        identifier = resolve_identifier(scoped["serial"])
+        observed_status = status(identifier)
+    except Refused:
+        return {
+            "requires": [],
+            "actions": [],
+            "observed": {
+                "generation": current.name if current else None,
+                "fingerprint": None,
+                "algorithm": None,
+                "touch_policy": None,
+            },
+            "facts": {"exists": None},
+            "findings": [],
+        }
+
+    slot_key = PURPOSES[scoped["purpose"]].slot_key
+    slot = observed_status.get(slot_key) or {}
+    slot_fpr = slot.get("fingerprint")
 
     observed: dict[str, Any] = {
         "generation": current.name if current else None,
-        "fingerprint": slot.get("fingerprint"),
+        "fingerprint": slot_fpr,
         "algorithm": slot.get("algorithm"),
         "touch_policy": slot.get("touch_policy"),
     }
 
     findings: list[dict[str, str]] = []
 
-    if recorded is None and slot.get("fingerprint") is not None:
+    if recorded is None and slot_fpr is not None:
+        algo_ok = card.slot_algorithm_matches(
+            scoped["algorithm"], slot.get("algorithm")
+        )
+        policy_ok = scoped["touch_policy"] == slot.get("touch_policy")
+        adoptable = algo_ok and policy_ok
+        if scoped["recipe"] == COPY_TO_CARD:
+            desired = _copy_source_fingerprint(home, scoped)
+            if desired is None or desired != slot_fpr:
+                adoptable = False
+        remediation = (
+            "apply will adopt it"
+            if adoptable
+            else "declared settings do not match the slot; apply will refuse to adopt it"
+        )
         findings.append(
             {
                 "level": "warning",
                 "message": (
                     f"{identifier} carries a {scoped['purpose']} key this plugin has no "
-                    "record of; apply will adopt it"
+                    f"record of; {remediation}"
                 ),
                 "name": "pgp-landing-unrecorded",
             }
         )
-    elif recorded is not None and recorded.get("fingerprint") != slot.get(
-        "fingerprint"
-    ):
+        if not algo_ok:
+            findings.append(
+                {
+                    "level": "problem",
+                    "message": (
+                        f"declares algorithm '{scoped['algorithm']}' but {identifier} "
+                        f"reports '{slot.get('algorithm')}'"
+                    ),
+                    "name": "pgp-algorithm-agrees",
+                }
+            )
+        if not policy_ok:
+            findings.append(
+                {
+                    "level": "warning",
+                    "message": (
+                        f"declares touch policy '{scoped['touch_policy']}' but "
+                        f"{identifier} reports '{slot.get('touch_policy')}'"
+                    ),
+                    "name": "pgp-touch-policy-drift",
+                }
+            )
+    elif recorded is not None and recorded.get("fingerprint") != slot_fpr:
+        reported = slot_fpr if slot_fpr is not None else "an empty slot"
         findings.append(
             {
                 "level": "problem",
                 "message": (
                     f"recorded {recorded.get('fingerprint')} but {identifier} reports "
-                    f"{slot.get('fingerprint')}; this needs investigation, not an apply"
+                    f"{reported}; this needs investigation, not an apply"
                 ),
                 "name": "pgp-landing-mismatch",
             }
@@ -1420,6 +1015,18 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
             }
         )
 
+        if not card.slot_algorithm_matches(scoped["algorithm"], slot.get("algorithm")):
+            findings.append(
+                {
+                    "level": "problem",
+                    "message": (
+                        f"declares algorithm '{scoped['algorithm']}' but {identifier} "
+                        f"reports '{slot.get('algorithm')}'"
+                    ),
+                    "name": "pgp-algorithm-agrees",
+                }
+            )
+
         if scoped["touch_policy"] != slot.get("touch_policy"):
             findings.append(
                 {
@@ -1432,6 +1039,21 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                 }
             )
 
+        if scoped["recipe"] == COPY_TO_CARD:
+            desired = _copy_source_fingerprint(home, scoped)
+            if desired is not None and desired != slot_fpr:
+                findings.append(
+                    {
+                        "level": "problem",
+                        "message": (
+                            f"source credential '{scoped['credential']}' now has "
+                            f"{desired} but {identifier} still holds {slot_fpr}; "
+                            "re-importing requires explicit authorization"
+                        ),
+                        "name": "pgp-landing-mismatch",
+                    }
+                )
+
     if scoped["purpose"] == "certification":
         findings += undeclared_on_card_keys(
             schema, scoped["device"], identifier, observed_status
@@ -1441,7 +1063,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
         "requires": [],
         "actions": [],
         "observed": observed,
-        "facts": {"exists": slot.get("fingerprint") is not None},
+        "facts": {"exists": slot_fpr is not None},
         "findings": findings,
     }
 
@@ -1452,7 +1074,7 @@ def undeclared_on_card_keys(
     identifier: str,
     observed_status: dict[str, Any],
 ) -> list[dict[str, str]]:
-    """DEC/AUT slots this device's `oct status` reports material in, that no landing on."""
+    """DEC/AUT slots `oct status` reports material in that no landing on `device` declares."""
     declared = declared_purposes(schema, device)
     findings = []
 
@@ -1460,7 +1082,7 @@ def undeclared_on_card_keys(
         if purpose in declared:
             continue
 
-        slot_key, _ = PURPOSE_SLOT[purpose]
+        slot_key = PURPOSES[purpose].slot_key
         slot = observed_status.get(slot_key) or {}
         fingerprint = slot.get("fingerprint")
 
