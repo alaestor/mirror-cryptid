@@ -18,7 +18,7 @@ def render(values: dict[str, str]) -> str:
     """The payload text for one generation. Sorted, so a rewrite of the same values is
     byte-identical and a diff between generations shows only what actually changed."""
     for role, value in values.items():
-        if not role or SEPARATOR in role or UNSAFE.search(role):
+        if not role or role != role.strip() or SEPARATOR in role or UNSAFE.search(role):
             raise Refused(f"{role!r} is not a usable role name")
 
         if UNSAFE.search(value):
@@ -50,7 +50,12 @@ def parse(text: str) -> dict[str, str]:
             )
 
         role, _, value = line.partition(SEPARATOR)
-        values[role.strip()] = value
+        name = role.strip()
+        if not name:
+            raise Refused(f"line {number} of the payload has an empty role name")
+        if name in values:
+            raise Refused(f"line {number} duplicates role '{name}'")
+        values[name] = value
 
     return values
 

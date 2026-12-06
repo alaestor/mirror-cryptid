@@ -135,6 +135,14 @@ def write(
             output.flush()
             os.fsync(output.fileno())
         os.replace(temporary, home.recovery)
+        parent = os.open(
+            home.recovery.parent,
+            os.O_RDONLY | os.O_DIRECTORY | getattr(os, "O_NOFOLLOW", 0),
+        )
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
     finally:
         if os.path.exists(temporary):
             os.unlink(temporary)

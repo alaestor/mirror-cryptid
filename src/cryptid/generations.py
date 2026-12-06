@@ -134,7 +134,7 @@ def read(artifact: Path) -> list[Generation]:
     found = []
     for entry in artifact.iterdir():
         match = GENERATION.fullmatch(entry.name)
-        if match and entry.is_dir():
+        if match and entry.is_dir() and not entry.is_symlink():
             found.append(
                 Generation(
                     written=match["written"],

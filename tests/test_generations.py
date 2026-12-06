@@ -71,6 +71,23 @@ class Naming(Store):
 
         self.assertEqual(len(generations.read(self.artifact)), 1)
 
+    def test_a_symlink_named_like_a_generation_is_ignored(self):
+        real = self.build("20250714T093000")
+        (self.artifact / "20260101T000000@99").symlink_to(real.path)
+
+        self.assertEqual(generations.read(self.artifact), [real])
+        self.assertEqual(generations.current(self.artifact), real)
+
+    def test_roles_reject_padded_names_empty_names_and_duplicates(self):
+        from cryptid import roles
+
+        with self.assertRaises(Refused):
+            roles.render({" admin ": "123456"})
+        with self.assertRaisesRegex(Refused, "empty role name"):
+            roles.parse("=secret\n")
+        with self.assertRaisesRegex(Refused, "duplicates role"):
+            roles.parse("admin=111111\nadmin=222222\n")
+
 
 class AtomicCommit(Store):
     def test_generation_modes_are_private_under_permissive_umask(self):
