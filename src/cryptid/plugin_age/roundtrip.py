@@ -3,6 +3,7 @@ identity/recipient pair (`round_trip`), and a group's shared ciphertext against 
 member's identity (`round_trip_group`)."""
 
 import secrets as _secrets
+from collections.abc import Callable
 from pathlib import Path
 
 from .. import generations
@@ -14,7 +15,12 @@ from .scope import secret_artifact
 
 
 def round_trip(
-    identity: Path, recipient: str, *, pin: str | None = None, serial: str | None = None
+    identity: Path,
+    recipient: str,
+    *,
+    pin: str | None = None,
+    serial: str | None = None,
+    on_touch: Callable[[], None] | None = None,
 ) -> tuple[bool, str]:
     """Encrypt fresh random bytes to `recipient`, decrypt with `identity`, compare."""
     payload = _secrets.token_bytes(PAYLOAD_SIZE)
@@ -22,7 +28,9 @@ def round_trip(
     try:
         ciphertext = tool.run(["age", "-r", recipient, "-o", "-"], stdin=payload)
         if serial is not None:
-            plaintext = terminal.decrypt(str(identity), ciphertext, pin, serial)
+            plaintext = terminal.decrypt(
+                str(identity), ciphertext, pin, serial, on_touch=on_touch
+            )
         else:
             plaintext = tool.run(
                 ["age", "-d", "-i", str(identity), "-o", "-"], stdin=ciphertext
@@ -65,6 +73,8 @@ def round_trip_group(
     producers: dict[str, str] | None = None,
     *,
     hardware: dict[str, dict] | None = None,
+    before_hardware: Callable[[str], None] | None = None,
+    on_touch_member: Callable[[str], None] | None = None,
 ) -> tuple[bool, str]:
     """Encrypt once to the merged file, decrypt with every member's own identity."""
     payload = _secrets.token_bytes(PAYLOAD_SIZE)
@@ -86,8 +96,18 @@ def round_trip_group(
         try:
             options = (hardware or {}).get(member)
             if options:
+                if before_hardware is not None:
+                    before_hardware(member)
+                on_touch = (
+                    (lambda member_name=member: on_touch_member(member_name))
+                    if on_touch_member is not None
+                    else None
+                )
                 plaintext = terminal.decrypt(
-                    str(secret.path / IDENTITY), ciphertext, **options
+                    str(secret.path / IDENTITY),
+                    ciphertext,
+                    **options,
+                    on_touch=on_touch,
                 )
             else:
                 plaintext = tool.run(

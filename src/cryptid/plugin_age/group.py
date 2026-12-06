@@ -119,10 +119,14 @@ def group_requirements(request: dict[str, Any], *, proof: bool = False) -> list[
     return needs
 
 
-def proof_options(request: dict[str, Any]) -> dict[str, dict[str, Any]]:
+def proof_options(
+    request: dict[str, Any],
+    landings: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, dict[str, Any]]:
     options = {}
     pins = {}
-    for member, scoped in proof_landings(request).items():
+    resolved = landings if landings is not None else proof_landings(request)
+    for member, scoped in resolved.items():
         device = scoped["device"]
         if scoped["pin_policy"] != "never" and device not in pins:
             pins[device] = landing.read_secret(request, device, "pin")
@@ -131,6 +135,42 @@ def proof_options(request: dict[str, Any]) -> dict[str, dict[str, Any]]:
             "pin": pins.get(device) if scoped["pin_policy"] != "never" else None,
         }
     return options
+
+
+def _announce_hardware_member(
+    request: dict[str, Any], landings: dict[str, dict[str, Any]]
+):
+    def _before(member: str) -> None:
+        if scoped := landings.get(member):
+            landing.interaction.touch(
+                request,
+                phase=f"PIV decryption proof (slot {scoped['slot']})",
+                serial=scoped["serial"],
+                applet=landing.APPLET,
+                pin_domain=landing.pin_domain_for(scoped),
+                policy=scoped["touch_policy"],
+                member=member,
+            )
+
+    return _before
+
+
+def _confirm_hardware_member_touch(
+    request: dict[str, Any], landings: dict[str, dict[str, Any]]
+):
+    def _on_touch(member: str) -> None:
+        if scoped := landings.get(member):
+            landing.interaction.touch(
+                request,
+                phase=f"token waiting for touch (slot {scoped['slot']})",
+                serial=scoped["serial"],
+                applet=landing.APPLET,
+                pin_domain=landing.pin_domain_for(scoped),
+                certainty="confirmed",
+                member=member,
+            )
+
+    return _on_touch
 
 
 def group_plan(request: dict[str, Any]) -> dict[str, Any]:
@@ -227,8 +267,15 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
 
         if gated:
             producers = _secret_producers(request["schema"], members)
+            landings = proof_landings(request)
             proved, reason = roundtrip.round_trip_group(
-                output, home, members, producers, hardware=proof_options(request)
+                output,
+                home,
+                members,
+                producers,
+                hardware=proof_options(request, landings),
+                before_hardware=_announce_hardware_member(request, landings),
+                on_touch_member=_confirm_hardware_member_touch(request, landings),
             )
             if not proved:
                 raise Refused(f"materialization failed its own proof: {reason}")
@@ -346,8 +393,15 @@ def group_proof(request: dict[str, Any]) -> dict[str, Any]:
     output = current.path / output_name
     members = member_names(attributes["members"])
     producers = _secret_producers(request["schema"], members)
+    landings = proof_landings(request)
     proved, reason = roundtrip.round_trip_group(
-        output, home, members, producers, hardware=proof_options(request)
+        output,
+        home,
+        members,
+        producers,
+        hardware=proof_options(request, landings),
+        before_hardware=_announce_hardware_member(request, landings),
+        on_touch_member=_confirm_hardware_member_touch(request, landings),
     )
 
     return {"result": "proved" if proved else "failed", "reason": reason}

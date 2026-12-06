@@ -8,11 +8,13 @@ import signal
 import subprocess
 import termios
 import time
+from collections.abc import Callable
 from contextlib import suppress
 
 from .errors import Refused
 
 _PIN_PROMPT = re.compile(rb"Enter PIN for YubiKey with serial (\S+) ")
+_TOUCH_PROMPT = re.compile(rb"(?:please\s+)?touch\b", re.IGNORECASE)
 
 
 def _write_all(fd: int, data: bytes) -> None:
@@ -24,7 +26,14 @@ def _write_all(fd: int, data: bytes) -> None:
         remaining = remaining[written:]
 
 
-def decrypt(identity: str, ciphertext: bytes, pin: str | None, serial: str) -> bytes:
+def decrypt(
+    identity: str,
+    ciphertext: bytes,
+    pin: str | None,
+    serial: str,
+    *,
+    on_touch: Callable[[], None] | None = None,
+) -> bytes:
     """Answer one expected PIN prompt, never retrying or using the caller's terminal.
 
     Ciphertext travels through an anonymous fd; the terminal is only for the callback.
@@ -67,6 +76,7 @@ def decrypt(identity: str, ciphertext: bytes, pin: str | None, serial: str) -> b
         diagnostic = bytearray()
         pending = bytearray()
         answered = False
+        touch_notified = False
         deadline = time.monotonic() + 60
         with selectors.DefaultSelector() as selector:
             selector.register(controlling, selectors.EVENT_READ, "terminal")
@@ -88,6 +98,13 @@ def decrypt(identity: str, ciphertext: bytes, pin: str | None, serial: str) -> b
                         output.extend(chunk)
                     elif key.data == "diagnostic":
                         diagnostic.extend(chunk)
+                        if (
+                            not touch_notified
+                            and on_touch is not None
+                            and _TOUCH_PROMPT.search(diagnostic) is not None
+                        ):
+                            touch_notified = True
+                            on_touch()
                     else:
                         pending.extend(chunk)
                         if (match := _PIN_PROMPT.search(pending)) is not None:
@@ -105,6 +122,14 @@ def decrypt(identity: str, ciphertext: bytes, pin: str | None, serial: str) -> b
                                 )
                             _write_all(controlling, (pin + "\n").encode())
                             answered = True
+                            pending.clear()
+                        elif (
+                            not touch_notified
+                            and on_touch is not None
+                            and _TOUCH_PROMPT.search(pending) is not None
+                        ):
+                            touch_notified = True
+                            on_touch()
                             pending.clear()
                         if len(pending) > 8192:
                             raise Refused(

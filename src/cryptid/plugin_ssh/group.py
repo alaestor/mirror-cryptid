@@ -57,21 +57,50 @@ def member_lines(
     return lines
 
 
-def _bind_fido_members(
-    request: dict[str, Any], members: list[str], reason: str
-) -> None:
+def _fido_member_landings(
+    request: dict[str, Any], members: list[str]
+) -> dict[str, dict[str, Any]]:
     schema = request.get("schema", {})
-    bound: set[str] = set()
+    found: dict[str, dict[str, Any]] = {}
     for member in members:
         producer = artifact.generated_landing(schema, artifact.credential_name(member))
         if not producer:
             continue
-        landing_decl = schema.get("landings", {}).get(producer, {})
+        found[member] = schema.get("landings", {}).get(producer, {})
+    return found
+
+
+def _bind_fido_members(
+    request: dict[str, Any], members: list[str]
+) -> dict[str, dict[str, Any]]:
+    landings = _fido_member_landings(request, members)
+    bound: set[str] = set()
+    for landing_decl in landings.values():
         serial = decimal_serial(landing_decl.get("serial"))
         if serial and serial not in bound:
             binding.resolve(serial)
             bound.add(serial)
-        interaction.fido(request, f"{reason} for {member}")
+    return landings
+
+
+def _announce_fido_member(
+    request: dict[str, Any], landings: dict[str, dict[str, Any]], reason: str
+):
+    def _before(member: str) -> None:
+        landing_decl = landings.get(member)
+        if landing_decl is None:
+            return
+        config = landing_decl.get("config", {})
+        interaction.fido(
+            request,
+            reason,
+            serial=decimal_serial(landing_decl.get("serial")),
+            touch_required=bool(config.get("touchRequired", True)),
+            verify_required=bool(config.get("verifyRequired", True)),
+            member=member,
+        )
+
+    return _before
 
 
 def merged_text(lines: dict[str, str]) -> str:
@@ -238,7 +267,7 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
         (staged.path / output_name).write_text(content)
 
         if gated:
-            _bind_fido_members(request, members, "group grant proof starting")
+            fido_landings = _bind_fido_members(request, members)
             producers = {
                 member: _plugin_io.credential_artifact_name(
                     request["schema"],
@@ -248,7 +277,14 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
                 )
                 for member in members
             }
-            proved, reason = sign.round_trip_members(lines, home, producers)
+            proved, reason = sign.round_trip_members(
+                lines,
+                home,
+                producers,
+                before_member=_announce_fido_member(
+                    request, fido_landings, "group grant signing proof"
+                ),
+            )
             if not proved:
                 raise Refused(f"materialization failed its own proof: {reason}")
 
@@ -389,7 +425,7 @@ def group_proof(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     try:
-        _bind_fido_members(request, members, "group grant proof starting")
+        fido_landings = _bind_fido_members(request, members)
         producers = {
             member: _plugin_io.credential_artifact_name(
                 request["schema"], artifact.credential_name(member), "secret", Refused
@@ -400,7 +436,12 @@ def group_proof(request: dict[str, Any]) -> dict[str, Any]:
         return {"result": "failed", "reason": str(error)}
 
     proved, reason = sign.round_trip_members(
-        dict(zip(members, written)), home, producers
+        dict(zip(members, written)),
+        home,
+        producers,
+        before_member=_announce_fido_member(
+            request, fido_landings, "group grant signing proof"
+        ),
     )
 
     return {"result": "proved" if proved else "failed", "reason": reason}

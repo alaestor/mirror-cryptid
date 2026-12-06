@@ -16,6 +16,7 @@ proof that proves nothing.
 """
 
 import secrets as _secrets
+from collections.abc import Callable
 from pathlib import Path
 
 from .. import generations
@@ -92,7 +93,11 @@ def round_trip(private: Path, line: str) -> tuple[bool, str]:
 
 
 def round_trip_members(
-    lines: dict[str, str], home: Home, producers: dict[str, str] | None = None
+    lines: dict[str, str],
+    home: Home,
+    producers: dict[str, str] | None = None,
+    *,
+    before_member: Callable[[str], None] | None = None,
 ) -> tuple[bool, str]:
     """Prove every member's grant, against the line the merged file itself carries.
 
@@ -105,6 +110,9 @@ def round_trip_members(
 
         if secret is None or not (secret.path / PRIVATE).is_file():
             return False, f"member '{member}' has no private key to sign with"
+
+        if before_member is not None:
+            before_member(member)
 
         proved, reason = round_trip(secret.path / PRIVATE, line)
 

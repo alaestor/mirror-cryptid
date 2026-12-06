@@ -6,7 +6,7 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-from .. import _plugin_io, artifact, generations
+from .. import _plugin_io, artifact, generations, interaction
 from ..cards import decimal_serial
 from ..home import Home
 from ..manual import Step, generation_listing
@@ -223,7 +223,13 @@ def _import_key(
         raise Refused(f"PIV key import failed: {error}") from error
 
 
-def _challenge(scoped: dict[str, str], pin: str | None, line: str) -> tuple[bool, str]:
+def _challenge(
+    scoped: dict[str, str],
+    pin: str | None,
+    line: str,
+    *,
+    request: dict[str, Any] | None = None,
+) -> tuple[bool, str]:
     """Sign with exactly the declared token and compare against the expected public key."""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives import hashes
@@ -252,6 +258,19 @@ def _challenge(scoped: dict[str, str], pin: str | None, line: str) -> tuple[bool
                     return False, "PIV PIN is required for this slot policy"
                 session.verify_pin(pin)
             challenge = secrets.token_bytes(32)
+            if request is not None:
+                interaction.touch(
+                    request,
+                    phase=f"PIV signing proof (slot {scoped['slot']})",
+                    serial=scoped["serial"],
+                    applet=APPLET,
+                    pin_domain=(
+                        "PIV PIN (supplied, not FIDO)"
+                        if scoped["pin_policy"] != "never"
+                        else "none (pinPolicy=never)"
+                    ),
+                    policy=scoped["touch_policy"],
+                )
             signature = session.sign(
                 SLOT(int(scoped["slot"], 16)),
                 KEY_TYPE.ECCP256,
@@ -347,7 +366,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 
         _import_key(scoped, management_key, source.path / PRIVATE)
 
-        proved, reason = _challenge(scoped, pin, line)
+        proved, reason = _challenge(scoped, pin, line, request=request)
         if not proved:
             raise Refused(f"PIV import completed but proof failed: {reason}")
 
@@ -458,7 +477,7 @@ def landing_proof(request: dict[str, Any]) -> dict[str, Any]:
             pin_key = f"pin:{scoped['device']}.{APPLET}.pin"
             pin = _secret(request, scoped["device"], "pin")
             consumed.add(pin_key)
-        proved, reason = _challenge(scoped, pin, recorded["line"])
+        proved, reason = _challenge(scoped, pin, recorded["line"], request=request)
         return {"result": "proved" if proved else "failed", "reason": reason}
     finally:
         _close_unused_secrets(request, consumed)

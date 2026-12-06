@@ -273,14 +273,17 @@ class PIVScope(unittest.TestCase):
                 record["line"], minted.with_suffix(".pub").read_text().strip()
             )
             self.assertEqual(applied["observed"]["generation"], current.name)
-            challenge.assert_called_once_with(
-                piv.check(self.target, self.schema), "123456", record["line"]
-            )
             request = {
                 "target": self.target,
                 "schema": self.schema,
                 "home": {"root": directory},
             }
+            challenge.assert_called_once_with(
+                piv.check(self.target, self.schema),
+                "123456",
+                record["line"],
+                request=request,
+            )
             self.assertEqual(piv.landing_plan(request), {"requires": [], "actions": []})
             with (
                 patch.object(piv, "_secret") as secret,

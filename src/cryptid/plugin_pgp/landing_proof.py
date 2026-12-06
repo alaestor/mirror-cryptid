@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .. import generations
+from .. import generations, interaction
 from . import card, outputs, scope, tool
 from .constants import (
     APPLET,
@@ -102,16 +102,36 @@ def _primary_userids(
     return (primary or {}).get("config", {}).get("userids") or None
 
 
+def _announce_touch(
+    request: dict[str, Any],
+    serial: str,
+    phase: str,
+    policy: str | None,
+) -> None:
+    interaction.touch(
+        request,
+        phase=phase,
+        serial=serial,
+        applet=APPLET,
+        pin_domain="OpenPGP user PIN (supplied)",
+        policy=policy,
+    )
+
+
 def _prove_live_certification(
+    request: dict[str, Any],
+    serial: str,
     identifier: str,
     userids: list[str],
     user_pin: str,
     fingerprint: str,
     scratch_path: Path,
     work: Path,
+    touch_policy: str | None,
 ) -> tuple[Path | None, str | None]:
     """Reconstruct a certificate via `oct pubkey` and verify its live self-certification."""
     pubkey_path = scratch_path / "live-pubkey.pgp"
+    _announce_touch(request, serial, "OpenPGP certification proof (SIG)", touch_policy)
     try:
         pubkey_path.write_text(
             tool.run_fd_paths(
@@ -129,14 +149,18 @@ def _prove_live_certification(
 
 
 def _prove_signature(
+    request: dict[str, Any],
+    serial: str,
     identifier: str,
     pubkey_path: Path,
     sample: Path,
     user_pin: str,
     scratch_path: Path,
     work: Path,
+    touch_policy: str | None,
 ) -> str | None:
     signature = scratch_path / "sample.sig"
+    _announce_touch(request, serial, "OpenPGP signing proof (SIG)", touch_policy)
     try:
         signature.write_text(
             tool.run_fd_paths(
@@ -158,11 +182,14 @@ def _prove_signature(
 
 
 def _prove_decryption(
+    request: dict[str, Any],
+    serial: str,
     identifier: str,
     pubkey_path: Path,
     sample: Path,
     user_pin: str,
     scratch_path: Path,
+    touch_policy: str | None,
 ) -> str | None:
     encrypted = scratch_path / "sample.enc"
     gnupg = scratch_path / "gnupg"
@@ -181,6 +208,7 @@ def _prove_decryption(
                 str(sample),
             )
         )
+        _announce_touch(request, serial, "OpenPGP decryption proof (DEC)", touch_policy)
         decrypted = tool.run_fd_paths(
             card.decrypt_command(identifier, encrypted), {"{user}": user_pin}
         )
@@ -216,8 +244,11 @@ def landing_proof(
     identifier = card.resolve_identifier(scoped["serial"])
 
     slot_key = PURPOSES[scoped["purpose"]].slot_key
-    slot = (card.status(identifier).get(slot_key)) or {}
+    observed = card.status(identifier)
+    slot = observed.get(slot_key) or {}
     fingerprint = slot.get("fingerprint")
+    sig_policy = (observed.get("signature_key") or {}).get("touch_policy")
+    dec_policy = (observed.get("decryption_key") or {}).get("touch_policy")
 
     if fingerprint is None:
         return {
@@ -263,6 +294,12 @@ def landing_proof(
                 if user_pin is None:
                     user_pin = card.read_pin(request, scoped["device"], "user")
                 pubkey_path = scratch_path / "pubkey.pgp"
+                _announce_touch(
+                    request,
+                    scoped["serial"],
+                    "OpenPGP public key readback (SIG)",
+                    sig_policy,
+                )
                 try:
                     pubkey_path.write_text(
                         tool.run_fd_paths(
@@ -314,7 +351,15 @@ def landing_proof(
                         ),
                     }
                 _, live_error = _prove_live_certification(
-                    identifier, userids, user_pin, fingerprint, scratch_path, work
+                    request,
+                    scoped["serial"],
+                    identifier,
+                    userids,
+                    user_pin,
+                    fingerprint,
+                    scratch_path,
+                    work,
+                    sig_policy,
                 )
                 if live_error is not None:
                     return {"result": "failed", "reason": live_error}
@@ -326,7 +371,15 @@ def landing_proof(
                     }
 
             if sign_error := _prove_signature(
-                identifier, pubkey_path, sample, user_pin, scratch_path, work
+                request,
+                scoped["serial"],
+                identifier,
+                pubkey_path,
+                sample,
+                user_pin,
+                scratch_path,
+                work,
+                sig_policy,
             ):
                 return {"result": "failed", "reason": sign_error}
 
@@ -337,7 +390,15 @@ def landing_proof(
 
         if scoped["purpose"] == "signing":
             if sign_error := _prove_signature(
-                identifier, pubkey_path, sample, user_pin, scratch_path, work
+                request,
+                scoped["serial"],
+                identifier,
+                pubkey_path,
+                sample,
+                user_pin,
+                scratch_path,
+                work,
+                sig_policy,
             ):
                 return {"result": "failed", "reason": sign_error}
 
@@ -347,7 +408,14 @@ def landing_proof(
             }
 
         if dec_error := _prove_decryption(
-            identifier, pubkey_path, sample, user_pin, scratch_path
+            request,
+            scoped["serial"],
+            identifier,
+            pubkey_path,
+            sample,
+            user_pin,
+            scratch_path,
+            dec_policy,
         ):
             return {"result": "failed", "reason": dec_error}
 

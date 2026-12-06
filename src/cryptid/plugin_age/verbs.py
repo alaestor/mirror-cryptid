@@ -128,6 +128,7 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
         options["serial"] = scoped["serial"]
         if scoped["pin_policy"] != "never":
             options["pin"] = landing.read_secret(request, scoped["device"], "pin")
+        options["on_touch"] = landing.announce_proof_touch(request, scoped)
     proved, reason = roundtrip.round_trip(identity, recipient, **options)
 
     return {"result": "proved" if proved else "failed", "reason": reason}

@@ -333,7 +333,13 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
     try:
         handle = path / PRIVATE
         if fresh:
-            interaction.fido(request, f"{kind_label} enrollment starting")
+            interaction.fido(
+                request,
+                f"{kind_label} enrollment",
+                serial=scoped["serial"],
+                touch_required=True,
+                verify_required=True,
+            )
             tool.run(
                 generate_command(
                     handle,
@@ -359,7 +365,11 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 file.chmod(0o600)
         pending.sync(path)
         interaction.fido(
-            request, "separate signing proof starting; saved handle retained on failure"
+            request,
+            "separate FIDO2 signing proof (saved handle retained on failure)",
+            serial=scoped["serial"],
+            touch_required=scoped["touch_required"],
+            verify_required=scoped["verify_required"],
         )
         proved, reason = sign.round_trip(handle, line)
         if not proved:
@@ -691,7 +701,13 @@ def landing_proof(request: dict[str, Any]) -> dict[str, Any]:
     except Refused as error:
         return {"result": "failed", "reason": str(error)}
 
-    interaction.fido(request, "signing proof starting")
+    interaction.fido(
+        request,
+        "FIDO2 signing proof",
+        serial=scoped["serial"],
+        touch_required=scoped["touch_required"],
+        verify_required=scoped["verify_required"],
+    )
     proved, reason = sign.round_trip(secret.path / PRIVATE, recorded["line"])
 
     return {"result": "proved" if proved else "failed", "reason": reason}

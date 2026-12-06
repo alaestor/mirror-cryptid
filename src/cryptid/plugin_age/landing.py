@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .. import _plugin_io, generations
+from .. import _plugin_io, generations, interaction
 from ..home import Home
 from ..manual import Command, Step
 from . import p256, roundtrip, tool
@@ -414,6 +414,46 @@ def proof_requirements(
     return needs
 
 
+def pin_domain_for(scoped: dict[str, Any]) -> str:
+    return (
+        "PIV PIN (supplied, not FIDO)"
+        if scoped["pin_policy"] != "never"
+        else "none (pinPolicy=never)"
+    )
+
+
+def announce_proof_touch(
+    request: dict[str, Any],
+    scoped: dict[str, Any],
+    *,
+    member: str | None = None,
+) -> Any:
+    """Announce an upcoming PIV decryption proof and return an `on_touch` callback."""
+    pin_domain = pin_domain_for(scoped)
+    interaction.touch(
+        request,
+        phase=f"PIV decryption proof (slot {scoped['slot']})",
+        serial=scoped["serial"],
+        applet=APPLET,
+        pin_domain=pin_domain,
+        policy=scoped["touch_policy"],
+        member=member,
+    )
+
+    def _on_touch() -> None:
+        interaction.touch(
+            request,
+            phase=f"token waiting for touch (slot {scoped['slot']})",
+            serial=scoped["serial"],
+            applet=APPLET,
+            pin_domain=pin_domain,
+            certainty="confirmed",
+            member=member,
+        )
+
+    return _on_touch
+
+
 def _prove(
     request: dict[str, Any],
     scoped: dict[str, Any],
@@ -425,8 +465,9 @@ def _prove(
         pin = None
     elif pin is None:
         pin = read_secret(request, scoped["device"], "pin")
+    on_touch = announce_proof_touch(request, scoped)
     proved, reason = roundtrip.round_trip(
-        identity, recipient, pin=pin, serial=scoped["serial"]
+        identity, recipient, pin=pin, serial=scoped["serial"], on_touch=on_touch
     )
     if not proved:
         raise Refused(
@@ -521,6 +562,18 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         compressed = p256.compress(point)
         stub = p256.stub(int(scoped["serial"]), int(scoped["slot"], 16), compressed)
         recipient = p256.recipient(compressed)
+
+        if scoped["touch_policy"] != "never":
+            # Freshly generated slot key has not been touched yet, so even `cached`
+            # requires a real touch to self-sign the PIV certificate.
+            interaction.touch(
+                request,
+                phase=f"generating PIV self-signed certificate (slot {scoped['slot']})",
+                serial=scoped["serial"],
+                applet=APPLET,
+                pin_domain="PIV PIN and management key (supplied, not FIDO)",
+                certainty="required",
+            )
 
         tool.run_stdin(
             certificates_command(
