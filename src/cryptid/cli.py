@@ -92,6 +92,14 @@ def parser() -> argparse.ArgumentParser:
             metavar="TARGET",
         )
 
+        if name in ("plan", "apply"):
+            command.add_argument(
+                "--cascade",
+                action=argparse.BooleanOptionalAction,
+                default=True,
+                help="include downstream derived targets (default; pass --no-cascade to suppress)",
+            )
+
         if name == "apply":
             command.add_argument(
                 "--yes",
@@ -392,11 +400,29 @@ def planned(
     return answers
 
 
-def run_plan(home: Home, targets: list[str], print_commands: bool = False) -> int:
-    manifest = Manifest.read(home)
+def select_targets(
+    targets: list[str],
+    manifest: Manifest,
+    home: Home,
+    *,
+    include_cascade: bool = True,
+) -> tuple[tuple[Target, ...], tuple[Target, ...]]:
+    """Resolve explicit targets, optionally widening to downstream derived artifacts."""
     start = manifest.resolve_all(targets)
-    resolved = cascade.scheduled(
-        cascade.downstream(start, manifest, home), manifest, home
+    selected = cascade.downstream(start, manifest, home) if include_cascade else start
+    return start, cascade.scheduled(selected, manifest, home)
+
+
+def run_plan(
+    home: Home,
+    targets: list[str],
+    print_commands: bool = False,
+    *,
+    include_cascade: bool = True,
+) -> int:
+    manifest = Manifest.read(home)
+    start, resolved = select_targets(
+        targets, manifest, home, include_cascade=include_cascade
     )
     print_cascade(start, resolved)
 
@@ -496,7 +522,13 @@ def stopped(completed: list[str], uncertain: str, pending: list[str]) -> None:
     )
 
 
-def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
+def run_apply(
+    home: Home,
+    targets: list[str],
+    assume_yes: bool,
+    *,
+    include_cascade: bool = True,
+) -> int:
     manifest = Manifest.read(home)
     container = open_vault(home, manifest)
     if home.vault_is_open:
@@ -506,9 +538,8 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
             )
         vault.validate_lineage(home, container)
     print_scope(manifest, targets)
-    start = manifest.resolve_all(targets)
-    resolved = cascade.scheduled(
-        cascade.downstream(start, manifest, home), manifest, home
+    start, resolved = select_targets(
+        targets, manifest, home, include_cascade=include_cascade
     )
     print_cascade(start, resolved)
 
@@ -755,10 +786,20 @@ def main(argv: list[str] | None = None) -> int:
                 with home.mutate():
                     return run_vault(home, arguments.verb, arguments.yes)
             case "plan":
-                return run_plan(home, arguments.targets, arguments.print_commands)
+                return run_plan(
+                    home,
+                    arguments.targets,
+                    arguments.print_commands,
+                    include_cascade=arguments.cascade,
+                )
             case "apply":
                 with home.mutate():
-                    return run_apply(home, arguments.targets, arguments.yes)
+                    return run_apply(
+                        home,
+                        arguments.targets,
+                        arguments.yes,
+                        include_cascade=arguments.cascade,
+                    )
             case "verify":
                 return run_verify(home, arguments.targets, arguments.werror)
             case "proof":

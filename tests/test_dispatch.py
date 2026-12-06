@@ -1602,6 +1602,92 @@ class Cascade(Plugged):
 
         self.assertEqual(printed.splitlines()[0], "cascade -> alice/pair")
 
+    def test_no_cascade_suppresses_downstream_targets_in_both_plan_and_apply(self):
+        self.answers(actions=DERIVED)
+
+        plan_code, plan_out = self.invoke("plan", "--no-cascade", "alice/one")
+        plan_targets = [
+            call["request"]["target"]["name"]
+            for call in self.calls()
+            if call["verb"] == "plan"
+        ]
+        self.assertEqual(plan_code, 0)
+        self.assertEqual(plan_targets, ["alice/one"])
+        self.assertNotIn("cascade ->", plan_out)
+
+        self.answers(actions=DERIVED)
+        before_apply = len(self.calls())
+        apply_code, apply_out = self.invoke("apply", "--no-cascade", "alice/one")
+        apply_calls = [
+            (call["verb"], call["request"]["target"]["name"])
+            for call in self.calls()[before_apply:]
+            if call["verb"] in ("plan", "apply")
+        ]
+        self.assertEqual(apply_code, 0)
+        self.assertEqual(apply_calls, [("plan", "alice/one"), ("apply", "alice/one")])
+        self.assertNotIn("cascade ->", apply_out)
+
+    def test_cascade_includes_derived_outputs_but_never_generative_or_unrelated_ones(
+        self,
+    ):
+        schema = copy.deepcopy(MANIFEST_WITH_GROUP)
+        schema["credentials"]["bob/unrelated"] = {
+            "identity": "bob",
+            "type": "fake",
+            "purpose": "encryption",
+        }
+        schema["outputs"] = {
+            "alice/derived-out": {
+                "plugin": "fake",
+                "type": "fake",
+                "class": "public",
+                "derived": True,
+                "inputs": ["alice/one"],
+            },
+            "alice/certify-out": {
+                "plugin": "fake",
+                "type": "fake",
+                "class": "public",
+                "derived": False,
+                "inputs": ["alice/one"],
+            },
+            "bob/other-derived": {
+                "plugin": "fake",
+                "type": "fake",
+                "class": "public",
+                "derived": True,
+                "inputs": ["bob/unrelated"],
+            },
+        }
+
+        with patch("cryptid.cli.Manifest.read", lambda _: Manifest(schema)):
+            self.answers(actions=DERIVED)
+            plan_code, _ = self.invoke("plan", "--cascade", "alice/one")
+            plan_targets = [
+                call["request"]["target"]["name"]
+                for call in self.calls()
+                if call["verb"] == "plan"
+            ]
+
+            self.answers(actions=DERIVED)
+            before_apply = len(self.calls())
+            apply_code, _ = self.invoke("apply", "--cascade", "alice/one")
+            apply_targets = [
+                call["request"]["target"]["name"]
+                for call in self.calls()[before_apply:]
+                if call["verb"] == "apply"
+            ]
+
+        self.assertEqual(plan_code, 0)
+        self.assertEqual(apply_code, 0)
+        self.assertEqual(plan_targets, apply_targets)
+        self.assertEqual(
+            set(plan_targets), {"alice/one", "alice/pair", "alice/derived-out"}
+        )
+        self.assertNotIn("alice/certify-out", plan_targets)
+        self.assertNotIn("bob/other-derived", plan_targets)
+        self.assertNotIn("bob/unrelated", plan_targets)
+
 
 class Destruction(Plugged):
     """A destructive step is marked, and named with what it endangers."""
