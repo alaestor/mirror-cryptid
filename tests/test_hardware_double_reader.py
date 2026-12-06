@@ -11,7 +11,9 @@ see `Card`'s own docstring. These tests build that same shape synthetically, aga
 PIV applet's GET/PUT DATA, rather than depending on a real certificate.
 """
 
+import socket
 import sys
+import threading
 from hashlib import sha256
 from hmac import digest as hmac_digest
 from io import BytesIO, StringIO
@@ -55,6 +57,35 @@ class ReaderStartup(unittest.TestCase):
         stop.set.assert_called_once_with()
         connect.return_value.close.assert_called_once_with()
         thread.return_value.join.assert_called_once()
+
+    def test_connect_vpcd_retries_connection_refused_until_connected(self):
+        fake_sock = Mock()
+        with (
+            patch.object(
+                client.socket,
+                "create_connection",
+                side_effect=[ConnectionRefusedError, ConnectionRefusedError, fake_sock],
+            ) as connect,
+            patch.object(client.time, "sleep") as sleep,
+        ):
+            self.assertIs(
+                client._connect_vpcd("127.0.0.1", 35963, timeout=5), fake_sock
+            )
+        self.assertEqual(connect.call_count, 3)
+        self.assertEqual(sleep.call_count, 2)
+
+    def test_connect_vpcd_raises_connection_refused_after_deadline(self):
+        with (
+            patch.object(
+                client.socket,
+                "create_connection",
+                side_effect=ConnectionRefusedError("refused"),
+            ),
+            patch.object(client.time, "monotonic", side_effect=[0.0, 0.5, 6.0]),
+            patch.object(client.time, "sleep"),
+        ):
+            with self.assertRaises(ConnectionRefusedError):
+                client._connect_vpcd("127.0.0.1", 35963, timeout=5.0)
 
 
 def _select_openpgp(card):
@@ -213,7 +244,7 @@ class CTAPSelection(unittest.TestCase):
         self.assertEqual(
             cbor2.loads(reply[1:-2]),
             {
-                1: ["FIDO_2_0"],
+                1: ["FIDO_2_0", "FIDO_2_1"],
                 2: ["credProtect"],
                 3: b"\x00" * 16,
                 4: {
@@ -229,12 +260,16 @@ class CTAPSelection(unittest.TestCase):
     def test_make_credential_stores_an_ed25519_credential(self):
         card = Card()
         _select_ctap(card)
+        token = _pin_token(card)
+        client_data_hash = b"\x01" * 32
         request = cbor2.dumps(
             {
-                1: b"\x01" * 32,
+                1: client_data_hash,
                 2: {"id": "ssh:"},
                 3: {"id": b"alice"},
                 4: [{"alg": -8, "type": "public-key"}],
+                8: hmac_digest(token, client_data_hash, "sha256")[:16],
+                9: 1,
             },
             canonical=True,
         )
@@ -289,14 +324,18 @@ class CTAPSelection(unittest.TestCase):
     def test_make_credential_returns_requested_credential_protection(self):
         card = Card()
         _select_ctap(card)
+        token = _pin_token(card)
+        client_data_hash = b"\x01" * 32
         request = cbor2.dumps(
             {
-                1: b"\x01" * 32,
+                1: client_data_hash,
                 2: {"id": "ssh:test"},
                 3: {"id": b"alice"},
                 4: [{"alg": -8, "type": "public-key"}],
                 6: {"credProtect": 2},
                 7: {"rk": True},
+                8: hmac_digest(token, client_data_hash, "sha256")[:16],
+                9: 1,
             },
             canonical=True,
         )
@@ -322,13 +361,16 @@ class CTAPSelection(unittest.TestCase):
         token = _pin_token(card)
         self.assertEqual(len(token), 32)
 
+        client_data_hash = b"\x01" * 32
         make_request = {
-            1: b"\x01" * 32,
+            1: client_data_hash,
             2: {"id": "ssh:test"},
             3: {"id": b"alice"},
             4: [{"alg": -8, "type": "public-key"}],
             6: {"credProtect": 2},
             7: {"rk": True},
+            8: hmac_digest(token, client_data_hash, "sha256")[:16],
+            9: 1,
         }
         self.assertEqual(_ctap(card, 0x01, make_request)[0], 0x00)
 
@@ -533,3 +575,135 @@ class CommandChainingAndGetResponse(unittest.TestCase):
         reply = card.handle(bytes([0x00, 0xFD, 0x00, 0x00]))  # GET VERSION
         self.assertEqual(reply[-2:], SW_OK)
         self.assertLess(len(reply), 256)
+
+    def test_more_than_256_remaining_bytes_reports_61_00_not_modulo_256(self):
+        card = Card()
+        _select_piv(card)
+        _authenticate_management_key(card)
+        # 520-byte object + 4-byte 53/82 wrapper = 524 bytes; first 256 leaves 268 (>256).
+        payload = bytes(i % 256 for i in range(520))
+        object_id = bytes([0x5F, 0xC1, 0x05])
+        self.assertEqual(_put_data(card, object_id, payload), SW_OK)
+
+        request = tlv(0x5C, object_id)
+        first = card.handle(
+            bytes([0x00, 0xCB, 0x3F, 0xFF, len(request)]) + request + b"\x00"
+        )
+        self.assertEqual(len(first[:-2]), 256)
+        self.assertEqual(first[-2:], b"\x61\x00")
+
+        second = card.handle(bytes([0x00, 0xC0, 0x00, 0x00, 0x00]))
+        self.assertEqual(len(second[:-2]), 256)
+        self.assertEqual(second[-2:], b"\x61\x0c")
+
+        third = card.handle(bytes([0x00, 0xC0, 0x00, 0x00, 0x0C]))
+        self.assertEqual(third[-2:], SW_OK)
+        full_body = first[:-2] + second[:-2] + third[:-2]
+        self.assertEqual(full_body[0], 0x53)
+        length, value = decode_ber_length(full_body[1:])
+        self.assertEqual(length, len(payload))
+        self.assertEqual(value, payload)
+
+    def test_initial_le_caps_first_chunk_and_queues_remainder(self):
+        card = Card()
+        _select_piv(card)
+        _authenticate_management_key(card)
+        payload = b"A" * 40
+        object_id = bytes([0x5F, 0xC1, 0x05])
+        self.assertEqual(_put_data(card, object_id, payload), SW_OK)
+
+        request = tlv(0x5C, object_id)
+        first = card.handle(
+            bytes([0x00, 0xCB, 0x3F, 0xFF, len(request)]) + request + bytes([10])
+        )
+        self.assertEqual(len(first[:-2]), 10)
+        self.assertEqual(first[-2:], b"\x61\x20")  # 32 bytes remaining (42 - 10)
+
+        rest = card.handle(bytes([0x00, 0xC0, 0x00, 0x00, 0x20]))
+        self.assertEqual(rest[-2:], SW_OK)
+        self.assertEqual(first[:-2] + rest[:-2], tlv(0x53, payload))
+
+
+class CardDispatchHardening(unittest.TestCase):
+    def test_aid_matching_rejects_short_prefixes_and_invalid_suffixes(self):
+        card = Card()
+        # 1-byte prefix and arbitrary PIV/CTAP/OTP/Management suffixes must fail.
+        for bad_aid in (
+            b"\xa0",
+            b"\xd2\x76\x00\x01",
+            bytes.fromhex("A000000308000010000100FF"),
+            bytes.fromhex("A0000006472F000100"),
+            bytes.fromhex("A000000527200100"),
+            bytes.fromhex("A00000052747111700"),
+            bytes.fromhex("D27600012401") + b"\x00" * 11,  # 17 bytes (>16)
+        ):
+            with self.subTest(bad_aid=bad_aid.hex()):
+                reply = card.handle(
+                    bytes([0x00, 0xA4, 0x04, 0x00, len(bad_aid)]) + bad_aid
+                )
+                self.assertEqual(reply, b"\x6a\x82")
+
+        # 5-byte PIV RID and 16-byte OpenPGP AID are accepted.
+        self.assertEqual(card.handle(bytes.fromhex("00A4040005A000000308"))[-2:], SW_OK)
+        openpgp_16 = bytes.fromhex("D276000124010304F5F5123456780000")
+        self.assertEqual(card.handle(b"\x00\xa4\x04\x00\x10" + openpgp_16), SW_OK)
+
+    def test_malformed_apdu_framing_returns_wrong_length(self):
+        card = Card()
+        for raw in (
+            b"\x00\xa4\x04",
+            b"\x00\xa4\x04\x00\x00\x00",
+            b"\x00\xa4\x04\x00\x05\x01",
+        ):
+            self.assertEqual(card.handle(raw), b"\x67\x00")
+
+    def test_non_zero_cla_does_not_trigger_card_select_or_get_response(self):
+        card = Card()
+        _select_piv(card)
+        self.assertEqual(
+            card.handle(bytes.fromhex("80A4040006D27600012401")), b"\x6d\x00"
+        )
+        self.assertIs(card.selected, card.piv)
+        self.assertEqual(card.handle(bytes.fromhex("80C0000000")), b"\x6d\x00")
+
+    def test_card_reset_calls_management_deselect_and_vpcd_power_cycles_reset_card(
+        self,
+    ):
+        card = Card()
+        card.management.deselect = Mock()
+        card.reset()
+        card.management.deselect.assert_called_once_with()
+
+        left, right = socket.socketpair()
+        self.addCleanup(left.close)
+        self.addCleanup(right.close)
+        card = Card()
+        _select_piv(card)
+        card.handle(bytes.fromhex("0020008008") + b"123456\xff\xff")
+        self.assertTrue(card.piv.pin_verified)
+
+        stop = threading.Event()
+        atr = threading.Event()
+        worker = threading.Thread(target=client.serve, args=(card, right, stop, atr))
+        worker.start()
+        try:
+            client.send_frame(left, bytes([client.VPCD_CTRL_OFF]))
+            client.send_frame(left, bytes([client.VPCD_CTRL_ATR]))
+            self.assertEqual(client.recv_frame(left), client.ATR)
+            self.assertIsNone(card.selected)
+            self.assertFalse(card.piv.pin_verified)
+
+            _select_piv(card)
+            card.handle(bytes.fromhex("0020008008") + b"123456\xff\xff")
+            self.assertTrue(card.piv.pin_verified)
+
+            client.send_frame(left, bytes([client.VPCD_CTRL_ON]))
+            client.send_frame(left, bytes([client.VPCD_CTRL_ATR]))
+            self.assertEqual(client.recv_frame(left), client.ATR)
+            self.assertIsNone(card.selected)
+            self.assertFalse(card.piv.pin_verified)
+        finally:
+            stop.set()
+            left.close()
+            worker.join(timeout=2)
+        self.assertFalse(worker.is_alive())

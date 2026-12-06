@@ -16,6 +16,14 @@ empty_dropdir=$2
 start_pcscd=$3
 shift 3
 
+case "$start_pcscd" in
+0 | 1) ;;
+*)
+  printf 'isolate.sh: START_PCSCD must be 0 or 1, got %s\n' "$start_pcscd" >&2
+  exit 2
+  ;;
+esac
+
 # /run/current-system has to be resolved before it is shadowed -- once the
 # tmpfs is mounted there is nothing left at that path to resolve.
 current_system=""
@@ -24,7 +32,11 @@ if [ -e /run/current-system ]; then
 fi
 
 mount -t tmpfs -o mode=0755 none /run
-mkdir -p /run/pcscd "/run/user/$(id -u)"
+uid=$(id -u)
+mkdir -p /run/pcscd /run/user
+mkdir -m 0700 "/run/user/$uid"
+XDG_RUNTIME_DIR="/run/user/$uid"
+export XDG_RUNTIME_DIR
 if [ -n "$current_system" ]; then
   ln -s "$current_system" /run/current-system
 fi
@@ -61,15 +73,36 @@ ip link set dev lo up
 export PCSCLITE_CSOCK_NAME=/run/pcscd/pcscd.comm
 
 pcscd_pid=""
+child_pid=""
 cleanup() {
-  if [ -n "$pcscd_pid" ]; then
+  if [ -n "$child_pid" ] && kill -0 "$child_pid" 2>/dev/null; then
+    kill "$child_pid" 2>/dev/null || true
+    wait "$child_pid" 2>/dev/null || true
+  fi
+  if [ -n "$pcscd_pid" ] && kill -0 "$pcscd_pid" 2>/dev/null; then
     kill "$pcscd_pid" 2>/dev/null || true
+    for ((i = 0; i < 20; i++)); do
+      kill -0 "$pcscd_pid" 2>/dev/null || break
+      sleep 0.05
+    done
+    if kill -0 "$pcscd_pid" 2>/dev/null; then
+      kill -KILL "$pcscd_pid" 2>/dev/null || true
+    fi
     wait "$pcscd_pid" 2>/dev/null || true
   fi
 }
+forward_signal() {
+  local sig=$1 code=$2
+  if [ -n "$child_pid" ]; then
+    kill -s "$sig" "$child_pid" 2>/dev/null || true
+    wait "$child_pid" 2>/dev/null || true
+  fi
+  exit "$code"
+}
 trap cleanup EXIT
-trap 'exit 143' TERM
-trap 'exit 130' INT
+trap 'forward_signal HUP 129' HUP
+trap 'forward_signal INT 130' INT
+trap 'forward_signal TERM 143' TERM
 
 if [ "$start_pcscd" = "1" ]; then
   PCSCLITE_HP_DROPDIR=$empty_dropdir pcscd -f -i --disable-polkit -c "$reader_conf_dir" \
@@ -77,7 +110,7 @@ if [ "$start_pcscd" = "1" ]; then
   pcscd_pid=$!
 
   socket_ready=0
-  for _ in $(seq 1 50); do
+  for ((i = 0; i < 50; i++)); do
     if [ -S /run/pcscd/pcscd.comm ]; then
       socket_ready=1
       break
@@ -93,6 +126,11 @@ if [ "$start_pcscd" = "1" ]; then
 fi
 
 # Wait as the namespace's init so signal traps run without waiting for the
-# foreground program to return. Keep its stdin, including for interactive PINs.
-"$@" <&0 &
-wait "$!"
+# foreground program to return. Reset INT/QUIT disposition before exec so the
+# child does not inherit SIG_IGN from `&`, and keep its stdin for interactive PINs.
+(
+  trap - INT QUIT
+  exec "$@"
+) <&0 &
+child_pid=$!
+wait "$child_pid"

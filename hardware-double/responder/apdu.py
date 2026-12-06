@@ -26,8 +26,8 @@ SW_INS_NOT_SUPPORTED = (0x6D, 0x00)
 
 
 def sw_retries_remaining(count: int) -> tuple[int, int]:
-    """'63 CX': verification failed, X further retries remain."""
-    return (0x63, 0xC0 | count)
+    """'63 CX': verification failed, X further retries remain (clamped to 0..15)."""
+    return (0x63, 0xC0 | min(max(count, 0), 15))
 
 
 @dataclass(frozen=True)
@@ -56,6 +56,8 @@ class CommandAPDU:
             # Case 2S: 'Le' only, '00' meaning 256 per the spec's own convention.
             return cls(cla, ins, p1, p2, b"", raw[4] or 256)
         lc = raw[4]
+        if lc == 0:
+            raise ValueError("Lc must be non-zero when data is present")
         data = raw[5 : 5 + lc]
         if len(data) != lc:
             raise ValueError("Lc does not match the data actually present")
@@ -114,6 +116,8 @@ def _decode_tag(data: bytes) -> tuple[int, bytes]:
     if first & 0x1F == 0x1F:
         if len(data) < 2:
             raise ValueError("truncated two-byte tag")
+        if data[1] & 0x80:
+            raise ValueError("BER-TLV tags longer than two bytes are not supported")
         return (first << 8) | data[1], data[2:]
     return first, data[1:]
 

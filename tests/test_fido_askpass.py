@@ -39,6 +39,9 @@ class Askpass(unittest.TestCase):
     def test_cancellation_restores_terminal_echo(self):
         self.prompt(None)
 
+    def test_empty_pin_prints_cancellation_and_restores_echo(self):
+        self.prompt(b"\n")
+
     def prompt(self, answer):
         master, slave = pty.openpty()
         self.addCleanup(os.close, master)
@@ -77,7 +80,12 @@ class Askpass(unittest.TestCase):
             while select.select([master], [], [], 0)[0]:
                 transcript += os.read(master, 4096)
         self.assertEqual(termios.tcgetattr(slave), original)
-        self.assertEqual(process.returncode, 143 if answer is None else 0, stderr)
-        self.assertEqual(stdout, b"" if answer is None else answer)
+        expected_code = 143 if answer is None else (1 if answer == b"\n" else 0)
+        self.assertEqual(process.returncode, expected_code, stderr)
+        self.assertEqual(stdout, b"" if answer in (None, b"\n") else answer)
+        if answer in (None, b"\n"):
+            after_prompt = transcript.split(b"FIDO PIN: ", 1)[1]
+            self.assertIn(b"\n", after_prompt)
+            self.assertIn(b"FIDO PIN entry cancelled", after_prompt)
         self.assertNotIn(b"secret-test-pin", transcript + stderr)
         self.assertIn(b"not PIV", transcript)

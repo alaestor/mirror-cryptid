@@ -21,7 +21,10 @@ require_only_secondary
 
 echo "This destroys FIDO2/U2F, PIV, and OpenPGP state on YubiKey $expected_serial."
 echo 'It does not reset OTP, OATH, or other applets.'
-read -r -p "Type RESET $expected_serial to proceed: " confirmation
+if ! IFS= read -r -p "Type RESET $expected_serial to proceed: " confirmation; then
+  echo 'reset cancelled' >&2
+  exit 1
+fi
 [[ $confirmation == "RESET $expected_serial" ]] || {
   echo 'reset cancelled' >&2
   exit 1

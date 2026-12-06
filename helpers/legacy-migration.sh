@@ -13,10 +13,12 @@ operation=$1
 home=$2
 legacy_vault=$3
 legacy_persist=$4
-[[ $home != / && $legacy_vault != / && $legacy_persist != / ]] || {
-  echo 'refusing a filesystem-root argument' >&2
-  exit 1
-}
+for arg in "$home" "$legacy_vault" "$legacy_persist"; do
+  if [[ $(realpath -m -- "$arg") == / ]]; then
+    echo 'refusing a filesystem-root argument' >&2
+    exit 1
+  fi
+done
 
 [[ -d $home/private && -d $home/public ]] || {
   echo 'Cryptid home must have an open vault and public directory' >&2
@@ -27,7 +29,7 @@ mountpoint -q -- "$home/private" || {
   exit 1
 }
 latest() {
-  local prefix=$1 candidate selected=
+  local prefix=$1 candidate='' selected='' LC_ALL=C
   shopt -s nullglob
   for candidate in "$prefix".*; do
     [[ ${candidate##*.} =~ ^[0-9]{8}T[0-9]{6}$ ]] || continue
@@ -70,8 +72,8 @@ cleanup() {
   if [[ -n ${gpg_home:-} && -d $gpg_home ]]; then
     GNUPGHOME=$gpg_home gpgconf --kill gpg-agent >/dev/null 2>&1 || true
   fi
-  [[ -z ${secret_stage:-} || ! -d $secret_stage ]] || rm -r -- "$secret_stage" || true
-  [[ -z ${public_stage:-} || ! -d $public_stage ]] || rm -r -- "$public_stage" || true
+  [[ -z ${secret_stage:-} || ! -d $secret_stage ]] || rm -rf -- "$secret_stage" || true
+  [[ -z ${public_stage:-} || ! -d $public_stage ]] || rm -rf -- "$public_stage" || true
   # A published or pre-existing generation must never be removed by cleanup.
   if [[ -n ${created_secret_dir:-} ]]; then
     rmdir -- "$created_secret_dir" 2>/dev/null || true
@@ -81,6 +83,9 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 commit_pair() {
   local written generation
@@ -97,11 +102,13 @@ commit_pair() {
   chmod 755 "$public_stage"
   mv -- "$secret_stage" "$secret_dir/$generation"
   mv -- "$public_stage" "$public_dir/$generation"
+  created_secret_dir=
+  created_public_dir=
   echo "Imported $name as generation $generation"
 }
 
 import_ssh() {
-  local private_source public_source derived derived_type derived_blob source_type source_blob
+  local private_source public_source derived derived_type derived_blob source_type='' source_blob=''
   private_source=$(latest "$legacy_vault/breakglass/breakglass-ssh")
   public_source=$(latest "$legacy_persist/breakglass/breakglass-ssh.pub")
   prepare ssh Alaestor/ssh-resident-bg
@@ -123,13 +130,16 @@ import_ssh() {
   commit_pair
 }
 
+sq_inspect() {
+  sq --home none --key-store none --cert-store none inspect "$1"
+}
+
 pgp_fingerprint() {
-  sq --home none --key-store none --cert-store none inspect "$1" |
-    awk '$1 == "Fingerprint:" && !seen++ { print $2 }'
+  sq_inspect "$1" | awk '$1 == "Fingerprint:" && !seen++ { print $2 }'
 }
 
 import_pgp() {
-  local private_source public_source count fingerprint source_fp imported_fp inspection
+  local private_source public_source count stubbed fingerprint source_fp imported_fp inspection
   private_source=$(latest "$legacy_vault/pgp/pgp.key.asc")
   public_source=$(latest "$legacy_persist/pgp-cert/pgp.certificate.asc")
   prepare pgp Alaestor/pgp-primary
@@ -137,26 +147,30 @@ import_pgp() {
   mkdir -m 700 "$gpg_home"
   # Never let this disposable agent probe a connected hardware token.
   printf '%s\n' disable-scdaemon >"$gpg_home/gpg-agent.conf"
-  local socket
-  socket=$(GNUPGHOME=$gpg_home gpgconf --list-dirs agent-socket)
-  # Linux sockaddr_un.sun_path includes its terminating NUL. Measure bytes.
-  if (($(LC_ALL=C printf '%s' "$socket" | wc -c) >= 108)); then
-    echo 'GPG agent socket path exceeds 107 bytes; no key imported. Choose a shorter mounted vault home; never move private staging outside the vault.' >&2
-    exit 1
-  fi
+  local socket_name socket
+  for socket_name in agent-socket agent-extra-socket agent-browser-socket; do
+    socket=$(GNUPGHOME=$gpg_home gpgconf --list-dirs "$socket_name")
+    # Linux sockaddr_un.sun_path includes its terminating NUL. Measure bytes.
+    if (($(LC_ALL=C printf '%s' "$socket" | wc -c) >= 108)); then
+      echo 'GPG agent socket path exceeds 107 bytes; no key imported. Choose a shorter mounted vault home; never move private staging outside the vault.' >&2
+      exit 1
+    fi
+  done
   GNUPGHOME=$gpg_home gpgconf --launch gpg-agent || {
     echo 'GPG agent preflight failed; no key imported' >&2
     exit 1
   }
-  GNUPGHOME=$gpg_home gpg --quiet --batch --import "$private_source"
-  count=$(GNUPGHOME=$gpg_home gpg --batch --with-colons --list-secret-keys 2>/dev/null |
-    awk -F: '$1 == "sec" { n++ } END { print n+0 }')
-  [[ $count == 1 ]] || {
-    echo 'legacy PGP export must contain exactly one primary secret key' >&2
+  GNUPGHOME=$gpg_home gpg --quiet --batch --pinentry-mode loopback --passphrase '' \
+    --import "$private_source"
+  local listing
+  listing=$(GNUPGHOME=$gpg_home gpg --batch --with-colons --list-secret-keys 2>/dev/null)
+  count=$(awk -F: '$1 == "sec" && $15 == "+" { n++ } END { print n+0 }' <<<"$listing")
+  stubbed=$(awk -F: '$1 == "sec" && $15 != "+" { n++ } END { print n+0 }' <<<"$listing")
+  [[ $count == 1 && $stubbed == 0 ]] || {
+    echo 'legacy PGP export must contain exactly one non-stubbed primary secret key' >&2
     exit 1
   }
-  fingerprint=$(GNUPGHOME=$gpg_home gpg --batch --with-colons --list-secret-keys 2>/dev/null |
-    awk -F: '$1 == "fpr" && !seen++ { print $10 }')
+  fingerprint=$(awk -F: '$1 == "fpr" && !seen++ { print $10 }' <<<"$listing")
   source_fp=$(pgp_fingerprint "$public_source")
   [[ -n $fingerprint && $fingerprint == "$source_fp" ]] || {
     echo 'legacy PGP public certificate does not match the secret primary' >&2
@@ -173,7 +187,7 @@ import_pgp() {
     echo 'filtered PGP primary export is empty' >&2
     exit 1
   }
-  inspection=$(sq --home none --key-store none --cert-store none inspect "$secret_stage/key.pgp")
+  inspection=$(sq_inspect "$secret_stage/key.pgp")
   if [[ $inspection == *Subkey:* ]] ||
     ! grep -Eq '^[[:space:]]*Key flags: certification[[:space:]]*$' <<<"$inspection"; then
     echo 'filtered PGP key is not a certification-only primary' >&2
@@ -186,13 +200,13 @@ import_pgp() {
     echo 'filtered PGP primary changed fingerprint' >&2
     exit 1
   }
-  inspection=$(sq --home none --key-store none --cert-store none inspect "$public_stage/cert.pgp")
+  inspection=$(sq_inspect "$public_stage/cert.pgp")
   if [[ $inspection == *Subkey:* ]]; then
     echo 'filtered PGP primary still contains a subkey' >&2
     exit 1
   fi
   GNUPGHOME=$gpg_home gpgconf --kill gpg-agent
-  rm -r -- "$gpg_home"
+  rm -rf -- "$gpg_home"
   chmod 644 "$public_stage/cert.pgp"
   commit_pair
   echo "Preserved PGP primary fingerprint $fingerprint; old subkeys remain only in legacy material"

@@ -1,20 +1,21 @@
 # The hardware double's own flake-parts module. Imports nothing from cryptid and speaks
+# only raw PC/SC, VPCD, and card APDU protocols.
 {
   perSystem =
     { pkgs, lib, ... }:
     let
+      # Exposed so `checks.unit` (modules/core/checks.nix) can run
+      # `tests/test_hardware_double_responder.py`, which imports `hardware-double/responder`.
       responderPython = pkgs.python3.withPackages (ps: [
         ps.cbor2
         ps.cryptography
         pkgs.yubikey-manager
       ]);
-      # Exposed so `checks.unit` (modules/core/checks.nix) can run
-      # `tests/test_hardware_double_responder.py` -- which imports `hardware-double/
 
-      # Only libifdvpcd.so and its reader.conf.d entry are consumed from this
+      # Only libifdvpcd.so and its reader.conf.d entry are consumed from vsmartcard-vpcd.
       vpcd = pkgs.vsmartcard-vpcd;
 
-      # A reader configuration directory holding only vpcd's entry, so the pcscd
+      # A reader configuration directory holding only vpcd's entry, so pcscd sees only the virtual reader.
       readerConfDir = pkgs.runCommandLocal "hardware-double-reader-conf" { } ''
         mkdir -p "$out"
         sed 's/^FRIENDLYNAME.*/FRIENDLYNAME "Yubico YubiKey OTP+FIDO+CCID"/' \
@@ -60,6 +61,8 @@
       selfTest = pkgs.writeShellApplication {
         name = "hardware-double-self-test";
         runtimeInputs = [
+          pkgs.coreutils
+          pkgs.gnugrep
           pkgs.opensc
         ];
         text = builtins.readFile ./harness/self-test.sh;
@@ -81,24 +84,31 @@
       '';
 
       readerSrc = pkgs.runCommandLocal "hardware-double-reader-src" { } ''
-        mkdir -p "$out/lib/python"
-        cp -r ${./reader} "$out/lib/python/reader"
+        mkdir -p "$out/lib/python/reader"
+        cp ${./reader}/*.py "$out/lib/python/reader/"
       '';
 
-      wrappedReader =
-        pkgs.runCommandLocal "hardware-double-reader-wrapped"
-          {
-            nativeBuildInputs = [ pkgs.makeWrapper ];
-          }
-          ''
-            makeWrapper ${lib.getExe responderPython} "$out/bin/hardware-double-reader" \
-              --set PYTHONPATH "${responder}/lib/python:${readerSrc}/lib/python" \
-              --add-flags "-m reader.client"
-          '';
+      wrappedReader = pkgs.writeTextFile {
+        name = "hardware-double-reader";
+        destination = "/bin/hardware-double-reader";
+        executable = true;
+        text = ''
+          #!${lib.getExe responderPython}
+          import sys
+
+          sys.path[:0] = ["${responder}/lib/python", "${readerSrc}/lib/python"]
+          from reader.client import main
+
+          sys.exit(main(sys.argv[1:]))
+        '';
+      };
 
       readerSelfTest = pkgs.writeShellApplication {
         name = "hardware-double-reader-self-test";
         runtimeInputs = [
+          pkgs.bash
+          pkgs.coreutils
+          pkgs.gnugrep
           pkgs.opensc
           pkgs.openpgp-card-tools
           pkgs.yubikey-manager

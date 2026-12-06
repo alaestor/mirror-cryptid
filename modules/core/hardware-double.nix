@@ -49,7 +49,9 @@
                 ${lib.getExe' config.packages.hardware-double-harness "hardware-double-harness"} \
               --set READER_RUN \
                 ${lib.getExe' config.packages.hardware-double-reader "hardware-double-reader"} \
-              --set CRYPTID_RUN ${lib.getExe config.packages.cryptid}
+              --set CRYPTID_RUN ${lib.getExe config.packages.cryptid} \
+              --set SSH_ASKPASS ${lib.getExe simulatedSshAskpass} \
+              --set SSH_ASKPASS_REQUIRE force
           '';
 
       apps.conformance-simulated = {

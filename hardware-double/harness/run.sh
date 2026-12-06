@@ -4,8 +4,8 @@
 # own pcscd holding only a vpcd reader, then runs COMMAND inside it.
 #
 # HARNESS_READER_CONF_DIR and HARNESS_EMPTY_DROPDIR are baked in at build
-# time by the flake-parts module that wraps this script; ISOLATE names the
-# isolate.sh this run against.
+# time by the flake-parts module that wraps this script; HARNESS_ISOLATE names
+# the isolate.sh this script runs against.
 #
 # Usage: hardware-double-harness -- COMMAND [ARGS...]
 #

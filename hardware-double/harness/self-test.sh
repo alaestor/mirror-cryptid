@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Proves the isolation harness rather than asserting it. Every claim here is
-# the one 04's task list actually asks for:
+# Proves the isolation harness rather than asserting it:
 #
 #   - a token-enumerating command finds nothing while the double is not
 #     running (host pcscd is unreachable, and nothing has replaced it yet)
@@ -58,11 +57,10 @@ fi
 # `opensc-tool --list-readers` prints a two-line header and then one numbered
 # row per PC/SC slot; vpcd's own config exposes two slots ("Yubico YubiKey
 # OTP+FIDO+CCID 00 00" and "00 01") of the *same* reader (`FRIENDLYNAME` overridden by
-# `flake-module.nix`'s `readerConfDir`, not vpcd's own default "Virtual PCD" --
-# plan/07-hardware-simulation/07-the-reader-wears-a-yubikey-atr.md), so the claim is that
-# every row names it, not that there is exactly one row.
+# `flake-module.nix`'s `readerConfDir`, not vpcd's default "Virtual PCD"), so the
+# claim is that every row names it, not that there is exactly one row.
 with_output=$("$HARNESS_RUN" -- opensc-tool --list-readers)
-reader_rows=$(printf '%s\n' "$with_output" | grep -E '^[0-9]+ ')
+reader_rows=$(printf '%s\n' "$with_output" | grep -E '^[0-9]+ ' || true)
 if [ -z "$reader_rows" ]; then
   fail "expected at least one reader with the double running, found none: $with_output"
 fi

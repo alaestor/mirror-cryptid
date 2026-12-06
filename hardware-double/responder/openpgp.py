@@ -1,8 +1,9 @@
-"""An OpenPGP card 3.4 applet double: the subset `oct pin set-user`/`set-admin`."""
+"""An OpenPGP card 3.4 applet double supporting PIN, keygen/import, sign, and ECDH."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from hmac import compare_digest
 from typing import Union
 
 from cryptography.hazmat.primitives.asymmetric import ed25519, x25519
@@ -11,6 +12,7 @@ from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 from .apdu import (
     SW_AUTH_METHOD_BLOCKED,
     SW_CONDITIONS_NOT_SATISFIED,
+    SW_FILE_NOT_FOUND,
     SW_INCORRECT_PARAMETERS,
     SW_INS_NOT_SUPPORTED,
     SW_OK,
@@ -25,8 +27,8 @@ from .apdu import (
 )
 from .management import FIRMWARE
 
-_DEFAULT_PW1 = "123456"
-_DEFAULT_PW3 = "12345678"
+_DEFAULT_PW1 = b"123456"
+_DEFAULT_PW3 = b"12345678"
 _DEFAULT_RETRIES = 3
 
 _P2_TO_PW = {0x81: "PW1", 0x82: "PW1", 0x83: "PW3"}
@@ -58,10 +60,9 @@ _TAG_ALGORITHM_ATTRIBUTES = {0xC1: "sig", 0xC2: "dec", 0xC3: "aut"}
 
 # Section 4.4.3.10/4.4.3.11 -- fingerprint ('C7'/'C8'/'C9') and key-generation-timestamp
 # ('CE'/'CF'/'D0') DOs, one per slot. `openpgp-card`'s `keys::gen_key_set_metadata` PUT
-# DATAs both, unconditionally, right after GENERATE succeeds (`generate_key`'s own
+# DATAs both unconditionally after GENERATE succeeds.
 _TAG_FINGERPRINT = {0xC7: "sig", 0xC8: "dec", 0xC9: "aut"}
 _TAG_GENERATION_TIME = {0xCE: "sig", 0xCF: "dec", 0xD0: "aut"}
-_TAG_METADATA = set(_TAG_FINGERPRINT) | set(_TAG_GENERATION_TIME)
 _TAG_ALL_FINGERPRINTS = 0xC5
 _TAG_CA_FINGERPRINTS = 0xC6
 _TAG_ALL_GENERATION_TIMES = 0xCD
@@ -69,27 +70,28 @@ _FINGERPRINT_LENGTH = 20
 _GENERATION_TIME_LENGTH = 4
 _SLOTS = ("sig", "dec", "aut")
 
-# Section 4.4.3.6: User Interaction Flag -- 'D6'/'D7'/'D8', one per sig/dec/aut slot
-# (`plugin_pgp`'s own `PURPOSE_TOUCH_SLOT` never targets the OpenPGP card application's
+# Section 4.4.3.6: User Interaction Flag -- 'D6'/'D7'/'D8', one per sig/dec/aut slot.
 _TAG_UIF = {0xD6: "sig", 0xD7: "dec", 0xD8: "aut"}
 _TOUCH_POLICY_LENGTH = 2
 _DEFAULT_TOUCH_POLICY = bytes([0x00, 0x00])
 _FIXED_TOUCH_POLICIES = {0x02, 0x04}
+_VALID_UIF_MODES = frozenset({0x00, 0x01, 0x02, 0x03, 0x04})
+_VALID_UIF_FEATURES = frozenset({0x00, 0x20})
 
-# Section 4.4.3.12: the PUT DATA key-import shape, keyed by ('P1', 'P2') the same way
+# Section 4.4.3.12: the PUT DATA (INS 'DB') key-import shape under P1/P2 '3F FF'.
 _TAG_PUT_DATA_KEY_IMPORT = 0x3FFF
 _TAG_EXTENDED_HEADER_LIST = 0x4D
 _TAG_CARDHOLDER_PRIVATE_KEY_TEMPLATE = 0x7F48
 _TAG_CONCATENATED_KEY_DATA = 0x5F48
 _TAG_PRIVATE_SCALAR = 0x92
 
-# Section 7.2.11 PSO: DECIPHER's own ECDH shape -- "the card supports a partial decrypt
+# Section 7.2.11 PSO: DECIPHER's ECDH shape: `A6 -> 7F49 -> 86 <peer public point>`.
 _TAG_CIPHER = 0xA6
 _TAG_PUBLIC_KEY_DO = 0x7F49
 _TAG_EXTERNAL_PUBLIC_KEY = 0x86
 
 # Section 4.4.3.7: Algorithm Attributes -- a 1-byte algorithm ID followed by a raw
-# (untagged) curve OID for ECC algorithms. `oct admin generate --algo curve25519` splits
+# (untagged) curve OID for ECC algorithms (`oct admin generate --algo curve25519`).
 _ALGO_ID_EDDSA = 0x16
 _ALGO_ID_ECDH = 0x12
 _OID_ED25519 = bytes.fromhex("2B06010401DA470F01")
@@ -101,20 +103,20 @@ _DEFAULT_ALGORITHM_ATTRIBUTES = {
     "dec": _ALGORITHM_ATTRIBUTES_ECDH,
     "aut": _ALGORITHM_ATTRIBUTES_EDDSA,
 }
+_EXPECTED_ALGORITHM_ATTRIBUTES = _DEFAULT_ALGORITHM_ATTRIBUTES
 
 _PrivateKey = Union[ed25519.Ed25519PrivateKey, x25519.X25519PrivateKey]
 
-# The `openpgp-card` crate reads Historical Bytes back out of Application Related Data
+# The `openpgp-card` crate reads Historical Bytes from Application Related Data (`6E`).
 _HISTORICAL_BYTES = bytes.fromhex("0073000080059000")
 
-# Section 4.4.3.5-ish: a 10-byte flags/limits block every real client (including the
-# `openpgp-card` crate `oct` is built on) parses out of Application Related Data's
-# Discretionary Data Objects ('73') before it will act on anything else -- all-zero here
-# (no extended feature this double doesn't implement is ever claimed as present), except
+# Section 4.4.3.5: a 10-byte flags/limits block that clients (`openpgp-card` / `oct`)
+# read from Application Related Data's Discretionary Data Objects ('73'). Bit 0x04 enables
+# Algorithm Attributes modification; all other capability bits stay clear.
 _EXTENDED_CAPABILITIES = bytes([0x04]) + bytes(9)
 
-# Section 4.4.3.6: PW Status Bytes ('C4'), a live 7-byte block -- unlike Extended
-# Capabilities this is not a constant, since bytes 5-7 are each PIN's current retry
+# Section 4.4.3.6: PW Status Bytes ('C4'), a 7-byte block whose bytes 5-7 carry each
+# PIN's live remaining retry count.
 _PW_STATUS_VALIDITY = bytes([0x01])
 _PW_MAX_LENGTHS = bytes([0x7F, 0x00, 0x7F])
 
@@ -126,9 +128,23 @@ _AID = (
 )
 
 
+def _unwrap_tlv_path(data: bytes, tags: tuple[int, ...]) -> bytes | None:
+    current = data
+    for expected_tag in tags:
+        try:
+            entries = decode_tlv(current)
+        except ValueError:
+            return None
+        match = next((value for tag, value in entries if tag == expected_tag), None)
+        if match is None:
+            return None
+        current = match
+    return current
+
+
 @dataclass
 class _Password:
-    value: str
+    value: bytes
     retries_left: int = _DEFAULT_RETRIES
     verified: set[int] = field(default_factory=set)
     retry_limit: int = _DEFAULT_RETRIES
@@ -136,10 +152,10 @@ class _Password:
     def blocked(self) -> bool:
         return self.retries_left == 0
 
-    def check(self, candidate: str, mode: int) -> bool:
+    def check(self, candidate: bytes, mode: int) -> bool:
         if self.blocked():
             return False
-        if candidate == self.value:
+        if compare_digest(candidate, self.value):
             self.retries_left = self.retry_limit
             self.verified.add(mode)
             return True
@@ -156,41 +172,42 @@ class OpenPGPApplet:
 
     pw1: _Password = field(default_factory=lambda: _Password(_DEFAULT_PW1))
     pw3: _Password = field(default_factory=lambda: _Password(_DEFAULT_PW3))
-    subkeys: dict[str, bool] = field(default_factory=dict)
-    # The private keys GENERATE actually minted, keyed the same as `subkeys` -- kept
+    # Private keys minted by GENERATE or installed by key import, keyed by slot name.
     private_keys: dict[str, _PrivateKey] = field(default_factory=dict)
     algorithm_attributes: dict[str, bytes] = field(
         default_factory=lambda: dict(_DEFAULT_ALGORITHM_ATTRIBUTES)
     )
-    # Per-slot fingerprint ('C7'-'C9') and generation-time ('CE'-'D0') DOs, as PUT DATA
+    # Per-slot fingerprint ('C7'-'C9') and generation-time ('CE'-'D0') DOs written by PUT DATA.
     fingerprints: dict[str, bytes] = field(default_factory=dict)
     generation_times: dict[str, bytes] = field(default_factory=dict)
-    # Per-slot User Interaction Flag ('D6'/'D7'/'D8'), as PUT DATA last set them --
+    # Per-slot User Interaction Flag ('D6'/'D7'/'D8') last configured via PUT DATA.
     touch_policies: dict[str, bytes] = field(
         default_factory=lambda: {slot: _DEFAULT_TOUCH_POLICY for slot in _SLOTS}
     )
+    signature_count: int = 0
     _terminated: bool = False
+
+    @property
+    def subkeys(self) -> dict[str, bool]:
+        return {slot: True for slot in self.private_keys}
 
     def reset(self) -> None:
         self.pw1 = _Password(_DEFAULT_PW1)
         self.pw3 = _Password(_DEFAULT_PW3)
-        self.subkeys = {}
         self.private_keys = {}
         self.algorithm_attributes = dict(_DEFAULT_ALGORITHM_ATTRIBUTES)
         self.fingerprints = {}
         self.generation_times = {}
         self.touch_policies = {slot: _DEFAULT_TOUCH_POLICY for slot in _SLOTS}
+        self.signature_count = 0
         self._terminated = False
 
     def deselect(self) -> None:
         """What a real card actually does across a power cycle (ATR reset): PIN/PUK
         values, retry counters, and subkeys are non-volatile and survive; only which
         password is currently verified is session state, and that is what a reset
-        clears. Confused with `reset()` (which wipes everything back to factory
-        defaults) until an empirical run of two real `oct pin set-admin` invocations in
-        one session -- across which `pcscd` resets the card between disconnects -- found
-        the second invocation's own just-changed PIN already gone; see 06's session
-        notes on the virtual reader."""
+        clears (confirmed by running two `oct pin set-admin` invocations across
+        `pcscd` session resets)."""
         self.pw1.verified.clear()
         self.pw3.verified.clear()
 
@@ -225,10 +242,14 @@ class OpenPGPApplet:
         if apdu.ins == 0xCA:
             return self._get_data(apdu)
         if apdu.ins == 0xDA:
+            if ((apdu.p1 << 8) | apdu.p2) == _TAG_PUT_DATA_KEY_IMPORT:
+                return response(b"", SW_WRONG_P1P2)
             return self._put_data(apdu)
         if apdu.ins == 0xDB:
-            # PUT DATA (Odd Instruction), section 7.2.8 -- a separate INS byte from
-            return self._put_data(apdu)
+            # PUT DATA (Odd Instruction), section 7.2.8: reserved for `3F FF` key import.
+            if ((apdu.p1 << 8) | apdu.p2) != _TAG_PUT_DATA_KEY_IMPORT:
+                return response(b"", SW_WRONG_P1P2)
+            return self._import_key(apdu)
         if apdu.ins == 0x2A:
             return self._perform_security_operation(apdu)
         return response(b"", SW_INS_NOT_SUPPORTED)
@@ -243,12 +264,12 @@ class OpenPGPApplet:
     def _get_data(self, apdu: CommandAPDU) -> bytes:
         tag = (apdu.p1 << 8) | apdu.p2
         if tag == _TAG_APPLICATION_RELATED_DATA:
-            # Algorithm Attributes ('C1'/'C2'/'C3') must be nested here, not only
+            # Algorithm Attributes ('C1'/'C2'/'C3') must be nested inside '73' as well.
             algorithm_attribute_dos = b"".join(
                 tlv(tag, self.algorithm_attributes[slot])
                 for tag, slot in _TAG_ALGORITHM_ATTRIBUTES.items()
             )
-            # 'C5'/'CD' -- all three fingerprints/generation-times concatenated in
+            # 'C5'/'CD': all three fingerprints/generation-times concatenated in slot order.
             all_fingerprints = b"".join(
                 self.fingerprints.get(slot, bytes(_FINGERPRINT_LENGTH))
                 for slot in _SLOTS
@@ -257,8 +278,7 @@ class OpenPGPApplet:
                 self.generation_times.get(slot, bytes(_GENERATION_TIME_LENGTH))
                 for slot in _SLOTS
             )
-            # 'D6'/'D7'/'D8' -- User Interaction Flag, one per slot, always present (see
-            # `_TAG_UIF`'s own comment for why absence, not any Extended Capabilities
+            # 'D6'/'D7'/'D8': User Interaction Flag, one per slot, always present.
             touch_policy_dos = b"".join(
                 tlv(tag, self.touch_policies[slot]) for tag, slot in _TAG_UIF.items()
             )
@@ -280,10 +300,10 @@ class OpenPGPApplet:
                 tlv(_TAG_APPLICATION_RELATED_DATA, application_related_data), SW_OK
             )
         if tag == _TAG_CARDHOLDER_RELATED_DATA:
-            # Section 4.4.2 -- `openpgp-card`'s `Card::pubkey_output`/`OpenPgp::status`
+            # Section 4.4.2: Cardholder Related Data template read by `openpgp-card`.
             return response(tlv(_TAG_CARDHOLDER_RELATED_DATA, b""), SW_OK)
         if tag == _TAG_URL:
-            # Section 4.4.3.4 -- 'oct status' reads this back too (the certificate
+            # Section 4.4.3.4: certificate URL read unconditionally by `oct status`.
             return response(b"", SW_OK)
         if tag in (_TAG_CARDHOLDER_NAME, _TAG_LANGUAGE_PREFERENCE):
             # Unset, so the value itself is empty -- but the status word must be OK; see
@@ -297,29 +317,35 @@ class OpenPGPApplet:
             return response(b"", SW_OK)
         if tag == _TAG_SECURITY_SUPPORT_TEMPLATE:
             # Section 7.2.18/4.4.3.9 -- Security Support Template, a constructed DO
+            # holding the 3-byte digital signature counter ('93').
             return response(
-                tlv(_TAG_SECURITY_SUPPORT_TEMPLATE, tlv(0x93, bytes(3))), SW_OK
+                tlv(
+                    _TAG_SECURITY_SUPPORT_TEMPLATE,
+                    tlv(0x93, self.signature_count.to_bytes(3, "big")),
+                ),
+                SW_OK,
             )
         if tag == _TAG_APPLICATION_IDENTIFIER:
-            return response(tlv(_TAG_APPLICATION_IDENTIFIER, _AID), SW_OK)
+            return response(_AID, SW_OK)
         if tag == _TAG_PW_STATUS_BYTES:
-            # Also directly readable, not only nested under Discretionary Data Objects
-            # -- section 7.2.6 lists 'C4' among the DOs GET DATA may fetch on its own,
+            # Section 7.2.6: 'C4' is also directly readable outside '73'.
             return response(self._pw_status_bytes(), SW_OK)
         slot = _TAG_ALGORITHM_ATTRIBUTES.get(tag)
         if slot is not None:
             return response(self.algorithm_attributes[slot], SW_OK)
-        return response(b"", SW_INS_NOT_SUPPORTED)
+        return response(b"", SW_FILE_NOT_FOUND)
 
     def _put_data(self, apdu: CommandAPDU) -> bytes:
         tag = (apdu.p1 << 8) | apdu.p2
-        if tag == _TAG_PUT_DATA_KEY_IMPORT:
-            return self._import_key(apdu)
         touch_policy_slot = _TAG_UIF.get(tag)
         if touch_policy_slot is not None:
             if not self.pw3.verified:
                 return response(b"", SW_SECURITY_NOT_SATISFIED)
-            if len(apdu.data) != _TOUCH_POLICY_LENGTH:
+            if (
+                len(apdu.data) != _TOUCH_POLICY_LENGTH
+                or apdu.data[0] not in _VALID_UIF_MODES
+                or apdu.data[1] not in _VALID_UIF_FEATURES
+            ):
                 return response(b"", SW_INCORRECT_PARAMETERS)
             current = self.touch_policies[touch_policy_slot]
             if current[0] in _FIXED_TOUCH_POLICIES and apdu.data != current:
@@ -327,22 +353,28 @@ class OpenPGPApplet:
             self.touch_policies[touch_policy_slot] = apdu.data
             return response(b"", SW_OK)
         fingerprint_slot = _TAG_FINGERPRINT.get(tag)
-        generation_time_slot = _TAG_GENERATION_TIME.get(tag)
-        if fingerprint_slot is not None or generation_time_slot is not None:
+        if fingerprint_slot is not None:
             if not self.pw3.verified:
                 return response(b"", SW_SECURITY_NOT_SATISFIED)
-            if fingerprint_slot is not None:
-                self.fingerprints[fingerprint_slot] = apdu.data
-            else:
-                self.generation_times[generation_time_slot] = apdu.data
+            if len(apdu.data) != _FINGERPRINT_LENGTH:
+                return response(b"", SW_INCORRECT_PARAMETERS)
+            self.fingerprints[fingerprint_slot] = apdu.data
+            return response(b"", SW_OK)
+        generation_time_slot = _TAG_GENERATION_TIME.get(tag)
+        if generation_time_slot is not None:
+            if not self.pw3.verified:
+                return response(b"", SW_SECURITY_NOT_SATISFIED)
+            if len(apdu.data) != _GENERATION_TIME_LENGTH:
+                return response(b"", SW_INCORRECT_PARAMETERS)
+            self.generation_times[generation_time_slot] = apdu.data
             return response(b"", SW_OK)
         slot = _TAG_ALGORITHM_ATTRIBUTES.get(tag)
         if slot is None:
-            return response(b"", SW_INS_NOT_SUPPORTED)
+            return response(b"", SW_FILE_NOT_FOUND)
         if not self.pw3.verified:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
-        if apdu.data not in (_ALGORITHM_ATTRIBUTES_EDDSA, _ALGORITHM_ATTRIBUTES_ECDH):
-            # Only the two curve25519 shapes GENERATE can act on are accepted -- a real
+        if apdu.data != _EXPECTED_ALGORITHM_ATTRIBUTES[slot]:
+            # Only the slot's matching Curve25519 algorithm attributes are accepted.
             return response(b"", SW_INCORRECT_PARAMETERS)
         self.algorithm_attributes[slot] = apdu.data
         return response(b"", SW_OK)
@@ -374,7 +406,7 @@ class OpenPGPApplet:
                 template = value
             elif tag == _TAG_CONCATENATED_KEY_DATA:
                 concatenated = value
-            # Anything else (e.g. a '99' public key, had one arrived) is read and
+            # Ignore optional auxiliary components such as public key ('99').
 
         if slot is None or template is None or concatenated is None:
             return response(b"", SW_INCORRECT_PARAMETERS)
@@ -404,16 +436,14 @@ class OpenPGPApplet:
                     scalar
                 )
             elif algorithm_id == _ALGO_ID_ECDH:
-                # "The sad reversed x25519 wire format in OpenPGP" -- confirmed against
-                # `openpgp-card-rpgp`'s own `private.rs` comment: the scalar `oct admin
+                # X25519 scalars arrive byte-reversed in OpenPGP key import wire format.
                 private_key = x25519.X25519PrivateKey.from_private_bytes(scalar[::-1])
             else:
-                # Unreachable while `_put_data`'s algorithm-attributes branch only ever
+                # Unreachable while `_put_data` enforces Curve25519 attributes.
                 return response(b"", SW_INCORRECT_PARAMETERS)
         except ValueError:
             return response(b"", SW_INCORRECT_PARAMETERS)
 
-        self.subkeys[slot] = True
         self.private_keys[slot] = private_key
         return response(b"", SW_OK)
 
@@ -440,8 +470,7 @@ class OpenPGPApplet:
             return response(b"", sw_retries_remaining(pw.retries_left))
         if pw.blocked():
             return response(b"", SW_AUTH_METHOD_BLOCKED)
-        candidate = apdu.data.decode("utf-8", errors="replace")
-        if pw.check(candidate, apdu.p2):
+        if pw.check(apdu.data, apdu.p2):
             return response(b"", SW_OK)
         if pw.blocked():
             return response(b"", SW_AUTH_METHOD_BLOCKED)
@@ -449,36 +478,39 @@ class OpenPGPApplet:
 
     def _change_reference_data(self, apdu: CommandAPDU) -> bytes:
         pw = self._pw_for(apdu.p2)
-        if pw is None or apdu.p2 == 0x82:
+        if apdu.p1 != 0x00 or pw is None or apdu.p2 == 0x82:
             return response(b"", SW_WRONG_P1P2)
         if pw.blocked():
             return response(b"", SW_AUTH_METHOD_BLOCKED)
-        old_len = len(pw.value.encode())
         minimum = 8 if apdu.p2 == 0x83 else 6
-        if not minimum <= len(apdu.data) - old_len <= 0x7F:
+        if len(apdu.data) < minimum:
             return response(b"", SW_INCORRECT_PARAMETERS)
-        old = apdu.data[:old_len].decode("utf-8", errors="replace")
-        new = apdu.data[old_len:].decode("utf-8", errors="replace")
-        if old != pw.value:
+        old_len = len(pw.value)
+        if len(apdu.data) < old_len or not compare_digest(
+            apdu.data[:old_len], pw.value
+        ):
             pw.retries_left -= 1
             pw.verified.clear()
             if pw.blocked():
                 return response(b"", SW_AUTH_METHOD_BLOCKED)
             return response(b"", sw_retries_remaining(pw.retries_left))
+        new = apdu.data[old_len:]
+        if not minimum <= len(new) <= 0x7F:
+            return response(b"", SW_INCORRECT_PARAMETERS)
         pw.value = new
         pw.retries_left = pw.retry_limit
         pw.verified = {apdu.p2}
         return response(b"", SW_OK)
 
     def _terminate_df(self, apdu: CommandAPDU) -> bytes:
-        # Section 7.2.16: allowed after PW3 verification, or unconditionally once PW3 is
+        # Section 7.2.16: allowed after PW3 verification, or once PW3 is blocked.
         if not (self.pw3.verified or self.pw3.blocked()):
             return response(b"", SW_SECURITY_NOT_SATISFIED)
         self._terminated = True
         return response(b"", SW_OK)
 
     def _activate_file(self, apdu: CommandAPDU) -> bytes:
-        # Section 7.2.17: a dummy command outside the terminated state, resets everything
+        # Section 7.2.17: no-op unless terminated, in which case it factory-resets.
         if self._terminated:
             self.reset()
         return response(b"", SW_OK)
@@ -490,7 +522,7 @@ class OpenPGPApplet:
         if slot is None:
             return response(b"", SW_INCORRECT_PARAMETERS)
         if apdu.p1 == 0x81:
-            # Section 7.2.10: P1 '81' is "read public key" -- fetch an already-landed
+            # Section 7.2.10: P1 '81' reads back the public key of an existing slot.
             private_key = self.private_keys.get(slot)
             if private_key is None:
                 return response(b"", SW_INCORRECT_PARAMETERS)
@@ -506,9 +538,8 @@ class OpenPGPApplet:
         elif algorithm_id == _ALGO_ID_ECDH:
             private_key = x25519.X25519PrivateKey.generate()
         else:
-            # Unreachable while `_put_data` only ever accepts the two curve25519
+            # Unreachable while `_put_data` enforces Curve25519 attributes.
             return response(b"", SW_INCORRECT_PARAMETERS)
-        self.subkeys[slot] = True
         self.private_keys[slot] = private_key
         public_key = private_key.public_key().public_bytes(
             Encoding.Raw, PublicFormat.Raw
@@ -518,43 +549,24 @@ class OpenPGPApplet:
     def _perform_security_operation(self, apdu: CommandAPDU) -> bytes:
         if apdu.p1 == 0x80 and apdu.p2 == 0x86:
             return self._decipher(apdu)
-        # PSO: COMPUTE DIGITAL SIGNATURE (INS '2A', P1 'B6'... no -- P1 '9E' P2 '9A'),
+        # PSO: COMPUTE DIGITAL SIGNATURE uses INS '2A', P1 '9E', P2 '9A'.
         if apdu.p1 != 0x9E or apdu.p2 != 0x9A:
-            return response(b"", SW_INS_NOT_SUPPORTED)
+            return response(b"", SW_WRONG_P1P2)
         if 0x81 not in self.pw1.verified:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
         private_key = self.private_keys.get("sig")
         if not isinstance(private_key, ed25519.Ed25519PrivateKey):
             return response(b"", SW_CONDITIONS_NOT_SATISFIED)
-        # Section 7.2.2's PW1 mode 81 (single-use unless PW Status Byte 1 claims
+        # PW1 mode 81 stays verified for repeated signatures in the session.
+        self.signature_count = (self.signature_count + 1) & 0xFFFFFF
         return response(private_key.sign(apdu.data), SW_OK)
 
     def _decipher(self, apdu: CommandAPDU) -> bytes:
-        # PSO: DECIPHER (P1 '80' P2 '86'), section 7.2.11 -- PW1 mode 82, a separate
+        # PSO: DECIPHER (P1 '80' P2 '86'), section 7.2.11, requires PW1 mode 82.
         if 0x82 not in self.pw1.verified:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
-        try:
-            outer = decode_tlv(apdu.data)
-        except ValueError:
-            return response(b"", SW_INCORRECT_PARAMETERS)
-        cipher = next((value for tag, value in outer if tag == _TAG_CIPHER), None)
-        if cipher is None:
-            return response(b"", SW_INCORRECT_PARAMETERS)
-        try:
-            nested = decode_tlv(cipher)
-        except ValueError:
-            return response(b"", SW_INCORRECT_PARAMETERS)
-        public_key_do = next(
-            (value for tag, value in nested if tag == _TAG_PUBLIC_KEY_DO), None
-        )
-        if public_key_do is None:
-            return response(b"", SW_INCORRECT_PARAMETERS)
-        try:
-            innermost = decode_tlv(public_key_do)
-        except ValueError:
-            return response(b"", SW_INCORRECT_PARAMETERS)
-        external_public_key = next(
-            (value for tag, value in innermost if tag == _TAG_EXTERNAL_PUBLIC_KEY), None
+        external_public_key = _unwrap_tlv_path(
+            apdu.data, (_TAG_CIPHER, _TAG_PUBLIC_KEY_DO, _TAG_EXTERNAL_PUBLIC_KEY)
         )
         if external_public_key is None:
             return response(b"", SW_INCORRECT_PARAMETERS)
@@ -567,6 +579,6 @@ class OpenPGPApplet:
             )
         except ValueError:
             return response(b"", SW_INCORRECT_PARAMETERS)
-        # The raw shared secret, and nothing more -- "the card supports a partial
+        # Return only the raw shared secret ("partial decrypt" per OpenPGP 3.4).
         shared_secret = private_key.exchange(peer_public_key)
         return response(shared_secret, SW_OK)

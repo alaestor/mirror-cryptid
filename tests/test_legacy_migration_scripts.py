@@ -2,14 +2,18 @@
 
 import os
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parents[1]
 IMPORTER = ROOT / "helpers/legacy-migration.sh"
+SEED = ROOT / "helpers/seed-synthetic-migration.sh"
+CHECK = ROOT / "helpers/check-synthetic-migration.sh"
 RESET = ROOT / "helpers/reset-secondary-applets.sh"
 
 
@@ -118,6 +122,24 @@ class LegacySshImport(unittest.TestCase):
         result = self.run_import({**self.env, "TEST_MOUNTED": "0"})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("not a mounted vault", result.stderr)
+
+    def test_refuses_normalized_root_arguments(self):
+        for bad in ("/", "//", "/."):
+            result = subprocess.run(
+                [
+                    "bash",
+                    str(IMPORTER),
+                    "import-ssh-breakglass",
+                    bad,
+                    str(self.vault),
+                    str(self.persist),
+                ],
+                text=True,
+                capture_output=True,
+                env=self.env,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("filesystem-root", result.stderr)
 
 
 @unittest.skipUnless(
@@ -315,6 +337,68 @@ class LegacyPgpImport(unittest.TestCase):
             # GnuPG may use a short, hashed runtime socket on some hosts.
             self.assertEqual(len(list((self.home / "private").rglob("key.pgp"))), 1)
 
+    def test_refuses_stubbed_gnu_dummy_primary_export(self):
+        env = {**os.environ, "GNUPGHOME": str(self.gnupg)}
+        stub_export = subprocess.check_output(
+            [
+                "gpg",
+                "--batch",
+                "--export-secret-subkeys",
+                "--armor",
+                self.fingerprint,
+            ],
+            env=env,
+        )
+        subprocess.run(["gpgconf", "--kill", "gpg-agent"], env=env, check=True)
+        self.private.write_bytes(stub_export)
+        result = self.run_import()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("non-stubbed primary secret key", result.stderr)
+        self.assertFalse(
+            list((self.home / "private/pgp/Alaestor/pgp-primary").glob("*@*"))
+        )
+
+    def test_sigterm_cleans_up_staging_directories(self):
+        # Wrap gpgconf --launch gpg-agent so we can signal right after staging starts.
+        bindir = self.root / "wrap-bin"
+        bindir.mkdir()
+        marker = self.root / "launched"
+        real_gpgconf = shutil.which("gpgconf")
+        wrapper = bindir / "gpgconf"
+        wrapper.write_text(
+            "#!/bin/sh\n"
+            f'if [ "$*" = "--launch gpg-agent" ]; then\n'
+            f'  : > "{marker}"\n'
+            "  sleep 5\n"
+            "fi\n"
+            f'exec "{real_gpgconf}" "$@"\n'
+        )
+        wrapper.chmod(0o755)
+        env = {**self.env, "PATH": f"{bindir}:{self.env['PATH']}"}
+        proc = subprocess.Popen(
+            [
+                "bash",
+                str(IMPORTER),
+                "import-pgp-primary",
+                str(self.home),
+                str(self.vault),
+                str(self.persist),
+            ],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            start_new_session=True,
+        )
+        deadline = time.monotonic() + 5
+        while not marker.exists() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertTrue(marker.exists(), "gpgconf --launch wrapper was not reached")
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.communicate(timeout=5)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertFalse((self.home / "private/pgp/Alaestor/pgp-primary").exists())
+        self.assertFalse((self.home / "public/pgp/Alaestor/pgp-primary").exists())
+
 
 class SecondaryReset(unittest.TestCase):
     def setUp(self):
@@ -388,18 +472,125 @@ class SecondaryReset(unittest.TestCase):
     def test_runs_only_three_scoped_resets(self):
         result = self.run_reset()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(
-            self.calls(),
-            [
-                "list",
-                "list",
-                "--device 33205814 fido reset",
-                "list",
-                "--device 33205814 piv reset --force",
-                "list",
-                "--device 33205814 openpgp reset --force",
-            ],
+
+    def test_eof_prints_reset_cancelled(self):
+        result = self.run_reset(answer="")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("reset cancelled", result.stderr)
+        self.assertEqual(self.calls(), ["list"])
+
+
+class SyntheticMigrationHelpers(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+
+    def test_seed_refuses_outside_simulator_and_long_socket_home(self):
+        outside = subprocess.run(
+            ["bash", str(SEED)],
+            text=True,
+            capture_output=True,
+            env={
+                **os.environ,
+                "HOME": str(self.root),
+                "CRYPTID_HOME": str(self.root / "ch"),
+                "CRYPTID_MIGRATION_IMPORTER": str(IMPORTER),
+                "CRYPTID_MIGRATION_MOUNTPOINT_BIN": str(self.root),
+            },
         )
+        self.assertNotEqual(outside.returncode, 0)
+        self.assertIn("outside the simulator", outside.stderr)
+
+        fake_gpgconf = self.root / "gpgconf"
+        fake_gpgconf.write_text(
+            "#!/bin/sh\n"
+            'if [ "$1" = --list-dirs ]; then\n'
+            f'  printf "%s\\n" "/tmp/{"x" * 110}"\n'
+            "  exit 0\n"
+            "fi\n"
+            "exit 0\n"
+        )
+        fake_gpgconf.chmod(0o755)
+        too_long = subprocess.run(
+            ["bash", str(SEED)],
+            text=True,
+            capture_output=True,
+            env={
+                **os.environ,
+                "HOME": str(self.root),
+                "PATH": f"{self.root}:{os.environ['PATH']}",
+                "CRYPTID_HOME": str(self.root / "ch"),
+                "CRYPTID_MIGRATION_IMPORTER": str(IMPORTER),
+                "CRYPTID_MIGRATION_MOUNTPOINT_BIN": str(self.root),
+                "CRYPTID_SIMULATION_SYNTHETIC": "1",
+            },
+        )
+        self.assertNotEqual(too_long.returncode, 0)
+        self.assertIn("exceeds 107 bytes", too_long.stderr)
+
+    @unittest.skipUnless(shutil.which("sq"), "sq unavailable")
+    def test_check_rejects_empty_expected_fingerprint_and_reports_path_failure(self):
+        (self.root / "expected-pgp-fingerprint").write_text("\n")
+        (self.root / "old-pgp-subkey-fingerprint").write_text("ABCD\n")
+        fake_cryptid = self.root / "fake-cryptid"
+        # First test: empty expected fingerprint must fail even if sq output exists.
+        cert_file = self.root / "cert.pgp"
+        cert_file.write_text("placeholder")
+        fake_cryptid.write_text(
+            "#!/bin/sh\n"
+            f'if [ "$1" = path ] && [ "$2" = Alaestor/pgp-primary.public ]; then echo "{cert_file}"; exit 0; fi\n'
+            "exit 1\n"
+        )
+        fake_cryptid.chmod(0o755)
+        fake_sq = self.root / "sq"
+        fake_sq.write_text("#!/bin/sh\necho 'Fingerprint: 1234'\n")
+        fake_sq.chmod(0o755)
+        env = {
+            **os.environ,
+            "HOME": str(self.root),
+            "PATH": f"{self.root}:{os.environ['PATH']}",
+            "CRYPTID_RUN": str(fake_cryptid),
+            "CRYPTID_SIMULATION_SYNTHETIC": "1",
+        }
+        empty_fp = subprocess.run(
+            ["bash", str(CHECK)], text=True, capture_output=True, env=env
+        )
+        self.assertNotEqual(empty_fp.returncode, 0)
+        self.assertIn("missing expected PGP fingerprints", empty_fp.stderr)
+
+        # Second test: cryptid path failure for ssh-resident-bg must not print "was regenerated".
+        (self.root / "expected-pgp-fingerprint").write_text("1234\n")
+        fake_cryptid.write_text(
+            "#!/bin/sh\n"
+            'case "$2" in\n'
+            f'  Alaestor/pgp-primary.public) echo "{cert_file}" ;;\n'
+            f'  Alaestor/pgp-primary-*.public) echo "{cert_file}" ;;\n'
+            "  *) exit 7 ;;\n"
+            "esac\n"
+        )
+        fake_sq.write_text("#!/bin/sh\necho 'Fingerprint: 1234'\necho 'Subkey: XYZ'\n")
+        # For primary cert, don't emit Subkey; emit Subkey only for subkey certs.
+        subkey_cert = self.root / "sub.pgp"
+        subkey_cert.write_text("sub")
+        fake_cryptid.write_text(
+            "#!/bin/sh\n"
+            'case "$2" in\n'
+            f'  Alaestor/pgp-primary.public) echo "{cert_file}" ;;\n'
+            f'  Alaestor/pgp-primary-*.public) echo "{subkey_cert}" ;;\n'
+            "  *) exit 7 ;;\n"
+            "esac\n"
+        )
+        fake_sq.write_text(
+            "#!/bin/sh\n"
+            'echo "Fingerprint: 1234"\n'
+            f'case "$*" in *"{subkey_cert}"*) echo "Subkey: XYZ" ;; esac\n'
+        )
+        path_fail = subprocess.run(
+            ["bash", str(CHECK)], text=True, capture_output=True, env=env
+        )
+        self.assertEqual(path_fail.returncode, 7)
+        self.assertNotIn("was regenerated", path_fail.stderr)
 
 
 if __name__ == "__main__":

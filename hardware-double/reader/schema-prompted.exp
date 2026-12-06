@@ -4,7 +4,7 @@
 
 set timeout 120
 
-if {$argc < 4} {
+if {$argc < 3} {
   puts stderr "usage: schema-prompted.exp <profile.tcl> <state.tcl> <command> [argument...]"
   exit 2
 }
@@ -13,10 +13,12 @@ source [lindex $argv 0]
 set state [lindex $argv 1]
 if {[file exists $state]} { source $state }
 set command [lrange $argv 2 end]
+set dirty 0
 
 proc save {} {
     global current state
-    set output [open $state w]
+    set output [open $state {WRONLY CREAT TRUNC} 0600]
+    catch {file attributes $state -permissions 0600}
     puts $output [list set current $current]
     close $output
 }
@@ -25,6 +27,13 @@ spawn -noecho {*}$command
 
 expect {
     -nocase -re {pin for YubiKey[^\r\n]* $} {
+        if {![dict exists $current piv.pin]} {
+            puts stderr "schema-prompted.exp: missing current value for piv.pin"
+            catch {exec kill [exp_pid]}
+            catch {close}
+            catch {wait}
+            exit 5
+        }
         send -- "[dict get $current piv.pin]\r"
         exp_continue
     }
@@ -32,14 +41,24 @@ expect {
         set phase $expect_out(1,string)
         set role "$expect_out(2,string).$expect_out(3,string)"
         if {$phase eq "current"} {
-            if {![dict exists $current $role]} { exit 5 }
+            if {![dict exists $current $role]} {
+                catch {exec kill [exp_pid]}
+                catch {close}
+                catch {wait}
+                exit 5
+            }
             set answer [dict get $current $role]
         } else {
-            if {![dict exists $replacement $role]} { exit 5 }
+            if {![dict exists $replacement $role]} {
+                catch {exec kill [exp_pid]}
+                catch {close}
+                catch {wait}
+                exit 5
+            }
             set answer [dict get $replacement $role]
             if {$phase eq "confirm replacement"} {
                 dict set current $role $answer
-                save
+                set dirty 1
             }
         }
         send -- "$answer\r"
@@ -47,14 +66,31 @@ expect {
     }
     -nocase -re {(?:Enter |Please |current |replacement |confirm |PIN for )[^\r\n]*: $} {
         puts stderr "schema-prompted.exp: unrecognized prompt; refusing to guess"
+        catch {exec kill [exp_pid]}
+        catch {close}
+        catch {wait}
         exit 5
     }
     timeout {
         puts stderr "schema-prompted.exp: timed out waiting for a recognized prompt or exit"
+        catch {exec kill [exp_pid]}
+        catch {close}
+        catch {wait}
         exit 4
     }
     eof
 }
 
 catch wait result
-exit [lindex $result 3]
+if {[llength $result] > 4 && [lindex $result 4] eq "CHILDKILLED"} {
+    puts stderr "schema-prompted.exp: child killed by signal [lindex $result 5]"
+    exit 1
+}
+if {[lindex $result 2] != 0} {
+    exit 1
+}
+set exit_status [lindex $result 3]
+if {$exit_status == 0 && $dirty} {
+    save
+}
+exit $exit_status

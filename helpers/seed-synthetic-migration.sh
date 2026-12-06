@@ -13,10 +13,21 @@ export PATH="$CRYPTID_MIGRATION_MOUNTPOINT_BIN:$PATH"
 
 source_root=$(mktemp -d "$HOME/legacy.XXXXXXXX")
 trap 'GNUPGHOME="$source_root/gnupg" gpgconf --kill gpg-agent >/dev/null 2>&1 || true' EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
 mkdir -m 700 "$source_root/gnupg"
+printf '%s\n' disable-scdaemon >"$source_root/gnupg/gpg-agent.conf"
 mkdir -p "$source_root/vault/pgp" "$source_root/vault/breakglass"
 mkdir -p "$source_root/persist/pgp-cert" "$source_root/persist/breakglass"
 export GNUPGHOME="$source_root/gnupg"
+for socket_name in agent-socket agent-extra-socket agent-browser-socket; do
+  socket=$(gpgconf --list-dirs "$socket_name")
+  if (($(LC_ALL=C printf '%s' "$socket" | wc -c) >= 108)); then
+    echo 'GPG agent socket path exceeds 107 bytes; choose a shorter HOME' >&2
+    exit 1
+  fi
+done
 
 gpg --quiet --batch --pinentry-mode loopback --passphrase '' \
   --quick-gen-key 'Alaestor Weissman <Alaestor@0x04.cc>' ed25519 cert 0

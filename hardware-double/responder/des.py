@@ -1,7 +1,8 @@
 """Legacy PIV management authentication, only for the isolated hardware double.
 
-The pinned cryptography dependency supplies Triple DES for the PIV algorithm 00
-handshake. This is not a recommended cipher for new protocols or production keys.
+The pinned cryptography dependency supplies Triple DES for the PIV algorithm 03
+(and legacy alias 00) handshake. This is not a recommended cipher for new
+protocols or production keys.
 """
 
 from cryptography.hazmat.decrepit.ciphers.algorithms import TripleDES

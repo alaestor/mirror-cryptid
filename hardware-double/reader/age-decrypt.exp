@@ -6,11 +6,8 @@
 # works "even if stdin and stderr are redirected"), which is exactly what makes it
 # untestable from a plain piped shell: there is no stdin protocol to answer it
 # non-interactively. `expect` supplies the pty it insists on. Not wired into any `nix`
-# check or flake output -- a manual tool for driving the real double by hand
-# (plan/07-hardware-simulation/12-the-piv-responder-gates-signing-on-pin-verification.md's
-# own outcome, and the starting point for
-# plan/07-hardware-simulation/13-the-piv-responder-implements-ecdh-key-agreement.md), the
-# same posture as `self-test.sh`'s own neighbors in this directory.
+# check or flake output -- a manual tool for driving the real double by hand,
+# the same posture as `self-test.sh`'s own neighbors in this directory.
 #
 # Usage: age-decrypt.exp <identity-file> <ciphertext-file> <output-file> <pin>
 #
@@ -25,7 +22,7 @@
 set timeout 8
 
 if {$argc != 4} {
-    puts stderr "usage: age_decrypt.exp <identity-file> <ciphertext-file> <output-file> <pin>"
+    puts stderr "usage: age-decrypt.exp <identity-file> <ciphertext-file> <output-file> <pin>"
     exit 2
 }
 
@@ -37,28 +34,39 @@ set pin        [lindex $argv 3]
 log_user 1
 spawn age -d -i $identity -o $output $ciphertext
 
-# The exact prompt text isn't pinned to a specific `age` release -- matched loosely
-# (case-insensitive, "pin" anywhere, no trailing punctuation required) since it was found
-# empirically (`expect -d`) to be `Enter PIN for YubiKey with serial <N> ` -- no colon, no
-# ">", just a trailing space -- rather than the ":"/">"-terminated shape assumed at first.
-# `-nocase`, not an inline `(?i)`: an all-lowercase pattern against an uppercase "PIN" in
-# the buffer made `expect`'s own glob-based gate-keeper optimisation skip straight to
-# "gate=no" without ever running the full regexp -- found empirically (`expect -d`) the
-# same way the prompt text itself was, not documented anywhere obvious.
+# Match the YubiKey PIN prompt specifically (not arbitrary error lines mentioning
+# "PIN" such as "Wrong PIN" or "PIN blocked"). `-nocase` avoids inline `(?i)`, which
+# bypasses `expect`'s gate-keeper optimization against uppercase "PIN".
 expect {
-    -nocase -re {pin} {
+    -nocase -re {pin for YubiKey[^\r\n]* $} {
         send -- "$pin\r"
         exp_continue
     }
     -nocase -re {touch} {
         # No touch policy this script drives exercises 'always', but a clear failure
         # beats a silent hang if one ever does: nothing here can press a physical key.
-        puts stderr "age_decrypt.exp: unexpected touch prompt, cannot satisfy it"
+        puts stderr "age-decrypt.exp: unexpected touch prompt, cannot satisfy it"
+        catch {exec kill [exp_pid]}
+        catch {close}
+        catch {wait}
         exit 3
+    }
+    timeout {
+        puts stderr "age-decrypt.exp: timed out waiting for PIN prompt or exit"
+        catch {exec kill [exp_pid]}
+        catch {close}
+        catch {wait}
+        exit 4
     }
     eof
 }
 
 catch wait result
-set exit_status [lindex $result 3]
-exit $exit_status
+if {[llength $result] > 4 && [lindex $result 4] eq "CHILDKILLED"} {
+    puts stderr "age-decrypt.exp: child killed by signal [lindex $result 5]"
+    exit 1
+}
+if {[lindex $result 2] != 0} {
+    exit 1
+}
+exit [lindex $result 3]

@@ -1,4 +1,4 @@
-"""A PIV applet double: the subset `ykman piv access change-pin`/`change-puk`/."""
+"""A PIV applet double supporting PIN/PUK, management auth, keygen/import, sign, ECDH, and attest."""
 
 from __future__ import annotations
 
@@ -23,14 +23,13 @@ from .apdu import (
     SW_SECURITY_NOT_SATISFIED,
     SW_WRONG_P1P2,
     CommandAPDU,
-    decode_ber_length,
     decode_tlv,
     response,
     sw_retries_remaining,
     tlv,
 )
 from .des import triple_des_ecb_encrypt
-from .management import FIRMWARE
+from .management import FIRMWARE, SERIAL
 
 _DEFAULT_PIN = b"123456\xff\xff"
 _DEFAULT_PUK = b"12345678"
@@ -43,10 +42,9 @@ _KEY_REF_PIN = 0x80
 _KEY_REF_PUK = 0x81
 _KEY_REF_MGMT = 0x9B
 # The four standard PIV key references plus all twenty "retired" ones ('82'-'95') --
-# `age-plugin-yubikey` discovers identities by scanning exactly this retired range
-# (`yubikit.piv.SLOT`'s own `RETIRED1`..`RETIRED20`, confirmed against
-# `key::manage`/`key::list_slots` in `age-plugin-yubikey`'s own `src/key.rs`, not
-# `--help`, which never enumerates them), so this responder has to accept a GENERATE/sign
+# `age-plugin-yubikey` discovers identities by scanning this retired range
+# (`yubikit.piv.SLOT`'s `RETIRED1`..`RETIRED20`, confirmed against `age-plugin-yubikey`'s
+# `src/key.rs`), so this responder accepts GENERATE/SIGN/AGREE across all of them.
 _KEY_REFERENCES = frozenset(
     {0x9A, 0x9C, 0x9D, 0x9E} | {slot for slot in range(0x82, 0x96)}
 )
@@ -58,19 +56,36 @@ _MANAGEMENT_KEY_LENGTHS = {_ALGORITHM_TDES: 24, 0x08: 16, 0x0A: 24, 0x0C: 32}
 _ALGORITHM_ECCP256 = 0x11
 _INS_IMPORT_KEY = 0xFE
 
-# SET MANAGEMENT KEY (INS 'FF', proprietary to YubiKey's PIV applet -- not SP 800-73-4,
+# SET MANAGEMENT KEY (INS 'FF', proprietary to YubiKey's PIV applet -- not SP 800-73-4).
 _TAG_MANAGEMENT_KEY = 0x9B
 
-# TAG_PIN_POLICY ('AA') and its values -- both confirmed against `yubikit.piv`'s own
-# `PIN_POLICY` IntEnum, not `--help`, since `ykman piv keys generate --help` names the
+# TAG_PIN_POLICY ('AA') and TAG_TOUCH_POLICY ('AB') values per `yubikit.piv`.
 _TAG_PIN_POLICY = 0xAA
 _TAG_TOUCH_POLICY = 0xAB
 _PIN_POLICY_DEFAULT = 0x00
 _PIN_POLICY_NEVER = 0x01
 _PIN_POLICY_ONCE = 0x02
 _PIN_POLICY_ALWAYS = 0x03
+_VALID_PIN_POLICIES = frozenset(
+    {_PIN_POLICY_DEFAULT, _PIN_POLICY_NEVER, _PIN_POLICY_ONCE, _PIN_POLICY_ALWAYS}
+)
 _TOUCH_POLICY_DEFAULT = 0x00
 _TOUCH_POLICY_NEVER = 0x01
+_TOUCH_POLICY_ALWAYS = 0x02
+_TOUCH_POLICY_CACHED = 0x03
+_VALID_TOUCH_POLICIES = frozenset(
+    {
+        _TOUCH_POLICY_DEFAULT,
+        _TOUCH_POLICY_NEVER,
+        _TOUCH_POLICY_ALWAYS,
+        _TOUCH_POLICY_CACHED,
+    }
+)
+_MGMT_TOUCH_POLICIES = {
+    0xFF: _TOUCH_POLICY_NEVER,
+    0xFE: _TOUCH_POLICY_ALWAYS,
+    0xFD: _TOUCH_POLICY_CACHED,
+}
 
 # A slot whose key was generated without an explicit policy tag takes the default its
 # firmware programs for that slot, which is what an attestation then reports -- "default"
@@ -143,81 +158,65 @@ def _default_objects() -> dict[bytes, bytes]:
 def _pad(data: bytes) -> bytes:
     """Both the PIN and PUK are compared as fixed 8-byte fields, short values padded
     with 'FF' per SP 800-73-4 section 2.4.3."""
-    return (data + b"\xff" * 8)[:8]
+    if len(data) > 8:
+        raise ValueError("PIV PIN/PUK cannot exceed 8 bytes")
+    return data.ljust(8, b"\xff")
 
 
-def _unpack_object_id(
-    data: bytes, return_rest: bool = False
-) -> bytes | None | tuple[bytes | None, bytes]:
-    """`5C <len> <object id>`, GET/PUT DATA's own way of naming the object -- the ID
-    itself is opaque to this responder (see `PIVApplet.objects`'s own docstring)."""
-    if len(data) < 2 or data[0] != 0x5C:
-        return (None, b"") if return_rest else None
-    object_id = data[2 : 2 + data[1]]
-    if len(object_id) != data[1]:
-        return (None, b"") if return_rest else None
-    if return_rest:
-        return object_id, data[2 + data[1] :]
-    return object_id
-
-
-def _unpack_generate_algorithm(data: bytes) -> int | None:
-    """`AC <len> 80 01 <algorithm>`, GENERATE ASYMMETRIC KEY PAIR's own request body."""
-    if len(data) < 2 or data[0] != 0xAC:
+def _parse_generate_request(data: bytes) -> tuple[int, int, int] | None:
+    """Parse `AC <len> ...` for GENERATE ASYMMETRIC KEY PAIR, returning
+    `(algorithm, pin_policy, touch_policy)` or `None` if malformed."""
+    try:
+        outer = decode_tlv(data)
+        if len(outer) != 1 or outer[0][0] != 0xAC:
+            return None
+        inner = decode_tlv(outer[0][1])
+    except ValueError:
         return None
-    inner = data[2 : 2 + data[1]]
-    if len(inner) < 3 or inner[0] != 0x80 or inner[1] != 0x01:
+    algorithm: int | None = None
+    pin_policy = _PIN_POLICY_DEFAULT
+    touch_policy = _TOUCH_POLICY_DEFAULT
+    seen: set[int] = set()
+    for tag, value in inner:
+        if tag in seen or len(value) != 1:
+            return None
+        seen.add(tag)
+        if tag == 0x80:
+            algorithm = value[0]
+        elif tag == _TAG_PIN_POLICY:
+            if value[0] not in _VALID_PIN_POLICIES:
+                return None
+            pin_policy = value[0]
+        elif tag == _TAG_TOUCH_POLICY:
+            if value[0] not in _VALID_TOUCH_POLICIES:
+                return None
+            touch_policy = value[0]
+        else:
+            return None
+    if algorithm is None:
         return None
-    return inner[2]
+    return algorithm, pin_policy, touch_policy
 
 
-def _is_key_agreement_request(data: bytes) -> bool:
-    """Distinguishes GENERAL AUTHENTICATE's two ECCP256 request shapes -- both
-    `7C <len> 82 00 <tag> <len> <value>`, differing only in whether `<tag>` is `81`
-    (a sign's already-hashed message, `_sign`) or `85` (`_key_agree`'s peer public-key
-    point, `yubikit.piv.PivSession.calculate_secret`'s own `TAG_AUTH_EXPONENTIATION`).
-    Malformed requests fall through to `_sign`, which repeats and reports the same
-    parse failure `_key_agree` would."""
-    if len(data) < 2 or data[0] != 0x7C:
-        return False
-    inner = data[2 : 2 + data[1]]
-    if len(inner) < 2 or inner[0] != 0x82:
-        return False
-    rest = inner[2 + inner[1] :]
-    return len(rest) >= 1 and rest[0] == 0x85
-
-
-def _unpack_generate_pin_policy(data: bytes) -> int:
-    """The same `AC`-wrapped body, scanned for an optional trailing `AA 01 <policy>`
-    tag -- short-form single-byte TLVs only, which is all `ykman piv keys generate
-    --pin-policy` ever sends (`_TAG_PIN_POLICY`'s own docstring). Absent, defaults to
-    `_PIN_POLICY_DEFAULT`, a real card's own behaviour when the caller omits the tag."""
-    if len(data) < 2 or data[0] != 0xAC:
-        return _PIN_POLICY_DEFAULT
-    inner = data[2 : 2 + data[1]]
-    offset = 3  # past '80 01 <algorithm>'
-    while offset + 1 < len(inner):
-        tag, length = inner[offset], inner[offset + 1]
-        value = inner[offset + 2 : offset + 2 + length]
-        if tag == _TAG_PIN_POLICY and length == 1:
-            return value[0]
-        offset += 2 + length
-    return _PIN_POLICY_DEFAULT
-
-
-def _unpack_generate_touch_policy(data: bytes) -> int:
-    """The optional `AB 01 <policy>` tag in a PIV key-generation request."""
-    if len(data) < 2 or data[0] != 0xAC:
-        return 0
-    inner = data[2 : 2 + data[1]]
-    offset = 3  # past `80 01 <algorithm>`
-    while offset + 1 < len(inner):
-        tag, length = inner[offset], inner[offset + 1]
-        value = inner[offset + 2 : offset + 2 + length]
-        if tag == _TAG_TOUCH_POLICY and length == 1:
-            return value[0]
-        offset += 2 + length
-    return 0
+def _parse_general_authenticate_ecc(data: bytes) -> tuple[int, bytes] | None:
+    """Parse `7C <len> ...` for ECCP256 GENERAL AUTHENTICATE, returning
+    `(0x81, digest)` for sign or `(0x85, point)` for key agreement, or `None`."""
+    try:
+        outer = decode_tlv(data)
+        if len(outer) != 1 or outer[0][0] != 0x7C:
+            return None
+        inner = decode_tlv(outer[0][1])
+    except ValueError:
+        return None
+    fields = dict(inner)
+    if len(fields) != len(inner) or fields.get(0x82) != b"":
+        return None
+    other_tags = set(fields) - {0x82}
+    if other_tags == {0x81}:
+        return 0x81, fields[0x81]
+    if other_tags == {0x85}:
+        return 0x85, fields[0x85]
+    return None
 
 
 @dataclass
@@ -245,12 +244,13 @@ class PIVApplet:
     puk: _Counter = field(default_factory=lambda: _Counter(_pad(_DEFAULT_PUK)))
     management_key: bytes = _DEFAULT_MANAGEMENT_KEY
     management_algorithm: int = _ALGORITHM_TDES
+    management_touch_policy: int = _TOUCH_POLICY_NEVER
     pin_verified: bool = False
     management_key_authenticated: bool = False
-    # GENERATE and GENERAL AUTHENTICATE's sign shape -- `_KEY_REFERENCES`, the four
+    # Generated and imported keys keyed by slot reference (`_KEY_REFERENCES`).
     keys: dict[int, ec.EllipticCurvePrivateKey] = field(default_factory=dict)
     imported_slots: set[int] = field(default_factory=set)
-    # The PIN policy each key was generated under (`_TAG_PIN_POLICY`), keyed the same way
+    # Per-slot PIN and touch policies (`_TAG_PIN_POLICY` / `_TAG_TOUCH_POLICY`).
     pin_policies: dict[int, int] = field(default_factory=dict)
     touch_policies: dict[int, int] = field(default_factory=dict)
     # Slot 'F9'. Minted once per card and deliberately absent from `reset()`: a real
@@ -259,7 +259,7 @@ class PIVApplet:
     attestation_key: ec.EllipticCurvePrivateKey = field(
         default_factory=lambda: ec.generate_private_key(ec.SECP256R1())
     )
-    # PUT DATA/GET DATA objects (SP 800-73-4 section 3.1.2), keyed by the raw object ID
+    # PUT DATA/GET DATA objects (SP 800-73-4 section 3.1.2), keyed by raw object ID.
     objects: dict[bytes, bytes] = field(default_factory=_default_objects)
     _pending_witness: bytes | None = None
 
@@ -268,6 +268,7 @@ class PIVApplet:
         self.puk = _Counter(_pad(_DEFAULT_PUK))
         self.management_key = _DEFAULT_MANAGEMENT_KEY
         self.management_algorithm = _ALGORITHM_TDES
+        self.management_touch_policy = _TOUCH_POLICY_NEVER
         self.pin_verified = False
         self.management_key_authenticated = False
         self.keys = {}
@@ -326,7 +327,7 @@ class PIVApplet:
         if apdu.ins == 0xF7:
             return self._get_metadata(apdu)
         if apdu.ins == 0xF8:
-            return response((12345678).to_bytes(4, "big"), SW_OK)
+            return response(SERIAL, SW_OK)
         if apdu.ins == 0x47:
             return self._generate_asymmetric_key_pair(apdu)
         if apdu.ins == _INS_IMPORT_KEY:
@@ -342,7 +343,14 @@ class PIVApplet:
         return response(b"", SW_INS_NOT_SUPPORTED)
 
     def _verify(self, apdu: CommandAPDU) -> bytes:
-        if apdu.p1 != 0x00 or apdu.p2 != _KEY_REF_PIN:
+        if apdu.p2 != _KEY_REF_PIN:
+            return response(b"", SW_WRONG_P1P2)
+        if apdu.p1 == 0xFF:
+            if apdu.data:
+                return response(b"", SW_INCORRECT_PARAMETERS)
+            self.pin_verified = False
+            return response(b"", SW_OK)
+        if apdu.p1 != 0x00:
             return response(b"", SW_WRONG_P1P2)
         if not apdu.data:
             if self.pin.blocked():
@@ -350,6 +358,8 @@ class PIVApplet:
             if self.pin_verified:
                 return response(b"", SW_OK)
             return response(b"", sw_retries_remaining(self.pin.retries_left))
+        if len(apdu.data) > 8:
+            return response(b"", SW_INCORRECT_PARAMETERS)
         if self.pin.blocked():
             return response(b"", SW_AUTH_METHOD_BLOCKED)
         if self.pin.check(apdu.data):
@@ -399,9 +409,10 @@ class PIVApplet:
 
     def _general_authenticate(self, apdu: CommandAPDU) -> bytes:
         if apdu.p1 == _ALGORITHM_ECCP256:
-            if _is_key_agreement_request(apdu.data):
-                return self._key_agree(apdu)
-            return self._sign(apdu)
+            parsed = _parse_general_authenticate_ecc(apdu.data)
+            if parsed is not None and parsed[0] == 0x85:
+                return self._key_agree(apdu, parsed[1])
+            return self._sign(apdu, parsed[1] if parsed is not None else None)
         algorithm = apdu.p1 or _ALGORITHM_TDES  # P1=0 is the legacy 3DES alias.
         if algorithm != self.management_algorithm or apdu.p2 != _KEY_REF_MGMT:
             return response(b"", SW_WRONG_P1P2)
@@ -448,7 +459,7 @@ class PIVApplet:
         configured = self.pin_policies.get(slot, _PIN_POLICY_DEFAULT)
         return configured or _SLOT_DEFAULT_PIN_POLICY.get(slot, _PIN_POLICY_ONCE)
 
-    def _sign(self, apdu: CommandAPDU) -> bytes:
+    def _sign(self, apdu: CommandAPDU, message: bytes | None) -> bytes:
         """GENERAL AUTHENTICATE's sign shape: `7C <len> 82 00 81 <len> <message>`, an
         empty '82' (the response placeholder) followed by the already-hashed message to
         sign -- `yubikit.piv.PivSession.sign`'s own `_pad_message` does the hashing and
@@ -459,22 +470,12 @@ class PIVApplet:
         if key is None:
             return response(b"", SW_INCORRECT_PARAMETERS)
 
-        # A real card gates the sign itself on PIN verification, scoped by the policy the
+        # Gate signing on PIN verification according to the slot's configured policy.
         policy = self._pin_policy(apdu.p2)
         if policy != _PIN_POLICY_NEVER and not self.pin_verified:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
 
-        body = apdu.data
-        if len(body) < 2 or body[0] != 0x7C:
-            return response(b"", SW_INCORRECT_PARAMETERS)
-        inner = body[2 : 2 + body[1]]
-        if len(inner) < 2 or inner[0] != 0x82:
-            return response(b"", SW_INCORRECT_PARAMETERS)
-        rest = inner[2 + inner[1] :]
-        if len(rest) < 2 or rest[0] != 0x81:
-            return response(b"", SW_INCORRECT_PARAMETERS)
-        message = rest[2 : 2 + rest[1]]
-        if len(message) != rest[1] or len(message) != SHA256().digest_size:
+        if message is None or len(message) != SHA256().digest_size:
             return response(b"", SW_INCORRECT_PARAMETERS)
 
         signature = key.sign(message, ec.ECDSA(utils.Prehashed(SHA256())))
@@ -482,29 +483,16 @@ class PIVApplet:
             self.pin_verified = False
         return response(tlv(0x7C, tlv(0x82, signature)), SW_OK)
 
-    def _key_agree(self, apdu: CommandAPDU) -> bytes:
-        """GENERAL AUTHENTICATE's ECDH shape, `age`'s decrypt path against a."""
+    def _key_agree(self, apdu: CommandAPDU, point: bytes) -> bytes:
+        """GENERAL AUTHENTICATE's ECDH shape, used by `age-plugin-yubikey` to decrypt."""
         key = self.keys.get(apdu.p2) if apdu.p2 in _KEY_REFERENCES else None
         if key is None:
             return response(b"", SW_INCORRECT_PARAMETERS)
 
-        # Same PIN gate as `_sign`'s own, and the same reasoning for it: a real card
+        # Gate key agreement on PIN verification according to the slot's configured policy.
         policy = self._pin_policy(apdu.p2)
         if policy != _PIN_POLICY_NEVER and not self.pin_verified:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
-
-        body = apdu.data
-        if len(body) < 2 or body[0] != 0x7C:
-            return response(b"", SW_INCORRECT_PARAMETERS)
-        inner = body[2 : 2 + body[1]]
-        if len(inner) < 2 or inner[0] != 0x82:
-            return response(b"", SW_INCORRECT_PARAMETERS)
-        rest = inner[2 + inner[1] :]
-        if len(rest) < 2 or rest[0] != 0x85:
-            return response(b"", SW_INCORRECT_PARAMETERS)
-        point = rest[2 : 2 + rest[1]]
-        if len(point) != rest[1]:
-            return response(b"", SW_INCORRECT_PARAMETERS)
 
         try:
             peer_public_key = ec.EllipticCurvePublicKey.from_encoded_point(
@@ -546,7 +534,7 @@ class PIVApplet:
         if apdu.p2 == _KEY_REF_MGMT:
             return response(
                 tlv(0x01, bytes([self.management_algorithm]))
-                + tlv(0x02, bytes([0, _TOUCH_POLICY_NEVER]))
+                + tlv(0x02, bytes([0, self.management_touch_policy]))
                 + tlv(
                     0x05,
                     bytes(
@@ -584,13 +572,17 @@ class PIVApplet:
 
     def _get_data(self, apdu: CommandAPDU) -> bytes:
         # GET DATA (INS 'CB'), P1/P2 '3F FF', section 3.1.2: request is `5C <len>
-        # <object id>`. Most objects `ykman`'s PIV CLI probes for at session-start
-        # (pivman's own bookkeeping object, chuid, discovery) are ones this responder
+        # <object id>`. Unknown objects answer `6A 82` (file not found), which clients
+        # such as `ykman` treat as "no data yet" for optional bookkeeping objects.
         if apdu.p1 != 0x3F or apdu.p2 != 0xFF:
             return response(b"", SW_WRONG_P1P2)
-        object_id = _unpack_object_id(apdu.data)
-        if object_id is None:
+        try:
+            entries = decode_tlv(apdu.data)
+        except ValueError:
             return response(b"", SW_INCORRECT_PARAMETERS)
+        if len(entries) != 1 or entries[0][0] != 0x5C:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        object_id = entries[0][1]
         stored = self.objects.get(object_id)
         if stored is None:
             return response(b"", SW_FILE_NOT_FOUND)
@@ -601,29 +593,25 @@ class PIVApplet:
         return response(tlv(0x53, stored), SW_OK)
 
     def _put_data(self, apdu: CommandAPDU) -> bytes:
-        # PUT DATA (INS 'DB'), P1/P2 '3F FF': `5C <len> <object id> 53 <len> <data>`,
+        # PUT DATA (INS 'DB'), P1/P2 '3F FF': `5C <len> <object id> 53 <len> <data>`.
         if apdu.p1 != 0x3F or apdu.p2 != 0xFF:
             return response(b"", SW_WRONG_P1P2)
         if not self.management_key_authenticated:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
-        object_id, rest = _unpack_object_id(apdu.data, return_rest=True)
-        if object_id is None or len(rest) < 1 or rest[0] != 0x53:
+        try:
+            entries = decode_tlv(apdu.data)
+        except ValueError:
             return response(b"", SW_INCORRECT_PARAMETERS)
-        # The '53' tag's own length is BER, not necessarily short-form -- a certificate
-        parsed = decode_ber_length(rest[1:])
-        if parsed is None:
+        if len(entries) != 2 or entries[0][0] != 0x5C or entries[1][0] != 0x53:
             return response(b"", SW_INCORRECT_PARAMETERS)
-        length, data = parsed
-        data = data[:length]
-        if len(data) != length:
-            return response(b"", SW_INCORRECT_PARAMETERS)
+        object_id, data = entries[0][1], entries[1][1]
         self.objects[object_id] = data
         return response(b"", SW_OK)
 
     def _set_management_key(self, apdu: CommandAPDU) -> bytes:
-        # SET MANAGEMENT KEY (INS 'FF'): `<key type> 9B <len> <key>`, P1 always 'FF', P2
-        # 'FF'/'FE' (touch policy, not modelled -- see this module's own constant
-        if apdu.p1 != 0xFF or apdu.p2 not in (0xFF, 0xFE):
+        # SET MANAGEMENT KEY (INS 'FF'): `<key type> 9B <len> <key>`, P1='FF',
+        # P2='FF' (never), 'FE' (always), or 'FD' (cached).
+        if apdu.p1 != 0xFF or apdu.p2 not in _MGMT_TOUCH_POLICIES:
             return response(b"", SW_WRONG_P1P2)
         if not self.management_key_authenticated:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
@@ -639,24 +627,29 @@ class PIVApplet:
             return response(b"", SW_INCORRECT_PARAMETERS)
         self.management_key = key
         self.management_algorithm = key_type
+        self.management_touch_policy = _MGMT_TOUCH_POLICIES[apdu.p2]
         self._pending_witness = None
         return response(b"", SW_OK)
 
     def _generate_asymmetric_key_pair(self, apdu: CommandAPDU) -> bytes:
-        # GENERATE ASYMMETRIC KEY PAIR (INS '47'): `AC <len> 80 01 <algorithm>` (plus,
+        # GENERATE ASYMMETRIC KEY PAIR (INS '47'): `AC <len> 80 01 <algorithm>`
+        # with optional `AA 01 <pin_policy>` and `AB 01 <touch_policy>`.
         if apdu.p1 != 0x00 or apdu.p2 not in _KEY_REFERENCES:
             return response(b"", SW_INCORRECT_PARAMETERS)
         if not self.management_key_authenticated:
             return response(b"", SW_SECURITY_NOT_SATISFIED)
-        algorithm = _unpack_generate_algorithm(apdu.data)
+        parsed = _parse_generate_request(apdu.data)
+        if parsed is None:
+            return response(b"", SW_INCORRECT_PARAMETERS)
+        algorithm, pin_policy, touch_policy = parsed
         if algorithm != _ALGORITHM_ECCP256:
             return response(b"", SW_INCORRECT_PARAMETERS)
 
         private_key = ec.generate_private_key(ec.SECP256R1())
         self.keys[apdu.p2] = private_key
         self.imported_slots.discard(apdu.p2)
-        self.pin_policies[apdu.p2] = _unpack_generate_pin_policy(apdu.data)
-        self.touch_policies[apdu.p2] = _unpack_generate_touch_policy(apdu.data)
+        self.pin_policies[apdu.p2] = pin_policy
+        self.touch_policies[apdu.p2] = touch_policy
         point = private_key.public_key().public_bytes(
             Encoding.X962, PublicFormat.UncompressedPoint
         )
@@ -685,6 +678,13 @@ class PIVApplet:
             )
         ):
             return response(b"", SW_INCORRECT_PARAMETERS)
+        pin_policy = fields.get(_TAG_PIN_POLICY, b"\x00")[0]
+        touch_policy = fields.get(_TAG_TOUCH_POLICY, b"\x00")[0]
+        if (
+            pin_policy not in _VALID_PIN_POLICIES
+            or touch_policy not in _VALID_TOUCH_POLICIES
+        ):
+            return response(b"", SW_INCORRECT_PARAMETERS)
         try:
             private_key = ec.derive_private_key(
                 int.from_bytes(fields[0x06], "big"), ec.SECP256R1()
@@ -693,8 +693,8 @@ class PIVApplet:
             return response(b"", SW_INCORRECT_PARAMETERS)
         self.keys[apdu.p2] = private_key
         self.imported_slots.add(apdu.p2)
-        self.pin_policies[apdu.p2] = fields.get(_TAG_PIN_POLICY, b"\x00")[0]
-        self.touch_policies[apdu.p2] = fields.get(_TAG_TOUCH_POLICY, b"\x00")[0]
+        self.pin_policies[apdu.p2] = pin_policy
+        self.touch_policies[apdu.p2] = touch_policy
         return response(b"", SW_OK)
 
     def _attest(self, apdu: CommandAPDU) -> bytes:

@@ -29,6 +29,19 @@ inspection before any retry. Run it only after the file-backed material and reco
 plan have been checked and the operator has approved destruction of the secondary's
 test state.
 
+`fido-askpass.sh` is an `SSH_ASKPASS` helper for FIDO2 PIN prompts. It refuses non-PIN
+requests, opens `/dev/tty` directly so prompts never leak onto OpenSSH's stdout, disables
+echo while reading the PIN, and restores terminal state and closes fd 3 on exit or
+signal.
+
+`seed-synthetic-migration.sh` and `check-synthetic-migration.sh` are the synthetic
+rehearsal hooks used by `nix run .#migration-simulated`. They run only inside
+`schema-simulated`'s isolated disposable home (`CRYPTID_SIMULATION_SYNTHETIC=1`): the seed
+script generates disposable legacy PGP and SSH keys for `legacy-migration.sh` to import,
+and the check script verifies that the imported primary fingerprint was preserved, old
+subkeys were excluded, new subkeys were added under the same primary, and the imported
+SSH break-glass key was not regenerated.
+
 These are plain scripts. Copy and review them on the bootable USB; they need not be Nix
 packages. [`offline-migration.md`](../docs/offline-migration.md) gives the operator
 sequence, mount-path arguments, and cutover checks. Copy the self-contained ignored

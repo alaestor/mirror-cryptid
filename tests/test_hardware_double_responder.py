@@ -15,10 +15,20 @@ make the APDU-shape claim in each module's docstring checkable rather than asser
 
 import sys
 import unittest
+from hashlib import sha256
+from hmac import digest as hmac_digest
 from pathlib import Path
+from unittest.mock import Mock
 
+import cbor2
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec, utils
+from cryptography.hazmat.primitives.asymmetric.ec import (
+    ECDH,
+    SECP256R1,
+    EllipticCurvePublicKey,
+    generate_private_key,
+)
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import (
     X25519PrivateKey,
@@ -31,8 +41,8 @@ from yubikit.openpgp import ApplicationRelatedData
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "hardware-double"))
 
-from responder import CommandAPDU, OpenPGPApplet, PIVApplet  # noqa: E402
-from responder.apdu import decode_tlv, tlv  # noqa: E402
+from responder import CommandAPDU, CTAPApplet, OpenPGPApplet, PIVApplet  # noqa: E402
+from responder.apdu import decode_tlv, sw_retries_remaining, tlv  # noqa: E402
 from responder.des import (  # noqa: E402
     triple_des_ecb_decrypt,
     triple_des_ecb_encrypt,
@@ -217,13 +227,22 @@ class OpenPGPKeyGeneration(unittest.TestCase):
         self.assertEqual(applet.handle(_c(0x00, 0xDA, 0x00, 0xC1, eddsa)), b"\x69\x82")
 
     def test_put_data_accepts_fingerprint_and_generation_time(self):
-        """`generate_key`'s own metadata PUT DATAs (fingerprint, generation time) must
-        succeed, unconditionally, or `oct admin generate` never gets past the first
-        subkey -- see task 09's live-fire trace."""
+        """`generate_key`'s metadata PUT DATAs (20-byte fingerprint, 4-byte generation
+        time) succeed, while invalid lengths are rejected."""
         applet = OpenPGPApplet()
         applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
-        for tag in (0xC7, 0xC8, 0xC9, 0xCE, 0xCF, 0xD0):
-            self.assertEqual(applet.handle(_c(0x00, 0xDA, 0x00, tag, b"\xaa")), SW_OK)
+        for tag in (0xC7, 0xC8, 0xC9):
+            self.assertEqual(applet.handle(_c(0x00, 0xDA, 0x00, tag, bytes(20))), SW_OK)
+            self.assertEqual(
+                applet.handle(_c(0x00, 0xDA, 0x00, tag, b"\xaa")),
+                SW_INCORRECT_PARAMETERS,
+            )
+        for tag in (0xCE, 0xCF, 0xD0):
+            self.assertEqual(applet.handle(_c(0x00, 0xDA, 0x00, tag, bytes(4))), SW_OK)
+            self.assertEqual(
+                applet.handle(_c(0x00, 0xDA, 0x00, tag, b"\xaa")),
+                SW_INCORRECT_PARAMETERS,
+            )
 
     def test_put_data_fingerprint_and_generation_time_are_read_back(self):
         """Not merely accepted -- task 10's own gap: `oct status`/`oct sign` GET DATA
@@ -575,8 +594,8 @@ class OpenPGPGetData(unittest.TestCase):
         applet = OpenPGPApplet()
         resp = applet.handle(_c(0x00, 0xCA, 0x00, 0x4F))
         self.assertEqual(resp[-2:], SW_OK)
-        self.assertEqual(resp[0], 0x4F)
-        self.assertEqual(resp[1], 16)
+        self.assertEqual(len(resp[:-2]), 16)
+        self.assertEqual(resp[:6], bytes.fromhex("D27600012401"))
 
     def test_application_related_data_carries_historical_bytes(self):
         # `openpgp-card` reads Historical Bytes ('5F52') back out of Application Related
@@ -967,7 +986,7 @@ class PIVKeyGeneration(unittest.TestCase):
 
         applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"123456\xff\xff"))
         digest = bytes(range(32))
-        sign_body = b"\x7c\x26\x82\x00\x81\x20" + digest
+        sign_body = b"\x7c\x24\x82\x00\x81\x20" + digest
         signed = applet.handle(_c(0x00, 0x87, 0x11, 0x82, sign_body))
         self.assertEqual(signed[-2:], SW_OK)
 
@@ -1002,7 +1021,7 @@ class PIVSignPinPolicy(unittest.TestCase):
 
     def _sign(self, applet, slot):
         digest = bytes(range(32))
-        sign_body = b"\x7c\x26\x82\x00\x81\x20" + digest
+        sign_body = b"\x7c\x24\x82\x00\x81\x20" + digest
         return applet.handle(_c(0x00, 0x87, 0x11, slot, sign_body))
 
     def test_default_policy_refuses_sign_without_a_prior_verify(self):
@@ -1073,7 +1092,7 @@ class PIVImport(unittest.TestCase):
         )
 
         digest = bytes(range(32))
-        body = b"\x7c\x26\x82\x00\x81\x20" + digest
+        body = b"\x7c\x24\x82\x00\x81\x20" + digest
         self.assertEqual(applet.handle(_c(0x00, 0x87, 0x11, 0x9C, body)), b"\x69\x82")
         self.assertEqual(
             applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"123456\xff\xff")), SW_OK
@@ -1274,7 +1293,7 @@ class Deselect(unittest.TestCase):
         applet.deselect()
 
         self.assertFalse(applet.pw3.verified)
-        self.assertEqual(applet.pw3.value, "99999999")
+        self.assertEqual(applet.pw3.value, b"99999999")
 
     def test_piv_deselect_clears_verification_but_not_state(self):
         applet = PIVApplet()
@@ -1413,6 +1432,412 @@ class InitialRetryLimits(unittest.TestCase):
             applet.handle(_c(0, 0x2C, 0, 0x80, b"12345678654321\xff\xff")), SW_OK
         )
         self.assertEqual((applet.pin.retry_limit, applet.pin.retries_left), (10, 10))
+
+
+class APDUHardening(unittest.TestCase):
+    def test_sw_retries_remaining_clamps_to_nibble_range(self):
+        self.assertEqual(sw_retries_remaining(20), (0x63, 0xCF))
+        self.assertEqual(sw_retries_remaining(15), (0x63, 0xCF))
+        self.assertEqual(sw_retries_remaining(-3), (0x63, 0xC0))
+
+    def test_parse_rejects_six_byte_lc_zero(self):
+        with self.assertRaises(ValueError):
+            CommandAPDU.parse(b"\x00\x20\x00\x80\x00\x00")
+
+    def test_decode_tlv_rejects_three_byte_ber_tags(self):
+        with self.assertRaises(ValueError):
+            decode_tlv(b"\xdf\x81\x00\x01\xaa")
+
+
+class CTAPHardening(unittest.TestCase):
+    def _ctap(self, applet, cmd, payload):
+        body = bytes([cmd]) + (
+            payload if isinstance(payload, bytes) else cbor2.dumps(payload)
+        )
+        return applet.handle(_c(0x80, 0x10, 0x00, 0x00, body))
+
+    def _pin_shared(self, applet):
+        reply = self._ctap(applet, 0x06, {1: 1, 2: 2})
+        auth_key = cbor2.loads(reply[1:-2])[1]
+        client_priv = generate_private_key(SECP256R1())
+        client_pub = client_priv.public_key().public_numbers()
+        peer = EllipticCurvePublicKey.from_encoded_point(
+            SECP256R1(), b"\x04" + auth_key[-2] + auth_key[-3]
+        )
+        shared = sha256(client_priv.exchange(ECDH(), peer)).digest()
+        cose = {
+            1: 2,
+            3: -25,
+            -1: 1,
+            -2: client_pub.x.to_bytes(32, "big"),
+            -3: client_pub.y.to_bytes(32, "big"),
+        }
+        return shared, cose, auth_key
+
+    def _pin_token(self, applet, pin=b"123456"):
+        shared, cose, _ = self._pin_shared(applet)
+        enc = Cipher(algorithms.AES(shared), modes.CBC(b"\x00" * 16)).encryptor()
+        pin_hash_enc = enc.update(sha256(pin).digest()[:16])
+        reply = self._ctap(applet, 0x06, {1: 1, 2: 5, 3: cose, 6: pin_hash_enc})
+        self.assertEqual(reply[0], 0x00)
+        dec = Cipher(algorithms.AES(shared), modes.CBC(b"\x00" * 16)).decryptor()
+        return dec.update(cbor2.loads(reply[1:-2])[2])
+
+    def test_malformed_cbor_types_return_ctap_errors_without_crashing(self):
+        applet = CTAPApplet()
+        for cmd in (0x01, 0x02, 0x06, 0x0A):
+            self.assertEqual(self._ctap(applet, cmd, [1, 2, 3]), b"\x12\x90\x00")
+            self.assertEqual(self._ctap(applet, cmd, 42), b"\x12\x90\x00")
+
+        # Non-dict rp/user and non-list algorithms in MakeCredential.
+        self.assertEqual(
+            self._ctap(
+                applet,
+                0x01,
+                {1: b"\x01" * 32, 2: ["ssh:"], 3: {"id": b"a"}, 4: [{"alg": -8}]},
+            ),
+            b"\x12\x90\x00",
+        )
+        self.assertEqual(
+            self._ctap(
+                applet,
+                0x01,
+                {1: b"\x01" * 32, 2: {"id": "ssh:"}, 3: {"id": b"a"}, 4: 123},
+            ),
+            b"\x02\x90\x00",
+        )
+        # Short list peer key in ClientPIN.
+        self.assertEqual(
+            self._ctap(applet, 0x06, {1: 1, 2: 5, 3: [], 6: b"\x00" * 16}),
+            b"\x02\x90\x00",
+        )
+        # Non-dict parameters in CredentialManagement subcommand 4.
+        token = self._pin_token(applet)
+        auth = hmac_digest(
+            token, bytes([4]) + cbor2.dumps([1], canonical=True), "sha256"
+        )[:16]
+        self.assertEqual(
+            self._ctap(applet, 0x0A, {1: 4, 2: [1], 3: 1, 4: auth}),
+            b"\x02\x90\x00",
+        )
+
+    def test_credential_management_enumeration_mismatch_returns_no_credentials(self):
+        applet = CTAPApplet()
+        token = self._pin_token(applet)
+        client_hash = b"\x01" * 32
+        make_req = {
+            1: client_hash,
+            2: {"id": "ssh:one"},
+            3: {"id": b"u1"},
+            4: [{"alg": -8}],
+            7: {"rk": True},
+            8: hmac_digest(token, client_hash, "sha256")[:16],
+            9: 1,
+        }
+        self.assertEqual(self._ctap(applet, 0x01, make_req)[0], 0x00)
+        make_req2 = make_req | {2: {"id": "ssh:two"}}
+        self.assertEqual(self._ctap(applet, 0x01, make_req2)[0], 0x00)
+
+        # Start RP enumeration (subcommand 2), then call getNextCredential (5).
+        rp_auth = hmac_digest(token, bytes([2]), "sha256")[:16]
+        self.assertEqual(self._ctap(applet, 0x0A, {1: 2, 3: 1, 4: rp_auth})[0], 0x00)
+        self.assertEqual(self._ctap(applet, 0x0A, {1: 5}), b"\x2e\x90\x00")
+
+        # Start Credential enumeration (4), then call getNextRP (3).
+        params = {1: sha256(b"ssh:one").digest()}
+        cred_auth = hmac_digest(
+            token, bytes([4]) + cbor2.dumps(params, canonical=True), "sha256"
+        )[:16]
+        self.assertEqual(
+            self._ctap(applet, 0x0A, {1: 4, 2: params, 3: 1, 4: cred_auth})[0], 0x00
+        )
+        self.assertEqual(self._ctap(applet, 0x0A, {1: 3}), b"\x2e\x90\x00")
+
+    def test_make_credential_requires_pin_when_set_and_allows_without_pin_when_unset(
+        self,
+    ):
+        req = {
+            1: b"\x01" * 32,
+            2: {"id": "ssh:"},
+            3: {"id": b"alice"},
+            4: [{"alg": -8}],
+        }
+        self.assertEqual(self._ctap(CTAPApplet(), 0x01, req), b"\x36\x90\x00")
+        self.assertEqual(self._ctap(CTAPApplet(pin=None), 0x01, req)[0], 0x00)
+
+    def test_change_pin_checks_old_pin_and_rotates_key_agreement(self):
+        applet = CTAPApplet()
+        shared, cose, auth_key1 = self._pin_shared(applet)
+
+        # Invalid pinHashEnc length (!= 16) returns INVALID_PARAMETER without burning retries.
+        enc = Cipher(algorithms.AES(shared), modes.CBC(b"\x00" * 16)).encryptor()
+        new_pin_enc = enc.update(b"654321".ljust(64, b"\0"))
+        bad_len_hash = b"\x00" * 32
+        pin_auth = hmac_digest(shared, new_pin_enc + bad_len_hash, "sha256")[:16]
+        self.assertEqual(
+            self._ctap(
+                applet,
+                0x06,
+                {1: 1, 2: 4, 3: cose, 4: pin_auth, 5: new_pin_enc, 6: bad_len_hash},
+            ),
+            b"\x02\x90\x00",
+        )
+        self.assertEqual(applet.retries, 8)
+
+        # Wrong current PIN + too-short new PIN must report PIN_INVALID (0x31), not PIN_POLICY (0x37),
+        # decrement retries, and rotate keyAgreement.
+        enc = Cipher(algorithms.AES(shared), modes.CBC(b"\x00" * 16)).encryptor()
+        short_new_enc = enc.update(b"ab".ljust(64, b"\0"))
+        enc2 = Cipher(algorithms.AES(shared), modes.CBC(b"\x00" * 16)).encryptor()
+        wrong_old_enc = enc2.update(sha256(b"wrongpin").digest()[:16])
+        pin_auth = hmac_digest(shared, short_new_enc + wrong_old_enc, "sha256")[:16]
+        self.assertEqual(
+            self._ctap(
+                applet,
+                0x06,
+                {1: 1, 2: 4, 3: cose, 4: pin_auth, 5: short_new_enc, 6: wrong_old_enc},
+            ),
+            b"\x31\x90\x00",
+        )
+        self.assertEqual(applet.retries, 7)
+        _, _, auth_key2 = self._pin_shared(applet)
+        self.assertNotEqual(auth_key1, auth_key2)
+
+        # power_cycle and CTAP reset rotate keyAgreement.
+        applet.power_cycle()
+        _, _, auth_key3 = self._pin_shared(applet)
+        self.assertNotEqual(auth_key2, auth_key3)
+        self.assertEqual(
+            applet.handle(_c(0x80, 0x10, 0x00, 0x00, b"\x07")), b"\x00\x90\x00"
+        )
+        _, _, auth_key4 = self._pin_shared(applet)
+        self.assertNotEqual(auth_key3, auth_key4)
+
+    def test_iso_errors_and_up_false_options(self):
+        applet = CTAPApplet()
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x10, 0x00, 0x00, b"\x04")), b"\x6d\x00"
+        )
+        self.assertEqual(
+            applet.handle(_c(0x80, 0x10, 0x01, 0x00, b"\x04")), b"\x6b\x00"
+        )
+
+        token = self._pin_token(applet)
+        client_hash = b"\x01" * 32
+        pin_auth = hmac_digest(token, client_hash, "sha256")[:16]
+        make_req = {
+            1: client_hash,
+            2: {"id": "ssh:up"},
+            3: {"id": b"alice"},
+            4: [{"alg": -8}],
+            7: {"up": False},
+            8: pin_auth,
+            9: 1,
+        }
+        self.assertEqual(self._ctap(applet, 0x01, make_req), b"\x2c\x90\x00")
+
+        make_ok = make_req | {7: {"rk": True}}
+        reply = self._ctap(applet, 0x01, make_ok)
+        self.assertEqual(reply[0], 0x00)
+
+        applet.presence = Mock(
+            side_effect=AssertionError("presence must not be called")
+        )
+        silent = self._ctap(
+            applet,
+            0x02,
+            {1: "ssh:up", 2: client_hash, 5: {"up": False}},
+        )
+        self.assertEqual(silent[0], 0x00)
+        assertion = cbor2.loads(silent[1:-2])
+        self.assertEqual(assertion[2][32] & 0x01, 0x00)
+        self.assertEqual(applet.sign_count, 0)
+
+
+class PIVHardening(unittest.TestCase):
+    def test_truncated_and_invalid_policy_tlvs_in_generate_return_6a80(self):
+        applet = PIVApplet()
+        applet.management_key_authenticated = True
+        for bad in (
+            b"\xac\x05\x80\x01\x11\xaa\x01",
+            b"\xac\x05\x80\x01\x11\xab\x01",
+            b"\xac\x06\x80\x01\x11\xaa\x01\x04",
+            b"\xac\x06\x80\x01\x11\xab\x01\x04",
+        ):
+            with self.subTest(bad=bad.hex()):
+                self.assertEqual(
+                    applet.handle(_c(0x00, 0x47, 0x00, 0x9A, bad)),
+                    SW_INCORRECT_PARAMETERS,
+                )
+
+    def test_verify_rejects_overlong_pin_and_supports_p1_ff_reset(self):
+        applet = PIVApplet()
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"12345678GARBAGE")),
+            SW_INCORRECT_PARAMETERS,
+        )
+        self.assertEqual(applet.pin.retries_left, 3)
+
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"123456\xff\xff")), SW_OK
+        )
+        self.assertTrue(applet.pin_verified)
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x20, 0xFF, 0x80, b"\x00")),
+            SW_INCORRECT_PARAMETERS,
+        )
+        self.assertEqual(applet.handle(_c(0x00, 0x20, 0xFF, 0x80)), SW_OK)
+        self.assertFalse(applet.pin_verified)
+
+    def test_sign_key_agree_put_data_import_and_mgmt_touch_validation(self):
+        applet = PIVApplet()
+        applet.management_key_authenticated = True
+        applet.pin_verified = True
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x47, 0x00, 0x9A, b"\xac\x03\x80\x01\x11"))[-2:],
+            SW_OK,
+        )
+        digest = b"\x11" * 32
+        # Non-empty 82 and trailing unknown tag must fail.
+        self.assertEqual(
+            applet.handle(
+                _c(
+                    0x00,
+                    0x87,
+                    0x11,
+                    0x9A,
+                    tlv(0x7C, tlv(0x82, b"\x00") + tlv(0x81, digest)),
+                )
+            ),
+            SW_INCORRECT_PARAMETERS,
+        )
+        self.assertEqual(
+            applet.handle(
+                _c(
+                    0x00,
+                    0x87,
+                    0x11,
+                    0x9A,
+                    tlv(0x7C, tlv(0x82, b"") + tlv(0x81, digest)) + b"\x00",
+                )
+            ),
+            SW_INCORRECT_PARAMETERS,
+        )
+        # Trailing bytes in PUT DATA rejected.
+        self.assertEqual(
+            applet.handle(
+                _c(
+                    0x00,
+                    0xDB,
+                    0x3F,
+                    0xFF,
+                    tlv(0x5C, b"\x5f\xc1\x09") + tlv(0x53, b"ok") + b"\xff",
+                )
+            ),
+            SW_INCORRECT_PARAMETERS,
+        )
+        self.assertNotIn(b"\x5f\xc1\x09", applet.objects)
+
+        # IMPORT KEY rejects out-of-range policy values.
+        scalar = (
+            ec.generate_private_key(ec.SECP256R1())
+            .private_numbers()
+            .private_value.to_bytes(32, "big")
+        )
+        self.assertEqual(
+            applet.handle(
+                _c(0x00, 0xFE, 0x11, 0x9C, tlv(0x06, scalar) + tlv(0xAA, b"\x04"))
+            ),
+            SW_INCORRECT_PARAMETERS,
+        )
+
+        # Management touch policies P2=FE (always) and P2=FD (cached) are recorded in metadata.
+        new_key = bytes(range(24))
+        for p2, expected_policy in ((0xFE, 0x02), (0xFD, 0x03)):
+            self.assertEqual(
+                applet.handle(_c(0x00, 0xFF, 0xFF, p2, b"\x03\x9b\x18" + new_key)),
+                SW_OK,
+            )
+            meta = dict(decode_tlv(applet.handle(_c(0x00, 0xF7, 0x00, 0x9B))[:-2]))
+            self.assertEqual(meta[0x02], bytes([0x00, expected_policy]))
+
+
+class OpenPGPHardening(unittest.TestCase):
+    def test_change_reference_data_has_no_length_oracle_and_uses_exact_bytes(self):
+        applet = OpenPGPApplet()
+        # Non-zero P1 is rejected.
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x24, 0x01, 0x83, b"1234567887654321")),
+            b"\x6b\x00",
+        )
+        # Set a 10-byte PW3, then send an 8-byte wrong attempt: must burn a retry (63 C2),
+        # not leak old_len by returning 6A 80.
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x24, 0x00, 0x83, b"12345678" + b"0123456789")),
+            SW_OK,
+        )
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x24, 0x00, 0x83, b"wrongpin")),
+            b"\x63\xc2",
+        )
+
+        # Distinct invalid UTF-8 byte sequences are not aliased by lossy decoding.
+        applet2 = OpenPGPApplet()
+        self.assertEqual(
+            applet2.handle(
+                _c(0x00, 0x24, 0x00, 0x81, b"123456\x80\x80\x80\x80\x80\x80")
+            ),
+            SW_OK,
+        )
+        self.assertEqual(
+            applet2.handle(_c(0x00, 0x20, 0x00, 0x81, b"\x81" * 6)),
+            b"\x63\xc2",
+        )
+        self.assertEqual(
+            applet2.handle(_c(0x00, 0x20, 0x00, 0x81, b"\x80" * 6)),
+            SW_OK,
+        )
+
+    def test_status_words_do_validation_and_signature_counter(self):
+        applet = OpenPGPApplet()
+        self.assertEqual(applet.handle(_c(0x00, 0xCA, 0x99, 0x99)), b"\x6a\x82")
+        self.assertEqual(
+            applet.handle(_c(0x00, 0xDA, 0x99, 0x99, b"\x00")), b"\x6a\x82"
+        )
+        self.assertEqual(applet.handle(_c(0x00, 0x2A, 0x01, 0x02)), b"\x6b\x00")
+        self.assertEqual(
+            applet.handle(_c(0x00, 0xDA, 0x3F, 0xFF, b"\x00")), b"\x6b\x00"
+        )
+        self.assertEqual(
+            applet.handle(_c(0x00, 0xDB, 0x00, 0xD6, b"\x00\x00")), b"\x6b\x00"
+        )
+
+        applet.handle(_c(0x00, 0x20, 0x00, 0x83, b"12345678"))
+        # Invalid UIF mode / feature byte rejected.
+        self.assertEqual(
+            applet.handle(_c(0x00, 0xDA, 0x00, 0xD6, b"\x09\x20")),
+            SW_INCORRECT_PARAMETERS,
+        )
+        # Slot-mismatched algorithm attributes rejected.
+        ecdh = bytes([0x12]) + bytes.fromhex("2B060104019755010501")
+        eddsa = bytes([0x16]) + bytes.fromhex("2B06010401DA470F01")
+        self.assertEqual(
+            applet.handle(_c(0x00, 0xDA, 0x00, 0xC1, ecdh)),
+            SW_INCORRECT_PARAMETERS,
+        )
+        self.assertEqual(
+            applet.handle(_c(0x00, 0xDA, 0x00, 0xC2, eddsa)),
+            SW_INCORRECT_PARAMETERS,
+        )
+
+        # Signature counter increments after PSO: COMPUTE DIGITAL SIGNATURE.
+        applet.handle(_c(0x00, 0x47, 0x80, 0x00, b"\xb6\x00"))
+        applet.handle(_c(0x00, 0x20, 0x00, 0x81, b"123456"))
+        self.assertEqual(applet.handle(_c(0x00, 0x2A, 0x9E, 0x9A, b"msg"))[-2:], SW_OK)
+        sst = applet.handle(_c(0x00, 0xCA, 0x00, 0x7A))
+        [(_, outer)] = decode_tlv(sst[:-2])
+        [(_, counter)] = decode_tlv(outer)
+        self.assertEqual(counter, b"\x00\x00\x01")
 
 
 if __name__ == "__main__":
