@@ -389,3 +389,19 @@ class ControllingTerminal(Backed):
                 os.killpg(pid, signal.SIGKILL)
                 os.waitpid(pid, 0)
             os.close(master)
+
+    def test_encrypt_rejects_passphrase_exceeding_two_prompt_pty_buffer(self):
+        with self.assertRaisesRegex(vault.VaultError, "too long"):
+            self.vault.age(["age", "-p"], "x" * 2048, 2)
+
+    def test_early_age_exit_reports_age_stderr_rather_than_eio(self):
+        missing_parent = self.home.root / "no-such-dir" / "out.age"
+        plain = self.home.root / "plain"
+        plain.write_text("data")
+        with self.assertRaises(vault.VaultError) as raised:
+            self.vault.age(
+                ["age", "-p", "-o", str(missing_parent), str(plain)],
+                "x" * 1000,
+                2,
+            )
+        self.assertNotIn("Input/output error", str(raised.exception))

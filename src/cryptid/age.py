@@ -1,11 +1,13 @@
 """The age-encrypted-tarball backend: no root, and recovery is one pipeline."""
 
+import errno
 import getpass
 import os
 import pty
 import shutil
 import subprocess
 import tempfile
+import termios
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager
 from pathlib import Path
@@ -54,12 +56,15 @@ class AgeTarball(Vault):
         """Type into a private PTY; the archive travels on a separate descriptor."""
         validate_passphrase(passphrase)
         line = passphrase.encode() + b"\n"
-        if len(line) > 4096:
+        if len(line) * prompts > 4096:
             raise VaultError("the age vault passphrase is too long for its terminal")
         # Diagnostics have a separate anonymous file so they cannot block the data pipe.
         with tempfile.TemporaryFile() as errors:
             controlling, terminal = pty.openpty()
             try:
+                attrs = termios.tcgetattr(terminal)
+                attrs[3] &= ~termios.ECHO
+                termios.tcsetattr(terminal, termios.TCSANOW, attrs)
                 try:
                     process = subprocess.Popen(
                         argv,
@@ -74,12 +79,22 @@ class AgeTarball(Vault):
 
                 with process:
                     try:
-                        data = memoryview(line * prompts)
-                        while data:
-                            written = os.write(controlling, data)
-                            if not written:
-                                raise VaultError("age: could not write to the terminal")
-                            data = data[written:]
+                        try:
+                            data = memoryview(line * prompts)
+                            while data:
+                                written = os.write(controlling, data)
+                                if not written:
+                                    raise VaultError(
+                                        "age: could not write to the terminal"
+                                    )
+                                data = data[written:]
+                        except OSError as error:
+                            if error.errno != errno.EIO:
+                                raise
+                            process.wait()
+                            errors.seek(0)
+                            self.check("age", process.returncode, errors.read())
+                            raise VaultError(f"age: {error}") from error
                         yield process
                     except BaseException:
                         process.kill()

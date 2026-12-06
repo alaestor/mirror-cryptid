@@ -252,6 +252,10 @@ class Luks(Vault):
         if self.working.exists():
             self.publish(lambda destination: shutil.copyfile(self.working, destination))
             self.working.unlink()
+            try:
+                self.working.parent.rmdir()
+            except OSError:
+                pass
 
     def unmount_owned(self) -> None:
         source = self.mounted_source()
@@ -268,6 +272,11 @@ class Luks(Vault):
         source = self.mounted_source()
         mounted = source is not None and self.is_mapper_source(source)
         current = self.generation
+        warnings: tuple[str, ...] = ()
+        if source is not None and not mounted:
+            warnings = (
+                f"private mountpoint {self.home.private} is occupied by foreign source '{source}'",
+            )
 
         return Status(
             provider=self.provider,
@@ -276,6 +285,7 @@ class Luks(Vault):
             private=self.home.private if mounted else None,
             attached=self.device.exists(),
             pending=self.working if self.working.exists() else None,
+            warnings=warnings,
         )
 
     def is_mounted(self) -> bool:
@@ -363,7 +373,7 @@ class Luks(Vault):
                         "cryptsetup asks for the passphrase. Existing working data or a "
                         "mapper collision stops it before replacement. On failure, preserve "
                         "the working image and inspect attachment state before retrying. "
-                        "Native requirements: cryptsetup, util-linux, coreutils, and awk. "
+                        "Native requirements: cryptsetup, util-linux, coreutils, diffutils (cmp), and awk. "
                         "Run as the home owner (use root for a root-owned home); "
                         "a non-root invocation also needs sudo."
                     ),

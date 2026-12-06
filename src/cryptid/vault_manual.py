@@ -147,6 +147,10 @@ if [ -e "/dev/mapper/$mapper" ]; then
     fi
 fi
 if mountpoint -q "$private"; then
+    if [ ! -e "/dev/mapper/$mapper" ]; then
+        printf '%s\\n' "Vault mount mismatch: $private is mounted, but /dev/mapper/$mapper does not exist" >&2
+        exit 1
+    fi
     mounted=$(findmnt -rn -M "$private" -o MAJ:MIN)
     expected=$(lsblk -dnr -o MAJ:MIN "/dev/mapper/$mapper")
     if [ -z "$mounted" ] || [ "$mounted" != "$expected" ]; then

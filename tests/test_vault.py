@@ -370,11 +370,27 @@ class Lifecycle(Backed):
             owned_mount + f"tmpfs {self.home.private} tmpfs rw 0 0\n"
         )
 
-        self.assertFalse(self.vault.status().is_open)
+        status = self.vault.status()
+        self.assertFalse(status.is_open)
+        self.assertTrue(any("foreign source" in warning for warning in status.warnings))
         with self.assertRaisesRegex(vault.VaultError, "private mount"):
             self.vault.close()
         self.assertFalse(any("umount" in argv for argv, _ in self.machine.calls))
         self.assertTrue(self.vault.device.exists())
+
+    def test_close_removes_empty_working_directory(self):
+        self.existing_container()
+        self.vault.open("pass")
+        self.vault.close()
+        self.assertFalse(self.vault.working.parent.exists())
+
+    def test_missing_container_file_raises_vault_error_on_lineage_check(self):
+        self.existing_container()
+        self.vault.open("pass")
+        vault.record_lineage(self.home, self.vault)
+        self.vault.container.unlink()
+        with self.assertRaisesRegex(vault.VaultError, "cannot read vault container"):
+            vault.validate_lineage(self.home, self.vault)
 
     def test_init_creates_a_container_and_leaves_it_closed(self):
         self.vault.init("hunter2")

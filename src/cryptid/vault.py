@@ -59,9 +59,12 @@ def lineage_path(home: Home) -> Path:
 
 def digest(path: Path) -> str:
     hashed = hashlib.sha256()
-    with path.open("rb") as source:
-        for block in iter(lambda: source.read(1024 * 1024), b""):
-            hashed.update(block)
+    try:
+        with path.open("rb") as source:
+            for block in iter(lambda: source.read(1024 * 1024), b""):
+                hashed.update(block)
+    except OSError as error:
+        raise VaultError(f"cannot read vault container {path}: {error}") from error
     return hashed.hexdigest()
 
 
