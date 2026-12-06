@@ -879,12 +879,6 @@ def materialization_apply(request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def export(request: dict[str, Any]) -> dict[str, Any]:
-    """Neither target kind has public material to emit; a device secret is PIN-like."""
-    kind = request["target"]["kind"]
-    raise Refused(f"a {kind} target has no public material to export")
-
-
 def _pending_recovery_step(device: str, applet: str, box: Path) -> Step:
     pending_dir = box / pending.DIRECTORY
     return Step(
@@ -1085,7 +1079,6 @@ VERBS = {
     "plan": _dispatch_plan,
     "apply": _dispatch_apply,
     "probe": probe,
-    "export": export,
     "recover": recover,
     "proof": proof,
     "proof-plan": lambda _request: {"requires": []},

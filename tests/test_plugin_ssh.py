@@ -1026,22 +1026,6 @@ class Judgment(Plugin):
 
 
 @unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
-class Export(Plugin):
-    def test_emits_the_public_line(self):
-        self.open_vault()
-        self.run_verb("apply")
-
-        answer = self.run_verb("export")
-
-        self.assertTrue(answer["line"].startswith("ssh-ed25519 "))
-        self.assertTrue(answer["path"].endswith("key.pub"))
-
-    def test_refuses_when_there_is_nothing_to_export(self):
-        with self.assertRaises(plugin_ssh.errors.Refused):
-            self.run_verb("export")
-
-
-@unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
 class Proof(Plugin):
     def test_a_successful_proof_on_freshly_minted_material(self):
         self.open_vault()
@@ -1845,9 +1829,13 @@ class LandingProbe(Landing):
             observed = ask("probe")
             self.assertTrue(observed["facts"]["exists"])
             self.assertFalse(any(f["level"] == "problem" for f in observed["findings"]))
-            exported = ask("export")
-            self.assertEqual(exported["line"], line)
-            self.assertIn(exported["path"], ask("recover")["steps"][0]["body"])
+            public_gen = generations.current(
+                self.home.artifact("public", "ssh", LANDING_NAME)
+            )
+            self.assertEqual((public_gen.path / "key.pub").read_text().strip(), line)
+            self.assertIn(
+                str(public_gen.path / "key.pub"), ask("recover")["steps"][0]["body"]
+            )
 
     def test_nothing_landed_reports_exists_false_and_ok(self):
         probed = plugin_ssh.landing.landing_probe(self.request("probe"))

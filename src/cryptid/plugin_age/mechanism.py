@@ -1,6 +1,5 @@
 """`age-encrypt`: sealing arbitrary private material to an age recipient or group."""
 
-import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -426,51 +425,6 @@ def mechanism_proof(request: dict[str, Any]) -> dict[str, Any]:
         return {"result": "proved", "reason": f"{reason}, opened with '{opened_with}'"}
 
     return {"result": "failed", "reason": reason}
-
-
-def mechanism_export(request: dict[str, Any]) -> dict[str, Any]:
-    """The recipient set's declared name and the sealed material's own fingerprint.
-
-    The fingerprint identifies *which* material is behind the seal without handing the
-    material itself back out -- `material` is always `secret`-class, so this needs the
-    vault open the same way `_current_file` always does for one.
-    """
-    target = request["target"]
-    attributes = target["attributes"]
-    config = attributes["config"]
-    schema = request["schema"]
-    home = Home(Path(request["home"]["root"]))
-
-    material_file, material_generation = _current_file(home, schema, config["material"])
-    sealed_box = _prospective(home, schema, target["name"])
-    current = generations.current(sealed_box)
-    if current is None or not (current.path / SEALED).is_file():
-        raise Refused(
-            f"'{target['name']}' has not been sealed yet; there is nothing to export"
-        )
-
-    wanted = _current_inputs(home, schema, config)
-    if wanted is None or _recorded(current) != wanted:
-        raise Refused(
-            f"'{target['name']}' does not seal the current inputs; apply it before exporting"
-        )
-
-    with material_file.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-
-    return {
-        "requires": [],
-        "actions": [
-            {
-                "kind": "derived",
-                "summary": f"exported the recipient set and {config['material']}'s fingerprint",
-            }
-        ],
-        "recipients": config["recipients"],
-        "material": config["material"],
-        "generation": material_generation,
-        "fingerprint": digest,
-    }
 
 
 def mechanism_recover(request: dict[str, Any]) -> dict[str, Any]:

@@ -1070,10 +1070,6 @@ class DeviceSecretVerbs(unittest.TestCase):
 
         self.assertEqual(answer["findings"][0]["level"], "problem")
 
-    def test_export_is_refused_a_device_secret_has_no_public_half(self):
-        with self.assertRaises(Refused):
-            verbs.export(self.request())
-
     def test_recover_says_nothing_provisioned_yet(self):
         self.home.private.mkdir(exist_ok=True)
         answer = verbs.recover(self.request())
@@ -1242,10 +1238,6 @@ class MaterializationVerbs(unittest.TestCase):
             answer["findings"][0]["name"], "yubikey-materialization-missing"
         )
 
-    def test_export_is_refused_the_file_is_entirely_secret(self):
-        with self.assertRaises(Refused):
-            verbs.export(self.request())
-
     def test_recover_says_nothing_materialized_yet(self):
         self.home.private.mkdir(exist_ok=True)
         answer = verbs.recover(self.request())
@@ -1270,7 +1262,7 @@ class MaterializationVerbs(unittest.TestCase):
 
 
 class DescribeAndProof(unittest.TestCase):
-    def test_describe_names_probe_export_recover_in_the_dispatch_table(self):
+    def test_describe_names_probe_and_recover_in_the_dispatch_table(self):
         self.assertEqual(
             set(verbs.VERBS),
             {
@@ -1278,7 +1270,6 @@ class DescribeAndProof(unittest.TestCase):
                 "plan",
                 "apply",
                 "probe",
-                "export",
                 "recover",
                 "proof",
                 "proof-plan",

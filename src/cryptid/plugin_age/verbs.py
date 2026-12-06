@@ -1,13 +1,13 @@
-"""The verbs core dispatches by name: `describe`, `plan`, `apply`, `probe`, `export`,
-`recover`, `proof`. Everything above this module is plumbing; this is the plugin's actual
-contract surface."""
+"""The verbs core dispatches by name: `describe`, `plan`, `apply`, `probe`,
+`recover`, `proof`, `proof-plan`, `recipe`. Everything above this module is plumbing;
+this is the plugin's actual contract surface."""
 
 import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import _plugin_io, artifact, generations, plugins
-from ..home import Home, payload_filename
+from .. import artifact, generations, plugins
+from ..home import Home
 from ..manual import Command, Step, card_credential_recovery, generation_listing
 from . import group, landing, mechanism, mint, roundtrip, scope, tool
 from .constants import (
@@ -65,7 +65,6 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
                 {"touch": True},
             ],
             "probe": [{"card-present": True}],
-            "export": ["vault-unlocked"],
         },
         "applet": APPLET,
     }
@@ -484,70 +483,6 @@ def algorithm_agrees(
     ]
 
 
-def export(request: dict[str, Any]) -> dict[str, Any]:
-    """Emit the public recipient (or materialized group file). Derived and touchless."""
-    target = request["target"]
-    home = Home(Path(request["home"]["root"]))
-    name = target["name"]
-
-    match target["kind"]:
-        case "outputs":
-            return mechanism.mechanism_export(request)
-        case "groups":
-            attributes = target["attributes"]
-            output_name = payload_filename(attributes["output"])
-            box = home.artifact(attributes["class"], "age", name)
-            current = generations.current(box)
-            if current is None:
-                raise Refused(f"'{name}' has no generation to export")
-            payload = current.path / output_name
-            if not payload.is_file():
-                raise Refused(f"{current.name} holds no {output_name}")
-            return {
-                "requires": [],
-                "actions": [
-                    {
-                        "kind": "derived",
-                        "summary": f"exported {output_name} from {current.name}",
-                    }
-                ],
-                "generation": current.name,
-                "path": str(payload),
-                "recipient": payload.read_text(),
-            }
-        case "credentials" | "artifacts":
-            name = _plugin_io.credential_artifact_name(
-                request.get("schema", {}),
-                artifact.credential_name(name),
-                "public",
-                Refused,
-            )
-        case "landings":
-            pass
-        case _:
-            raise Refused(f"unsupported target kind '{target['kind']}'")
-
-    public = generations.current(scope.public_artifact(home, name))
-
-    if public is None:
-        raise Refused(f"'{target['name']}' has no public generation to export")
-
-    recipient = public.path / RECIPIENT
-
-    if not recipient.is_file():
-        raise Refused(f"{public.name} holds no {RECIPIENT}")
-
-    return {
-        "requires": [],
-        "actions": [
-            {"kind": "derived", "summary": f"exported {RECIPIENT} from {public.name}"}
-        ],
-        "generation": public.name,
-        "path": str(recipient),
-        "recipient": recipient.read_text(),
-    }
-
-
 def recover(request: dict[str, Any]) -> dict[str, Any]:
     """How to use this key with cryptid gone: where it is, and what `age` does."""
     target = request["target"]
@@ -653,7 +588,6 @@ VERBS = {
     "plan": plan,
     "apply": apply,
     "probe": probe,
-    "export": export,
     "recover": recover,
     "proof": proof,
     "proof-plan": proof_plan,

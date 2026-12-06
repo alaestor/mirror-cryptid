@@ -326,40 +326,6 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def group_export(request: dict[str, Any]) -> dict[str, Any]:
-    """Emit the merged group keyring."""
-    target = request["target"]
-    attributes = target["attributes"]
-    home = outputs.home_of(request)
-    output_name = payload_filename(attributes["output"])
-
-    if attributes["class"] == "secret" and not home.vault_is_open:
-        raise Refused(
-            f"the vault is closed; cannot export secret group '{target['name']}'"
-        )
-
-    current = generations.current(group_box(home, target))
-    if current is None:
-        raise Refused(f"'{target['name']}' has no generation to export")
-
-    payload = current.path / output_name
-    if not payload.is_file():
-        raise Refused(f"{current.name} holds no {output_name}")
-
-    return {
-        "requires": [],
-        "actions": [
-            {
-                "kind": "derived",
-                "summary": f"exported {output_name} from {current.name}",
-            }
-        ],
-        "generation": current.name,
-        "path": str(payload),
-        "certificate": payload.read_text(),
-    }
-
-
 def group_recover(request: dict[str, Any]) -> dict[str, Any]:
     """How to use this group's file with cryptid gone: what it is, and how to read it."""
     target = request["target"]

@@ -66,11 +66,9 @@ def dependencies(target: Target, manifest: Manifest, home: Home) -> set[str]:
         producers = set().union(*(_producer(source, manifest) for source in sources))
         return (producers - {target.name}) | device_secrets | {attributes["credential"]}
     if target.kind in ("credentials", "artifacts"):
-        inputs = attributes.get("inputs")
-        if inputs is not None:
-            return set().union(*(_producer(name, manifest) for name in inputs))
-        certified_by = (attributes.get("config") or {}).get("certifiedBy")
-        return _producer(certified_by, manifest) if certified_by else set()
+        return set().union(
+            *(_producer(name, manifest) for name in attributes.get("inputs", []))
+        )
     if target.kind == "outputs":
         return set().union(
             *(_producer(name, manifest) for name in attributes.get("inputs", []))

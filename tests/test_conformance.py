@@ -242,23 +242,6 @@ class Run(Plugged):
         self.assertEqual(failure.status, conformance.Status.NONCONFORMANT)
         self.assertIn("round trip did not match", failure.detail)
 
-    def test_empty_export_is_nonconformant(self):
-        self.answers(proof="proved")
-        original = plugins.call
-
-        def exchange(verb, *args):
-            return {} if verb == "export" else original(verb, *args)
-
-        with patch.object(plugins, "call", side_effect=exchange):
-            report = self.run_report()
-        self.assertEqual(report.verdict, conformance.Status.NONCONFORMANT)
-        self.assertTrue(
-            any(
-                check.detail == "export answered an empty object"
-                for check in report.checks
-            )
-        )
-
     def test_gibberish_is_nonconformant_not_a_crash(self):
         self.answers(proof="proved", gibberish="probe")
 

@@ -1,22 +1,21 @@
-"""The verbs core dispatches by name: `describe`, `plan`, `apply`, `probe`, `export`,
-`recover`, `proof`. Everything above this module is plumbing; this is the plugin's actual
-contract surface."""
+"""The verbs core dispatches by name: `describe`, `plan`, `apply`, `probe`,
+`recover`, `proof`, `proof-plan`, `recipe`. Everything above this module is plumbing;
+this is the plugin's actual contract surface."""
 
 import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import _plugin_io, artifact, generations, plugins
-from ..home import Home, payload_filename
+from .. import artifact, generations, plugins
+from ..home import Home
 from ..manual import Command, Step, card_credential_recovery, generation_listing
-from . import group, landing, mint, piv, scope, sign, tool
+from . import group, landing, mint, scope, sign, tool
 from .constants import (
     APPLET,
     APPLETS_BY_RECIPE,
     EXPOSURE,
     HARDWARE,
     KEYGEN_FLAGS,
-    LANDING_RECORD,
     OPERATIONS,
     PRIVATE,
     PUBLIC,
@@ -435,70 +434,6 @@ def algorithm_agrees(
     ]
 
 
-def export(request: dict[str, Any]) -> dict[str, Any]:
-    """Emit the public material for a credential, landing, or group."""
-    target = request["target"]
-    home = Home(Path(request["home"]["root"]))
-    kind = target["kind"]
-
-    if kind == "groups":
-        attributes = target["attributes"]
-        output_name = payload_filename(attributes["output"])
-        if attributes["class"] != "public":
-            raise Refused(
-                f"'{target['name']}' is secret-class and has no public export"
-            )
-        box = home.prospective("public", "ssh", target["name"])
-        current = generations.current(box)
-        if current is None:
-            raise Refused(f"'{target['name']}' has no public generation to export")
-        stored = current.path / output_name
-        if not stored.is_file():
-            raise Refused(f"{current.name} holds no {output_name}")
-        return {
-            "requires": [],
-            "actions": [
-                {
-                    "kind": "derived",
-                    "summary": f"exported {output_name} from {current.name}",
-                }
-            ],
-            "generation": current.name,
-            "path": str(stored),
-            "line": stored.read_text().strip(),
-        }
-
-    name = target["name"]
-    if kind in ("credentials", "artifacts"):
-        name = _plugin_io.credential_artifact_name(
-            request.get("schema", {}), name, "public", Refused
-        )
-    public = generations.current(scope.public_artifact(home, name))
-
-    if public is None:
-        raise Refused(f"'{target['name']}' has no public generation to export")
-
-    filename = (
-        LANDING_RECORD
-        if kind == "landings" and target["attributes"].get("recipe") == piv.RECIPE
-        else PUBLIC
-    )
-    stored = public.path / filename
-
-    if not stored.is_file():
-        raise Refused(f"{public.name} holds no {filename}")
-
-    return {
-        "requires": [],
-        "actions": [
-            {"kind": "derived", "summary": f"exported {filename} from {public.name}"}
-        ],
-        "generation": public.name,
-        "path": str(stored),
-        "line": stored.read_text().strip(),
-    }
-
-
 def recover(request: dict[str, Any]) -> dict[str, Any]:
     """How to use this key with cryptid gone: where it is, and what `ssh-keygen` does."""
     target = request["target"]
@@ -598,7 +533,6 @@ VERBS = {
     "plan": plan,
     "apply": apply,
     "probe": probe,
-    "export": export,
     "recover": recover,
     "proof": proof,
     "proof-plan": proof_plan,

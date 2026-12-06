@@ -16,7 +16,6 @@ this file runnable outside that check and is a narrow handwritten fixture, not f
 
 import base64
 import copy
-import hashlib
 import json
 import io
 import os
@@ -588,42 +587,6 @@ class Judgment(Plugin):
         self.assertIn("could not confirm", self.messages(findings))
 
 
-@unittest.skipUnless(have_age(), "age is not on PATH")
-class Export(Plugin):
-    def setUp(self):
-        super().setUp()
-        self.open_vault()
-
-    def test_emits_the_public_recipient(self):
-        self.run_verb("apply")
-        exported = self.run_verb("export")
-
-        self.assertEqual(exported["actions"][0]["kind"], "derived")
-        self.assertTrue(exported["recipient"].strip().startswith("age1"))
-        self.assertNotIn("AGE-SECRET-KEY", exported["recipient"])
-
-    def test_refuses_when_there_is_nothing_to_export(self):
-        with self.assertRaises(plugin_age.errors.Refused):
-            self.run_verb("export")
-
-    def test_exports_a_public_group_and_gates_a_secret_group(self):
-        self.schema = group_schema()
-        self.manifest = manifest.Manifest(self.schema)
-        for member in GROUP_MEMBERS:
-            self.run_verb("apply", member)
-        self.run_verb("apply", "recipients")
-
-        shutil.rmtree(self.home.private)
-        exported = self.run_verb("export", "recipients")
-        self.assertEqual(exported["actions"][0]["kind"], "derived")
-        self.assertIn(f"# {GROUP_MEMBERS[0]}", exported["recipient"])
-
-        self.schema["groups"]["recipients"]["class"] = "secret"
-        self.manifest = manifest.Manifest(self.schema)
-        with self.assertRaisesRegex(HomeRefused, "vault is not open"):
-            self.run_verb("export", "recipients")
-
-
 class Proof(Plugin):
     def test_a_group_target_answers_failed_before_materialization(self):
         # `proof` is mandatory and a group's joint proof is applicable for
@@ -833,7 +796,7 @@ class Group(Plugin):
 
         self.schema["groups"]["recipients"]["output"] = "../escape.txt"
         self.manifest = manifest.Manifest(self.schema)
-        for verb in ("plan", "apply", "probe", "proof", "recover", "recipe", "export"):
+        for verb in ("plan", "apply", "probe", "proof", "recover", "recipe"):
             with self.subTest(verb=verb), self.assertRaises(HomeRefused):
                 self.run_verb(verb, "recipients")
 
@@ -1412,26 +1375,6 @@ class Mechanism(Plugin):
 
         self.assertEqual(answered["result"], "failed")
         self.assertIn("no age credential", answered["reason"])
-
-    def test_export_fingerprints_the_material_and_needs_the_vault(self):
-        with self.assertRaisesRegex(Refused, "not been sealed"):
-            self.run_verb("export", "sealed")
-
-        self.run_verb("apply", "sealed")
-        exported = self.run_verb("export", "sealed")
-
-        self.assertEqual(exported["material"], "alice/primary.private")
-        self.assertEqual(exported["recipients"], "recipients")
-        self.assertEqual(
-            exported["fingerprint"],
-            hashlib.sha256(self.material_bytes()).hexdigest(),
-        )
-
-        (self.sealed().path / plugin_age.constants.INPUTS).write_text(
-            json.dumps({"material": "stale", "recipients": "stale"})
-        )
-        with self.assertRaisesRegex(Refused, "does not seal the current inputs"):
-            self.run_verb("export", "sealed")
 
     def test_closed_vault_probe_handles_secret_and_public_sealed_outputs(self):
         self.run_verb("apply", "sealed")
@@ -2469,9 +2412,16 @@ class Landing(unittest.TestCase):
             self.assertTrue(observed["facts"]["exists"])
             self.assertEqual(observed["observed"]["algorithm"], "p256")
             self.assertFalse(any(f["level"] == "problem" for f in observed["findings"]))
-            exported = ask("export")
-            self.assertEqual(exported["recipient"].strip(), recipient)
-            self.assertIn(exported["path"], ask("recover")["steps"][0]["body"])
+            public_gen = generations.current(
+                self.home.artifact("public", "age", LANDING_NAME)
+            )
+            self.assertEqual(
+                (public_gen.path / "recipient.txt").read_text().strip(), recipient
+            )
+            self.assertIn(
+                str(public_gen.path / "recipient.txt"),
+                ask("recover")["steps"][0]["body"],
+            )
 
     def test_landing_plan_deduplicates_pin_and_budgets_two_touches_for_always(self):
         self.home.private.mkdir(exist_ok=True)

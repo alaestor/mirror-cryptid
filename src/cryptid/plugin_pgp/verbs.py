@@ -1,4 +1,4 @@
-"""The verbs core dispatches by name: `describe`, `plan`, `apply`, `probe`, `export`,
+"""The verbs core dispatches by name: `describe`, `plan`, `apply`, `probe`,
 `recover`, `proof`, `proof-plan`, `recipe`."""
 
 from datetime import UTC, datetime
@@ -32,7 +32,6 @@ __all__ = [
     "describe",
     "expires",
     "expiry_is_not_imminent",
-    "export",
     "facts",
     "now",
     "plan",
@@ -173,17 +172,6 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
             return credential.probe_credential(request, now_fn=now)
 
 
-def export(request: dict[str, Any]) -> dict[str, Any]:
-    """Emit the public certificate, merged keyring, or mechanism export."""
-    match request["target"]["kind"]:
-        case "groups":
-            return group.group_export(request)
-        case "outputs":
-            return mechanism.mechanism_export(request)
-        case _:
-            return credential.export_credential(request)
-
-
 def recover(request: dict[str, Any]) -> dict[str, Any]:
     """How to use declared OpenPGP material with cryptid gone."""
     match request["target"]["kind"]:
@@ -203,7 +191,6 @@ VERBS = {
     "plan": plan,
     "apply": apply,
     "probe": probe,
-    "export": export,
     "recover": recover,
     "proof": proof,
     "proof-plan": proof_plan,

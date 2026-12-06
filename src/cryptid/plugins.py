@@ -18,13 +18,12 @@ from .manual import Command, Step
 
 EXECUTABLE = "cryptid-plugin-{type}"
 
-# What core may ask of a plugin. `probe` is mandatory, since `verify` depends on it; so is
+# What core may ask of a plugin. `describe` and `probe` are mandatory (`verify` depends on `probe`).
 VERBS = (
     "describe",
     "plan",
     "apply",
     "probe",
-    "export",
     "recover",
     "proof-plan",
     "proof",

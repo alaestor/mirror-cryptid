@@ -1177,25 +1177,6 @@ class Judgment(Plugin):
         self.assertIn("expired on", self.messages(findings))
 
 
-@unittest.skipUnless(have_sq(), "sq is not on PATH")
-class Export(Plugin):
-    def setUp(self):
-        super().setUp()
-        self.open_vault()
-
-    def test_emits_the_public_certificate(self):
-        self.run_verb("apply")
-        exported = self.run_verb("export")
-
-        self.assertEqual(exported["actions"][0]["kind"], "derived")
-        self.assertIn("BEGIN PGP PUBLIC KEY BLOCK", exported["certificate"])
-        self.assertNotIn("PRIVATE KEY", exported["certificate"])
-
-    def test_refuses_when_there_is_nothing_to_export(self):
-        with self.assertRaises(plugin_pgp.errors.Refused):
-            self.run_verb("export")
-
-
 class Proof(Plugin):
     """PGP answers `not-applicable` for a lone credential or a group -- a
     landing is the one shape with a real joint operation, and gets a real answer instead
@@ -1632,13 +1613,6 @@ class Mechanism(Plugin):
         )
         self.assertEqual(self.run_verb("proof", "revoked")["result"], "failed")
 
-    def test_export_names_material_and_its_fingerprint(self):
-        self.run_verb("apply", "revoked")
-        exported = self.run_verb("export", "revoked")
-
-        self.assertEqual(exported["material"], "alice/primary.private")
-        self.assertIsNotNone(exported["fingerprint"])
-
     def test_recover_describes_the_certificate_without_naming_cryptid(self):
         self.run_verb("apply", "revoked")
         steps = self.run_verb("recover", "revoked")["steps"]
@@ -1833,9 +1807,12 @@ class Certify(Plugin):
             observed = self.run_verb("probe", selector)
             self.assertTrue(observed["facts"]["exists"])
             self.assertFalse(any(f["level"] == "problem" for f in observed["findings"]))
-            exported = self.run_verb("export", selector)
+            public_gen = generations.current(
+                self.home.artifact("public", "pgp", producer)
+            )
             self.assertIn(
-                exported["path"], self.run_verb("recover", selector)["steps"][0]["body"]
+                str(public_gen.path / "cert.pgp"),
+                self.run_verb("recover", selector)["steps"][0]["body"],
             )
 
             self.run_verb("apply", "agent-certified")
@@ -1926,17 +1903,6 @@ class Certify(Plugin):
             self.run_verb("apply", "agent-certified")
 
         self.assertIn("self-signature", str(refusal.exception))
-
-    def test_export_emits_the_certification_itself(self):
-        # Unlike a revocation, this artifact exists to be published: a delegation nobody
-        # can read is a delegation nobody can verify.
-        self.run_verb("apply", "agent-certified")
-        exported = self.run_verb("export", "agent-certified")
-
-        self.assertEqual(exported["material"], DELEGATE)
-        self.assertEqual(exported["certifier"], CERTIFIER)
-        self.assertIn("BEGIN PGP PUBLIC KEY BLOCK", exported["certificate"])
-        self.assertNotIn("PRIVATE KEY", exported["certificate"])
 
     def test_recover_describes_the_certification_without_naming_cryptid(self):
         self.run_verb("apply", "agent-certified")

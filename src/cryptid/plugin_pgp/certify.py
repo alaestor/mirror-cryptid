@@ -427,38 +427,6 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
     return {"result": "failed", "reason": reason}
 
 
-def export(request: dict[str, Any]) -> dict[str, Any]:
-    """Emit the certification itself."""
-    target = request["target"]
-    config = target["attributes"]["config"]
-    home = outputs.home_of(request)
-
-    current = generations.current(outputs.box(home, target))
-
-    if current is None or not (current.path / CERTIFICATION).is_file():
-        raise Refused(f"'{target['name']}' has no certification to export")
-
-    certification = current.path / CERTIFICATION
-
-    return {
-        "requires": [],
-        "actions": [
-            {
-                "kind": "derived",
-                "summary": (
-                    f"exported {CERTIFICATION} from {current.name}, certifying "
-                    f"'{config['material']}' under '{config['certifier']}'"
-                ),
-            }
-        ],
-        "material": config["material"],
-        "certifier": config["certifier"],
-        "generation": current.name,
-        "path": str(certification),
-        "certificate": certification.read_text(),
-    }
-
-
 def recover(request: dict[str, Any]) -> dict[str, Any]:
     """How to use and verify this certification with cryptid gone."""
     target = request["target"]

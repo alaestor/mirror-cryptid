@@ -352,35 +352,6 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
     return {"result": "failed", "reason": reason}
 
 
-def export(request: dict[str, Any]) -> dict[str, Any]:
-    """The credential's declared name and its certificate's own fingerprint -- never the
-    revocation certificate's bytes."""
-    target = request["target"]
-    config = target["attributes"]["config"]
-    home = outputs.home_of(request)
-
-    current = generations.current(outputs.box(home, target))
-    if current is None or not (current.path / REVOCATION).is_file():
-        raise Refused(f"'{target['name']}' has no revocation certificate to export")
-
-    certificate = outputs.current_certificate(
-        home, config["material"], "there is nothing to compare against"
-    )
-    material = outputs.inspect(certificate)
-
-    return {
-        "requires": [],
-        "actions": [
-            {
-                "kind": "derived",
-                "summary": f"exported '{config['material']}'s declared name and fingerprint",
-            }
-        ],
-        "material": config["material"],
-        "fingerprint": material.get("fingerprint"),
-    }
-
-
 def recover(request: dict[str, Any]) -> dict[str, Any]:
     """How to use this revocation certificate with cryptid gone."""
     target = request["target"]

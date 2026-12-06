@@ -6,7 +6,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from .. import _plugin_io, artifact, generations
+from .. import artifact, generations
 from ..home import Home
 from ..manual import Command, Step, card_credential_recovery, generation_listing
 from . import mint, outputs, scope, tool
@@ -489,36 +489,6 @@ def expires(reported: str | None) -> str | None:
         raise Refused(f"`sq` reported an expiry this plugin cannot read: {reported!r}")
 
     return match.group(1).replace(" ", "T") + "Z"
-
-
-def export_credential(request: dict[str, Any]) -> dict[str, Any]:
-    """Emit the public certificate."""
-    target = request["target"]
-    home = outputs.home_of(request)
-    name = target["name"]
-    if target["kind"] in ("credentials", "artifacts"):
-        name = _plugin_io.credential_artifact_name(
-            request.get("schema", {}), name, "public", Refused
-        )
-    public = generations.current(scope.public_artifact(home, name))
-
-    if public is None:
-        raise Refused(f"'{target['name']}' has no public generation to export")
-
-    certificate = public.path / CERT
-
-    if not certificate.is_file():
-        raise Refused(f"{public.name} holds no {CERT}")
-
-    return {
-        "requires": [],
-        "actions": [
-            {"kind": "derived", "summary": f"exported {CERT} from {public.name}"}
-        ],
-        "generation": public.name,
-        "path": str(certificate),
-        "certificate": certificate.read_text(),
-    }
 
 
 def recover_credential(request: dict[str, Any]) -> dict[str, Any]:

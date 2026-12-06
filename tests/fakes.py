@@ -50,7 +50,7 @@ if proof_requires is None:
 # the flat list every other verb's answer carries. Whatever this run is told to require,
 # the fake declares as the ceiling for every verb, so core's precheck against it never
 # trips over a fixture that never claimed otherwise.
-VERBS = ("describe", "plan", "apply", "probe", "export", "recover", "proof-plan", "proof")
+VERBS = ("describe", "plan", "apply", "probe", "recover", "proof-plan", "proof")
 operations = json.loads(os.environ.get("FAKE_OPERATIONS", "[]"))
 advertised_verbs = list(VERBS) + (["recipe"] if operations else [])
 

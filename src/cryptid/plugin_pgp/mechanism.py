@@ -51,9 +51,5 @@ def mechanism_proof(request: dict[str, Any]) -> dict[str, Any]:
     return _implementation(request["target"]).proof(request)
 
 
-def mechanism_export(request: dict[str, Any]) -> dict[str, Any]:
-    return _implementation(request["target"]).export(request)
-
-
 def mechanism_recover(request: dict[str, Any]) -> dict[str, Any]:
     return _implementation(request["target"]).recover(request)

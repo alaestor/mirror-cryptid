@@ -152,15 +152,6 @@ def _proof(
         )
 
 
-def _export(
-    answered: dict[str, Any],
-    _ceiling: tuple[plugins.Requirement, ...],
-    _vault_open: bool,
-) -> None:
-    if not answered:
-        raise Nonconformant("export answered an empty object")
-
-
 def _recover(
     answered: dict[str, Any],
     _ceiling: tuple[plugins.Requirement, ...],
@@ -205,7 +196,6 @@ SHAPE_CHECKS: dict[
     ),
     "probe": _probe,
     "proof": _proof,
-    "export": _export,
     "recover": _recover,
     "recipe": _recipe,
     plugins.CARD_PRESENT: _card_present,
@@ -224,11 +214,11 @@ def _scratch_home(root: Path, *, vault_open: bool) -> Home:
 
 SHUT_VAULT_OPINIONATED = frozenset({"plan", "probe"})
 
-# `probe` is deliberately not here: a vault-only target's shut-vault opinion is its own,
-DEPENDS_ON_APPLY = frozenset({"export", "recover", "proof"})
+# `probe` is deliberately omitted: a vault-only target's shut-vault opinion is checked separately.
+DEPENDS_ON_APPLY = frozenset({"recover", "proof"})
 
 READ_ONLY = frozenset(
-    {"plan", "probe", "export", "recover", "proof-plan", "recipe", plugins.CARD_PRESENT}
+    {"plan", "probe", "recover", "proof-plan", "recipe", plugins.CARD_PRESENT}
 )
 
 

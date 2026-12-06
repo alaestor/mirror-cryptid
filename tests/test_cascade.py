@@ -306,6 +306,7 @@ class Scheduling(unittest.TestCase):
                     "alice/primary": {"type": "pgp", "config": {}},
                     "alice/subkey": {
                         "type": "pgp",
+                        "inputs": ["alice/primary.private"],
                         "config": {"certifiedBy": "alice/primary.private"},
                     },
                 },
