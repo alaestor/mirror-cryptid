@@ -14,7 +14,10 @@ def home_of(request: dict) -> Home:
 
 def destination(request: dict, side: str, name: str | None = None) -> Path:
     target = request["target"]
-    box = home_of(request).prospective(side, target["type"], name or target["name"])
+    home = home_of(request)
+    box = home.prospective(side, target["type"], name or target["name"])
+    if side == "secret" and not home.vault_is_open:
+        return box / "NEXT_GENERATION"
     # A recipe never writes to an existing generation. mkdir below refuses collisions.
     return box / f"{generations.now()}@{generations.next_number(box)}"
 
@@ -35,17 +38,30 @@ def input_path(request: dict, name: str, filename: str) -> Path:
 
 def prepare(*directories: Path) -> Step:
     parents = tuple(dict.fromkeys(str(path.parent) for path in directories))
+    has_next = any(path.name == "NEXT_GENERATION" for path in directories)
+    mkdir_summary = (
+        "NEXT_GENERATION is a placeholder because the vault was closed when this recipe "
+        "was printed; replace it with <YYYYMMDDTHHMMSS>@<N> where <N> is one higher than "
+        "the highest existing generation number in that directory (or 1 if none exist)"
+        if has_next
+        else ""
+    )
     return Step(
         "Prepare fresh private directories",
         "Run this sequence in a shell with set -eu. Open the vault before writing "
         "below private/. GENERATION is an input placeholder: replace it with an "
-        "existing generation containing the named payload. Never reuse a destination. "
+        "existing generation containing the named payload. NEXT_GENERATION is a "
+        "destination placeholder emitted when the vault is closed: replace it with "
+        "<YYYYMMDDTHHMMSS>@<next-sequence-number> higher than any existing generation "
+        "in that directory (or @1 if none exist). Never reuse a destination. "
         "These commands reproduce payloads, not cryptid's publication metadata, "
         "operation records, or automatic proof gates. Keep all secret scratch in the vault.",
         (
             Command(("umask", "077")),
             Command(("mkdir", "-p", *parents)),
-            Command(("mkdir", "-m", "700", *(str(p) for p in directories))),
+            Command(
+                ("mkdir", "-m", "700", *(str(p) for p in directories)), mkdir_summary
+            ),
         ),
     )
 

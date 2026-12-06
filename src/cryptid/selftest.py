@@ -13,7 +13,6 @@ decides what is reachable.
 """
 
 import json
-import os
 import re
 import subprocess
 import tempfile
@@ -21,6 +20,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
+
+from . import fd_paths
 
 # The `oct` JSON output version cryptid's parsing is written against. `oct` negotiates
 OCT_OUTPUT_VERSION = "0.11.0"
@@ -423,18 +424,7 @@ def check_ssh_sign_verify(work: Path) -> str:
 
     allowed = f"{principal} {' '.join(line.split()[:2])}\n".encode()
 
-    fds = []
-    paths = []
-
-    try:
-        for blob in (allowed, signature):
-            read, write = os.pipe()
-            os.set_inheritable(read, True)
-            os.write(write, blob)
-            os.close(write)
-            fds.append(read)
-            paths.append(f"/dev/fd/{read}")
-
+    with fd_paths.paths(allowed, signature) as (paths, fds):
         verified = subprocess.run(
             [
                 "ssh-keygen",
@@ -451,15 +441,12 @@ def check_ssh_sign_verify(work: Path) -> str:
             ],
             input=MESSAGE,
             capture_output=True,
-            pass_fds=tuple(fds),
+            pass_fds=fds,
         )
-    finally:
-        for fd in fds:
-            os.close(fd)
 
     if verified.returncode != 0:
         raise Failed(
-            "`ssh-keygen -Y verify` rejected a good signature read from pipes: "
+            "`ssh-keygen -Y verify` rejected a good signature read from memory descriptors: "
             f"{verified.stderr.decode(errors='replace').strip()}"
         )
 
@@ -469,7 +456,7 @@ def check_ssh_sign_verify(work: Path) -> str:
 def check_oct_output_version(_: Path) -> str:
     offered = run(["oct", "output-versions"]).stdout.decode(errors="replace")
 
-    if OCT_OUTPUT_VERSION not in offered:
+    if OCT_OUTPUT_VERSION not in offered.split():
         raise Failed(
             f"`oct` no longer offers output version {OCT_OUTPUT_VERSION}: {offered.split()}"
         )

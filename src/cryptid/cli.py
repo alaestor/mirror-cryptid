@@ -39,10 +39,10 @@ FAILURES = (
 )
 
 
-# What `explain` explains when nobody says. The operation that brings a credential into
+# Default operation for `explain` when none is named.
 DEFAULT_OPERATION = "apply"
 
-# The verbs that read "everything declared" when given no target. Both are touchless.
+# Verbs that read every declared target when given no explicit target names.
 WHOLE_SCHEMA = ("verify", "proof")
 
 # The other vault verbs that rewrite `RECOVERY.md`. `close` needs a pre-close snapshot.
@@ -186,10 +186,10 @@ def parser() -> argparse.ArgumentParser:
     return cryptid
 
 
-def open_vault(home: Home) -> vault.Vault:
+def open_vault(home: Home, manifest: Manifest | None = None) -> vault.Vault:
     """The backend the schema names. Which one is a property of this deployment."""
-    manifest = Manifest.read(home)
-    return vault.backend(manifest.provider, home, retain=manifest.retain)
+    resolved = manifest if manifest is not None else Manifest.read(home)
+    return vault.backend(resolved.provider, home, retain=resolved.retain)
 
 
 def refresh(
@@ -198,11 +198,13 @@ def refresh(
     artifact_steps: list[Step] | None = None,
     *,
     keep_artifacts: bool = False,
+    manifest: Manifest | None = None,
 ) -> None:
     """Rewrite `RECOVERY.md`, because something that it describes has just changed."""
     try:
+        resolved = manifest if manifest is not None else Manifest.read(home)
         recovery.write(
-            Manifest.read(home),
+            resolved,
             home,
             container,
             artifact_steps,
@@ -215,7 +217,8 @@ def refresh(
 
 
 def run_vault(home: Home, verb: str, assume_yes: bool = False) -> int:
-    container = open_vault(home)
+    manifest = Manifest.read(home)
+    container = open_vault(home, manifest)
     match verb:
         case "status":
             status = container.status()
@@ -243,7 +246,7 @@ def run_vault(home: Home, verb: str, assume_yes: bool = False) -> int:
             if before.is_open:
                 vault.validate_lineage(home, container)
                 try:
-                    artifact_steps = recovery.steps(Manifest.read(home), home)
+                    artifact_steps = recovery.steps(manifest, home)
                 except (*FAILURES, OSError) as failure:
                     print(
                         f"cryptid: artifact recovery instructions could not be refreshed: {failure}",
@@ -257,6 +260,7 @@ def run_vault(home: Home, verb: str, assume_yes: bool = False) -> int:
                     container,
                     artifact_steps,
                     keep_artifacts=artifact_steps is None,
+                    manifest=manifest,
                 )
             print(after.describe())
         case "rekey":
@@ -284,7 +288,7 @@ def run_vault(home: Home, verb: str, assume_yes: bool = False) -> int:
             print(f"adopted {home.private}")
 
     if verb in REGENERATES:
-        refresh(home, container)
+        refresh(home, container, manifest=manifest)
 
     return 0
 
@@ -310,11 +314,14 @@ def report(
     manifest: Manifest,
     home: Home,
     commands: bool = False,
+    *,
+    threatened: dict[str, tuple[str, ...]] | None = None,
 ) -> None:
     """The derived/generative split, which is what plan output exists to surface, plus the
     destructive/not one layered over it — a reset is both, so it gets its own mark rather
     than a third value of `kind`."""
-    threatened = endangerment(answers, manifest, home)
+    if threatened is None:
+        threatened = endangerment(answers, manifest, home)
 
     for answer in answers:
         if answer.deferred:
@@ -418,19 +425,24 @@ def print_cascade(start: tuple[Target, ...], resolved: tuple[Target, ...]) -> No
         print(f"cascade -> {', '.join(added)}")
 
 
-def consequence(answers: list[plugins.Answer], manifest: Manifest, home: Home) -> str:
+def consequence(
+    answers: list[plugins.Answer],
+    manifest: Manifest,
+    home: Home,
+    *,
+    threatened: dict[str, tuple[str, ...]] | None = None,
+) -> str:
     """The sentence the operator is actually answering.
 
     The endangered names belong in the question, not only in the report scrolled above it:
     a wipe that costs three named credentials is a different proposition from one that
     costs nothing, and the report is where an operator looks *after* deciding.
     """
-    threatened = sorted(
-        {
-            name
-            for names in endangerment(answers, manifest, home).values()
-            for name in names
-        }
+    endangered_map = (
+        threatened if threatened is not None else endangerment(answers, manifest, home)
+    )
+    threatened_names = sorted(
+        {name for names in endangered_map.values() for name in names}
     )
 
     operations = [
@@ -439,8 +451,8 @@ def consequence(answers: list[plugins.Answer], manifest: Manifest, home: Home) -
         for action in answer.actions
         if action.kind == GENERATIVE or action.destructive
     ]
-    if threatened:
-        operations.append("this destroys " + ", ".join(threatened))
+    if threatened_names:
+        operations.append("this destroys " + ", ".join(threatened_names))
     return "confirm these operations:\n  " + "\n  ".join(operations)
 
 
@@ -486,7 +498,7 @@ def stopped(completed: list[str], uncertain: str, pending: list[str]) -> None:
 
 def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     manifest = Manifest.read(home)
-    container = open_vault(home)
+    container = open_vault(home, manifest)
     if home.vault_is_open:
         if not container.status().is_open:
             raise vault.VaultError(
@@ -500,7 +512,7 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     )
     print_cascade(start, resolved)
 
-    # `plan` first, always: it is the verb that cannot mutate, and its answer is where the
+    # `plan` first, always: it cannot mutate, and its answer establishes requirements.
     answers = planned(resolved, manifest, home)
     named = {target.name for target in start}
     for answer in answers:
@@ -519,7 +531,8 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     interaction.require_open(budget)
 
     completed: list[str] = []
-    report(answers, budget, manifest, home)
+    threatened = endangerment(answers, manifest, home)
+    report(answers, budget, manifest, home, threatened=threatened)
     answers = [answer for answer in answers if not answer.deferred]
 
     interaction.preflight(budget)
@@ -533,7 +546,7 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
     if (
         consequential
         and not assume_yes
-        and not confirmed(consequence(answers, manifest, home))
+        and not confirmed(consequence(answers, manifest, home, threatened=threatened))
     ):
         print("nothing was applied", file=sys.stderr)
         return 1
@@ -558,7 +571,7 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
                     manifest,
                     home,
                     prior_destructive=tuple(sorted(completed_destructive)),
-                    # This target's own declared requirements, never the invocation's whole
+                    # Deliver only this target's own declared requirements.
                     **interaction.for_target(answer.requires),
                 )
                 interaction.confirmed(answer.target)
@@ -569,7 +582,7 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
                     [entry.target.name for entry in answers[index + 1 :]],
                 )
                 try:
-                    refresh(home, container)
+                    refresh(home, container, manifest=manifest)
                 except Exception as error:
                     print(
                         f"recovery refresh also failed: {error}; original failure follows",
@@ -582,8 +595,8 @@ def run_apply(home: Home, targets: list[str], assume_yes: bool) -> int:
             for action in applied.actions:
                 print(f"{answer.target.name}: {action.summary}", flush=True)
 
-        # Inside the session, while the vault is still open: that is what lets the runbook
-        refresh(home, container)
+        # Refresh inside the session while the vault is still open.
+        refresh(home, container, manifest=manifest)
 
     return 0
 
@@ -670,7 +683,7 @@ def run_proof(home: Home, targets: list[str]) -> int:
             )
     budget = session.Budget.of(answers)
 
-    container = open_vault(home)
+    container = open_vault(home, manifest)
     was_open = home.vault_is_open
 
     with session.Session(
@@ -729,6 +742,16 @@ def main(argv: list[str] | None = None) -> int:
             case "vault":
                 if arguments.verb == "status":
                     return run_vault(home, arguments.verb)
+                if (
+                    arguments.verb == "init"
+                    and not home.root.exists()
+                    and not home.root.is_symlink()
+                ):
+                    home.root.mkdir(mode=0o700, parents=True, exist_ok=True)
+                    print(
+                        f"created cryptid home at {home.root}",
+                        file=sys.stderr,
+                    )
                 with home.mutate():
                     return run_vault(home, arguments.verb, arguments.yes)
             case "plan":

@@ -51,9 +51,12 @@ if proof_requires is None:
 # the fake declares as the ceiling for every verb, so core's precheck against it never
 # trips over a fixture that never claimed otherwise.
 VERBS = ("describe", "plan", "apply", "probe", "export", "recover", "proof-plan", "proof")
+operations = json.loads(os.environ.get("FAKE_OPERATIONS", "[]"))
+advertised_verbs = list(VERBS) + (["recipe"] if operations else [])
 
 print(json.dumps({
     "contract": json.loads(os.environ.get("FAKE_CONTRACT", "2")),
+    "verbs": advertised_verbs,
     "requires": (
         {verb: requires if verb != "proof-plan" else proof_requires for verb in VERBS} if verb == "describe" else
         proof_requires if verb == "proof-plan" else
@@ -62,7 +65,7 @@ print(json.dumps({
     "applet": os.environ.get("FAKE_APPLET"),
     "actions": [] if verb == "proof-plan" else json.loads(os.environ.get("FAKE_ACTIONS", "[]")),
     "steps": json.loads(os.environ.get("FAKE_STEPS", "[]")),
-    "operations": json.loads(os.environ.get("FAKE_OPERATIONS", "[]")),
+    "operations": operations,
     "result": os.environ.get("FAKE_PROOF_RESULT"),
     "reason": os.environ.get("FAKE_PROOF_REASON", ""),
     "observed": json.loads(os.environ.get("FAKE_OBSERVED", "{}")),

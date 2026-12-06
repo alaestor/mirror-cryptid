@@ -351,6 +351,32 @@ class Ceiling(Plugged):
 
         self.assertIn("beyond its own describe ceiling", str(failure.exception))
 
+    def test_touch_requirement_rejects_invalid_values_and_enforces_numeric_cap(self):
+        for bad in ({"touch": False}, {"touch": -1}, {"touch": "two"}):
+            with self.subTest(bad=bad), self.assertRaises(plugins.PluginError):
+                plugins.Requirement.parse(bad)
+
+        # Boolean capability permits positive estimated touch counts and reports total.
+        self.assertEqual(
+            plugins.validate_requires(
+                "plan",
+                (plugins.Requirement("touch", 2),),
+                (plugins.Requirement("touch", True),),
+                target_type="fake",
+                target_name="t",
+            ),
+            2,
+        )
+        # Explicit integer ceiling rejects exceeding counts.
+        with self.assertRaisesRegex(plugins.PluginError, "touch"):
+            plugins.validate_requires(
+                "plan",
+                (plugins.Requirement("touch", 3),),
+                (plugins.Requirement("touch", 1),),
+                target_type="fake",
+                target_name="t",
+            )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -141,7 +141,6 @@ class MetadataIntegrity(Verify):
 
         self.assertTrue(verify.failed(findings))
         self.assertIn("will not heal it", self.messages(findings))
-        self.assertNotIn(verify.Level.HEALED, self.levels(findings))
 
     def test_a_reported_problem_changes_nothing_on_disk(self):
         self.schema["credentials"][TARGET]["config"]["algorithm"] = "rsa4096"
@@ -625,6 +624,88 @@ class Layout(unittest.TestCase):
 
         with self.assertRaises(Refused):
             home.artifact("secret", "pgp", TARGET)
+
+    def test_plugin_findings_rejects_malformed_entries_as_plugin_error(self):
+        from cryptid import plugins
+
+        target = manifest.Target("t", "credentials", "pgp", {"type": "pgp"})
+        with self.assertRaises(plugins.PluginError):
+            verify.plugin_findings(
+                target, {"findings": [{"level": "bogus", "message": "x", "name": "n"}]}
+            )
+        with self.assertRaises(plugins.PluginError):
+            verify.plugin_findings(target, {"findings": [{"level": "ok"}]})
+
+    def test_rotation_overdue_warns_on_future_generation_timestamp(self):
+        import tempfile
+        from datetime import UTC, datetime, timedelta
+
+        from cryptid.home import Home
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.create()
+            box = home.artifact("public", "pgp", "alice/primary")
+            future = (datetime.now(UTC) + timedelta(days=5)).strftime(
+                generations.TIMESTAMP
+            )
+            with generations.stage(box, written=future) as staged:
+                (staged.path / "cert.asc").write_text("cert")
+            target = manifest.Target(
+                "alice/primary",
+                "credentials",
+                "pgp",
+                {"type": "pgp", "policy": {"rotationCadence": "1y"}},
+            )
+            findings = verify.rotation_overdue(target, home)
+            self.assertEqual(len(findings), 1)
+            self.assertEqual(findings[0].level, verify.Level.WARNING)
+            self.assertIn("in the future", findings[0].message)
+
+    def test_no_secret_outside_vault_checks_cross_type_output_secret_files(self):
+        import tempfile
+
+        from cryptid import plugins
+        from cryptid.home import Home
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.create()
+            box = home.artifact("public", "ssh", "sealed-ssh")
+            with generations.stage(box) as staged:
+                (staged.path / "key").write_text("LEAKED SSH KEY")
+            target = manifest.Target(
+                "sealed-ssh",
+                "outputs",
+                "ssh",
+                {"type": "ssh", "plugin": "age", "class": "public"},
+            )
+            with (
+                patch.object(
+                    plugins,
+                    "call",
+                    return_value={
+                        "requires": [],
+                        "facts": {"exists": True},
+                        "findings": [],
+                    },
+                ),
+                patch.object(
+                    plugins,
+                    "described",
+                    side_effect=lambda kind, _home: {
+                        "age": {"artifacts": {"secret": ["identity.txt"]}},
+                        "ssh": {"artifacts": {"secret": ["key"]}},
+                    }[kind],
+                ),
+            ):
+                findings = verify.check(target, manifest.Manifest({}), home)
+            self.assertTrue(
+                any(
+                    f.name == "secret-outside-vault" and f.level is verify.Level.PROBLEM
+                    for f in findings
+                )
+            )
 
 
 if __name__ == "__main__":

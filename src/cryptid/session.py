@@ -63,7 +63,11 @@ class Budget:
         for answer in answers:
             for requirement in answer.requires:
                 if requirement.kind == TOUCH:
-                    touches += int(requirement.value)
+                    if type(requirement.value) is not int or requirement.value < 0:
+                        raise plugins.PluginError(
+                            f"invalid touch requirement {requirement.value!r}: expected a non-negative integer"
+                        )
+                    touches += requirement.value
                     continue
 
                 # Two targets needing the same card is one card, not two.
@@ -76,9 +80,9 @@ class Budget:
     @property
     def touches(self) -> int:
         return sum(
-            int(requirement.value)
+            requirement.value
             for requirement in self.requirements
-            if requirement.kind == TOUCH
+            if requirement.kind == TOUCH and type(requirement.value) is int
         )
 
     @property
@@ -238,6 +242,11 @@ class Session:
                     )
                 deferred.append((requirement, f"{role} for {requirement.value}"))
                 continue
+
+            if not self.allow_producers:
+                raise Refused(
+                    f"{requirement.describe()}: replacement PIN producers are disabled in this session"
+                )
 
             producer = secret.get("pins", {}).get(role)
 

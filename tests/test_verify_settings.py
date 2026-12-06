@@ -56,11 +56,9 @@ class Leveled(unittest.TestCase):
         )
         self.assertEqual(findings, [])
 
-    def test_healed_is_levelled_like_any_other_finding(self):
-        # A repair that happened is something found, unlike a passing check.
-        # Use a synthetic diagnostic to exercise the generic HEALED level.
+    def test_info_is_levelled_like_any_other_finding(self):
         [result] = leveled(
-            [finding(Level.HEALED, "example-healed")], {"example-healed": "warn"}
+            [finding(Level.INFO, "example-info")], {"example-info": "warn"}
         )
         self.assertEqual(result.level, Level.WARNING)
 

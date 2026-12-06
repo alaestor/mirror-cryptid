@@ -14,14 +14,13 @@ from .manifest import Manifest, Target
 
 class Level(StrEnum):
     OK = "ok"
-    HEALED = "healed"
     DEBUG = "debug"
     INFO = "info"
     WARNING = "warning"
     PROBLEM = "problem"
 
 
-# The levels an operator can name. Never `ok`/`healed`: an override says how loudly a
+# The levels an operator can name. Never `ok`: an override says how loudly a
 # diagnostic speaks when it finds something, not what counts as having found it.
 DIAGNOSTIC_LEVELS = {
     "debug": Level.DEBUG,
@@ -169,10 +168,25 @@ def declared_exists(
 
 def plugin_findings(target: Target, answered: dict) -> list[Finding]:
     """A plugin's own opinions, carried over `probe`'s `findings`."""
-    return [
-        Finding(Level(entry["level"]), target.name, entry["message"], entry["name"])
-        for entry in answered.get("findings", [])
-    ]
+    raw = answered.get("findings", [])
+    if not isinstance(raw, list):
+        raise plugins.PluginError(f"probe {target.name}: 'findings' must be a list")
+    findings: list[Finding] = []
+    for entry in raw:
+        if not isinstance(entry, dict):
+            raise plugins.PluginError(
+                f"probe {target.name}: finding entry must be an object"
+            )
+        try:
+            level = Level(entry["level"])
+            message = str(entry["message"])
+            name = str(entry["name"])
+        except (KeyError, TypeError, ValueError) as error:
+            raise plugins.PluginError(
+                f"probe {target.name}: malformed finding {entry!r}: {error}"
+            ) from error
+        findings.append(Finding(level, target.name, message, name))
+    return findings
 
 
 def no_secret_outside_the_vault(
@@ -326,6 +340,17 @@ def rotation_overdue(
     age = datetime.now(UTC) - created
     cadence_text = target.attributes["policy"]["rotationCadence"]
 
+    if age < timedelta(0):
+        return [
+            Finding(
+                Level.WARNING,
+                target.name,
+                f"generation timestamp {created.isoformat()} is in the future; "
+                "check system clock before trusting rotation age",
+                "rotation-overdue",
+            )
+        ]
+
     if age <= cadence:
         return [
             Finding(
@@ -374,7 +399,15 @@ def check(target: Target, manifest: Manifest, home: Home) -> list[Finding]:
     facts = answered.get("facts", {})
 
     described = plugins.described(target.plugin, home)
-    secret_files = described.get("artifacts", {}).get("secret", [])
+    secret_files = list(described.get("artifacts", {}).get("secret", []))
+    if target.type != target.plugin:
+        try:
+            type_described = plugins.described(target.type, home)
+        except plugins.PluginError:
+            type_described = {}
+        for filename in type_described.get("artifacts", {}).get("secret", []):
+            if filename not in secret_files:
+                secret_files.append(filename)
 
     findings += declared_exists(target, facts, home, manifest.data)
     findings += stale_landing(target, facts, home, manifest.data)

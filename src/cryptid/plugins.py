@@ -5,9 +5,11 @@ import fcntl
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from .home import Home
@@ -63,12 +65,20 @@ class Requirement:
 
     @classmethod
     def parse(cls, entry: Any) -> "Requirement":
-        """`"vault-unlocked"` or `{"touch": 2}` — a bare need, or a need with a number."""
+        """`"vault-unlocked"` or `{"touch": 2}` — a bare need, or a need with a value."""
         if isinstance(entry, str):
             return cls(entry)
 
         if isinstance(entry, dict) and len(entry) == 1:
             [(kind, value)] = entry.items()
+            if not isinstance(kind, str) or not kind:
+                raise PluginError(f"'{entry}' has an invalid requirement kind")
+            if kind == "touch" and not (
+                value is True or (type(value) is int and value >= 0)
+            ):
+                raise PluginError(
+                    f"invalid touch requirement {entry!r}: expected True or a non-negative integer"
+                )
             return cls(kind, value)
 
         raise PluginError(f"'{entry}' is not a requirement")
@@ -340,15 +350,23 @@ def call(
 
 
 @functools.lru_cache(maxsize=None)
-def described(target_type: str, home: Home) -> dict[str, Any]:
-    """One plugin's whole `describe` answer, cached for the life of the process.
-
-    `describe` needs no resolved target and no schema to answer, so a bare synthetic
-    target and an empty manifest are enough to ask it — this adds one call per plugin
-    `type` actually touched, never one per target or per verb.
-    """
+def _described_cached(target_type: str, _executable: str) -> dict[str, Any]:
     target = Target(name="", kind="credentials", type=target_type, attributes={})
-    return call("describe", target, Manifest({}), home)
+    return call("describe", target, Manifest({}), Home(Path("/nonexistent")))
+
+
+def described(target_type: str, home: Home) -> dict[str, Any]:
+    """One plugin's whole `describe` answer, cached per resolved plugin executable.
+
+    `describe` needs no resolved target and no schema to answer, so caching by
+    resolved executable adds one call per plugin binary touched.
+    """
+    del home
+    binary = _executable(target_type)
+    return _described_cached(target_type, shutil.which(binary) or binary)
+
+
+described.cache_clear = _described_cached.cache_clear  # type: ignore[attr-defined]
 
 
 def present(target_type: str, serial: str, home: Home) -> str:
@@ -435,23 +453,60 @@ def ask(
     )
 
 
-def precheck(verb: str, answer: Answer, target_type: str, home: Home) -> None:
-    """Confirm a verb's answer stayed within its own declared ceiling."""
-    allowed = {
-        requirement.kind for requirement in ceiling(target_type, home).get(verb, ())
-    }
+def validate_requires(
+    verb: str,
+    requires: tuple[Requirement, ...],
+    allowed_requirements: tuple[Requirement, ...],
+    *,
+    target_type: str,
+    target_name: str,
+) -> int:
+    """Confirm `requires` stayed within `describe`'s ceiling and return estimated touches.
+
+    Touch capability is enforced at minimum as a boolean (`"touch"` in ceiling). If the
+    ceiling declares an integer cap (rather than `True`), the total estimated touches
+    must also stay within that bound.
+    """
+    allowed = {requirement.kind for requirement in allowed_requirements}
     exceeded = [
-        requirement
-        for requirement in answer.requires
-        if requirement.kind not in allowed
+        requirement for requirement in requires if requirement.kind not in allowed
     ]
 
     if exceeded:
         named = ", ".join(requirement.describe() for requirement in exceeded)
         raise PluginError(
-            f"{target_type} {verb} for '{answer.target.name}' answered requires beyond "
+            f"{target_type} {verb} for '{target_name}' answered requires beyond "
             f"its own describe ceiling: {named}"
         )
+
+    estimated_touches = sum(
+        requirement.value
+        for requirement in requires
+        if requirement.kind == "touch" and type(requirement.value) is int
+    )
+    touch_caps = [
+        requirement.value
+        for requirement in allowed_requirements
+        if requirement.kind == "touch" and type(requirement.value) is int
+    ]
+    if touch_caps and estimated_touches > max(touch_caps):
+        raise PluginError(
+            f"{target_type} {verb} for '{target_name}' answered {estimated_touches} "
+            f"touch(es) beyond its own describe ceiling of {max(touch_caps)}"
+        )
+
+    return estimated_touches
+
+
+def precheck(verb: str, answer: Answer, target_type: str, home: Home) -> int:
+    """Confirm a verb's answer stayed within its own declared ceiling."""
+    return validate_requires(
+        verb,
+        answer.requires,
+        ceiling(target_type, home).get(verb, ()),
+        target_type=target_type,
+        target_name=answer.target.name,
+    )
 
 
 def prove(target: Target, manifest: Manifest, home: Home, **secrets: bytes) -> Proof:

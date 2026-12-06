@@ -91,8 +91,6 @@ def _requires_actions(
     vault_open: bool,
     verb: str,
 ) -> None:
-    allowed = {requirement.kind for requirement in ceiling}
-
     try:
         requires = tuple(
             plugins.Requirement.parse(entry) for entry in answered.get("requires", [])
@@ -100,15 +98,11 @@ def _requires_actions(
         actions = tuple(
             plugins.Action.parse(entry) for entry in answered.get("actions", [])
         )
+        plugins.validate_requires(
+            verb, requires, ceiling, target_type="plugin", target_name=verb
+        )
     except plugins.PluginError as error:
         raise Nonconformant(str(error)) from error
-
-    exceeded = [
-        requirement for requirement in requires if requirement.kind not in allowed
-    ]
-    if exceeded:
-        named = ", ".join(requirement.describe() for requirement in exceeded)
-        raise Nonconformant(f"requires beyond its own describe ceiling: {named}")
 
     if verb == "proof-plan" and (actions or any(r.kind == "new-pin" for r in requires)):
         raise Nonconformant("proof-plan cannot announce actions or replacement PINs")
@@ -343,10 +337,22 @@ def run(
         Check("describe", "contract", Status.CONFORMANT, "known contract version")
     )
 
-    ceiling = {
-        verb: tuple(plugins.Requirement.parse(entry) for entry in entries)
-        for verb, entries in described.get("requires", {}).items()
-    }
+    try:
+        raw_requires = described.get("requires", {})
+        if not isinstance(raw_requires, dict):
+            raise plugins.PluginError("describe 'requires' must be a mapping")
+        ceiling = {
+            verb: tuple(plugins.Requirement.parse(entry) for entry in entries)
+            for verb, entries in raw_requires.items()
+        }
+    except (plugins.PluginError, TypeError) as error:
+        return Report(
+            plugin_type,
+            (
+                *checks,
+                Check("describe", "requires", Status.NONCONFORMANT, str(error)),
+            ),
+        )
 
     shut = _scratch_home(work / "shut", vault_open=False)
     opened = _scratch_home(work / "opened", vault_open=True)
@@ -474,33 +480,55 @@ class Fixture:
 
 
 def load_fixture(path: Path) -> Fixture:
-    """A fixture is the one thing this harness cannot invent: a target the plugin under."""
-    data = json.loads(path.read_text())
+    """Load one conformance fixture JSON file describing the target under test."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise plugins.PluginError(f"cannot read fixture {path}: {error}") from error
+    if not isinstance(data, dict):
+        raise plugins.PluginError(f"{path}: fixture must be a JSON object")
     raw = data.get("target")
 
-    if not isinstance(raw, dict):
-        raise ValueError(f"{path}: no 'target' object to build a fixture from")
+    if not isinstance(raw, dict) or "type" not in raw:
+        raise plugins.PluginError(
+            f"{path}: 'target' must be an object with a 'type' field"
+        )
+
+    attributes = raw.get("attributes", {})
+    schema = data.get("schema", {})
+    raw_secrets = data.get("secrets", {})
+    if (
+        not isinstance(attributes, dict)
+        or not isinstance(schema, dict)
+        or not isinstance(raw_secrets, dict)
+    ):
+        raise plugins.PluginError(
+            f"{path}: 'attributes', 'schema', and 'secrets' must be JSON objects"
+        )
 
     target = Target(
         name=str(raw.get("name", "conformance")),
         kind=str(raw.get("kind", "credentials")),
         type=str(raw["type"]),
-        attributes=raw.get("attributes", {}),
+        attributes=attributes,
     )
-    manifest = Manifest(data.get("schema", {}))
-    secrets = {
-        str(key): str(value).encode() for key, value in data.get("secrets", {}).items()
-    }
+    manifest = Manifest(schema)
+    secrets = {str(key): str(value).encode() for key, value in raw_secrets.items()}
 
-    verbs = tuple(data.get("verbs", DEFAULT_VERBS))
+    raw_verbs = data.get("verbs", DEFAULT_VERBS)
+    if not isinstance(raw_verbs, (list, tuple)):
+        raise plugins.PluginError(f"{path}: 'verbs' must be a list")
+    verbs = tuple(raw_verbs)
     unknown = set(verbs) - set(FIXTURE_VERBS)
     if unknown:
-        raise ValueError(f"{path}: unknown verbs: {', '.join(sorted(unknown))}")
+        raise plugins.PluginError(
+            f"{path}: unknown verbs: {', '.join(sorted(unknown))}"
+        )
     converges = data.get("converges", False)
     if not isinstance(converges, bool) or (
         converges and not {"plan", "apply"}.issubset(verbs)
     ):
-        raise ValueError(
+        raise plugins.PluginError(
             f"{path}: 'converges' must be a boolean and requires plan and apply when true"
         )
 

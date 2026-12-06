@@ -33,60 +33,30 @@ def explain(
         f"  declared  {declaration(target)}",
     ]
 
-    if "recipe" in described.get("verbs", []):
-        answered = plugins.call("recipe", target, manifest, home, operation=operation)
-        try:
-            steps = tuple(Step.parse(entry) for entry in answered["steps"])
-        except (KeyError, TypeError, ValueError) as error:
-            raise plugins.PluginError(
-                f"invalid recipe for {target.name}: {error}"
-            ) from error
-        if not steps:
-            raise plugins.PluginError(f"{target.name} returned an empty recipe")
-        lines += [
-            f"  schema    {home.schema_file}",
-            "  reproducible recipe; independent of whether apply currently needs work",
-        ]
-        for step in steps:
-            lines += ["", f"  {step.title}"]
-            if step.body:
-                lines.append(f"    {step.body}")
-            for command in step.commands:
-                if command.summary:
-                    lines.append(f"    # {command.summary}")
-                lines.append(f"    {command.render()}")
-        return lines
+    if "recipe" not in described.get("verbs", []):
+        raise Unexplainable(f"'{target.plugin}' does not implement 'recipe'")
 
-    # Without a recipe, explain the current plan rather than claiming
-    # that a convergence answer is a reproducible recipe.
-    answer = plugins.ask("plan", target, manifest, home)
+    answered = plugins.call("recipe", target, manifest, home, operation=operation)
+    try:
+        steps = tuple(Step.parse(entry) for entry in answered["steps"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise plugins.PluginError(
+            f"invalid recipe for {target.name}: {error}"
+        ) from error
+    if not steps:
+        raise plugins.PluginError(f"{target.name} returned an empty recipe")
     lines += [
-        "  current plan only, no independent recipe available",
-        f"  inputs    {inputs(target, home)}",
-        f"  outputs   {outputs(described, target, home)}",
+        f"  schema    {home.schema_file}",
+        "  reproducible recipe; independent of whether apply currently needs work",
     ]
-
-    if answer.requires:
-        needs = ", ".join(entry.describe() for entry in answer.requires)
-        lines.append(f"  requires  {needs}")
-
-    for action in answer.actions:
-        lines.append(f"  {action.kind}: {action.summary}")
-
-    if not answer.actions:
-        lines.append("  nothing to do: the declared state is the observed state")
-
-    commands = answer.commands
-
-    if commands:
-        lines.append("")
-        lines.append("  the commands this would run:")
-
-        for command in commands:
+    for step in steps:
+        lines += ["", f"  {step.title}"]
+        if step.body:
+            lines.append(f"    {step.body}")
+        for command in step.commands:
             if command.summary:
                 lines.append(f"    # {command.summary}")
             lines.append(f"    {command.render()}")
-
     return lines
 
 
@@ -106,19 +76,3 @@ def declaration(target: Target) -> str:
     )
 
     return f"{target.kind} {target.type} ({attributes})" if attributes else target.type
-
-
-def inputs(target: Target, home: Home) -> str:
-    """What the operation reads. The schema, and whatever already exists under the name."""
-    return f"the schema at {home.schema_file}, and {home.prospective('public', target.type, target.name)}"
-
-
-def outputs(described: dict, target: Target, home: Home) -> str:
-    """Which files land where, from the plugin's own declaration of what it produces."""
-    artifacts = described.get("artifacts", {})
-
-    return "; ".join(
-        f"{', '.join(names)} in {home.prospective(artifact_class, target.type, target.name)}"
-        for artifact_class, names in sorted(artifacts.items())
-        if names
-    )

@@ -832,7 +832,7 @@ class Surface(Plugged):
 
         for target, replacement in (
             ("Manifest.read", lambda _: Manifest(MANIFEST)),
-            ("open_vault", lambda _: self.vault),
+            ("open_vault", lambda _home, _manifest=None: self.vault),
         ):
             patcher = patch(f"cryptid.cli.{target}", replacement)
             patcher.start()
@@ -1143,10 +1143,10 @@ class Surface(Plugged):
     def test_explain_prints_the_rule_and_the_commands_it_would_run(self):
         self.answers(
             operations=["apply"],
-            actions=[
+            steps=[
                 {
-                    "kind": "generative",
-                    "summary": "mint a new key",
+                    "title": "Mint key",
+                    "body": "mint a new key",
                     "commands": [{"argv": ["true", "--mint"]}],
                 }
             ],
@@ -1159,12 +1159,15 @@ class Surface(Plugged):
         self.assertIn("true --mint", printed)
 
     def test_explain_calls_no_verb_that_could_mutate(self):
-        self.answers(operations=["apply"])
+        self.answers(
+            operations=["apply"],
+            steps=[{"title": "Mint key", "body": "mint a new key", "commands": []}],
+        )
 
         self.invoke("explain", "alice/primary", "apply")
 
         self.assertEqual(
-            sorted({call["verb"] for call in self.calls()}), ["describe", "plan"]
+            sorted({call["verb"] for call in self.calls()}), ["describe", "recipe"]
         )
 
     def test_an_operation_the_plugin_does_not_have_is_refused_rather_than_guessed(self):
@@ -1331,7 +1334,7 @@ class Prove(Plugged):
 
         for target, replacement in (
             ("Manifest.read", lambda _: Manifest(MANIFEST_WITH_GROUP)),
-            ("open_vault", lambda _: self.vault),
+            ("open_vault", lambda _home, _manifest=None: self.vault),
         ):
             patcher = patch(f"cryptid.cli.{target}", replacement)
             patcher.start()
@@ -1508,7 +1511,7 @@ class Cascade(Plugged):
 
         for target, replacement in (
             ("Manifest.read", lambda _: Manifest(MANIFEST_WITH_GROUP)),
-            ("open_vault", lambda _: self.vault),
+            ("open_vault", lambda _home, _manifest=None: self.vault),
         ):
             patcher = patch(f"cryptid.cli.{target}", replacement)
             patcher.start()
@@ -1611,7 +1614,7 @@ class Destruction(Plugged):
 
         for target, replacement in (
             ("Manifest.read", lambda _: Manifest(MANIFEST_WITH_DEVICE)),
-            ("open_vault", lambda _: self.vault),
+            ("open_vault", lambda _home, _manifest=None: self.vault),
         ):
             patcher = patch(f"cryptid.cli.{target}", replacement)
             patcher.start()
@@ -1734,6 +1737,53 @@ class Destruction(Plugged):
         _, printed = self.invoke("plan", "yubikey-primary.openpgp")
 
         self.assertNotIn("planned with the vault closed", printed)
+
+    def test_session_refuses_new_pin_when_producers_are_disabled(self):
+        interaction = session.Session(
+            self.home,
+            self.vault,
+            Manifest(
+                {
+                    "deviceSecrets": {
+                        "yk.piv": {
+                            "device": "yk",
+                            "applet": "piv",
+                            "pins": {"pin": {"command": ["echo", "123456"]}},
+                        }
+                    }
+                }
+            ),
+            interactive=False,
+            allow_producers=False,
+        )
+        with self.assertRaisesRegex(session.Refused, "disabled"):
+            interaction.resolve(
+                session.Budget.of(
+                    [answer("yk.piv", [{"new-pin": "yk.piv.pin"}])]
+                ).requirements
+            )
+
+    def test_vault_init_creates_missing_home_and_announces_it(self):
+        missing = Home(self.root / "brand-new-home")
+        self.assertFalse(missing.root.exists())
+        stderr = io.StringIO()
+        stdout = io.StringIO()
+        with (
+            patch.object(
+                cli.Manifest,
+                "read",
+                return_value=Manifest({"vault": {"provider": "fake"}}),
+            ),
+            patch.object(cli, "open_vault", lambda _home, _manifest=None: self.vault),
+            patch.dict(os.environ, {vault.PASSPHRASE_ENV: "hunter2"}),
+            redirect_stdout(stdout),
+            redirect_stderr(stderr),
+        ):
+            code = cli.main(["--home", str(missing.root), "vault", "init"])
+        self.assertEqual(code, 0)
+        self.assertTrue(missing.root.is_dir())
+        self.assertEqual(missing.root.stat().st_mode & 0o777, 0o700)
+        self.assertIn("created cryptid home", stderr.getvalue())
 
 
 if __name__ == "__main__":

@@ -36,7 +36,9 @@ def produced(target: Target, manifest: Manifest) -> set[str]:
         # An artifact selector still dispatches to its credential's apply recipe.
         return produced(manifest.resolve(target.attributes["credential"]), manifest)
     if target.kind == "landings":
-        return {f"{target.attributes['credential']}.public"}
+        if target.attributes.get("recipe") == "generate-on-card":
+            return {f"{target.attributes['credential']}.public"}
+        return {target.name}
     return {target.name}
 
 
@@ -52,7 +54,7 @@ def dependencies(target: Target, manifest: Manifest, home: Home) -> set[str]:
         if device := attributes.get("device"):
             physical = ordering.physical_device(device, manifest)
             scoped = ordering.key(target, home)
-            # Third-party plugins that don't declare an applet retain the conservative
+            # Plugins without a single declared applet retain the conservative
             # dependency on every provisioned applet on the same device.
             device_secrets = {
                 name
@@ -64,6 +66,9 @@ def dependencies(target: Target, manifest: Manifest, home: Home) -> set[str]:
         producers = set().union(*(_producer(source, manifest) for source in sources))
         return (producers - {target.name}) | device_secrets | {attributes["credential"]}
     if target.kind in ("credentials", "artifacts"):
+        inputs = attributes.get("inputs")
+        if inputs is not None:
+            return set().union(*(_producer(name, manifest) for name in inputs))
         certified_by = (attributes.get("config") or {}).get("certifiedBy")
         return _producer(certified_by, manifest) if certified_by else set()
     if target.kind == "outputs":

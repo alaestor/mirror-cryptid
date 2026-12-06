@@ -582,9 +582,12 @@ class Lifecycle(Backed):
         self.assertEqual(self.vault.working.read_bytes(), b"possibly changed")
         with self.assertRaises(vault.VaultError):
             self.vault.open("hunter2")
-        from cryptid import cli
+        from cryptid import cli, manifest
 
-        with patch("cryptid.cli.open_vault", return_value=self.vault):
+        with (
+            patch("cryptid.cli.Manifest.read", return_value=manifest.Manifest({})),
+            patch("cryptid.cli.open_vault", return_value=self.vault),
+        ):
             self.assertEqual(cli.run_vault(self.home, "close"), 0)
         self.assertEqual(self.vault.container.read_bytes(), b"possibly changed")
 

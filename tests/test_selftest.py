@@ -81,6 +81,17 @@ class OctCardList(unittest.TestCase):
             ):
                 selftest.check_oct_card_list(Path("unused"))
 
+    def test_oct_output_version_matches_exact_token_not_substring(self):
+        with (
+            patch.object(
+                selftest,
+                "run",
+                return_value=SimpleNamespace(stdout=b"10.11.0\n0.11.0-beta\n"),
+            ),
+            self.assertRaises(selftest.Failed),
+        ):
+            selftest.check_oct_output_version(Path("unused"))
+
 
 class ExitStatus(unittest.TestCase):
     def exit_code(self, checks: dict) -> int:

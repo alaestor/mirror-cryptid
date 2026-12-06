@@ -429,6 +429,30 @@ class Scheduling(unittest.TestCase):
         with self.assertRaisesRegex(SchemaError, "dependency cycle: left, right"):
             cascade.scheduled(targets, declaration, self.home)
 
+    def test_copy_to_card_landing_does_not_cascade_to_public_consumers(self):
+        manifest = Manifest(
+            {
+                "credentials": {"alice/key": {"type": "pgp", "config": {}}},
+                "landings": {
+                    "alice/key/yk1": {
+                        "type": "pgp",
+                        "credential": "alice/key",
+                        "recipe": "copy-to-card",
+                    }
+                },
+                "groups": {
+                    "signers": {
+                        "materializedBy": "pgp",
+                        "members": [{"name": "alice/key.public"}],
+                    }
+                },
+            }
+        )
+        landing = manifest.resolve("alice/key/yk1")
+        self.assertEqual(cascade.produced(landing, manifest), {"alice/key/yk1"})
+        closed = cascade.downstream((landing,), manifest, self.home)
+        self.assertEqual([t.name for t in closed], ["alice/key/yk1"])
+
 
 if __name__ == "__main__":
     unittest.main()

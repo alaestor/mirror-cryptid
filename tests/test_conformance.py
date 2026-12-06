@@ -323,7 +323,9 @@ class Fixture(unittest.TestCase):
                             }
                         )
                     )
-                    with self.assertRaisesRegex(ValueError, "requires plan and apply"):
+                    with self.assertRaisesRegex(
+                        plugins.PluginError, "requires plan and apply"
+                    ):
                         conformance.load_fixture(path)
 
     def test_load_fixture_reads_secrets_as_bytes(self):

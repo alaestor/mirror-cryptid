@@ -313,3 +313,20 @@ class Recipes(unittest.TestCase):
             check=True,
             timeout=10,
         )
+
+    def test_closed_vault_recipe_uses_next_generation_placeholder_with_explanation(
+        self,
+    ):
+        from cryptid import recipe
+
+        closed_home = Home(self.home.root / "closed")
+        closed_home.create()
+        req = {
+            "home": {"root": str(closed_home.root), "private": None},
+            "target": {"name": "alice/key", "kind": "credentials", "type": "age"},
+        }
+        dest = recipe.destination(req, "secret")
+        self.assertEqual(dest.name, "NEXT_GENERATION")
+        step = recipe.prepare(dest)
+        self.assertIn("NEXT_GENERATION", step.body)
+        self.assertIn("NEXT_GENERATION", step.commands[-1].summary)
