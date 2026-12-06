@@ -36,12 +36,12 @@ ABSENT = "absent"
 UNABLE_TO_LOOK = "unable-to-look"
 PRESENCE_STATES = (PRESENT, ABSENT, UNABLE_TO_LOOK)
 
-# `KNOWN` is every version this core can still speak; an answer outside it is refused
+# `KNOWN_CONTRACTS` lists every contract version core speaks; any other version is refused.
 CONTRACT_VERSION = 2
 KNOWN_CONTRACTS = (2,)
 MAX_SECRET_BYTES = 4096
 
-# Work a plan may contain. The split is what `plan` output exists to surface: routine
+# Work a plan may contain, separating routine derived steps from generative ones.
 DERIVED = "derived"
 GENERATIVE = "generative"
 

@@ -10,11 +10,11 @@ from typing import Any
 from . import vault
 from .home import Home
 
-# The environment variable the package's wrapper sets. Not a default path: an unwrapped
+# Environment variable set by the package wrapper; unwrapped invocations must set it explicitly.
 EVALUATOR = "CRYPTID_SCHEMA_EVALUATOR"
 
-# Where a name can be declared. Order is resolution order. `credentials`, `groups`, and
-# `outputs` are disjoint by construction, since the schema refuses a name declared twice
+# Where a name can be declared, in resolution order; the schema keeps these namespaces
+# disjoint by refusing duplicate declarations.
 KINDS = (
     "credentials",
     "landings",
@@ -24,7 +24,7 @@ KINDS = (
     "outputs",
 )
 
-# The attribute that names the plugin a kind dispatches to. A credential declares `type`;
+# The attribute that names the plugin a kind dispatches to (e.g., `type` or `materializedBy`).
 TYPE_FIELD = {
     "artifacts": "type",
     "credentials": "type",

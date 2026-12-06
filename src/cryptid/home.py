@@ -6,7 +6,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-# A class picks the tree. These two names are cryptid's alone to decide, which is why the
+# A class picks the tree; these two directory names belong to cryptid alone.
 TREES = {
     "secret": "private",
     "public": "public",

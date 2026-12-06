@@ -38,7 +38,7 @@ top@{ inputs, ... }:
         touch $out
       '';
 
-      # The toolchain is keyed by the binary name cryptid invokes, which is a claim about
+      # The toolchain is keyed by the binary name cryptid invokes; verify each resolves on PATH.
       checks.toolchain = pkgs.runCommandLocal "check-toolchain" { } ''
         composed=${lib.makeBinPath (lib.attrValues (config.cryptid.tools // config.cryptid.ceremonyTools))}
         status=0
@@ -54,7 +54,7 @@ top@{ inputs, ... }:
         touch $out
       '';
 
-      # `nix flake check` is the pin-review integration point: bumping flake.lock and not
+      # `nix flake check` runs `selftest` so bumping `flake.lock` exercises all pinned tools.
       checks.selftest = pkgs.runCommandLocal "check-selftest" { } ''
         ${lib.getExe config.packages.cryptid} selftest | tee $out
       '';
@@ -221,15 +221,15 @@ top@{ inputs, ... }:
           touch $out
         '';
 
-      # The pinned toolchain is on PATH because the age-tarball backend's tests drive the
+      # The pinned toolchain is on PATH because unit tests drive the real tools directly.
       checks.unit = pkgs.runCommandLocal "check-unit" { } ''
         export PATH=${
           lib.makeBinPath (
             lib.attrValues (config.cryptid.tools // config.cryptid.ceremonyTools) ++ [ pkgs.expect ]
           )
         }:$PATH
-        # A real manifest, evaluated by the real generated evaluator — the same one
-        # `manifest.py` hands to `nix-instantiate` at genuine runtime — so the tests
+        # Evaluate a real manifest with the generated evaluator used at runtime so unit
+        # tests exercise the actual manifest shape.
         export CRYPTID_TEST_MANIFEST=$TMPDIR/manifest.json
         export HOME=$TMPDIR
         export NIX_STATE_DIR=$TMPDIR/nix-state

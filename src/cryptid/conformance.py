@@ -21,7 +21,7 @@ TIERS = (FAKE, SIMULATED, REAL)
 DEFAULT_VERBS = (*plugins.VERBS, "recipe")
 FIXTURE_VERBS = (*DEFAULT_VERBS, plugins.CARD_PRESENT)
 
-# `fake` needs no registration -- this module invents its own throwaway home for it and
+# `fake` needs no registration; only tiers beyond it are read from `TIER_ENV`.
 TIER_ENV = "CRYPTID_CONFORMANCE_TIERS"
 
 
@@ -32,7 +32,7 @@ def tiers_from_env(env: dict[str, str] | None = None) -> frozenset[str]:
     return frozenset(entry.strip() for entry in raw.split(",") if entry.strip())
 
 
-# The one requirement kind that implies nothing about physical hardware. Anything else a
+# The one requirement kind that implies nothing about physical hardware; any other implies hardware.
 VAULT_ONLY = frozenset({"vault-unlocked"})
 
 
@@ -349,7 +349,7 @@ def run(
     registered = frozenset({FAKE}) | enabled_tiers
     secrets = secrets or {}
 
-    # `export`, `recover`, and `proof` inspect what `apply` minted (the comment below);
+    # `recover` and `proof` inspect what `apply` minted, so track whether `apply` ran and conformed.
     apply_skipped = False
     apply_conformant = False
 
@@ -430,8 +430,8 @@ def run(
             )
             continue
 
-        # Everything else runs once, against the one home `apply` also runs against, in
-        # `plugins.VERBS` order -- `export`, `recover`, and `proof` may be touchless
+        # Everything else runs once against the opened home `apply` populates, in
+        # `plugins.VERBS` order, so `recover` and `proof` inspect what `apply` minted.
         check = _check_one(
             verb, "vault-open", target, manifest, opened, requirements, secrets
         )

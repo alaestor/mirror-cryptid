@@ -1,4 +1,4 @@
-# One credential's residence on one device: `recipe`, core's own field, and a
+# One credential's residence on one device: core's `recipe` field and the plugin's `config` submodule.
 {
   lib,
   pluginLanding,

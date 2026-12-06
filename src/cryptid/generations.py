@@ -20,7 +20,7 @@ GENERATION = re.compile(r"\A(?P<written>\d{8}T\d{6})@(?P<number>\d+)\Z")
 
 METADATA = "metadata"
 
-# A half-built generation is named so it cannot be mistaken for a finished one, by cryptid
+# A half-built generation is named so neither cryptid nor a human mistakes it for a finished one.
 STAGING = ".staging"
 
 
@@ -309,6 +309,6 @@ def stage(
             try:
                 ancestor.rmdir()
             except OSError:
-                # Not empty — something else landed there during the attempt, or a
+                # Not empty — something else landed there during the attempt, or an ancestor already existed.
                 break
         raise

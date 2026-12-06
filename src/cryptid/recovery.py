@@ -79,8 +79,8 @@ def render(
         else:
             sections += [section(step) for step in steps(manifest, home)]
 
-    # `closing` is deliberately last: a plugin above may still need the container open
-    # (e.g. importing a secret key out of `private/`), so the backend's own teardown
+    # `closing` is deliberately last: a plugin step above may still read `private/`,
+    # so the backend's teardown runs only after all artifact steps complete.
     sections.append(CLOSING)
     sections += [section(step) for step in plan.closing]
 

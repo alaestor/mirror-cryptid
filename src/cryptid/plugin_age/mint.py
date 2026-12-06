@@ -13,7 +13,7 @@ def mint(identity: Path, recipient: Path, algorithm: str) -> list[list[str]]:
     """The invocations that mint a keypair. Written once, here."""
     return [
         ["age-keygen", *KEYGEN_FLAG[algorithm], "-o", str(identity)],
-        # A second, explicit derivation rather than parsing the first command's stderr
+        # Derive the recipient explicitly rather than parsing the first command's stderr.
         ["age-keygen", "-y", "-o", str(recipient), str(identity)],
     ]
 

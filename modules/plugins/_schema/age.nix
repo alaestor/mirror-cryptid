@@ -1,4 +1,4 @@
-# The age credential plugin's schema module: what it can do, and what it adds to the
+# The age credential plugin's schema module: capabilities, options, and validation assertions.
 {
   diagnostics = [
     "age-group-materialization"
@@ -42,7 +42,7 @@
       };
     };
 
-  # No `references`: age has nothing that names another credential the way a future PGP
+  # No `references`: age credentials do not reference other credentials.
 
   recipes.mutually-encryptable = { };
 
@@ -81,14 +81,13 @@
     }
   ];
 
-  # `age-plugin-yubikey`'s own flags (verified against its `--help`, `age-plugin-yubikey
-  # 0.5.1`): `--slot`, `--pin-policy {always,once,never}`, `--touch-policy
-  # {always,cached,never}`. None default here even though the tool itself defaults two of
+  # `age-plugin-yubikey` flags (from `--help` in 0.5.1): `--slot`, `--pin-policy
+  # {always,once,never}`, and `--touch-policy {always,cached,never}`. None have defaults here.
   landing =
     { lib, ... }:
     {
       options.slot = lib.mkOption {
-        # PIV's twenty retired key slots, `0x82`-`0x95`, spelled as the two lowercase hex
+        # PIV's twenty retired key slots (`0x82`-`0x95`), spelled as two lowercase hex digits.
         type = lib.types.enum [
           "82"
           "83"
@@ -221,7 +220,7 @@
                 else if credentials ? ${recipientCredential} then
                   credentials.${recipientCredential}.policy.maxExposure != "host-resident"
                 else
-                  # Names nothing declared -- `outputAssertions`' own "config names an
+                  # Names nothing declared; `outputAssertions` handles rejecting undeclared references.
                   true;
             in
             [

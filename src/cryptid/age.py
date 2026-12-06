@@ -27,7 +27,7 @@ from .vault import (
 
 CONTAINER = "vault.age"
 
-# How many times each `age` mode asks for the passphrase. Encryption asks twice because it
+# How many times each `age` mode asks for the passphrase (encryption confirms it twice).
 PROMPTS = {"encrypt": 2, "decrypt": 1}
 
 
@@ -249,12 +249,12 @@ class AgeTarball(Vault):
             lambda destination: self.seal(self.home.private, passphrase, destination)
         )
 
-        # Only once the material is committed to a published generation is deleting it
+        # Only once the material is committed to a published generation is deleting `private/` safe.
         shutil.rmtree(self.home.private)
         self._passphrase = None
 
     def status(self) -> Status:
-        # `private/` arrives with the vault and leaves with it, so the directory is the
+        # `private/` arrives with the vault and leaves with it, so its presence means the vault is open.
         is_open = self.home.vault_is_open
         current = self.generation
         staging = sorted(
@@ -283,7 +283,7 @@ class AgeTarball(Vault):
                 "no vault has been initialized; there is no vault to rekey"
             )
 
-        # Rekeying an open vault would leave `close` holding the passphrase it was opened
+        # Rekeying an open vault would leave `close` holding the passphrase it was opened with.
         if self.status().is_open:
             raise VaultError("close the vault before changing its passphrase")
 

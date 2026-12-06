@@ -59,7 +59,7 @@ def mint_commands(
         {
             "argv": derive,
             "summary": "derive its public line",
-            # `ssh-keygen -y` has no `-o`; it prints the line to stdout, so the redirect
+            # `ssh-keygen -y` has no `-o`; it prints to stdout, so capture it to the public file.
             "capture": str(public / PUBLIC),
         },
         {

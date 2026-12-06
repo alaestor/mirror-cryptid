@@ -84,7 +84,7 @@ top@{ ... }:
           gpg = pkgs.gnupg;
           gpgconf = pkgs.gnupg;
           cryptsetup = pkgs.cryptsetup;
-          # A LUKS container is useless without a filesystem in it and a way to attach
+          # A LUKS container needs `mkfs.ext4` and mount utilities to create and mount its filesystem.
           "mkfs.ext4" = pkgs.e2fsprogs;
           mount = pkgs.util-linux;
           mountpoint = pkgs.util-linux;
@@ -93,9 +93,9 @@ top@{ ... }:
           age = pkgs.age;
           age-keygen = pkgs.age;
           age-plugin-yubikey = pkgs.age-plugin-yubikey;
-          # Core evaluates the app home's schema at runtime rather than carrying a copy
+          # Core evaluates the app home's schema at runtime using `nix-instantiate`.
           nix-instantiate = pkgs.nix;
-          # The age-tarball backend's container is a tarball, so `tar` is its toolchain
+          # The age-tarball backend's container is a tarball, so `tar` is part of its toolchain.
           tar = pkgs.gnutar;
           ssh-keygen = pkgs.openssh;
           fido2-token = pkgs.libfido2;

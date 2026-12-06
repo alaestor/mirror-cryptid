@@ -49,7 +49,7 @@ class VaultError(Exception):
 PASSPHRASE_ENV = "CRYPTID_VAULT_PASSPHRASE"
 LINEAGE = ".cryptid-vault-lineage.json"
 
-# Enough history to recover from a bad close without asking the operator to plan ahead, and
+# Default number of retained vault generations, enough to recover from a bad close.
 DEFAULT_RETAIN = 5
 
 
@@ -254,9 +254,8 @@ class Vault(ABC):
     """One vault container, behind the five verbs every backend shares.
 
     Unlock is passphrase-only, everywhere, with no path that accepts a keyfile. That is
-    the recovery floor from threat-model.md, and it is not negotiable for convenience:
-    anything else makes recovery depend on a second artifact that can be lost separately
-    from the passphrase in the operator's head.
+    the non-negotiable recovery floor: anything else makes recovery depend on a second
+    artifact that can be lost separately from the passphrase in the operator's head.
     """
 
     provider: str
@@ -265,8 +264,8 @@ class Vault(ABC):
     # `vault/<written>@<N>/<filename>` is the whole shape.
     filename: str
 
-    # How many generations `publish` keeps. `backend()` sets this from the schema's
-    # `vault.retain` (`manifest.retain`); the class default only matters for a backend
+    # How many generations `publish` keeps. `backend()` sets this from `manifest.retain`;
+    # the class default only applies when a backend is instantiated directly without one.
     retain: int = DEFAULT_RETAIN
 
     def __init__(self, home: Home):

@@ -60,7 +60,7 @@ def metadata_findings(
                 artifact_class, target.type, box_name(target, schema, artifact_class)
             )
         except (Refused, ValueError):
-            # `secret` with the vault closed. Not a failure: the closed half is reported
+            # `secret` with the vault closed raises Refused; ignore here as it is reported elsewhere.
             continue
 
         for generation in generations.read(artifact):
@@ -111,7 +111,7 @@ def declared_exists(
 
     if exists is None:
         if target.kind == "landings":
-            # Two different reasons a landing answers `exists: null`, neither the vault
+            # Two different reasons a landing answers `exists: null`, neither a closed vault.
             return [
                 Finding(
                     Level.WARNING,
@@ -385,7 +385,7 @@ def check(target: Target, manifest: Manifest, home: Home) -> list[Finding]:
     )
 
     if budget.requires:
-        # `verify` is cheap, automatic, and touchless by definition. A `probe` that asks
+        # `verify` is cheap, automatic, and touchless, so a `probe` requesting interaction is a problem.
         named = ", ".join(entry.describe() for entry in budget.requires)
         return findings + [
             Finding(

@@ -1,4 +1,4 @@
-# The PGP credential plugin's schema module: what it can do, and what it adds to the
+# The PGP credential plugin's schema module: capabilities, options, and validation assertions.
 {
   diagnostics = [
     "pgp-group-materialization"
@@ -88,7 +88,7 @@
       };
     };
 
-  # `certifiedBy` names the primary that certifies it. `null` on a primary contributes no
+  # `certifiedBy` names the certifying primary; `null` on a primary contributes no edge.
   references = [ [ "certifiedBy" ] ];
 
   landingResources =

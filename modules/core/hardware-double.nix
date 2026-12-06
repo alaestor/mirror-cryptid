@@ -1,5 +1,5 @@
 # The entire coupling point between cryptid and the hardware double
-# (hardware-double/). It lives in its own top-level directory, outside
+# (`hardware-double/`), which lives in its own top-level directory.
 {
   config.perSystem =
     {

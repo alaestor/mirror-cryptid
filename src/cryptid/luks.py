@@ -14,15 +14,15 @@ from .vault import Recovery, Status, Vault, VaultError, digest, validate_passphr
 
 CONTAINER = "vault.img"
 
-# What `cryptsetup open` calls the decrypted device. RECOVERY.md names this, so it is
+# Base name `cryptsetup open` uses for the decrypted device, suffixed per home.
 MAPPER = "cryptid-vault"
 
-# Where the kernel puts the decrypted device and what it says about mounts. Named here so
+# Kernel paths for the mapped device, active mounts, and block device metadata.
 MAPPER_DIR = Path("/dev/mapper")
 MOUNTS = Path("/proc/self/mounts")
 SYS_DEV_BLOCK = Path("/sys/dev/block")
 
-# The vault holds hundreds of kilobytes; the ISO leaves roughly 400 MB. This is slack, not
+# Fixed container size (128 MiB): plenty of headroom for small key material.
 SIZE = 128 * 1024 * 1024
 
 
@@ -109,8 +109,8 @@ class Luks(Vault):
                 attached = True
                 self.run(["mkfs.ext4", "-q", "-E", "root_perms=0700", str(self.device)])
             finally:
-                # A half-formatted header attached with nowhere mounted is not a mistake
-                # `generations.stage` can see -- it is this call's own to tear down before
+                # A half-formatted header attached with nowhere mounted must be detached
+                # before raising, since `generations.stage` only removes directory trees.
                 if attached:
                     self.detach(destination)
 
@@ -339,7 +339,7 @@ class Luks(Vault):
                 raise VaultError(
                     f"cannot copy the vault image for rekeying: {error}"
                 ) from error
-            # Batch mode reads the current passphrase up to the newline, then the
+            # Batch mode reads the current passphrase up to the newline, then the replacement.
             self.run(
                 ["cryptsetup", "luksChangeKey", "--batch-mode", str(destination)],
                 f"{passphrase}\n{replacement}",

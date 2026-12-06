@@ -232,7 +232,7 @@ let
   memberTypes =
     group: lib.unique (map (member: credentials.${credentialOf member.name}.type) group.members);
 
-  # The one type a group's declared members agree on, or `null` when they are undeclared
+  # The single credential type a group's declared members share, or `null` if undeclared or mixed.
   ownerType =
     group:
     let
@@ -241,7 +241,7 @@ let
     in
     if declared == [ ] || lib.length types != 1 then null else lib.head types;
 
-  # A recipe's name, searched across every plugin's own menu rather than one type's,
+  # Look up a recipe module by name across every plugin's menu.
   recipeModule =
     name:
     if name == null then
@@ -249,7 +249,7 @@ let
     else
       lib.concatMap (menu: lib.optional (menu ? ${name}) menu.${name}) (lib.attrValues recipes);
 
-  # The mechanism entries (`{ config; references; }`, plugin.nix) naming `name`, searched
+  # Collect all mechanism entries (`{ config; references; }`) matching `name` across plugin menus.
   mechanismEntries =
     name: lib.concatMap (menu: lib.optional (menu ? ${name}) menu.${name}) (lib.attrValues mechanisms);
 
@@ -258,9 +258,8 @@ let
   mechanismReferences = name: lib.concatMap (entry: entry.references) (mechanismEntries name);
 
   # The one plugin type whose menu publishes `name`, or `null` when none does (the
-  # `outputAssertions` refusal below is what actually enforces that a name resolves).
-  # This is the fact `manifest.Target.plugin` (core) dispatches an `outputs` target by --
-  # <mechanism>` for a mechanism a format plugin publishes, a bare name for one that is
+  # `outputAssertions` refusal below enforces that every mechanism resolves).
+  # `manifest.Target.plugin` dispatches an `outputs` target using this owner plugin.
   mechanismOwner =
     name:
     let
@@ -371,7 +370,7 @@ let
     ]) config.outputs
   );
 
-  # Two refusals belong here rather than in `landing.nix` itself, for the same reason a
+  # Cross-declaration landing refusals live here rather than `landing.nix` because they inspect multiple credentials and devices.
   landingAssertions = lib.concatLists (
     lib.mapAttrsToList (
       credentialName: perDevice:

@@ -23,7 +23,7 @@ from pathlib import Path
 
 from . import fd_paths
 
-# The `oct` JSON output version cryptid's parsing is written against. `oct` negotiates
+# The `oct` JSON output version requested via `--output-version` and parsed by cryptid.
 OCT_OUTPUT_VERSION = "0.11.0"
 
 FINGERPRINT = re.compile(r"\bFingerprint:\s*([0-9A-F]{40})\b")
@@ -319,7 +319,7 @@ def check_age_passphrase_exclusive(work: Path) -> str:
     run(["age-keygen", "-o", str(identity)])
     recipient = run(["age-keygen", "-y", str(identity)]).stdout.decode().strip()
 
-    # Empty stdin, not the terminal's: a regression here must fail rather than sit at a
+    # Empty stdin instead of the terminal: a regression here must fail rather than hang at a prompt.
     combined = subprocess.run(
         [
             "age",

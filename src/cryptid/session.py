@@ -14,25 +14,24 @@ from .manifest import Manifest, Target
 from .plugins import Answer, Requirement
 from .vault import PASSPHRASE_ENV, Vault, VaultError, with_vault_passphrase
 
-# What core knows how to satisfy today. A requirement outside this set is not ignored: it
+# Requirement kinds core knows how to satisfy; any unknown kind causes an early refusal.
 UNLOCKED = "vault-unlocked"
 TOUCH = "touch"
 
-# <name>` record, and is checked here, in the precheck, before anything moves. Its value
+# Requirement checked before anything moves, naming the device whose presence must be verified.
 CARD_PRESENT = "card-present"
 
-# "There is exactly one device plugin" (the schema evaluator's own words,
-# `deviceSecrets`' `type`) — `card-present` is always asked of it, the same way core never
+# The single device plugin (`deviceSecrets`' `type`) that handles `card-present` checks.
 DEVICE_PLUGIN_TYPE = "yubikey"
 
-# Two PIN-like kinds, because a value has two things a plugin can want of it and no way to
+# Two PIN-like kinds distinguishing an existing PIN from a newly provisioned replacement PIN.
 PIN = "pin"
 NEW_PIN = "new-pin"
 PINS = (PIN, NEW_PIN)
 
 KNOWN = (UNLOCKED, TOUCH, CARD_PRESENT, *PINS)
 
-# The kind that holds a device secret's producers, keyed `<device>.<applet>` and derived by
+# Manifest section holding device secret producers, keyed by `<device>.<applet>`.
 DEVICE_SECRETS = "deviceSecrets"
 
 
@@ -219,7 +218,7 @@ class Session:
             secret, role = self.producer(requirement)
 
             if secret is None:
-                # An applet cryptid does not provision has no producer to declare and no
+                # An applet cryptid does not provision has no declared producer, so prompt interactively later.
                 deferred.append((requirement, f"{role} for {requirement.value}"))
                 continue
 
@@ -363,7 +362,7 @@ class Session:
                 f"{requirement.describe()}: the producer emitted no usable text"
             ) from error
 
-        # The line terminator is this transport's, not the value's; anything else the
+        # Strip only trailing line terminators added by stdout transport, preserving any other characters.
         return produced.rstrip("\r\n")
 
     def hold(self, requirement: Requirement, value: str) -> None:
@@ -440,7 +439,7 @@ class Session:
         except VaultError as error:
             raise Refused(str(error)) from error
 
-        # The vault stays open afterwards: opening and closing it are the operator's own
+        # The vault stays open afterwards; closing it remains the operator's responsibility.
 
     def ask(self, text: str) -> str:
         """The prompt, or a refusal if there is nobody to answer it."""

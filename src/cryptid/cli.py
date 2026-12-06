@@ -107,7 +107,7 @@ def parser() -> argparse.ArgumentParser:
             )
 
         if name == "verify":
-            # `store_const` rather than two `store_true` flags on the same dest: the
+            # `store_const` rather than two `store_true` flags on the same dest, keeping `None` as unset.
             werror = command.add_mutually_exclusive_group()
             werror.add_argument(
                 "--werror",
@@ -126,7 +126,7 @@ def parser() -> argparse.ArgumentParser:
                 help="never promote warning-level findings, for this invocation only",
             )
 
-    # One target and one operation, because the answer is prose about a rule rather than a
+    # One target and one operation, because `explain` answers with prose about a single rule.
     told = commands.add_parser(
         "explain", help="print a rule, its inputs and outputs, and the commands it runs"
     )
@@ -135,7 +135,7 @@ def parser() -> argparse.ArgumentParser:
         "operation", metavar="OPERATION", nargs="?", default=DEFAULT_OPERATION
     )
 
-    # One target, like `explain` -- but this asks about an artifact instance and its
+    # One target, like `explain`, but `path` inspects a stored artifact instance and its generations.
     located = commands.add_parser(
         "path", help="print where a declared target's current generation lives"
     )
@@ -346,7 +346,7 @@ def report(
     print(f"requires {budget.describe()}")
 
     if not home.vault_is_open:
-        # Said once, in core's voice: the vault is shut for every target in the run or for
+        # Said once, in core's voice: the vault is shut for the whole invocation, not per target.
         print(
             "planned with the vault closed; open it before applying vault-dependent changes"
         )

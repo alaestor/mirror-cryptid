@@ -1,4 +1,4 @@
-# The ssh credential plugin's schema module: what it can do, and what it adds to the
+# The ssh credential plugin's schema module: capabilities, options, and validation assertions.
 {
   diagnostics = [
     "ssh-group-materialization"
@@ -28,7 +28,7 @@
         secret = "key";
         public = "key.pub";
       };
-  # An SSH key authenticates. It signs to do it, but `signing` in cryptid's vocabulary is
+  # SSH keys support both authentication and signing (e.g., git commit or payload signatures).
   purposes = [
     "authentication"
     "signing"
@@ -53,7 +53,7 @@
       };
     };
 
-  # No `references`: an SSH key names no other credential. A certificate would -- it names
+  # No `references`: an SSH key names no other credential.
 
   recipes.grant-usable = { };
 

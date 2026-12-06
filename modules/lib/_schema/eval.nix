@@ -1,4 +1,4 @@
-# The schema evaluator, as a plain function rather than a flake output, because it runs
+# The schema evaluator as a plain Nix function, evaluated at runtime with `nix-instantiate`.
 {
   lib,
   plugins,
@@ -29,7 +29,7 @@ let
 in
 { file }:
 let
-  # The schema is data, never a function: a declaration that can compute is a
+  # The schema is data, never a function, so declarations cannot perform arbitrary computation.
   raw = import file;
 
   composed = lib.mapAttrs (_: evalPlugin) plugins;
@@ -59,7 +59,7 @@ let
     }).config
   ) (raw.credentials or { });
 
-  # `landings.<credential>.<device>`, evaluated the same way `credentials` is and for the
+  # `landings.<credential>.<device>`, evaluated the same way `credentials` is, via the owning plugin.
   landingsByCredential = lib.mapAttrs (
     credentialName: perDevice:
     let
@@ -85,7 +85,7 @@ let
 
   generatedOnCard = helpers.generatedOnCard landingsByCredential;
 
-  # Credential type -> the recipe names that type's plugin publishes for a landing
+  # Map each credential type to the landing recipe names published by its plugin.
   landingRecipes = lib.mapAttrs (_: plugin: plugin.landingRecipes) composed;
 
   referenceNames = helpers.referenceNames "credential";
@@ -324,7 +324,7 @@ let
     else
       lib.filter (assertion: !assertion.assertion) (selectorAssertions ++ boxAssertions);
 
-  # An artifact's directory is cryptid's to decide, so it is derived rather than
+  # An artifact's directory is cryptid's to decide, so its type is derived recursively here.
   artifactType =
     name:
     if credentials ? ${credentialOf name} then
@@ -334,7 +334,7 @@ let
     else
       artifactType (lib.head top.outputs.${name}.inputs);
 
-  # `materializedBy` and no per-applet secret list, only `provision.<applet>` blocks, and
+  # Devices with non-empty `provision.<applet>` blocks generate `deviceSecrets` and `materializations`.
   provisionedDevices = lib.filterAttrs (_: device: device.provision != { }) devices;
 
   manifest =
@@ -448,7 +448,7 @@ let
         )
       );
 
-      # There is exactly one device plugin, so `type`/`materializedBy` below is the
+      # There is currently only one device plugin (`yubikey`), so `type` and `materializedBy` are fixed below.
 
       deviceSecrets = lib.listToAttrs (
         lib.concatLists (
@@ -463,7 +463,7 @@ let
                 applet = applet;
                 path = "private/yubikey/${name}/${applet}";
                 serial = device.serial;
-                # The producers, carried on the target rather than left for a reader to
+                # Carry PIN producers and retry limits directly on the target in the manifest.
                 pins = settings.pins;
                 retries = settings.retries;
                 payload = "secrets.env";
@@ -480,7 +480,7 @@ let
         output = "${name}.env";
         payload = "${name}.env";
         path = "private/yubikey/${name}.env";
-        # See `deviceSecrets.serial` above -- carried for the same reason, even though
+        # Carry `device.serial` here for the same reason as `deviceSecrets.serial` above.
         serial = device.serial;
       }) provisionedDevices;
     };
