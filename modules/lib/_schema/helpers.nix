@@ -46,4 +46,46 @@ rec {
     lib.all (
       segment: isPayloadFilename segment && segment != "current" && !(lib.hasInfix "@" segment)
     ) (lib.splitString "/" name);
+
+  mkEvaluatorSource =
+    {
+      evalPath,
+      nixpkgsLibPath,
+      pluginExprs,
+      backendNames,
+      wrapPlugins ? null,
+    }:
+    let
+      pluginsBlock = ''
+        {
+          ${lib.concatStringsSep "\n    " (
+            lib.mapAttrsToList (name: expr: "${lib.strings.escapeNixIdentifier name} = ${expr};") pluginExprs
+          )}
+        }
+      '';
+      pluginsExpr =
+        if wrapPlugins == null then
+          pluginsBlock
+        else
+          ''
+            import ${wrapPlugins} {
+              lib = import ${nixpkgsLibPath};
+              plugins = ${pluginsBlock};
+            }
+          '';
+    in
+    ''
+      { file }:
+      (import ${evalPath} {
+        lib = import ${nixpkgsLibPath};
+        plugins = ${pluginsExpr};
+        # Only backend names populate the `vault.provider` enum; runtime backends are not loaded here.
+        backends = builtins.listToAttrs (
+          map (name: {
+            inherit name;
+            value = { };
+          }) [ ${lib.concatMapStringsSep " " (name: "\"${name}\"") backendNames} ]
+        );
+      }) { file = /. + file; }
+    '';
 }

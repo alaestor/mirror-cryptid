@@ -168,11 +168,12 @@ top@{ inputs, ... }:
           touch $out
         '';
 
-      # `checks.schema` above only proves each `refused/` fixture fails *some* way --
-      # `builtins.tryEval` cannot recover a `throw`'s message, so a fixture failing on an
+      # `checks.schema` above only proves each `refused/` fixture fails in *some* way;
+      # `builtins.tryEval` cannot recover a `throw` message, so check diagnostics explicitly.
       checks.schema-diagnostics =
         let
           diagnostics = import ../../tests/schema/refused-diagnostics.nix;
+          schemaHelpers = import ../lib/_schema/helpers.nix { inherit lib; };
 
           refusedNames = lib.attrNames (builtins.readDir ../../tests/schema/refused);
           undiagnosed = lib.subtractLists (lib.attrNames diagnostics) (
@@ -182,27 +183,17 @@ top@{ inputs, ... }:
             lib.attrNames diagnostics
           );
 
-          nixpkgsLib = pkgs.runCommandLocal "nixpkgs-lib" { } "cp --recursive ${pkgs.path}/lib $out";
-
-          evaluator = pkgs.writeText "cryptid-schema-diagnostics.nix" ''
-            { file }:
-            (import ${../lib/_schema}/eval.nix {
-              lib = import ${nixpkgsLib};
-              plugins = import ${../../tests/schema/test-plugins.nix} {
-                lib = import ${nixpkgsLib};
-                plugins = {
-                  ${lib.concatStringsSep "\n              " (
-                    lib.mapAttrsToList (name: path: "${lib.strings.escapeNixIdentifier name} = ${path};") plugins
-                  )}
-                };
-              };
-              backends = builtins.listToAttrs (
-                map (name: { inherit name; value = { }; }) [
-                  ${lib.concatMapStringsSep " " (name: "\"${name}\"") (lib.attrNames backends)}
-                ]
-              );
-            }) { file = /. + file; }
-          '';
+          evaluator = pkgs.writeText "cryptid-schema-diagnostics.nix" (
+            schemaHelpers.mkEvaluatorSource {
+              evalPath = "${config.cryptid.schemaEvaluator}/schema/eval.nix";
+              nixpkgsLibPath = "${config.cryptid.schemaEvaluator}/nixpkgs-lib";
+              pluginExprs = lib.mapAttrs (
+                name: _: "${config.cryptid.schemaEvaluator}/plugins/${name}.nix"
+              ) plugins;
+              backendNames = lib.attrNames backends;
+              wrapPlugins = "${../../tests/schema/test-plugins.nix}";
+            }
+          );
         in
         assert lib.assertMsg (
           undiagnosed == [ ]

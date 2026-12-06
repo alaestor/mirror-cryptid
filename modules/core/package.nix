@@ -12,28 +12,17 @@ top@{ ... }:
       backends = top.config.flake.modules.cryptidBackend;
 
       plugins = lib.filterAttrs (_: schema: schema != null) (import ../plugins/_registry.nix);
+      schemaHelpers = import ../lib/_schema/helpers.nix { inherit lib; };
 
       # All evaluator imports live under one allowlisted directory.
-      evaluatorSource = pkgs.writeText "cryptid-schema-eval.nix" ''
-        { file }:
-        (import ./schema/eval.nix {
-          lib = import ./nixpkgs-lib;
-          plugins = {
-            ${lib.concatStringsSep "\n            " (
-              lib.mapAttrsToList (
-                name: _: "${lib.strings.escapeNixIdentifier name} = ./plugins/${name}.nix;"
-              ) plugins
-            )}
-          };
-          # Only the names of these are the `vault.provider` enum; the backends themselves
-          backends = builtins.listToAttrs (
-            map (name: {
-              inherit name;
-              value = { };
-            }) [ ${lib.concatMapStringsSep " " (name: "\"${name}\"") (lib.attrNames backends)} ]
-          );
-        }) { file = /. + file; }
-      '';
+      evaluatorSource = pkgs.writeText "cryptid-schema-eval.nix" (
+        schemaHelpers.mkEvaluatorSource {
+          evalPath = "./schema/eval.nix";
+          nixpkgsLibPath = "./nixpkgs-lib";
+          pluginExprs = lib.mapAttrs (name: _: "./plugins/${name}.nix") plugins;
+          backendNames = lib.attrNames backends;
+        }
+      );
 
       evaluator = pkgs.runCommandLocal "cryptid-schema-evaluator" { } ''
         mkdir -p "$out/plugins"
