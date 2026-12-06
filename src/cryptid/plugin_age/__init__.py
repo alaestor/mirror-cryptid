@@ -1,3 +1,3 @@
-"""The age credential plugin: a bare X25519 or post-quantum hybrid keypair."""
+"""The age credential plugin: X25519/PQ keypairs, PIV landings, groups, and sealing."""
 
 from .cli import main as main

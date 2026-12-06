@@ -161,9 +161,17 @@
             let
               members = lib.filter (member: credentials ? ${credentialOf member.name}) group.members;
               ageMembers = lib.all (member: credentials.${credentialOf member.name}.type == "age") members;
-              algorithms = lib.unique (
-                map (member: credentials.${credentialOf member.name}.config.algorithm) members
-              );
+              stanzaFamily =
+                cred:
+                let
+                  landings = config.landings.${cred} or { };
+                  onCard = lib.any (landing: landing.recipe == "generate-on-card") (lib.attrValues landings);
+                in
+                if onCard || credentials.${cred}.config.algorithm == "x25519" then
+                  "classic"
+                else
+                  credentials.${cred}.config.algorithm;
+              algorithms = lib.unique (map (member: stanzaFamily (credentialOf member.name)) members);
             in
             [
               {

@@ -1,8 +1,9 @@
-"""Running `age`/`age-keygen`, and, since landing on the PIV applet."""
+"""Running `age`, `age-keygen`, `ykman`, and `age-plugin-yubikey`."""
 
 import shlex
 import subprocess
 
+from .. import _plugin_io
 from .errors import Refused
 
 
@@ -21,7 +22,7 @@ def run(argv: list[str], stdin: bytes | None = None) -> bytes:
 
 
 def ykman_invocation(*args: str) -> list[str]:
-    """One `ykman` argv. Built rather than run, because `plan` prints these and `apply`."""
+    """Build one `ykman` argv so `plan` prints the same command `apply` executes."""
     return ["ykman", *args]
 
 
@@ -30,14 +31,15 @@ def ykman(*args: str) -> bytes:
 
 
 def run_stdin(argv: list[str], lines: list[str]) -> bytes:
-    """Run one invocation, feeding `lines` to it as successive lines on stdin -- `ykman`'s
-    own off-argv, off-disk mechanism when the corresponding flag is omitted: its prompt
-    helper reads exactly one line per prompt from a non-interactive stdin, in prompt
-    order, so `lines` must already be in that order (identical to
-    `plugin_yubikey.tool.run_stdin`, duplicated for the reason this module's own docstring
-    gives)."""
-    payload = "".join(f"{line}\n" for line in lines).encode()
-    return run(argv, stdin=payload)
+    """Run one invocation, feeding `lines` to it as successive lines on stdin.
+
+    `ykman`'s prompt helper reads one line per prompt from non-interactive stdin in
+    prompt order; `_plugin_io.run_stdin` rejects embedded newlines/NULs and redacts
+    secret lines from any failure diagnostic.
+    """
+    return _plugin_io.run_stdin(
+        lambda command, payload: run(command, stdin=payload), argv, lines, Refused
+    )
 
 
 def age_plugin_yubikey_invocation(*args: str) -> list[str]:

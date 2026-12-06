@@ -2,14 +2,17 @@
 
 import os
 import pty
+import re
 import selectors
 import signal
 import subprocess
 import termios
 import time
-from contextlib import ExitStack, suppress
+from contextlib import suppress
 
 from .errors import Refused
+
+_PIN_PROMPT = re.compile(rb"Enter PIN for YubiKey with serial (\S+) ")
 
 
 def _write_all(fd: int, data: bytes) -> None:
@@ -35,6 +38,7 @@ def decrypt(identity: str, ciphertext: bytes, pin: str | None, serial: str) -> b
         raise Refused("PIV PIN is empty or contains a terminal control delimiter")
     data = controlling = terminal = -1
     process = None
+    reaped = False
     try:
         data = os.memfd_create("cryptid-age-ciphertext", os.MFD_CLOEXEC)
         controlling, terminal = pty.openpty()
@@ -62,7 +66,6 @@ def decrypt(identity: str, ciphertext: bytes, pin: str | None, serial: str) -> b
         output = bytearray()
         diagnostic = bytearray()
         pending = bytearray()
-        expected = f"Enter PIN for YubiKey with serial {serial} ".encode()
         answered = False
         deadline = time.monotonic() + 60
         with selectors.DefaultSelector() as selector:
@@ -87,7 +90,13 @@ def decrypt(identity: str, ciphertext: bytes, pin: str | None, serial: str) -> b
                         diagnostic.extend(chunk)
                     else:
                         pending.extend(chunk)
-                        if expected in pending:
+                        if (match := _PIN_PROMPT.search(pending)) is not None:
+                            prompted_serial = match.group(1).decode(errors="replace")
+                            if prompted_serial != serial:
+                                raise Refused(
+                                    f"age requested PIN for YubiKey serial {prompted_serial}, "
+                                    f"expected {serial}"
+                                )
                             if pin is None:
                                 raise Refused("age requested an unbudgeted PIV PIN")
                             if answered:
@@ -101,7 +110,14 @@ def decrypt(identity: str, ciphertext: bytes, pin: str | None, serial: str) -> b
                             raise Refused(
                                 "age issued an unexpected terminal interaction"
                             )
-        remainder, errors = process.communicate()
+        remaining = max(0.0, deadline - time.monotonic())
+        try:
+            remainder, errors = process.communicate(timeout=remaining)
+            reaped = True
+        except subprocess.TimeoutExpired as error:
+            raise Refused(
+                "age PIV proof timed out waiting for subprocess streams to close"
+            ) from error
         output.extend(remainder)
         diagnostic.extend(errors)
         if process.returncode:
@@ -111,15 +127,19 @@ def decrypt(identity: str, ciphertext: bytes, pin: str | None, serial: str) -> b
                 detail = detail.replace(pin, "[redacted]")
             raise Refused(f"age PIV decryption failed: {detail or process.returncode}")
         return bytes(output)
-    except OSError as error:
+    except (OSError, termios.error) as error:
         raise Refused(f"age PIV decryption could not run: {error}") from error
     finally:
-        with ExitStack() as descriptors:
-            for fd in (data, controlling, terminal):
-                if fd != -1:
-                    descriptors.callback(os.close, fd)
-            if process is not None:
-                if process.poll() is None:
-                    with suppress(ProcessLookupError):
-                        os.killpg(process.pid, signal.SIGKILL)
-                process.communicate()
+        for fd in (data, controlling, terminal):
+            if fd != -1:
+                with suppress(OSError):
+                    os.close(fd)
+        if process is not None and not reaped:
+            with suppress(ProcessLookupError, OSError):
+                os.killpg(process.pid, signal.SIGKILL)
+            for stream in (process.stdout, process.stderr):
+                if stream is not None:
+                    with suppress(OSError):
+                        stream.close()
+            with suppress(OSError, subprocess.SubprocessError):
+                process.wait(timeout=5)

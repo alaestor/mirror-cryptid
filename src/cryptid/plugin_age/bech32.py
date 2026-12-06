@@ -1,4 +1,4 @@
-"""A stdlib-only Bech32 encoder (BIP-0173's original variant, not Bech32m) -- the format."""
+"""A stdlib-only Bech32 encoder (BIP-0173's original variant, not Bech32m)."""
 
 CHARSET = "qpzry9x8gf2tvdw0s3jn54khce6mua7l"
 

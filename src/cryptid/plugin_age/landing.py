@@ -1,30 +1,31 @@
 """Landing an age identity on the PIV applet: `plan`/`apply`/`probe` for a `landings`-kind."""
 
-import json
-import os
 import re
 from pathlib import Path
 from typing import Any
 
-from .. import generations
+from .. import _plugin_io, generations
 from ..home import Home
 from ..manual import Command, Step
 from . import p256, roundtrip, tool
 from .constants import (
     APPLET,
     GENERATE_ON_CARD,
+    IDENTITY,
     LANDING_RECORD,
     PURPOSE,
     RECIPIENT,
-    STUB,
 )
 from .errors import Refused
 
-# `age-plugin-yubikey`'s own printed metadata block (`yubikey-metadata`/`yubikey-identity`
+# `age-plugin-yubikey`'s own printed metadata block (`yubikey-metadata`/`yubikey-identity`).
 _RECIPIENT = re.compile(r"^\s*#\s*Recipient:\s*(\S+)\s*$", re.MULTILINE)
 _PIN_POLICY = re.compile(r"^\s*#\s*PIN policy:\s*(\S+)", re.MULTILINE)
 _TOUCH_POLICY = re.compile(r"^\s*#\s*Touch policy:\s*(\S+)", re.MULTILINE)
 _IDENTITY = re.compile(r"^AGE-PLUGIN-YUBIKEY-1\S+$", re.MULTILINE)
+
+VALID_SLOTS = frozenset(f"{value:02x}" for value in range(0x82, 0x96))
+_UNSAFE_DN_CHARS = frozenset(',+"\\<>;=\0\r\n')
 
 
 def slot_ui(slot: str) -> str:
@@ -69,17 +70,35 @@ def check_landing_scope(
             "a landing only ever applies to a hardware-exposure credential"
         )
 
-    if not attributes.get("serial"):
+    serial = attributes.get("serial")
+    if not serial:
         raise Refused(
             f"'{target['name']}' lands on '{attributes['device']}', which declares no "
             "serial to scope this operation to a single physical token"
         )
+    if (
+        not isinstance(serial, str)
+        or not serial.isascii()
+        or not serial.isdigit()
+        or not 0 <= int(serial, 10) < 2**32
+    ):
+        raise Refused(
+            f"'{target['name']}' declares invalid 32-bit PIV serial {serial!r}"
+        )
+
+    slot = attributes["config"]["slot"]
+    if slot not in VALID_SLOTS:
+        raise Refused(
+            f"'{target['name']}' declares invalid PIV slot {slot!r}; expected 82-95"
+        )
+
+    subject_for(target["name"])
 
     return {
         "credential": attributes["credential"],
         "device": attributes["device"],
-        "serial": attributes["serial"],
-        "slot": attributes["config"]["slot"],
+        "serial": serial,
+        "slot": slot,
         "pin_policy": attributes["config"]["pinPolicy"],
         "touch_policy": attributes["config"]["touchPolicy"],
     }
@@ -88,7 +107,7 @@ def check_landing_scope(
 def keys_command(
     identifier: str, slot: str, pin_policy: str, touch_policy: str
 ) -> list[str]:
-    """The `ykman piv keys generate` argv. Built rather than run, so `plan` prints exactly."""
+    """Build the `ykman piv keys generate` argv so `plan` prints what `apply` runs."""
     return tool.ykman_invocation(
         "--device",
         identifier,
@@ -125,29 +144,52 @@ def certificates_command(
     )
 
 
+def _identity_args(serial: str, slot: str) -> tuple[str, ...]:
+    return ("--identity", "--serial", serial, "--slot", slot_ui(slot))
+
+
 def identity_command(serial: str, slot: str) -> list[str]:
     """`age-plugin-yubikey --identity`, scoped to one slot -- the only path that reads
     PIN and touch policies back, via `Metadata::extract`'s `all = true`. Touchless:
     nothing here supplies a PIN."""
-    return tool.age_plugin_yubikey_invocation(
-        "--identity", "--serial", serial, "--slot", slot_ui(slot)
-    )
+    return tool.age_plugin_yubikey_invocation(*_identity_args(serial, slot))
 
 
 def subject_for(name: str) -> str:
     """A cryptid-owned certificate subject -- never `O=age-plugin-yubikey`, which makes
     `util.rs::extract_name` read policies only from an extension `ykman` cannot write."""
+    if (
+        not name
+        or len(name) > 64
+        or name != name.strip()
+        or name.startswith("#")
+        or any(ord(c) < 32 or ord(c) == 127 or c in _UNSAFE_DN_CHARS for c in name)
+    ):
+        raise Refused(
+            f"landing name {name!r} cannot form a safe X.509 Common Name "
+            "(max 64 characters, no DN delimiters or control characters)"
+        )
     return f"O=cryptid,CN={name}"
 
 
 def _record(public_box: Path) -> dict[str, Any] | None:
     """The plugin's own bookkeeping about this landing, read back from the box itself."""
-    path = public_box / LANDING_RECORD
+    return _plugin_io.read_json_record(
+        public_box / LANDING_RECORD, Refused, label=LANDING_RECORD
+    )
 
-    if not path.is_file():
-        return None
 
-    return json.loads(path.read_text())
+def _write_landing_record(public_box: Path, observed: dict[str, Any]) -> None:
+    _plugin_io.write_json_record(
+        public_box / LANDING_RECORD,
+        {
+            "identity": observed["identity"],
+            "recipient": observed["recipient"],
+            "pin_policy": observed["pin_policy"],
+            "touch_policy": observed["touch_policy"],
+        },
+        mode=0o644,
+    )
 
 
 def observe(serial: str, slot: str) -> dict[str, Any] | None:
@@ -173,7 +215,7 @@ def observe(serial: str, slot: str) -> dict[str, Any] | None:
         ) from error
 
     try:
-        printed = tool.age_plugin_yubikey(*identity_command(serial, slot)[1:]).decode()
+        printed = tool.age_plugin_yubikey(*_identity_args(serial, slot)).decode()
     except (Refused, UnicodeError) as error:
         raise Refused(
             f"PIV slot {slot} of serial {serial} is occupied but its age identity "
@@ -200,10 +242,11 @@ def observe(serial: str, slot: str) -> dict[str, Any] | None:
 
 
 def _decide(request: dict[str, Any]) -> dict[str, Any]:
-    """The read-only half `plan` and `apply` share. Touches only `age-plugin-yubikey
-    --identity`, so it stays PIN-less like `plugin_pgp.landing`'s own version -- unlike
-    that plugin's `oct status`, unverified against a live token that this read path truly
-    asks for none (this module's own module docstring)."""
+    """The read-only half `plan` and `apply` share.
+
+    Queries only `ykman piv keys info` and `age-plugin-yubikey --identity`, so it stays
+    PIN-less like `plugin_pgp.landing`'s own check.
+    """
     target = request["target"]
     schema = request["schema"]
     scoped = check_landing_scope(target, schema)
@@ -216,6 +259,7 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
     observed = None if reset_planned else observe(scoped["serial"], scoped["slot"])
 
     # `prospective`, not `artifact`: `plan` and `probe` share this path and must stay
+    # vault-agnostic; `landing_apply` escalates to `home.artifact` before writing.
     secret_box = home.prospective("secret", "age", target["name"])
     public_box = home.artifact("public", "age", target["name"])
     recorded_generation = generations.current(public_box)
@@ -248,10 +292,10 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
             recorded_generation is not None
             and secret_generation is not None
             and (recorded_generation.path / RECIPIENT).is_file()
-            and (secret_generation.path / STUB).is_file()
+            and (secret_generation.path / IDENTITY).is_file()
             and (recorded_generation.path / RECIPIENT).read_text().strip()
             == observed["recipient"]
-            and (secret_generation.path / STUB).read_text().strip()
+            and (secret_generation.path / IDENTITY).read_text().strip()
             == observed["identity"]
         )
         return {
@@ -297,17 +341,14 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
 
     decision = _decide(request)
     scoped = decision["scoped"]
-    if f"{scoped['device']}.{APPLET}" in request.get("prior_destructive", []):
-        # The earlier device-secret action resets this applet. Its current slot
-        # cannot be adopted or treated as a no-op after that reset.
-        decision["shape"] = "generate"
 
     if decision["shape"] == "noop":
         return {"requires": [], "actions": []}
 
     if decision["shape"] == "adopt":
         return {
-            # Unlike pgp's own "adopt" (a wholly public landing record), this one still
+            # Unlike pgp's wholly public landing record, age still proves decryption
+            # before publishing the stub and recipient halves.
             "requires": proof_requirements(scoped),
             "actions": [
                 {
@@ -328,12 +369,19 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         )
 
     device = scoped["device"]
+    requires: list[Any] = [
+        "vault-unlocked",
+        {"card-present": device},
+        {"pin": f"{device}.{APPLET}.management-key"},
+        {"pin": f"{device}.{APPLET}.pin"},
+    ]
+    if scoped["touch_policy"] == "always":
+        # Certificate generation signs once on card and the post-generation proof decrypts.
+        requires.append({"touch": 2})
+    elif scoped["touch_policy"] != "never":
+        requires.append({"touch": 1})
     return {
-        "requires": [
-            *proof_requirements(scoped),
-            {"pin": f"{device}.{APPLET}.management-key"},
-            {"pin": f"{device}.{APPLET}.pin"},
-        ],
+        "requires": requires,
         "actions": [
             {
                 "kind": "generative",
@@ -347,19 +395,18 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _secret(request: dict[str, Any], device: str, role: str) -> str:
-    key = f"pin:{device}.{APPLET}.{role}"
-    delivered = request.get("secrets", {})
-
-    if key not in delivered:
-        raise Refused(f"{key} was not delivered; apply cannot authenticate to the card")
-
-    with os.fdopen(delivered[key], "rb") as stream:
-        return stream.read().decode()
+def read_secret(request: dict[str, Any], device: str, role: str) -> str:
+    """Read one delivered PIV secret from the request's secret-fd table."""
+    return _plugin_io.read_request_secret(
+        request, f"pin:{device}.{APPLET}.{role}", Refused
+    )
 
 
-def proof_requirements(scoped: dict[str, Any]) -> list[Any]:
-    needs: list[Any] = ["vault-unlocked", {"card-present": scoped["device"]}]
+def proof_requirements(
+    scoped: dict[str, Any], *, include_vault: bool = True
+) -> list[Any]:
+    needs: list[Any] = ["vault-unlocked"] if include_vault else []
+    needs.append({"card-present": scoped["device"]})
     if scoped["pin_policy"] != "never":
         needs.append({"pin": f"{scoped['device']}.{APPLET}.pin"})
     if scoped["touch_policy"] != "never":
@@ -374,8 +421,10 @@ def _prove(
     recipient: str,
     pin: str | None = None,
 ) -> None:
-    if scoped["pin_policy"] != "never" and pin is None:
-        pin = _secret(request, scoped["device"], "pin")
+    if scoped["pin_policy"] == "never":
+        pin = None
+    elif pin is None:
+        pin = read_secret(request, scoped["device"], "pin")
     proved, reason = roundtrip.round_trip(
         identity, recipient, pin=pin, serial=scoped["serial"]
     )
@@ -386,14 +435,14 @@ def _prove(
 
 
 def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
-    """Land the identity, or adopt/no-op per `_decide`. Every write is `destructive`."""
+    """Land the identity, or adopt/no-op per `_decide`. Generation is `destructive`."""
     decision = _decide(request)
     scoped = decision["scoped"]
     target = request["target"]
 
     if decision["shape"] in ("adopt", "generate"):
-        # `_decide` only derives `secret_box`'s path (`prospective`, vault-agnostic).
-        # Escalate to `artifact` here, right before writing, where the vault-open
+        # `_decide` derives `secret_box` via `prospective` (vault-agnostic).
+        # Escalate to `artifact` here right before writing so an open vault is enforced.
         home = Home(Path(request["home"]["root"]))
         decision["secret_box"] = home.artifact("secret", "age", target["name"])
 
@@ -426,22 +475,15 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 operation=staged_secret.metadata.operation,
             ) as staged_public,
         ):
-            (staged_secret.path / STUB).write_text(observed["identity"] + "\n")
+            (staged_secret.path / IDENTITY).write_text(observed["identity"] + "\n")
             (staged_public.path / RECIPIENT).write_text(observed["recipient"] + "\n")
-            _prove(request, scoped, staged_secret.path / STUB, observed["recipient"])
+            _prove(
+                request, scoped, staged_secret.path / IDENTITY, observed["recipient"]
+            )
             staged_secret.commit()
             committed = staged_public.commit()
 
-        (decision["public_box"] / LANDING_RECORD).write_text(
-            json.dumps(
-                {
-                    "identity": observed["identity"],
-                    "recipient": observed["recipient"],
-                    "pin_policy": observed["pin_policy"],
-                    "touch_policy": observed["touch_policy"],
-                }
-            )
-        )
+        _write_landing_record(decision["public_box"], observed)
 
         return {
             "requires": [],
@@ -457,8 +499,8 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     device = scoped["device"]
-    management_key = _secret(request, device, "management-key")
-    pin = _secret(request, device, "pin")
+    management_key = read_secret(request, device, "management-key")
+    pin = read_secret(request, device, "pin")
 
     with generations.stage(
         decision["secret_box"], operation=generations.operation_id()
@@ -533,27 +575,26 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 "but no local landing was published"
             )
 
-        (staged_secret.path / STUB).write_text(stub + "\n")
-        _prove(request, scoped, staged_secret.path / STUB, recipient, pin)
+        (staged_secret.path / IDENTITY).write_text(stub + "\n")
+        _prove(
+            request,
+            scoped,
+            staged_secret.path / IDENTITY,
+            recipient,
+            pin if scoped["pin_policy"] != "never" else None,
+        )
         minted = staged_secret.commit()
 
     with generations.stage(
-        decision["public_box"], operation=minted.metadata().operation
+        decision["public_box"],
+        written=minted.written,
+        operation=minted.metadata().operation,
     ) as staged_public:
         (staged_public.path / RECIPIENT).write_text(observed["recipient"] + "\n")
         published = staged_public.commit()
 
-    # Beside the generations, not inside one -- see the "adopt" shape's own comment above.
-    (decision["public_box"] / LANDING_RECORD).write_text(
-        json.dumps(
-            {
-                "identity": observed["identity"],
-                "recipient": observed["recipient"],
-                "pin_policy": observed["pin_policy"],
-                "touch_policy": observed["touch_policy"],
-            }
-        )
-    )
+    # Beside the generations, not inside one, matching the adopt path above.
+    _write_landing_record(decision["public_box"], observed)
 
     return {
         "requires": [],
@@ -572,24 +613,25 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
-    """How to reach a landed identity with cryptid gone."""
+    """How to reach a landed identity with cryptid gone without requiring a live token."""
     target = request["target"]
     schema = request["schema"]
     scoped = check_landing_scope(target, schema)
     name = target["name"]
     credential = schema.get("credentials", {}).get(scoped["credential"], {})
+    home = Home(Path(request["home"]["root"]))
+    public_box = home.artifact("public", "age", name)
+    current = generations.current(public_box)
+    recorded = _record(public_box)
 
-    observed_identity = observe(scoped["serial"], scoped["slot"])
-
-    if observed_identity is None:
+    if current is None and recorded is None:
         return {
             "steps": [
                 Step(
                     title=f"{name}: nothing has been landed yet",
                     body=(
-                        "This landing is declared but its slot carries no identity "
-                        "`age-plugin-yubikey` recognises, so there is nothing here to "
-                        "recover."
+                        "This landing is declared but has not been recorded here yet, "
+                        "so there is nothing here to recover."
                     ),
                 ).emit()
             ]
@@ -653,11 +695,16 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
     scoped = check_landing_scope(target, schema)
     home = Home(Path(request["home"]["root"]))
 
-    observed_identity = observe(scoped["serial"], scoped["slot"])
-
     public_box = home.artifact("public", "age", target["name"])
     current = generations.current(public_box)
     recorded = _record(public_box)
+
+    try:
+        observed_identity = observe(scoped["serial"], scoped["slot"])
+        observable = True
+    except Refused:
+        observed_identity = None
+        observable = False
 
     observed: dict[str, Any] = {
         "generation": current.name if current else None,
@@ -679,17 +726,44 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                 "name": "age-landing-orphaned",
             }
         )
-    elif recorded is None and observed_identity is not None:
-        findings.append(
-            {
-                "level": "warning",
-                "message": (
-                    f"slot {scoped['slot']} of {scoped['serial']} carries an identity "
-                    "this plugin has no record of; apply will adopt it"
-                ),
-                "name": "age-landing-unrecorded",
-            }
+
+    if not observable:
+        return {
+            "requires": [],
+            "actions": [],
+            "observed": observed,
+            "facts": {"exists": None},
+            "findings": findings,
+        }
+
+    if recorded is None and observed_identity is not None:
+        compatible = all(
+            (observed_identity.get(policy) or "").lower() == scoped[policy]
+            for policy in ("pin_policy", "touch_policy")
         )
+        if compatible:
+            findings.append(
+                {
+                    "level": "warning",
+                    "message": (
+                        f"slot {scoped['slot']} of {scoped['serial']} carries an identity "
+                        "this plugin has no record of; apply will adopt it"
+                    ),
+                    "name": "age-landing-unrecorded",
+                }
+            )
+        else:
+            findings.append(
+                {
+                    "level": "problem",
+                    "message": (
+                        f"slot {scoped['slot']} of {scoped['serial']} carries an identity "
+                        "this plugin has no record of, and its policies do not match "
+                        "declared configuration; apply will refuse rather than adopt"
+                    ),
+                    "name": "age-landing-unrecorded",
+                }
+            )
     elif recorded is not None and observed_identity is None:
         findings.append(
             {
@@ -714,14 +788,32 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                 "name": "age-landing-mismatch",
             }
         )
-    elif recorded is not None and current is not None:
-        findings.append(
-            {
-                "level": "ok",
-                "message": f"matches the identity recorded in {current.name}",
-                "name": "age-landing-matches",
-            }
-        )
+    elif recorded is not None:
+        if current is not None:
+            recipient_file = current.path / RECIPIENT
+            if (
+                not recipient_file.is_file()
+                or recipient_file.read_text().strip() != observed["recipient"]
+            ):
+                findings.append(
+                    {
+                        "level": "problem",
+                        "message": (
+                            f"{current.name}/{RECIPIENT} does not match slot "
+                            f"{scoped['slot']} of {scoped['serial']}; this needs "
+                            "investigation or repair"
+                        ),
+                        "name": "age-landing-mismatch",
+                    }
+                )
+            else:
+                findings.append(
+                    {
+                        "level": "ok",
+                        "message": f"matches the identity recorded in {current.name}",
+                        "name": "age-landing-matches",
+                    }
+                )
 
         if observed["pin_policy"] is None or observed["touch_policy"] is None:
             findings.append(

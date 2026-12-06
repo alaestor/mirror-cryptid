@@ -5,12 +5,21 @@ credential."""
 from pathlib import Path
 from typing import Any
 
-from .. import artifact, generations
+from .. import _plugin_io, artifact, generations
 from ..home import Home, payload_filename
 from ..manual import Command, Step, generation_listing
 from . import landing, roundtrip, scope
 from .constants import RECIPIENT
 from .errors import NotReady, Refused
+
+
+def _secret_producers(schema: dict[str, Any], members: list[str]) -> dict[str, str]:
+    return {
+        member: _plugin_io.credential_artifact_name(
+            schema, artifact.credential_name(member), "secret", Refused
+        )
+        for member in members
+    }
 
 
 def member_names(members: list[dict[str, Any]]) -> list[str]:
@@ -36,20 +45,26 @@ def group_recipients(
     recipients = []
 
     for member in members:
-        producer = artifact.credential_artifact_name(
-            schema or {}, artifact.credential_name(member), "public"
+        producer = _plugin_io.credential_artifact_name(
+            schema or {}, artifact.credential_name(member), "public", Refused
         )
         public = generations.current(scope.public_artifact(home, producer))
 
         if public is None:
             raise NotReady(f"group member '{member}' has no recipient to merge yet")
 
-        if not (public.path / RECIPIENT).is_file():
+        recipient_file = public.path / RECIPIENT
+        if not recipient_file.is_file():
             raise Refused(
                 f"group member '{member}' has no recipient to merge yet; mint it first"
             )
 
-        recipients.append((public.path / RECIPIENT).read_text().strip())
+        value = recipient_file.read_text().strip()
+        if not value:
+            raise Refused(
+                f"group member '{member}' has an empty {RECIPIENT}; mint it first"
+            )
+        recipients.append(value)
 
     return recipients
 
@@ -96,7 +111,11 @@ def group_requirements(request: dict[str, Any], *, proof: bool = False) -> list[
     )
     if gated:
         for scoped in proof_landings(request).values():
-            needs.extend(landing.proof_requirements(scoped)[1:])
+            for requirement in landing.proof_requirements(scoped, include_vault=False):
+                if isinstance(requirement, dict) and "touch" in requirement:
+                    needs.append(requirement)
+                elif requirement not in needs:
+                    needs.append(requirement)
     return needs
 
 
@@ -106,7 +125,7 @@ def proof_options(request: dict[str, Any]) -> dict[str, dict[str, Any]]:
     for member, scoped in proof_landings(request).items():
         device = scoped["device"]
         if scoped["pin_policy"] != "never" and device not in pins:
-            pins[device] = landing._secret(request, device, "pin")
+            pins[device] = landing.read_secret(request, device, "pin")
         options[member] = {
             "serial": scoped["serial"],
             "pin": pins.get(device) if scoped["pin_policy"] != "never" else None,
@@ -118,8 +137,14 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     """What materializing this group would do."""
     target = request["target"]
     attributes = target["attributes"]
+    output_name = payload_filename(attributes["output"])
     home = Home(Path(request["home"]["root"]))
     members = member_names(attributes["members"])
+    promised = request.get("promised", [])
+    gated = attributes.get("recipe") == "mutually-encryptable"
+    merge_summary = f"merge {len(members)} member recipient(s) into {output_name}" + (
+        ", proved by a round trip before it commits" if gated else ""
+    )
 
     try:
         recipients = group_recipients(home, members, request["schema"])
@@ -130,15 +155,12 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
                 group_recipients(home, [member], request["schema"])
             except NotReady:
                 missing.append(member)
-        if missing and set(missing) <= set(request.get("promised", [])):
+        if missing and all(
+            artifact.promised_side(promised, member, "public") for member in missing
+        ):
             return {
                 "requires": group_requirements(request),
-                "actions": [
-                    {
-                        "kind": "derived",
-                        "summary": f"merge {len(members)} member recipient(s) into {attributes['output']}",
-                    }
-                ],
+                "actions": [{"kind": "derived", "summary": merge_summary}],
             }
         return {"deferred": f"{error}; waiting for all members"}
 
@@ -147,29 +169,20 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     current = generations.current(group_box(home, target))
     if (
         current is not None
-        and not set(members).intersection(request.get("promised", []))
-        and (current.path / attributes["output"]).is_file()
-        and (current.path / attributes["output"]).read_text() == content
+        and not any(
+            artifact.promised_side(promised, member, "public") for member in members
+        )
+        and (current.path / output_name).is_file()
+        and (current.path / output_name).read_text() == content
     ):
         return {
             "requires": ["vault-unlocked"] if attributes["class"] == "secret" else [],
             "actions": [],
         }
 
-    gated = attributes.get("recipe") == "mutually-encryptable"
-
     return {
         "requires": group_requirements(request),
-        "actions": [
-            {
-                "kind": "derived",
-                "summary": (
-                    f"merge {len(members)} member recipient(s) into "
-                    f"{attributes['output']}"
-                    + (", proved by a round trip before it commits" if gated else "")
-                ),
-            }
-        ],
+        "actions": [{"kind": "derived", "summary": merge_summary}],
     }
 
 
@@ -177,7 +190,7 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
     """Materialize the group: merge every member's current recipient into one file."""
     target = request["target"]
     attributes = target["attributes"]
-    payload_filename(attributes["output"])
+    output_name = payload_filename(attributes["output"])
     home = Home(Path(request["home"]["root"]))
     members = member_names(attributes["members"])
 
@@ -186,12 +199,8 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
     except NotReady as error:
         return {
             "requires": [],
-            "actions": [
-                {
-                    "kind": "derived",
-                    "summary": f"{error}; deferring the merge until every member exists",
-                }
-            ],
+            "actions": [],
+            "summary": f"{error}; deferring the merge until every member exists",
         }
 
     content = merged_text(members, recipients)
@@ -201,8 +210,8 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
 
     if (
         existing is not None
-        and (existing.path / attributes["output"]).is_file()
-        and (existing.path / attributes["output"]).read_text() == content
+        and (existing.path / output_name).is_file()
+        and (existing.path / output_name).read_text() == content
     ):
         return {
             "requires": [],
@@ -213,16 +222,11 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
     gated = attributes.get("recipe") == "mutually-encryptable"
 
     with generations.stage(box) as staged:
-        output = staged.path / attributes["output"]
+        output = staged.path / output_name
         output.write_text(content)
 
         if gated:
-            producers = {
-                member: artifact.credential_artifact_name(
-                    request["schema"], artifact.credential_name(member), "secret"
-                )
-                for member in members
-            }
+            producers = _secret_producers(request["schema"], members)
             proved, reason = roundtrip.round_trip_group(
                 output, home, members, producers, hardware=proof_options(request)
             )
@@ -238,7 +242,7 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
                 "kind": "derived",
                 "summary": (
                     f"merged {len(members)} member recipient(s) into "
-                    f"{committed.name}/{attributes['output']}"
+                    f"{committed.name}/{output_name}"
                     + (", proved by a round trip" if gated else "")
                 ),
             }
@@ -247,13 +251,23 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def group_probe(request: dict[str, Any]) -> dict[str, Any]:
-    """Observed reality of a group's materialization: does the file on disk still name."""
+    """Observed reality of a group's materialization against its declared members."""
     target = request["target"]
     attributes = target["attributes"]
+    output_name = payload_filename(attributes["output"])
     home = Home(Path(request["home"]["root"]))
 
+    if attributes["class"] == "secret" and not home.vault_is_open:
+        return {
+            "requires": [],
+            "actions": [],
+            "observed": {"generation": None, "recipients": None},
+            "facts": {"exists": None},
+            "findings": [],
+        }
+
     current = generations.current(group_box(home, target))
-    output = current.path / attributes["output"] if current else None
+    output = current.path / output_name if current else None
 
     observed: dict[str, Any] = {
         "generation": current.name if current else None,
@@ -288,7 +302,7 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
                     {
                         "level": "problem",
                         "message": (
-                            f"{attributes['output']} does not match its declared "
+                            f"{output_name} does not match its declared "
                             "members; this needs a plan and an apply, and verify will "
                             "not heal it"
                         ),
@@ -299,7 +313,7 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
                 findings.append(
                     {
                         "level": "ok",
-                        "message": f"{attributes['output']} matches its members",
+                        "message": f"{output_name} matches its members",
                         "name": "age-group-materialization",
                     }
                 )
@@ -317,25 +331,21 @@ def group_proof(request: dict[str, Any]) -> dict[str, Any]:
     """Prove a group's materialization: one shared ciphertext, every member's identity."""
     target = request["target"]
     attributes = target["attributes"]
+    output_name = payload_filename(attributes["output"])
     home = Home(Path(request["home"]["root"]))
 
     current = generations.current(group_box(home, target))
 
-    if current is None or not (current.path / attributes["output"]).is_file():
+    if current is None or not (current.path / output_name).is_file():
         return {
             "result": "failed",
             "reason": f"'{target['name']}' has not been materialized yet; there is "
             "nothing to prove",
         }
 
-    output = current.path / attributes["output"]
+    output = current.path / output_name
     members = member_names(attributes["members"])
-    producers = {
-        member: artifact.credential_artifact_name(
-            request["schema"], artifact.credential_name(member), "secret"
-        )
-        for member in members
-    }
+    producers = _secret_producers(request["schema"], members)
     proved, reason = roundtrip.round_trip_group(
         output, home, members, producers, hardware=proof_options(request)
     )
@@ -347,10 +357,24 @@ def group_recover(request: dict[str, Any]) -> dict[str, Any]:
     """How to use this group's file with cryptid gone: what it is, and how to read it."""
     target = request["target"]
     attributes = target["attributes"]
+    output_name = payload_filename(attributes["output"])
     name = target["name"]
     home = Home(Path(request["home"]["root"]))
 
     box = home.prospective(attributes["class"], "age", name)
+    if attributes["class"] == "secret" and not home.vault_is_open:
+        return {
+            "steps": [
+                Step(
+                    title=f"{name}: vault is closed",
+                    body=(
+                        f"This group is secret-class, so its generations under {box} "
+                        "only exist while the vault container is open."
+                    ),
+                ).emit()
+            ]
+        }
+
     current = generations.current(box)
 
     if current is None:
@@ -366,13 +390,19 @@ def group_recover(request: dict[str, Any]) -> dict[str, Any]:
             ]
         }
 
-    output = current.path / attributes["output"]
+    output = current.path / output_name
+    vault_note = (
+        " Because this group is secret-class, this directory only exists while the "
+        "vault container is open."
+        if attributes["class"] == "secret"
+        else ""
+    )
 
     where = Step(
         title=f"{name}: where the material is",
         body=(
             f"Every version of this file is a directory named `<when>@<n>`, ordered by numeric `<n>` with the current generation last, "
-            f"under {box}. It holds `{attributes['output']}`, a plain text recipients "
+            f"under {box}.{vault_note} It holds `{output_name}`, a plain text recipients "
             "file with no secret material in it: every member's own recipient, one per "
             "line, each preceded by a comment naming which credential it is."
         ),

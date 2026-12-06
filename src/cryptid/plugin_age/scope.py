@@ -20,10 +20,10 @@ def check_scope(target: dict[str, Any]) -> dict[str, Any]:
             f"implements only {PURPOSE} so far"
         )
 
-    if attributes["policy"]["maxExposure"] not in (EXPOSURE, "hardware"):
+    if attributes["policy"]["maxExposure"] != EXPOSURE:
         raise Refused(
             f"'{target['name']}' is {attributes['policy']['maxExposure']}-exposure; this plugin "
-            f"implements only {EXPOSURE} or hardware exposure policy"
+            f"mints only {EXPOSURE} credentials in the vault"
         )
 
     if attributes["algorithm"] not in KEYGEN_FLAG:
@@ -48,6 +48,8 @@ def algorithm_of(recipient: str) -> str | None:
     """The algorithm legible from the recipient's own prefix, or `None` if unrecognized."""
     for prefix, algorithm in PREFIXES:
         if recipient.startswith(prefix):
+            if algorithm == "x25519" and "1" in recipient[len(prefix) :]:
+                return None
             return algorithm
 
     return None

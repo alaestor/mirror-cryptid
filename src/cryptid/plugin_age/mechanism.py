@@ -1,12 +1,12 @@
-"""`age-encrypt`: sealing arbitrary private material to an age."""
+"""`age-encrypt`: sealing arbitrary private material to an age recipient or group."""
 
 import hashlib
 import json
 from pathlib import Path
 from typing import Any
 
-from .. import artifact, generations
-from ..home import Home
+from .. import _plugin_io, artifact, generations
+from ..home import Home, payload_filename
 from ..manifest import Manifest
 from ..manual import Command, Step, generation_listing
 from . import landing, terminal, tool
@@ -45,7 +45,9 @@ def _prospective(home: Home, schema: dict[str, Any], name: str) -> Path:
 def _owner(schema: dict[str, Any], name: str, artifact_class: str) -> str:
     credential = artifact.credential_name(name)
     if credential in schema.get("credentials", {}):
-        return artifact.credential_artifact_name(schema, credential, artifact_class)
+        return _plugin_io.credential_artifact_name(
+            schema, credential, artifact_class, Refused
+        )
     return name
 
 
@@ -61,22 +63,15 @@ def _current_file(home: Home, schema: dict[str, Any], name: str) -> tuple[Path, 
         raise Refused(f"'{name}' has not been produced yet; there is nothing to seal")
 
     attributes = Manifest(schema).resolve(name).attributes
-    return current.primary(
-        attributes.get("payload") or attributes.get("output")
-    ), current.name
+    declared_payload = attributes.get("payload") or attributes.get("output")
+    if declared_payload is not None:
+        payload_filename(declared_payload)
+    return current.primary(declared_payload), current.name
 
 
 def _recorded(sealed: generations.Generation) -> dict[str, Any] | None:
     """What `apply` last sealed, or `None` if this generation predates recording it."""
-    record = sealed.path / INPUTS
-
-    if not record.is_file():
-        return None
-
-    try:
-        return json.loads(record.read_text())
-    except json.JSONDecodeError:
-        return None
+    return _plugin_io.read_json_record(sealed.path / INPUTS, Refused, label=INPUTS)
 
 
 def _current_inputs(
@@ -190,7 +185,11 @@ def mechanism_apply(request: dict[str, Any]) -> dict[str, Any]:
         if not proved:
             raise Refused(f"sealed blob failed its own proof: {reason}")
 
-        (staged.path / INPUTS).write_text(json.dumps(wanted))
+        _plugin_io.write_json_record(
+            staged.path / INPUTS,
+            wanted,
+            mode=0o644 if attributes["class"] == "public" else 0o600,
+        )
         committed = staged.commit()
 
     return {
@@ -216,6 +215,15 @@ def mechanism_probe(request: dict[str, Any]) -> dict[str, Any]:
     schema = request["schema"]
     home = Home(Path(request["home"]["root"]))
 
+    if attributes["class"] == "secret" and not home.vault_is_open:
+        return {
+            "requires": [],
+            "actions": [],
+            "observed": {"generation": None, "recorded": None, "wanted": None},
+            "facts": {"exists": None},
+            "findings": [],
+        }
+
     current = generations.current(_prospective(home, schema, target["name"]))
     wanted = _current_inputs(home, schema, config)
 
@@ -226,20 +234,48 @@ def mechanism_probe(request: dict[str, Any]) -> dict[str, Any]:
     }
 
     findings: list[dict[str, str]] = []
+    sealed_present = current is not None and (current.path / SEALED).is_file()
 
     if current is not None:
-        if wanted is None:
+        if not sealed_present:
             findings.append(
                 {
-                    "level": "warning",
+                    "level": "problem",
                     "message": (
-                        f"'{target['name']}' is sealed, but '{config['material']}' or "
-                        f"'{config['recipients']}' no longer exists to compare against"
+                        f"{current.name} is missing {SEALED}; this needs a plan and an "
+                        "apply, and verify will not heal it"
                     ),
                     "name": "age-encrypt-currency",
                 }
             )
-        elif not (current.path / SEALED).is_file() or observed["recorded"] != wanted:
+        elif wanted is None:
+            secret_unreadable = not home.vault_is_open and any(
+                _resolve(schema, name)[0] == "secret"
+                for name in (config["material"], config["recipients"])
+            )
+            if secret_unreadable:
+                findings.append(
+                    {
+                        "level": "info",
+                        "message": (
+                            f"the vault is closed, so '{target['name']}' source "
+                            "currency was not checked"
+                        ),
+                        "name": "vault-closed-secret-unread",
+                    }
+                )
+            else:
+                findings.append(
+                    {
+                        "level": "warning",
+                        "message": (
+                            f"'{target['name']}' is sealed, but '{config['material']}' or "
+                            f"'{config['recipients']}' no longer exists to compare against"
+                        ),
+                        "name": "age-encrypt-currency",
+                    }
+                )
+        elif observed["recorded"] != wanted:
             findings.append(
                 {
                     "level": "problem",
@@ -263,13 +299,13 @@ def mechanism_probe(request: dict[str, Any]) -> dict[str, Any]:
         "requires": [],
         "actions": [],
         "observed": observed,
-        "facts": {"exists": current is not None and (current.path / SEALED).is_file()},
+        "facts": {"exists": sealed_present},
         "findings": findings,
     }
 
 
 def _candidates(schema: dict[str, Any], recipients_name: str) -> list[str]:
-    """The age-typed names among `recipients`' members, in declaration order -- the only."""
+    """The age-typed credential names among `recipients`' members in declaration order."""
     credentials = schema.get("credentials", {})
     groups = schema.get("groups", {})
 
@@ -336,7 +372,7 @@ def _proof(sealed: Path, home: Home, request: dict[str, Any]) -> tuple[bool, str
         return False, str(error), ""
 
     for name in candidates:
-        owner = artifact.credential_artifact_name(schema, name, "secret")
+        owner = _plugin_io.credential_artifact_name(schema, name, "secret", Refused)
         identity_box = home.artifact("secret", "age", owner)
         identity = generations.current(identity_box)
 
@@ -349,7 +385,7 @@ def _proof(sealed: Path, home: Home, request: dict[str, Any]) -> tuple[bool, str
                 pin = (
                     None
                     if scoped["pin_policy"] == "never"
-                    else landing._secret(request, scoped["device"], "pin")
+                    else landing.read_secret(request, scoped["device"], "pin")
                 )
                 plaintext = terminal.decrypt(
                     str(identity_file), sealed.read_bytes(), pin, scoped["serial"]
@@ -406,6 +442,21 @@ def mechanism_export(request: dict[str, Any]) -> dict[str, Any]:
     home = Home(Path(request["home"]["root"]))
 
     material_file, material_generation = _current_file(home, schema, config["material"])
+    sealed_box = _prospective(home, schema, target["name"])
+    current = generations.current(sealed_box)
+    if current is None or not (current.path / SEALED).is_file():
+        raise Refused(
+            f"'{target['name']}' has not been sealed yet; there is nothing to export"
+        )
+
+    wanted = _current_inputs(home, schema, config)
+    if wanted is None or _recorded(current) != wanted:
+        raise Refused(
+            f"'{target['name']}' does not seal the current inputs; apply it before exporting"
+        )
+
+    with material_file.open("rb") as stream:
+        digest = hashlib.file_digest(stream, "sha256").hexdigest()
 
     return {
         "requires": [],
@@ -418,7 +469,7 @@ def mechanism_export(request: dict[str, Any]) -> dict[str, Any]:
         "recipients": config["recipients"],
         "material": config["material"],
         "generation": material_generation,
-        "fingerprint": hashlib.sha256(material_file.read_bytes()).hexdigest(),
+        "fingerprint": digest,
     }
 
 
@@ -432,6 +483,19 @@ def mechanism_recover(request: dict[str, Any]) -> dict[str, Any]:
     name = target["name"]
 
     box = _prospective(home, schema, name)
+    if attributes["class"] == "secret" and not home.vault_is_open:
+        return {
+            "steps": [
+                Step(
+                    title=f"{name}: vault is closed",
+                    body=(
+                        f"This output is secret-class, so its generations under {box} "
+                        "only exist while the vault container is open."
+                    ),
+                ).emit()
+            ]
+        }
+
     current = generations.current(box)
 
     if current is None:
@@ -448,10 +512,10 @@ def mechanism_recover(request: dict[str, Any]) -> dict[str, Any]:
         title=f"{name}: where the sealed blob is",
         body=(
             f"Every version is a directory named `<when>@<n>`, ordered by numeric `<n>` with the current generation last, under {box}. "
-            f"`{SEALED}` is the ciphertext -- age's own binary format, one recipient "
-            f"stanza per line of preamble. `{INPUTS}` records which generations of "
-            f"'{config['material']}' and '{config['recipients']}' it was sealed from "
-            "and carries no material of its own."
+            f"`{SEALED}` is the ciphertext -- age's own format, with an ASCII header "
+            f"listing each recipient stanza followed by the encrypted binary payload. "
+            f"`{INPUTS}` records which generations of '{config['material']}' and "
+            f"'{config['recipients']}' it was sealed from and carries no material of its own."
         ),
         commands=(generation_listing(box, "the versions of this blob"),),
     )
@@ -460,10 +524,11 @@ def mechanism_recover(request: dict[str, Any]) -> dict[str, Any]:
         title=f"{name}: open it",
         body=(
             "Decrypt with any recipient's own identity -- a Bech32 line beginning "
-            "`AGE-SECRET-KEY-1…` -- or an SSH private key file, whichever kind of "
-            f"recipient this was sealed to. The plaintext is whatever '{config['material']}' was: "
-            "consult that credential's own recovery for what to do with it once "
-            "decrypted -- age never inspects its own payload."
+            "`AGE-SECRET-KEY-1…`, `AGE-SECRET-KEY-PQ-1…`, or `AGE-PLUGIN-YUBIKEY-1…` -- "
+            "or an SSH private key file, whichever kind of recipient this was sealed to. "
+            f"The plaintext is whatever '{config['material']}' was: consult that "
+            "credential's own recovery for what to do with it once decrypted -- age "
+            "never inspects its own payload."
         ),
         commands=(
             Command(

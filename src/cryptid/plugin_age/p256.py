@@ -5,6 +5,7 @@ import binascii
 import hashlib
 
 from .bech32 import encode
+from .constants import IDENTITY_STUB_PREFIX, RECIPIENT_PREFIX
 from .errors import Refused
 
 # The DER prefix `openssl`/`ykman` emit ahead of a P-256 SubjectPublicKeyInfo's raw point
@@ -43,8 +44,7 @@ def uncompressed_point(pem: bytes) -> bytes:
 
 def compress(point: bytes) -> bytes:
     """The 33-byte compressed SEC-1 encoding (`0x02`/`0x03 || X`) of an uncompressed
-    `0x04 || X || Y` point -- the parity of `Y`'s last byte is the whole of the
-    computation (see module docstring)."""
+    `0x04 || X || Y` point: `0x02` when `Y` is even and `0x03` when `Y` is odd."""
     if len(point) != 65 or point[0] != 0x04:
         raise Refused(f"not a 65-byte uncompressed SEC-1 point: {point.hex()}")
 
@@ -53,8 +53,16 @@ def compress(point: bytes) -> bytes:
     return bytes([prefix]) + x
 
 
+def _validate_compressed(compressed: bytes) -> None:
+    if len(compressed) != 33 or compressed[0] not in (0x02, 0x03):
+        raise Refused(
+            f"expected a 33-byte compressed SEC-1 point, got {len(compressed)} bytes"
+        )
+
+
 def tag(compressed: bytes) -> bytes:
     """`sha256(compressed pubkey)[0:4]` -- `p256.rs::Recipient::tag`'s own definition."""
+    _validate_compressed(compressed)
     return hashlib.sha256(compressed).digest()[:TAG_BYTES]
 
 
@@ -65,10 +73,11 @@ def stub(serial: int, slot: int, compressed: bytes) -> str:
     if not 0 <= serial < 2**32 or not 0 <= slot < 2**8:
         raise Refused("PIV identity stub needs a 32-bit serial and an 8-bit slot")
     payload = serial.to_bytes(4, "little") + bytes([slot]) + tag(compressed)
-    return encode("age-plugin-yubikey-", payload).upper()
+    return encode(IDENTITY_STUB_PREFIX, payload).upper()
 
 
 def recipient(compressed: bytes) -> str:
     """The `age1yubikey1...` recipient encoding -- lowercase, unlike the stub
     (`p256.rs::Recipient::Display`)."""
-    return encode("age1yubikey", compressed)
+    _validate_compressed(compressed)
+    return encode(RECIPIENT_PREFIX, compressed)

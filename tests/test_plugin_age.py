@@ -32,7 +32,7 @@ from unittest.mock import patch
 
 import cryptid
 from cryptid import cli, generations, manifest, plugin_age, plugins
-from cryptid.home import Home
+from cryptid.home import Home, Refused as HomeRefused
 from cryptid.plugin_age import terminal, tool
 from cryptid.plugin_age.errors import Refused
 
@@ -231,6 +231,17 @@ class Plan(Plugin):
         # The caveat itself is core's line to say, once for the whole run.
         self.assertNotIn("vault is closed", planned["actions"][0]["summary"])
 
+    def test_closed_vault_with_existing_public_generation_defers_decision(self):
+        self.open_vault()
+        with generations.stage(self.home.artifact("public", "age", TARGET)) as staged:
+            (staged.path / plugin_age.constants.RECIPIENT).write_text("age1stub\n")
+            staged.commit()
+        shutil.rmtree(self.home.private)
+
+        planned = self.run_verb("plan")
+
+        self.assertEqual(planned, {"requires": ["vault-unlocked"], "actions": []})
+
     def test_names_the_algorithm_it_would_mint(self):
         self.open_vault()
         summary = self.run_verb("plan")["actions"][0]["summary"]
@@ -277,18 +288,26 @@ class Scope(Plugin):
     def test_a_signing_credential(self):
         self.assertIn("encryption", self.refuses(purpose="signing"))
 
-    def test_a_hardware_credential(self):
-        # Exposure permits a later landing, but without one the credential is minted
-        # in the vault. Policy does not choose the producer.
+    def test_an_unlanded_hardware_credential_is_refused(self):
         self.open_vault()
         credential = self.schema["credentials"][TARGET]
         credential["policy"]["maxExposure"] = "hardware"
         self.manifest = manifest.Manifest(self.schema)
 
-        planned = self.run_verb("plan")
+        for verb in ("plan", "apply", "recipe"):
+            with self.subTest(verb=verb), self.assertRaisesRegex(Refused, "offline"):
+                self.run_verb(verb)
 
-        self.assertEqual(planned["requires"], ["vault-unlocked"])
-        self.assertEqual(planned["actions"][0]["kind"], "generative")
+        self.assertIsNone(self.secret())
+        self.assertIsNone(self.public())
+
+    def test_algorithm_of_rejects_plugin_recipients(self):
+        self.assertEqual(plugin_age.scope.algorithm_of("age1ql3z7hjy54pw"), "x25519")
+        self.assertEqual(
+            plugin_age.scope.algorithm_of("age1pq1ql3z7hjy54pw"), "mlkem768x25519"
+        )
+        self.assertIsNone(plugin_age.scope.algorithm_of("age1yubikey1qpzry9x8"))
+        self.assertIsNone(plugin_age.scope.algorithm_of("age1tpm1qpzry9x8"))
 
     def test_a_host_resident_credential(self):
         self.assertIn("offline", self.refuses(exposure="host-resident"))
@@ -449,6 +468,15 @@ class Reconciliation(Plugin):
 
         self.assertEqual(self.run_verb("apply")["actions"], [])
 
+    def test_recovery_reports_observed_algorithm_rather_than_declared(self):
+        self.orphan()
+        self.schema["credentials"][TARGET]["config"]["algorithm"] = "mlkem768x25519"
+        self.manifest = manifest.Manifest(self.schema)
+
+        applied = self.run_verb("apply")
+
+        self.assertEqual(applied["observed"]["algorithm"], "x25519")
+
 
 @unittest.skipUnless(have_age(), "age is not on PATH")
 class Probe(Plugin):
@@ -548,6 +576,7 @@ class Judgment(Plugin):
         findings = self.run_verb("probe")["findings"]
 
         self.assertIn("problem", self.levels(findings))
+        self.assertIn("will not overwrite an existing key", self.messages(findings))
         self.assertIn("will not heal it", self.messages(findings))
 
     def test_an_unrecognized_prefix_warns_rather_than_confirms(self):
@@ -576,6 +605,23 @@ class Export(Plugin):
     def test_refuses_when_there_is_nothing_to_export(self):
         with self.assertRaises(plugin_age.errors.Refused):
             self.run_verb("export")
+
+    def test_exports_a_public_group_and_gates_a_secret_group(self):
+        self.schema = group_schema()
+        self.manifest = manifest.Manifest(self.schema)
+        for member in GROUP_MEMBERS:
+            self.run_verb("apply", member)
+        self.run_verb("apply", "recipients")
+
+        shutil.rmtree(self.home.private)
+        exported = self.run_verb("export", "recipients")
+        self.assertEqual(exported["actions"][0]["kind"], "derived")
+        self.assertIn(f"# {GROUP_MEMBERS[0]}", exported["recipient"])
+
+        self.schema["groups"]["recipients"]["class"] = "secret"
+        self.manifest = manifest.Manifest(self.schema)
+        with self.assertRaisesRegex(HomeRefused, "vault is not open"):
+            self.run_verb("export", "recipients")
 
 
 class Proof(Plugin):
@@ -747,9 +793,59 @@ class Group(Plugin):
 
         applied = self.run_verb("apply", "recipients")
 
-        self.assertEqual(applied["actions"][0]["kind"], "derived")
-        self.assertIn("group/three", applied["actions"][0]["summary"])
+        self.assertEqual(applied["actions"], [])
+        self.assertIn("group/three", applied["summary"])
         self.assertIsNone(self.merged())
+
+    def test_plan_matches_side_qualified_promised_members(self):
+        self.schema["credentials"]["group/three"] = credential()
+        self.schema["groups"]["recipients"]["members"] = [
+            *({"name": name} for name in GROUP_MEMBERS),
+            {"name": "group/three"},
+        ]
+        self.schema["groups"]["recipients"]["recipe"] = "mutually-encryptable"
+        self.manifest = manifest.Manifest(self.schema)
+
+        request = self.request("plan", "recipients")
+        request["promised"] = ["group/three.private"]
+        self.assertIn("deferred", plugin_age.verbs.plan(request))
+
+        request["promised"] = ["group/three.public"]
+        planned = plugin_age.verbs.plan(request)
+        self.assertEqual(planned["actions"][0]["kind"], "derived")
+        self.assertIn("proved by a round trip", planned["actions"][0]["summary"])
+
+    def test_plan_re_budgets_existing_group_for_promised_public_member(self):
+        self.run_verb("apply", "recipients")
+        request = self.request("plan", "recipients")
+        request["promised"] = [f"{GROUP_MEMBERS[0]}.public"]
+
+        planned = plugin_age.verbs.plan(request)
+        self.assertEqual(planned["actions"][0]["kind"], "derived")
+
+    def test_group_refuses_empty_recipient_and_unsafe_output_paths(self):
+        empty_public = generations.current(
+            self.home.artifact("public", "age", GROUP_MEMBERS[0])
+        )
+        (empty_public.path / "recipient.txt").write_text("   \n")
+        with self.assertRaisesRegex(Refused, "empty recipient.txt"):
+            self.run_verb("apply", "recipients")
+
+        self.schema["groups"]["recipients"]["output"] = "../escape.txt"
+        self.manifest = manifest.Manifest(self.schema)
+        for verb in ("plan", "apply", "probe", "proof", "recover", "recipe", "export"):
+            with self.subTest(verb=verb), self.assertRaises(HomeRefused):
+                self.run_verb(verb, "recipients")
+
+    def test_closed_vault_secret_group_probe_reports_exists_none(self):
+        self.schema["groups"]["recipients"]["class"] = "secret"
+        self.manifest = manifest.Manifest(self.schema)
+        shutil.rmtree(self.home.private)
+
+        probed = self.run_verb("probe", "recipients")
+
+        self.assertIsNone(probed["facts"]["exists"])
+        self.assertEqual(probed["findings"], [])
 
     def test_probe_reports_a_fresh_merge_as_matching(self):
         self.run_verb("apply", "recipients")
@@ -1318,6 +1414,10 @@ class Mechanism(Plugin):
         self.assertIn("no age credential", answered["reason"])
 
     def test_export_fingerprints_the_material_and_needs_the_vault(self):
+        with self.assertRaisesRegex(Refused, "not been sealed"):
+            self.run_verb("export", "sealed")
+
+        self.run_verb("apply", "sealed")
         exported = self.run_verb("export", "sealed")
 
         self.assertEqual(exported["material"], "alice/primary.private")
@@ -1325,6 +1425,37 @@ class Mechanism(Plugin):
         self.assertEqual(
             exported["fingerprint"],
             hashlib.sha256(self.material_bytes()).hexdigest(),
+        )
+
+        (self.sealed().path / plugin_age.constants.INPUTS).write_text(
+            json.dumps({"material": "stale", "recipients": "stale"})
+        )
+        with self.assertRaisesRegex(Refused, "does not seal the current inputs"):
+            self.run_verb("export", "sealed")
+
+    def test_closed_vault_probe_handles_secret_and_public_sealed_outputs(self):
+        self.run_verb("apply", "sealed")
+        hidden = self.root / "closed-private"
+        self.home.private.rename(hidden)
+        try:
+            secret_probed = self.run_verb("probe", "sealed")
+            self.assertIsNone(secret_probed["facts"]["exists"])
+            self.assertEqual(secret_probed["findings"], [])
+        finally:
+            hidden.rename(self.home.private)
+
+        # Public-class output sealed from secret-class material stays readable and emits
+        # an info finding rather than a false currency warning when the vault is closed.
+        self.schema["outputs"]["sealed"]["class"] = "public"
+        self.manifest = manifest.Manifest(self.schema)
+        self.run_verb("apply", "sealed")
+        shutil.rmtree(self.home.private)
+
+        public_probed = self.run_verb("probe", "sealed")
+        self.assertTrue(public_probed["facts"]["exists"])
+        self.assertEqual(public_probed["findings"][0]["level"], "info")
+        self.assertEqual(
+            public_probed["findings"][0]["name"], "vault-closed-secret-unread"
         )
 
     def test_recover_describes_the_blob_without_naming_cryptid(self):
@@ -1426,6 +1557,18 @@ class Tool(unittest.TestCase):
                 tool.ykman("piv", "info")
 
         self.assertIn("no device found", str(refusal.exception))
+
+    def test_run_stdin_rejects_newlines_and_redacts_secrets_on_failure(self):
+        with self.assertRaisesRegex(Refused, "newlines"):
+            tool.run_stdin(["ykman"], ["123\n456"])
+        with patch("subprocess.run") as run:
+            run.return_value.returncode = 1
+            run.return_value.stdout = b""
+            run.return_value.stderr = b"wrong pin 123456\n"
+            with self.assertRaises(Refused) as refusal:
+                tool.run_stdin(["ykman"], ["123456"])
+        self.assertNotIn("123456", str(refusal.exception))
+        self.assertIn("[redacted]", str(refusal.exception))
 
 
 @unittest.skipUnless(have_age(), "age is not on PATH")
@@ -1592,6 +1735,12 @@ class PivPublicKey(unittest.TestCase):
             plugin_age.p256.stub(2**32, 0x82, b"")
         with self.assertRaisesRegex(Refused, "8-bit slot"):
             plugin_age.p256.stub(123, 0x100, b"")
+        with self.assertRaisesRegex(Refused, "33-byte compressed"):
+            plugin_age.p256.tag(b"short")
+        with self.assertRaisesRegex(Refused, "33-byte compressed"):
+            plugin_age.p256.stub(123, 0x82, b"\x04" + b"\x00" * 32)
+        with self.assertRaisesRegex(Refused, "33-byte compressed"):
+            plugin_age.p256.recipient(b"")
 
 
 def identity_metadata(
@@ -1958,7 +2107,7 @@ class Landing(unittest.TestCase):
         self.assertEqual(len(writes), 2)
         secret = generations.current(self.home.artifact("secret", "age", LANDING_NAME))
         self.assertEqual(
-            (secret.path / plugin_age.landing.STUB).read_text().strip(), stub
+            (secret.path / plugin_age.constants.IDENTITY).read_text().strip(), stub
         )
         self.assertEqual(
             roles.current(
@@ -2008,7 +2157,7 @@ class Landing(unittest.TestCase):
         with generations.stage(
             self.home.artifact("secret", "age", LANDING_NAME)
         ) as staged:
-            (staged.path / plugin_age.landing.STUB).write_text(stub + "\n")
+            (staged.path / plugin_age.constants.IDENTITY).write_text(stub + "\n")
             staged.commit()
 
         with self.mock_identity(present=True, stub=stub, recipient=recipient):
@@ -2072,10 +2221,14 @@ class Landing(unittest.TestCase):
         )
         self.assertEqual(record["identity"], stub)
 
-        stub_file = (
-            generations.current(self.home.artifact("secret", "age", LANDING_NAME)).path
-            / plugin_age.landing.STUB
+        secret_gen = generations.current(
+            self.home.artifact("secret", "age", LANDING_NAME)
         )
+        public_gen = generations.current(
+            self.home.artifact("public", "age", LANDING_NAME)
+        )
+        self.assertEqual(secret_gen.written, public_gen.written)
+        stub_file = secret_gen.path / plugin_age.constants.IDENTITY
         self.assertEqual(stub_file.read_text().strip(), stub)
 
         # `verbs.export` reads this straight off the public generation -- without it,
@@ -2154,10 +2307,14 @@ class Landing(unittest.TestCase):
         self.assertEqual(applied["observed"]["identity"], stub)
         self.assertTrue(applied["actions"][0]["destructive"])
 
-        stub_file = (
-            generations.current(self.home.artifact("secret", "age", LANDING_NAME)).path
-            / plugin_age.landing.STUB
+        secret_gen = generations.current(
+            self.home.artifact("secret", "age", LANDING_NAME)
         )
+        public_gen = generations.current(
+            self.home.artifact("public", "age", LANDING_NAME)
+        )
+        self.assertEqual(secret_gen.written, public_gen.written)
+        stub_file = secret_gen.path / plugin_age.constants.IDENTITY
         self.assertEqual(stub_file.read_text().strip(), stub)
 
         # `verbs.export` reads this straight off the public generation -- without it,
@@ -2316,11 +2473,161 @@ class Landing(unittest.TestCase):
             self.assertEqual(exported["recipient"].strip(), recipient)
             self.assertIn(exported["path"], ask("recover")["steps"][0]["body"])
 
+    def test_landing_plan_deduplicates_pin_and_budgets_two_touches_for_always(self):
+        self.home.private.mkdir(exist_ok=True)
+        self.schema["landings"][LANDING_NAME]["config"]["touchPolicy"] = "always"
+        self.manifest = manifest.Manifest(self.schema)
+        with self.mock_identity(present=False):
+            planned = self.run_verb("plan")
+        self.assertEqual(
+            planned["requires"],
+            [
+                "vault-unlocked",
+                {"card-present": LANDING_DEVICE},
+                {"pin": f"{LANDING_DEVICE}.piv.management-key"},
+                {"pin": f"{LANDING_DEVICE}.piv.pin"},
+                {"touch": 2},
+            ],
+        )
+
+    def test_pin_policy_never_never_passes_pin_to_roundtrip_proof(self):
+        self.home.private.mkdir(exist_ok=True)
+        self.schema["landings"][LANDING_NAME]["config"]["pinPolicy"] = "never"
+        self.manifest = manifest.Manifest(self.schema)
+        stub, recipient = landing_expected()
+        secrets, _ = plugins.deliver(
+            {
+                f"pin:{LANDING_DEVICE}.piv.management-key": b"010203040506070801020304050607080102030405060708",
+                f"pin:{LANDING_DEVICE}.piv.pin": b"123456",
+            }
+        )
+        with (
+            patch.object(
+                plugin_age.landing,
+                "observe",
+                side_effect=[
+                    None,
+                    {
+                        "identity": stub,
+                        "recipient": recipient,
+                        "pin_policy": "Never",
+                        "touch_policy": "Cached",
+                    },
+                ],
+            ),
+            patch.object(
+                plugin_age.tool,
+                "run_stdin",
+                side_effect=[landing_pubkey_pem(), b""],
+            ),
+        ):
+            self.run_verb("apply", secrets)
+        self.assertIsNone(self.proof.call_args.kwargs["pin"])
+
+    def test_check_landing_scope_validates_serial_slot_and_subject_before_mutation(
+        self,
+    ):
+        bad_serial = copy.deepcopy(self.schema)
+        bad_serial["landings"][LANDING_NAME]["serial"] = str(2**32)
+        with self.assertRaisesRegex(Refused, "serial"):
+            plugin_age.landing.check_landing_scope(
+                {
+                    "name": LANDING_NAME,
+                    "attributes": bad_serial["landings"][LANDING_NAME],
+                },
+                bad_serial,
+            )
+
+        bad_slot = copy.deepcopy(self.schema)
+        bad_slot["landings"][LANDING_NAME]["config"]["slot"] = "9a"
+        with self.assertRaisesRegex(Refused, "slot"):
+            plugin_age.landing.check_landing_scope(
+                {
+                    "name": LANDING_NAME,
+                    "attributes": bad_slot["landings"][LANDING_NAME],
+                },
+                bad_slot,
+            )
+
+        with self.assertRaisesRegex(Refused, "Common Name"):
+            plugin_age.landing.check_landing_scope(
+                {
+                    "name": "bad,name=cn",
+                    "attributes": self.schema["landings"][LANDING_NAME],
+                },
+                self.schema,
+            )
+
+    def test_probe_absent_token_returns_exists_none_and_checks_local_orphan(self):
+        stub, recipient = landing_expected()
+        self.seed_record(stub, recipient)
+        box = self.home.artifact("public", "age", LANDING_NAME)
+        shutil.rmtree(generations.current(box).path)
+
+        with patch.object(
+            plugin_age.landing, "observe", side_effect=Refused("no token")
+        ):
+            probed = self.run_verb("probe")
+
+        self.assertIsNone(probed["facts"]["exists"])
+        self.assertIn("age-landing-orphaned", {f["name"] for f in probed["findings"]})
+
+    def test_probe_checks_recipient_file_orphan_vanished_and_policy_incompatible_adopt(
+        self,
+    ):
+        stub, recipient = landing_expected()
+        self.seed_record(stub, recipient)
+        box = self.home.artifact("public", "age", LANDING_NAME)
+        (generations.current(box).path / plugin_age.constants.RECIPIENT).write_text(
+            "age1yubikey1other\n"
+        )
+        with self.mock_identity(present=True, stub=stub, recipient=recipient):
+            probed = self.run_verb("probe")
+        self.assertIn("age-landing-mismatch", {f["name"] for f in probed["findings"]})
+
+        # Orphaned record with empty slot reports both orphaned and vanished.
+        shutil.rmtree(generations.current(box).path)
+        with self.mock_identity(present=False):
+            probed = self.run_verb("probe")
+        names = {f["name"] for f in probed["findings"]}
+        self.assertEqual(names, {"age-landing-orphaned", "age-landing-vanished"})
+
+        # Unrecorded slot with incompatible policy does not claim apply will adopt.
+        (box / plugin_age.landing.LANDING_RECORD).unlink()
+        with (
+            patch.object(plugin_age.tool, "ykman", return_value=b"occupied"),
+            patch.object(
+                plugin_age.tool,
+                "age_plugin_yubikey",
+                return_value=identity_metadata(stub, recipient, touch_policy="Always"),
+            ),
+        ):
+            probed = self.run_verb("probe")
+        finding = probed["findings"][0]
+        self.assertEqual(finding["level"], "problem")
+        self.assertNotIn("apply will adopt it", finding["message"])
+
+    def test_corrupt_landing_record_refuses(self):
+        box = self.home.artifact("public", "age", LANDING_NAME)
+        box.mkdir(parents=True, exist_ok=True)
+        (box / plugin_age.landing.LANDING_RECORD).write_text("{not json")
+        with self.assertRaisesRegex(Refused, "corrupt"):
+            plugin_age.landing._record(box)
+
+    def test_landing_recipe_removes_temporary_public_pem(self):
+        self.home.private.mkdir(exist_ok=True)
+        steps = self.run_verb("recipe")["steps"]
+        commands = [cmd["argv"] for step in steps for cmd in step["commands"]]
+        self.assertTrue(
+            any(
+                argv[:2] == ["rm", "-f"] and argv[2].endswith("public.pem")
+                for argv in commands
+            )
+        )
+
 
 class LandingRecover(unittest.TestCase):
-    """`landing_recover` (task 06): PIN-less, `age-plugin-yubikey --identity`-
-    only -- the recorded stub is a convenience this reads back live rather than the only
-    copy (unlike `plugin_pgp.landing`'s primary, unlike `plugin_ssh.landing`'s handle)."""
+    """`landing_recover` reads local recorded state without requiring a live token."""
 
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
@@ -2340,55 +2647,43 @@ class LandingRecover(unittest.TestCase):
     def run_verb(self, verb: str) -> dict:
         return plugin_age.verbs.VERBS[verb](self.request(verb))
 
-    @contextmanager
-    def mock_identity(self, present: bool, stub: str = "", recipient: str = ""):
-        def answer(*args):
-            if present:
-                return identity_metadata(stub, recipient)
-            raise Refused("SlotHasNoIdentity")
-
-        metadata = (
-            b"Key slot: 82"
-            if present
-            else Refused("Error: No key stored in slot 82 (RETIRED1).")
+    def seed_record(self) -> None:
+        stub, recipient = landing_expected()
+        box = self.home.artifact("public", "age", LANDING_NAME)
+        with generations.stage(box) as staged:
+            (staged.path / plugin_age.constants.RECIPIENT).write_text(recipient + "\n")
+            staged.commit()
+        plugin_age.landing._write_landing_record(
+            box,
+            {
+                "identity": stub,
+                "recipient": recipient,
+                "pin_policy": "Once",
+                "touch_policy": "Cached",
+            },
         )
-        with (
-            patch.object(plugin_age.tool, "ykman", side_effect=[metadata]),
-            patch.object(
-                plugin_age.tool, "age_plugin_yubikey", side_effect=answer
-            ) as identity,
-        ):
-            yield identity
 
-    def test_nothing_landed_says_so_plainly(self):
-        with self.mock_identity(present=False):
+    def test_nothing_landed_says_so_plainly_without_token_access(self):
+        with patch.object(
+            plugin_age.landing, "observe", side_effect=AssertionError("no live token")
+        ):
             steps = self.run_verb("recover")["steps"]
 
         self.assertIn("nothing here to recover", steps[0]["body"])
 
-    def test_it_names_no_cryptid_verb(self):
-        stub, recipient = landing_expected()
+    def test_it_names_no_cryptid_verb_and_works_without_live_token(self):
+        self.seed_record()
 
-        with self.mock_identity(present=True, stub=stub, recipient=recipient):
-            commands = [
-                command
-                for step in self.run_verb("recover")["steps"]
-                for command in step["commands"]
-            ]
+        with patch.object(
+            plugin_age.landing, "observe", side_effect=AssertionError("no live token")
+        ):
+            steps = self.run_verb("recover")["steps"]
+        commands = [command for step in steps for command in step["commands"]]
         self.assertTrue(commands)
         self.assertTrue(
             all(Path(command["argv"][0]).name != "cryptid" for command in commands)
         )
-
-    def test_the_identity_is_re_derived_rather_than_read_from_a_record(self):
-        stub, recipient = landing_expected()
-
-        with self.mock_identity(
-            present=True, stub=stub, recipient=recipient
-        ) as identity:
-            rendered = json.dumps(self.run_verb("recover"))
-
-        identity.assert_called()
+        rendered = json.dumps(steps)
         self.assertIn("age-plugin-yubikey", rendered)
         self.assertIn("--identity", rendered)
 
@@ -2397,9 +2692,11 @@ class LandingRecover(unittest.TestCase):
             "recovery": "alice/laptop-age-bg"
         }
         self.manifest = manifest.Manifest(self.schema)
-        stub, recipient = landing_expected()
+        self.seed_record()
 
-        with self.mock_identity(present=True, stub=stub, recipient=recipient):
+        with patch.object(
+            plugin_age.landing, "observe", side_effect=AssertionError("no live token")
+        ):
             rendered = json.dumps(self.run_verb("recover"))
 
         self.assertIn("alice/laptop-age-bg", rendered)

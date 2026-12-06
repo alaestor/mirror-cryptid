@@ -1,10 +1,13 @@
 """Exercise cached-PIN delivery across a real private terminal, without hardware."""
 
 import os
-from pathlib import Path
+import subprocess
 import sys
 import tempfile
+import termios
 import unittest
+from contextlib import suppress
+from pathlib import Path
 from unittest.mock import patch
 
 from cryptid.plugin_age import terminal
@@ -47,3 +50,51 @@ class CachedPin(unittest.TestCase):
 
     def test_pin_free_policy_does_not_require_a_prompt(self):
         self.assertEqual(self.invoke("os.write(1, b'plaintext')\n"), b"plaintext")
+
+    def test_wrong_serial_pin_prompt_fails_fast(self):
+        with self.assertRaisesRegex(Refused, "serial 99999999, expected 12345678"):
+            self.invoke("prompt('99999999')\n")
+
+    def test_termios_error_is_translated_to_refused(self):
+        with (
+            patch.object(
+                terminal.termios,
+                "tcgetattr",
+                side_effect=termios.error("not a tty"),
+            ),
+            self.assertRaisesRegex(Refused, "not a tty"),
+        ):
+            terminal.decrypt("identity", b"ciphertext", "654321", "12345678")
+
+    def test_communicate_timeout_kills_process_group_and_closes_fds(self):
+        fd = os.memfd_create("test-age-ciphertext")
+        pair = terminal.pty.openpty()
+        try:
+            with (
+                patch.object(terminal.os, "memfd_create", return_value=fd),
+                patch.object(terminal.pty, "openpty", return_value=pair),
+                patch.object(terminal.termios, "tcgetattr", return_value=[0, 0, 0, 0]),
+                patch.object(terminal.termios, "tcsetattr"),
+                patch.object(terminal.subprocess, "Popen") as popen,
+                patch.object(terminal.os, "killpg") as killpg,
+                patch.object(terminal.selectors, "DefaultSelector"),
+                self.assertRaisesRegex(Refused, "timed out waiting for subprocess"),
+            ):
+                process = popen.return_value
+                process.pid = 424242
+                process.poll.return_value = 0
+                process.communicate.side_effect = subprocess.TimeoutExpired(
+                    ["age"], 0.1
+                )
+                terminal.decrypt("unused", b"ciphertext", None, "1")
+            killpg.assert_called_once()
+            process.stdout.close.assert_called_once()
+            process.stderr.close.assert_called_once()
+            process.wait.assert_called_once()
+            for descriptor in (fd, *pair):
+                with self.assertRaises(OSError):
+                    os.fstat(descriptor)
+        finally:
+            for descriptor in (fd, *pair):
+                with suppress(OSError):
+                    os.close(descriptor)

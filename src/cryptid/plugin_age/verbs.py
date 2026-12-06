@@ -6,8 +6,8 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import artifact, generations, plugins
-from ..home import Home
+from .. import _plugin_io, artifact, generations, plugins
+from ..home import Home, payload_filename
 from ..manual import Command, Step, card_credential_recovery, generation_listing
 from . import group, landing, mechanism, mint, roundtrip, scope, tool
 from .constants import (
@@ -38,7 +38,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
             "secret": [IDENTITY],
             "public": [RECIPIENT],
         },
-        # See plugin_pgp.verbs.describe's identical note: one ceiling per verb, over both
+        # See plugin_pgp.verbs.describe: one ceiling per verb across all target kinds.
         "requires": {
             "plan": [
                 "vault-unlocked",
@@ -75,11 +75,15 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
     """Prove a lone credential by a self round trip; a group's joint proof is `group_proof`."""
     target = request["target"]
 
-    if target["kind"] == "groups":
-        return group.group_proof(request)
-
-    if target["kind"] == "outputs":
-        return mechanism.mechanism_proof(request)
+    match target["kind"]:
+        case "groups":
+            return group.group_proof(request)
+        case "outputs":
+            return mechanism.mechanism_proof(request)
+        case "credentials" | "landings":
+            pass
+        case _:
+            raise Refused(f"unsupported target kind '{target['kind']}'")
 
     home = Home(Path(request["home"]["root"]))
     name = target["name"]
@@ -119,12 +123,12 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     recipient = recipient_file.read_text().strip()
-    options = {}
+    options: dict[str, Any] = {}
     if target["kind"] == "landings":
         scoped = landing.check_landing_scope(target, request["schema"])
         options["serial"] = scoped["serial"]
         if scoped["pin_policy"] != "never":
-            options["pin"] = landing._secret(request, scoped["device"], "pin")
+            options["pin"] = landing.read_secret(request, scoped["device"], "pin")
     proved, reason = roundtrip.round_trip(identity, recipient, **options)
 
     return {"result": "proved" if proved else "failed", "reason": reason}
@@ -132,40 +136,43 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
 
 def proof_plan(request: dict[str, Any]) -> dict[str, Any]:
     target = request["target"]
-    if target["kind"] == "landings":
-        return {
-            "requires": landing.proof_requirements(
-                landing.check_landing_scope(target, request["schema"])
-            )
-        }
-    if target["kind"] == "groups":
-        return {"requires": group.group_requirements(request, proof=True)}
-    if target["kind"] == "outputs":
-        return {"requires": mechanism.proof_requirements(request)}
-    if (
-        target["kind"] == "credentials"
-        and artifact.generated_landing(request.get("schema", {}), target["name"])
-        is not None
-    ):
-        return {"requires": []}
-    return {"requires": ["vault-unlocked"]}
+    match target["kind"]:
+        case "landings":
+            return {
+                "requires": landing.proof_requirements(
+                    landing.check_landing_scope(target, request["schema"])
+                )
+            }
+        case "groups":
+            return {"requires": group.group_requirements(request, proof=True)}
+        case "outputs":
+            return {"requires": mechanism.proof_requirements(request)}
+        case "credentials":
+            if (
+                artifact.generated_landing(request.get("schema", {}), target["name"])
+                is not None
+            ):
+                return {"requires": []}
+            return {"requires": ["vault-unlocked"]}
+        case _:
+            raise Refused(f"unsupported target kind '{target['kind']}'")
 
 
 def plan(request: dict[str, Any]) -> dict[str, Any]:
     """What `apply` would do. Never mutates, and never opens the vault to find out."""
     target = request["target"]
 
-    if target["kind"] == "groups":
-        return group.group_plan(request)
-
-    if target["kind"] == "landings":
-        return landing.landing_plan(request)
-
-    if target["kind"] == "outputs":
-        return mechanism.mechanism_plan(request)
-
-    attributes = scope.check_scope(target)
-    home = Home(Path(request["home"]["root"]))
+    match target["kind"]:
+        case "groups":
+            return group.group_plan(request)
+        case "landings":
+            return landing.landing_plan(request)
+        case "outputs":
+            return mechanism.mechanism_plan(request)
+        case "credentials":
+            pass
+        case _:
+            raise Refused(f"unsupported target kind '{target['kind']}'")
 
     # A card-generated credential has nothing for this to mint in the vault.
     if (
@@ -174,7 +181,13 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     ):
         return {"requires": [], "actions": []}
 
+    attributes = scope.check_scope(target)
+    home = Home(Path(request["home"]["root"]))
+    public = scope.public_artifact(home, target["name"])
+
     if not home.vault_is_open:
+        if generations.current(public) is not None:
+            return {"requires": ["vault-unlocked"], "actions": []}
         return {
             "requires": ["vault-unlocked"],
             "actions": [
@@ -190,7 +203,6 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     secret = scope.secret_artifact(home, target["name"])
-    public = scope.public_artifact(home, target["name"])
     if generations.orphaned(secret, public) is not None:
         return {
             "requires": ["vault-unlocked"],
@@ -236,7 +248,7 @@ def _recover_recipient(
             public, written=orphan.written, operation=orphan.metadata().operation
         ) as staged_public:
             recipient_file = staged_public.path / RECIPIENT
-            tool.run(mint.mint(identity, recipient_file, attributes["algorithm"])[1])
+            tool.run(["age-keygen", "-y", "-o", str(recipient_file), str(identity)])
 
             recipient = recipient_file.read_text().strip()
 
@@ -257,7 +269,10 @@ def _recover_recipient(
                 ),
             }
         ],
-        "observed": {"recipient": recipient, "algorithm": attributes["algorithm"]},
+        "observed": {
+            "recipient": recipient,
+            "algorithm": scope.algorithm_of(recipient),
+        },
     }
 
 
@@ -265,17 +280,17 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     """Mint the keypair, prove it works, then commit — or report there is nothing to mint."""
     target = request["target"]
 
-    if target["kind"] == "groups":
-        return group.group_apply(request)
-
-    if target["kind"] == "landings":
-        return landing.landing_apply(request)
-
-    if target["kind"] == "outputs":
-        return mechanism.mechanism_apply(request)
-
-    attributes = scope.check_scope(target)
-    home = Home(Path(request["home"]["root"]))
+    match target["kind"]:
+        case "groups":
+            return group.group_apply(request)
+        case "landings":
+            return landing.landing_apply(request)
+        case "outputs":
+            return mechanism.mechanism_apply(request)
+        case "credentials":
+            pass
+        case _:
+            raise Refused(f"unsupported target kind '{target['kind']}'")
 
     if (
         artifact.generated_landing(request.get("schema", {}), target["name"])
@@ -289,6 +304,9 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
                 "identity, not this apply"
             ),
         }
+
+    attributes = scope.check_scope(target)
+    home = Home(Path(request["home"]["root"]))
 
     if not home.vault_is_open:
         raise Refused("the vault is closed; secret material has nowhere to go")
@@ -357,14 +375,17 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     """
     target = request["target"]
 
-    if target["kind"] == "groups":
-        return group.group_probe(request)
-
-    if target["kind"] == "landings":
-        return landing.landing_probe(request)
-
-    if target["kind"] == "outputs":
-        return mechanism.mechanism_probe(request)
+    match target["kind"]:
+        case "groups":
+            return group.group_probe(request)
+        case "landings":
+            return landing.landing_probe(request)
+        case "outputs":
+            return mechanism.mechanism_probe(request)
+        case "credentials" | "artifacts":
+            pass
+        case _:
+            raise Refused(f"unsupported target kind '{target['kind']}'")
 
     home = Home(Path(request["home"]["root"]))
     name = target["name"]
@@ -381,7 +402,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     if public is not None and (public.path / RECIPIENT).is_file():
         recipient = (public.path / RECIPIENT).read_text().strip()
         observed["recipient"] = recipient
-        if producer is not None and recipient.startswith(RECIPIENT_PREFIX):
+        if producer is not None and recipient.startswith(f"{RECIPIENT_PREFIX}1"):
             observed["algorithm"] = "p256"
         else:
             observed["algorithm"] = scope.algorithm_of(recipient)
@@ -391,7 +412,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         observed["secret"] = secret.name if secret else None
         observed["identity"] = bool(secret and (secret.path / IDENTITY).is_file())
     else:
-        # Not "no identity": the vault is shut and this verb declines to open it.
+        # Not "no identity": either the key lives on a token or the vault is closed.
         observed["identity"] = None
 
     declared = {**target["attributes"], **target["attributes"].get("config", {})}
@@ -404,7 +425,7 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         findings += algorithm_agrees(expected, observed["algorithm"])
 
     if producer is None and home.vault_is_open and exists and not observed["identity"]:
-        # The recipient exists but the vault is open and `identity.txt` is not. Whose
+        # The recipient exists with the vault open, yet `identity.txt` is missing.
         findings.append(
             {
                 "level": "problem",
@@ -446,7 +467,8 @@ def algorithm_agrees(
                 "level": "problem",
                 "message": (
                     f"declares algorithm '{declared}' but the recipient's own prefix "
-                    f"reads '{observed}'; this needs a plan and an apply, and verify "
+                    f"reads '{observed}'; plan and apply will not overwrite an existing "
+                    "key, so reconcile the declaration or rotate manually, and verify "
                     "will not heal it"
                 ),
                 "name": "age-algorithm-agrees",
@@ -463,18 +485,48 @@ def algorithm_agrees(
 
 
 def export(request: dict[str, Any]) -> dict[str, Any]:
-    """Emit the public recipient. Derived, touchless, and safe to hand anyone."""
+    """Emit the public recipient (or materialized group file). Derived and touchless."""
     target = request["target"]
-
-    if target["kind"] == "outputs":
-        return mechanism.mechanism_export(request)
-
     home = Home(Path(request["home"]["root"]))
     name = target["name"]
-    if target["kind"] in ("credentials", "artifacts"):
-        name = artifact.credential_artifact_name(
-            request.get("schema", {}), name, "public"
-        )
+
+    match target["kind"]:
+        case "outputs":
+            return mechanism.mechanism_export(request)
+        case "groups":
+            attributes = target["attributes"]
+            output_name = payload_filename(attributes["output"])
+            box = home.artifact(attributes["class"], "age", name)
+            current = generations.current(box)
+            if current is None:
+                raise Refused(f"'{name}' has no generation to export")
+            payload = current.path / output_name
+            if not payload.is_file():
+                raise Refused(f"{current.name} holds no {output_name}")
+            return {
+                "requires": [],
+                "actions": [
+                    {
+                        "kind": "derived",
+                        "summary": f"exported {output_name} from {current.name}",
+                    }
+                ],
+                "generation": current.name,
+                "path": str(payload),
+                "recipient": payload.read_text(),
+            }
+        case "credentials" | "artifacts":
+            name = _plugin_io.credential_artifact_name(
+                request.get("schema", {}),
+                artifact.credential_name(name),
+                "public",
+                Refused,
+            )
+        case "landings":
+            pass
+        case _:
+            raise Refused(f"unsupported target kind '{target['kind']}'")
+
     public = generations.current(scope.public_artifact(home, name))
 
     if public is None:
@@ -500,14 +552,17 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     """How to use this key with cryptid gone: where it is, and what `age` does."""
     target = request["target"]
 
-    if target["kind"] == "groups":
-        return group.group_recover(request)
-
-    if target["kind"] == "landings":
-        return landing.landing_recover(request)
-
-    if target["kind"] == "outputs":
-        return mechanism.mechanism_recover(request)
+    match target["kind"]:
+        case "groups":
+            return group.group_recover(request)
+        case "landings":
+            return landing.landing_recover(request)
+        case "outputs":
+            return mechanism.mechanism_recover(request)
+        case "credentials":
+            pass
+        case _:
+            raise Refused(f"unsupported target kind '{target['kind']}'")
 
     name = target["name"]
     home = Home(Path(request["home"]["root"]))
@@ -540,7 +595,9 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
             f"Every version of this key is a directory named `<when>@<n>`, ordered by numeric `<n>` with the current generation last. "
             f"The identity is `{IDENTITY}`, under {secret_box}, which only exists while "
             f"the container is open. The recipient `{RECIPIENT}` is under {public_box} "
-            "and is never encrypted; both are plain text, one Bech32 line."
+            "and is never encrypted; both are plain text (the identity file contains "
+            "`age-keygen` comments plus the Bech32 secret key line, and the recipient "
+            "is one Bech32 line)."
         ),
         commands=(
             generation_listing(secret_box, "the versions of the identity"),
@@ -561,8 +618,9 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     use = Step(
         title=f"{name}: use it",
         body=(
-            f"`{IDENTITY}` is the secret half `age` decrypts with directly: a single "
-            "line beginning `AGE-SECRET-KEY-1…`. Anything encrypted to the matching "
+            f"`{IDENTITY}` is the secret half `age` decrypts with directly: a Bech32 "
+            "secret key line beginning `AGE-SECRET-KEY-1…` (or `AGE-SECRET-KEY-PQ-1…` "
+            "for post-quantum hybrid keys). Anything encrypted to the matching "
             "recipient — including a group's merged recipients file this credential is "
             "a member of — decrypts with it."
         ),

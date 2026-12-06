@@ -33,5 +33,4 @@ APPLET = "piv"
 IDENTITY_STUB_PREFIX = "age-plugin-yubikey-"
 RECIPIENT_PREFIX = "age1yubikey"
 
-STUB = "identity.txt"
 LANDING_RECORD = "landing.json"
