@@ -48,11 +48,13 @@ def fields(line: str) -> tuple[str, str, str] | None:
     """A public key line split into its three fields, or `None` if it is not one.
 
     A line is `<type> <base64 blob> [comment]`, whitespace-separated, and only the first
-    two fields mean anything to OpenSSH (research cluster 1). An options prefix would make
-    this wrong, and that is deliberate: options are a property of a *grant of access*, not
-    of a key, so a line carrying them is not something this plugin ever produces.
+    two fields mean anything to OpenSSH. Multi-line strings and options prefixes are
+    rejected: options are a property of a grant of access, not of a key.
     """
-    parts = line.strip().split(maxsplit=2)
+    stripped = line.strip()
+    if not stripped or "\n" in stripped or "\r" in stripped:
+        return None
+    parts = stripped.split(maxsplit=2)
 
     if len(parts) < 2 or parts[0] not in KEY_TYPES:
         return None
@@ -68,7 +70,7 @@ def algorithm_of(line: str) -> str | None:
 
 
 def gate(work: Path) -> None:
-    """'s gate: generative work does not proceed on an unproven toolchain."""
+    """Selftest gate: generative work does not proceed on an unproven toolchain."""
     scratch = work / "selftest"
     scratch.mkdir()
 

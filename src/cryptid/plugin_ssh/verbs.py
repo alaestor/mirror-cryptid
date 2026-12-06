@@ -6,14 +6,17 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .. import artifact, generations, plugins
-from ..home import Home
+from .. import _plugin_io, artifact, generations, plugins
+from ..home import Home, payload_filename
 from ..manual import Command, Step, card_credential_recovery, generation_listing
-from . import group, landing, mint, scope, sign, tool
+from . import group, landing, mint, piv, scope, sign, tool
 from .constants import (
     APPLET,
+    APPLETS_BY_RECIPE,
     EXPOSURE,
+    HARDWARE,
     KEYGEN_FLAGS,
+    LANDING_RECORD,
     OPERATIONS,
     PRIVATE,
     PUBLIC,
@@ -27,7 +30,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
     """What this plugin can do — the answer core can trust without running anything."""
     return {
         "purposes": list(PURPOSES),
-        "exposures": [EXPOSURE, "hardware"],
+        "exposures": [EXPOSURE, HARDWARE],
         "contract": plugins.CONTRACT_VERSION,
         "algorithms": sorted(KEYGEN_FLAGS),
         "attributes": ["algorithm", "purpose", "exposure"],
@@ -47,7 +50,7 @@ def describe(_request: dict[str, Any]) -> dict[str, Any]:
             for verb in ("plan", "apply", "proof-plan", "proof")
         },
         "applet": APPLET,
-        "appletsByRecipe": {"copy-to-piv": "piv", "generate-on-card": "fido2"},
+        "appletsByRecipe": dict(APPLETS_BY_RECIPE),
     }
 
 
@@ -111,9 +114,18 @@ def proof(request: dict[str, Any]) -> dict[str, Any]:
 def proof_plan(request: dict[str, Any]) -> dict[str, Any]:
     target = request["target"]
     if target["kind"] == "groups":
-        return {"requires": group.group_requirements(request, proof=True)}
+        return group.group_proof_plan(request)
     if target["kind"] == "landings":
         return landing.landing_proof_plan(request)
+    if (
+        target["kind"] == "credentials"
+        and artifact.generated_landing(request.get("schema", {}), target["name"])
+        is not None
+    ):
+        return {"requires": []}
+    home = Home(Path(request["home"]["root"]))
+    if public_line(home, target["name"]) is None:
+        return {"requires": []}
     return {"requires": ["vault-unlocked"]}
 
 
@@ -187,6 +199,10 @@ def _recover_public(
 ) -> dict[str, Any]:
     """Complete a pair whose private generation committed before its public one."""
     private = orphan.path / PRIVATE
+    if not private.is_file():
+        raise Refused(
+            f"{orphan.name} has no {PRIVATE}; cannot derive the missing public line"
+        )
 
     with tempfile.TemporaryDirectory(prefix="cryptid-ssh.") as scratch:
         scope.gate(Path(scratch))
@@ -217,7 +233,7 @@ def _recover_public(
                 ),
             }
         ],
-        "observed": {"public": line, "algorithm": algorithm},
+        "observed": {"public": line, "algorithm": scope.algorithm_of(line)},
     }
 
 
@@ -264,42 +280,38 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     with tempfile.TemporaryDirectory(prefix="cryptid-ssh.") as scratch:
         scope.gate(Path(scratch))
 
-        written = generations.now()
+    written = generations.now()
 
-        with (
-            generations.stage(
-                secret, written=written, operation=generations.operation_id()
-            ) as staged_secret,
-            generations.stage(
-                public, written=written, operation=staged_secret.metadata.operation
-            ) as staged_public,
-        ):
-            private = staged_secret.path / PRIVATE
-            generate, derive, _discard = mint.mint(
-                private, attributes["algorithm"], name
-            )
+    with (
+        generations.stage(
+            secret, written=written, operation=generations.operation_id()
+        ) as staged_secret,
+        generations.stage(
+            public, written=written, operation=staged_secret.metadata.operation
+        ) as staged_public,
+    ):
+        private = staged_secret.path / PRIVATE
+        generate, derive, _discard = mint.mint(private, attributes["algorithm"], name)
 
-            tool.run(generate)
-            derived = tool.run(derive).decode().strip()
-            # The sibling `ssh-keygen` wrote beside the private key: a second copy of the
-            private.with_suffix(".pub").unlink(missing_ok=True)
+        tool.run(generate)
+        derived = tool.run(derive).decode().strip()
+        # Remove the sibling `.pub` file `ssh-keygen` writes beside the private key.
+        Path(f"{private}.pub").unlink(missing_ok=True)
 
-            split = scope.fields(derived)
+        split = scope.fields(derived)
 
-            if split is None:
-                raise Refused(
-                    f"`ssh-keygen -y` printed something unreadable: {derived}"
-                )
+        if split is None:
+            raise Refused(f"`ssh-keygen -y` printed something unreadable: {derived}")
 
-            line = f"{split[0]} {split[1]} {name}"
-            (staged_public.path / PUBLIC).write_text(line + "\n")
+        line = f"{split[0]} {split[1]} {name}"
+        (staged_public.path / PUBLIC).write_text(line + "\n")
 
-            proved, reason = sign.round_trip(private, line)
-            if not proved:
-                raise Refused(f"minted material failed its own proof: {reason}")
+        proved, reason = sign.round_trip(private, line)
+        if not proved:
+            raise Refused(f"minted material failed its own proof: {reason}")
 
-            minted = staged_secret.commit()
-            published = staged_public.commit()
+        minted = staged_secret.commit()
+        published = staged_public.commit()
 
     return {
         "requires": [],
@@ -335,7 +347,11 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     producer = artifact.generated_landing(request.get("schema", {}), name)
 
     public = generations.current(scope.public_artifact(home, producer or name))
-    line = public_line(home, producer or name)
+    line = (
+        (public.path / PUBLIC).read_text().strip()
+        if public is not None and (public.path / PUBLIC).is_file()
+        else None
+    )
 
     observed: dict[str, Any] = {
         "public": public.name if public else None,
@@ -403,8 +419,8 @@ def algorithm_agrees(
                 "level": "problem",
                 "message": (
                     f"declares algorithm '{declared}' but the public line names "
-                    f"'{observed}'; this needs a plan and an apply, and verify will not "
-                    "heal it"
+                    f"'{observed}'; apply will not overwrite an existing key, and "
+                    "verify will not heal it — reconcile the declaration or rotate manually"
                 ),
                 "name": "ssh-algorithm-agrees",
             }
@@ -420,35 +436,62 @@ def algorithm_agrees(
 
 
 def export(request: dict[str, Any]) -> dict[str, Any]:
-    """Emit the public line. Derived, touchless, and safe to hand anyone.
-
-    A line rather than a file, which is where this verb's shape starts to strain: what an
-    operator wants from `export` here is usually text to paste into somebody else's
-    `authorized_keys`, not a path to a file of cryptid's. Both are returned; which one the
-    contract is actually for is 06/04's to settle.
-    """
+    """Emit the public material for a credential, landing, or group."""
     target = request["target"]
     home = Home(Path(request["home"]["root"]))
+    kind = target["kind"]
+
+    if kind == "groups":
+        attributes = target["attributes"]
+        output_name = payload_filename(attributes["output"])
+        if attributes["class"] != "public":
+            raise Refused(
+                f"'{target['name']}' is secret-class and has no public export"
+            )
+        box = home.prospective("public", "ssh", target["name"])
+        current = generations.current(box)
+        if current is None:
+            raise Refused(f"'{target['name']}' has no public generation to export")
+        stored = current.path / output_name
+        if not stored.is_file():
+            raise Refused(f"{current.name} holds no {output_name}")
+        return {
+            "requires": [],
+            "actions": [
+                {
+                    "kind": "derived",
+                    "summary": f"exported {output_name} from {current.name}",
+                }
+            ],
+            "generation": current.name,
+            "path": str(stored),
+            "line": stored.read_text().strip(),
+        }
 
     name = target["name"]
-    if target["kind"] in ("credentials", "artifacts"):
-        name = artifact.credential_artifact_name(
-            request.get("schema", {}), name, "public"
+    if kind in ("credentials", "artifacts"):
+        name = _plugin_io.credential_artifact_name(
+            request.get("schema", {}), name, "public", Refused
         )
     public = generations.current(scope.public_artifact(home, name))
 
     if public is None:
         raise Refused(f"'{target['name']}' has no public generation to export")
 
-    stored = public.path / PUBLIC
+    filename = (
+        LANDING_RECORD
+        if kind == "landings" and target["attributes"].get("recipe") == piv.RECIPE
+        else PUBLIC
+    )
+    stored = public.path / filename
 
     if not stored.is_file():
-        raise Refused(f"{public.name} holds no {PUBLIC}")
+        raise Refused(f"{public.name} holds no {filename}")
 
     return {
         "requires": [],
         "actions": [
-            {"kind": "derived", "summary": f"exported {PUBLIC} from {public.name}"}
+            {"kind": "derived", "summary": f"exported {filename} from {public.name}"}
         ],
         "generation": public.name,
         "path": str(stored),

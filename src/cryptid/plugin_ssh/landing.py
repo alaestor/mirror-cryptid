@@ -1,15 +1,18 @@
-"""Landing a resident credential on the FIDO2 applet: `plan`/`apply`/`probe`/`proof` for a."""
+"""Landing a FIDO2 SSH credential: `plan`/`apply`/`probe`/`proof`/`recover`."""
 
-import json
+import shutil
+import sys
 from pathlib import Path
 from typing import Any
 
-from .. import generations, interaction
+from .. import _plugin_io, generations, interaction
+from ..cards import decimal_serial
 from ..home import Home
 from ..manual import Command, Step, generation_listing
 from . import binding, pending, piv, scope, sign, tool
 from .constants import (
     GENERATE_ON_CARD,
+    HARDWARE,
     LANDING_RECORD,
     PRIVATE,
     PUBLIC,
@@ -46,7 +49,7 @@ def check_landing_scope(
             f"plugin lands only {PURPOSE}"
         )
 
-    if credential["policy"]["maxExposure"] == "offline":
+    if credential["policy"]["maxExposure"] != HARDWARE:
         raise Refused(
             f"'{target['name']}' names a credential of exposure '{credential['policy']['maxExposure']}'; "
             "a landing only ever applies to a hardware-exposure credential"
@@ -60,14 +63,26 @@ def check_landing_scope(
         )
 
     config = attributes["config"]
+    serial = decimal_serial(attributes.get("serial"))
 
-    if not attributes.get("serial"):
-        raise Refused(f"'{target['name']}' requires a serial to bind FIDO enrollment")
+    if serial is None:
+        raise Refused(
+            f"'{target['name']}' requires a serial (valid decimal) to bind FIDO enrollment"
+        )
+
+    if any(
+        config.get(field) is None
+        for field in ("discoverable", "application", "verifyRequired", "touchRequired")
+    ):
+        raise Refused(
+            f"'{target['name']}' FIDO2 landing needs discoverable, application, "
+            "verifyRequired, and touchRequired"
+        )
 
     return {
         "credential": attributes["credential"],
         "device": attributes["device"],
-        "serial": str(attributes["serial"]),
+        "serial": serial,
         "algorithm": credential["config"]["algorithm"],
         "discoverable": config["discoverable"],
         "application": config["application"],
@@ -86,7 +101,7 @@ def generate_command(
     touch_required: bool,
     device_path: str,
 ) -> list[str]:
-    """The `ssh-keygen -t *-sk` argv. Built rather than run, so `plan` prints exactly what."""
+    """Build the `ssh-keygen -t *-sk` argv for `plan`, `apply`, and `recipe`."""
     argv = [
         "ssh-keygen",
         *SK_KEYGEN_FLAGS[algorithm],
@@ -117,21 +132,25 @@ def generate_command(
 def _record(generation: generations.Generation | None) -> dict[str, Any] | None:
     if generation is None:
         return None
-
-    path = generation.path / LANDING_RECORD
-
-    if not path.is_file():
-        return None
-
-    return json.loads(path.read_text())
+    return _plugin_io.read_json_record(
+        generation.path / LANDING_RECORD,
+        Refused,
+        label=f"FIDO landing record in {generation.name}",
+        optional=True,
+    )
 
 
 def _record_drift(recorded: dict | None, scoped: dict) -> list[str]:
-    return [
-        key
-        for key, value in scoped.items()
-        if recorded is None or recorded.get(key) != value
-    ]
+    drifted = []
+    for key, value in scoped.items():
+        if recorded is None:
+            drifted.append(key)
+        elif key == "serial":
+            if decimal_serial(recorded.get(key)) != decimal_serial(value):
+                drifted.append(key)
+        elif recorded.get(key) != value:
+            drifted.append(key)
+    return drifted
 
 
 def _refuse_record_drift(recorded: dict | None, scoped: dict) -> None:
@@ -168,6 +187,13 @@ def _fido_requirements(scoped: dict[str, Any], *, enrolling: bool = False) -> li
     return needs
 
 
+def _has_pending(home: Home, name: str) -> bool:
+    if not home.vault_is_open:
+        return False
+    entry = scope.secret_artifact(home, name) / pending.DIRECTORY
+    return entry.exists() or entry.is_symlink()
+
+
 def landing_proof_plan(request: dict[str, Any]) -> dict[str, Any]:
     target = request["target"]
     if target["attributes"]["recipe"] == piv.RECIPE:
@@ -176,15 +202,19 @@ def landing_proof_plan(request: dict[str, Any]) -> dict[str, Any]:
     scoped = check_landing_scope(target, request["schema"])
     home = Home(Path(request["home"]["root"]))
     current = generations.current(scope.public_artifact(home, target["name"]))
-    if _record(current) is None:
+    recorded = _record(current)
+    if recorded is None or _record_drift(recorded, scoped):
+        return {"requires": []}
+    try:
+        assert current is not None
+        _check_public_payload(current, recorded)
+    except Refused:
         return {"requires": []}
     return {"requires": _fido_requirements(scoped)}
 
 
 def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
-    """What `apply` would do. Like the lone credential's own `plan`, this reports the
-    generative case whenever nothing is recorded yet -- there is no PIN-less read to check
-    against first (this module's own docstring)."""
+    """What `apply` would do without touching physical FIDO hardware."""
     if request["target"]["attributes"]["recipe"] == piv.RECIPE:
         return piv.landing_plan(request)
     target = request["target"]
@@ -193,22 +223,18 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     home = Home(Path(request["home"]["root"]))
 
     public_box = scope.public_artifact(home, target["name"])
+    is_pending = _has_pending(home, target["name"])
 
-    if (current := generations.current(public_box)) is not None and not (
-        home.vault_is_open
-        and (scope.secret_artifact(home, target["name"]) / pending.DIRECTORY).exists()
-    ):
+    if (current := generations.current(public_box)) is not None and not is_pending:
         recorded = _record(current)
         _refuse_record_drift(recorded, scoped)
+        assert recorded is not None
         _check_public_payload(current, recorded)
         # Apply also validates the retained private handle. Budget the unlock even
         # though an intact enrollment needs neither token access nor new material.
         return {"requires": ["vault-unlocked"], "actions": []}
 
-    if (
-        home.vault_is_open
-        and (scope.secret_artifact(home, target["name"]) / pending.DIRECTORY).exists()
-    ):
+    if is_pending:
         return {
             "requires": _fido_requirements(scoped),
             "actions": [
@@ -218,15 +244,19 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
                 }
             ],
         }
-    binding.resolve(scoped["serial"])
 
+    kind_label = (
+        "resident credential"
+        if scoped["discoverable"]
+        else "non-resident FIDO2 credential"
+    )
     return {
         "requires": _fido_requirements(scoped, enrolling=True),
         "actions": [
             {
                 "kind": "generative",
                 "summary": (
-                    f"generate a {scoped['algorithm']} resident credential "
+                    f"generate a {scoped['algorithm']} {kind_label} "
                     f"('{scoped['application']}') on {scoped['device']} "
                     f"(serial {scoped['serial']}), proved by a "
                     "signature before it commits -- the FIDO2 PIN and touch this may ask "
@@ -238,9 +268,8 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
 
 
 def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
-    """Mint the resident credential, prove it signs, then commit -- or report it already
-    exists. Never `destructive` (module docstring): a fresh landing never overwrites an
-    older one."""
+    """Mint the FIDO2 credential, prove it signs, then commit -- or report it already
+    exists. Never `destructive`: a fresh landing never overwrites an older one."""
     if request["target"]["attributes"]["recipe"] == piv.RECIPE:
         return piv.landing_apply(request)
     target = request["target"]
@@ -254,12 +283,12 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 
     secret_box = scope.secret_artifact(home, name)
     public_box = scope.public_artifact(home, name)
+    is_pending = _has_pending(home, name)
 
-    if (existing := generations.current(public_box)) is not None and not (
-        secret_box / pending.DIRECTORY
-    ).exists():
+    if (existing := generations.current(public_box)) is not None and not is_pending:
         recorded = _record(existing)
         _refuse_record_drift(recorded, scoped)
+        assert recorded is not None
         _check_public_payload(existing, recorded)
         secret = generations.current(secret_box)
         if (
@@ -276,12 +305,35 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             "summary": f"{name} already landed as {existing.name}",
         }
 
-    device_path = binding.resolve(scoped["serial"])
     path, intent, fresh = pending.begin(secret_box, scoped)
+    if not fresh:
+        committed = pending.already_committed(secret_box, public_box, intent)
+        if committed is not None:
+            minted, published = committed
+            shutil.rmtree(path)
+            _plugin_io.sync_directory(secret_box)
+            line = (published.path / PUBLIC).read_text().strip()
+            return {
+                "requires": [],
+                "actions": [
+                    {
+                        "kind": "derived",
+                        "summary": f"finished cleaning up pending enrollment already published as {published.name}",
+                    }
+                ],
+                "observed": {"line": line, "algorithm": scoped["algorithm"]},
+            }
+
+    device_path = binding.resolve(scoped["serial"])
+    kind_label = (
+        "resident credential"
+        if scoped["discoverable"]
+        else "non-resident FIDO2 credential"
+    )
     try:
         handle = path / PRIVATE
         if fresh:
-            interaction.fido(request, "resident enrollment starting")
+            interaction.fido(request, f"{kind_label} enrollment starting")
             tool.run(
                 generate_command(
                     handle,
@@ -294,16 +346,17 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                     device_path,
                 )
             )
-        pub_path = handle.with_suffix(".pub")
+        pub_path = Path(f"{handle}.pub")
         if not handle.is_file() or not pub_path.is_file():
             raise Refused(
                 "enrollment outcome is uncertain: missing handle or public half"
             )
         line = pub_path.read_text().strip()
         record = {**scoped, "line": line}
-        (path / LANDING_RECORD).write_text(json.dumps(record))
+        _plugin_io.write_json_record(path / LANDING_RECORD, record, mode=0o600)
         for file in path.iterdir():
-            file.chmod(0o600)
+            if file.is_file() and not file.is_symlink():
+                file.chmod(0o600)
         pending.sync(path)
         interaction.fido(
             request, "separate signing proof starting; saved handle retained on failure"
@@ -314,6 +367,9 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         minted, published = pending.promote(path, intent, public_box)
     except Exception as error:
         raise Refused(f"{error}. {pending.guidance(path)}") from error
+    except BaseException:
+        print(pending.guidance(path), file=sys.stderr, flush=True)
+        raise
 
     return {
         "requires": [],
@@ -321,7 +377,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             {
                 "kind": "generative",
                 "summary": (
-                    f"generated a resident credential on {scoped['device']} as "
+                    f"generated a {kind_label} on {scoped['device']} as "
                     f"{minted.name}, proved by a signature, recorded as {published.name}"
                 ),
             }
@@ -517,7 +573,9 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
         )
 
     pending_path = home.prospective("secret", "ssh", target["name"]) / pending.DIRECTORY
-    is_pending = home.vault_is_open and pending_path.exists()
+    is_pending = home.vault_is_open and (
+        pending_path.exists() or pending_path.is_symlink()
+    )
     if is_pending:
         findings.append(
             {
@@ -528,21 +586,34 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
         )
 
     elif recorded is None:
-        findings.append(
-            {
-                "level": "ok",
-                "message": "nothing has been landed here yet",
-                "name": "ssh-landing-nothing-recorded",
-            }
-        )
+        if current is not None:
+            findings.append(
+                {
+                    "level": "problem",
+                    "message": f"{current.name} is missing {LANDING_RECORD}",
+                    "name": "ssh-landing-public-mismatch",
+                }
+            )
+        else:
+            findings.append(
+                {
+                    "level": "ok",
+                    "message": "nothing has been landed here yet",
+                    "name": "ssh-landing-nothing-recorded",
+                }
+            )
     else:
+        verify_hint = (
+            "verify by hand with ssh-keygen -K, or by attempting a real login"
+            if scoped["discoverable"]
+            else "verify by running cryptid proof or attempting a real login with the saved handle"
+        )
         findings.append(
             {
                 "level": "warning",
                 "message": (
                     f"recorded in {current.name}, but this plugin has no PIN-less way to "
-                    "confirm the authenticator still holds it; verify by hand with "
-                    "ssh-keygen -K, or by attempting a real login"
+                    f"confirm the authenticator still holds it; {verify_hint}"
                 ),
                 "name": "ssh-landing-unconfirmable",
             }

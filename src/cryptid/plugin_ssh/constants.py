@@ -5,6 +5,7 @@ these."""
 PURPOSE = "authentication"
 PURPOSES = (PURPOSE, "signing")
 EXPOSURE = "offline"
+HARDWARE = "hardware"
 
 PRIVATE = "key"
 PUBLIC = "key.pub"
@@ -31,8 +32,14 @@ OPERATIONS = ("apply",)
 
 
 GENERATE_ON_CARD = "generate-on-card"
+COPY_TO_PIV = "copy-to-piv"
 
 APPLET = "fido2"
+PIV_APPLET = "piv"
+APPLETS_BY_RECIPE: dict[str, str] = {
+    COPY_TO_PIV: PIV_APPLET,
+    GENERATE_ON_CARD: APPLET,
+}
 
 SK_KEYGEN_FLAGS: dict[str, tuple[str, ...]] = {
     "ed25519": ("-t", "ed25519-sk"),

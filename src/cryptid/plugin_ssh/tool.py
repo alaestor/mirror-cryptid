@@ -1,13 +1,14 @@
-"""Running `ssh-keygen`, and nothing else. Every other module reaches this by attribute
-(`tool.run(...)`, never `from .tool import run`), so a test that patches
-`plugin_ssh.tool.run` reaches every call site regardless of which module makes it."""
+"""Subprocess helpers for the SSH plugin (`ssh-keygen` and `ykman`).
+
+Every other module reaches this by attribute (`tool.run(...)`), so tests patching
+`plugin_ssh.tool.run` intercept every call site."""
 
 import shlex
 import subprocess
 from collections.abc import Iterator
 from contextlib import contextmanager
 
-from .. import fd_paths
+from .. import _plugin_io, fd_paths
 from .errors import Refused
 
 
@@ -16,7 +17,9 @@ def ykman_invocation(*args: str) -> list[str]:
 
 
 def run_stdin(argv: list[str], lines: list[str]) -> bytes:
-    return run(argv, stdin="".join(f"{line}\n" for line in lines).encode())
+    return _plugin_io.run_stdin(
+        lambda cmd, payload: run(cmd, stdin=payload), argv, lines, Refused
+    )
 
 
 def run(
