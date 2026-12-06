@@ -4,6 +4,7 @@ import getpass
 import re
 import shutil
 import subprocess
+import sys
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from typing import Any
@@ -276,6 +277,9 @@ class Session:
                 ", ".join(requirement.describe() for requirement, _ in deferred),
                 remedy,
             )
+
+        if deferred:
+            print(file=sys.stderr, flush=True)
 
         for requirement, text in deferred:
             label = "replacement" if requirement.kind == NEW_PIN else "current"

@@ -1872,5 +1872,187 @@ class Destruction(Plugged):
         self.assertIn("created cryptid home", stderr.getvalue())
 
 
+class TerminalOutput(Plugged):
+    """Default concise output, `-v`/`--verbose`, TTY vs redirected formatting, and safety."""
+
+    def setUp(self):
+        super().setUp()
+        self.home = Home(self.root / "home")
+        self.home.create()
+        self.vault = Container(self.home, is_open=True)
+        self.prompts: list[str] = []
+        self.errors = ""
+
+        for target, replacement in (
+            ("Manifest.read", lambda _: Manifest(MANIFEST_WITH_DEVICE)),
+            ("open_vault", lambda _home, _manifest=None: self.vault),
+            ("selftest.require_pass", lambda: None),
+        ):
+            patcher = patch(f"cryptid.cli.{target}", replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+    def invoke(self, *argv, answer="y", tty=False):
+        self.prompts = []
+
+        def fake_input(prompt):
+            self.prompts.append(prompt)
+            return answer
+
+        output = io.StringIO()
+        stderr = io.StringIO()
+        output.isatty = lambda: tty  # type: ignore[method-assign]
+        with (
+            patch("builtins.input", fake_input),
+            redirect_stdout(output),
+            redirect_stderr(stderr),
+        ):
+            code = cli.main(["--home", str(self.home.root), *argv])
+        self.errors = stderr.getvalue()
+        return code, output.getvalue()
+
+    def test_verify_omits_ok_lines_by_default_but_keeps_warnings_problems_and_info(
+        self,
+    ):
+        from cryptid import verify as verify_mod
+
+        findings = [
+            verify_mod.Finding(
+                verify_mod.Level.OK, "alice/a", "exists, as declared", "exists"
+            ),
+            verify_mod.Finding(
+                verify_mod.Level.INFO,
+                "alice/b",
+                "vault closed",
+                "vault-closed-secret-unread",
+            ),
+            verify_mod.Finding(
+                verify_mod.Level.WARNING,
+                "alice/c",
+                "unable to look at token",
+                "unable-to-look",
+            ),
+            verify_mod.Finding(
+                verify_mod.Level.PROBLEM,
+                "alice/d",
+                "corrupt artifact",
+                "corrupt",
+            ),
+        ]
+        with patch.object(verify_mod, "run", return_value=findings):
+            code, default_out = self.invoke("verify")
+            v_code, verbose_out = self.invoke("verify", "-v")
+            root_v_code, root_verbose_out = self.invoke("-v", "verify")
+
+        self.assertEqual(code, 1)
+        self.assertEqual(v_code, 1)
+        self.assertEqual(root_v_code, 1)
+        # Default hides routine `ok`, keeps info/warning/problem, and separates summary.
+        self.assertNotIn("exists, as declared", default_out)
+        self.assertIn("vault closed", default_out)
+        self.assertIn("unable to look at token", default_out)
+        self.assertIn("corrupt artifact", default_out)
+        self.assertIn(
+            "\n\nobservation: 1 problems, 1 warnings, 1 ok (use -v for ok lines)",
+            default_out,
+        )
+        # Verbose restores `ok` lines regardless of flag position.
+        self.assertIn("exists, as declared", verbose_out)
+        self.assertEqual(verbose_out, root_verbose_out)
+
+    def test_whole_schema_proof_omits_routine_lines_by_default_but_always_shows_failures(
+        self,
+    ):
+        self.answers(proof="proved", reason="round trip ok")
+        code, default_out = self.invoke("proof")
+        self.assertEqual(code, 0)
+        self.assertNotIn("proved        ", default_out)
+        self.assertNotIn("starting (local files)", self.errors)
+        self.assertIn("use -v for per-target details", default_out)
+
+        v_code, verbose_out = self.invoke("proof", "--verbose")
+        self.assertEqual(v_code, 0)
+        self.assertIn("proved        ", verbose_out)
+        self.assertIn("starting (local files)", self.errors)
+
+        self.answers(proof="failed", reason="bad signature")
+        f_code, failed_out = self.invoke("proof")
+        self.assertEqual(f_code, 1)
+        self.assertIn("failed", failed_out)
+        self.assertIn("bad signature", failed_out)
+
+    def test_interactive_apply_deduplicates_plan_and_separates_confirmation_by_tty(
+        self,
+    ):
+        self.answers(actions=DESTRUCTIVE, applet="openpgp")
+        code, default_out = self.invoke(
+            "apply", "yubikey-primary.openpgp", answer="n", tty=False
+        )
+        self.assertEqual(code, 1)
+        # Default omits repeating the MUTATE line before confirmation, while keeping
+        # the full destructive mark, summary, and endangered credentials in the prompt.
+        self.assertNotIn("MUTATE yubikey-primary.openpgp:", default_out)
+        self.assertIn("requires ", default_out)
+        self.assertEqual(len(self.prompts), 1)
+        self.assertTrue(self.prompts[0].startswith("\nconfirm these operations:"))
+        self.assertNotIn("--- confirm ---", self.prompts[0])
+        self.assertIn("MUTATE yubikey-primary.openpgp:", self.prompts[0])
+        self.assertIn("this destroys alice/token", self.prompts[0])
+
+        # Interactive TTY adds the visual confirmation fence.
+        self.invoke("apply", "yubikey-primary.openpgp", answer="n", tty=True)
+        self.assertTrue(self.prompts[0].startswith("\n--- confirm ---\n"))
+
+        # Verbose mode prints the full plan report before confirmation too.
+        _, verbose_out = self.invoke(
+            "apply", "-v", "yubikey-primary.openpgp", answer="n"
+        )
+        self.assertIn("MUTATE yubikey-primary.openpgp:", verbose_out)
+
+    def test_apply_hides_routine_local_noise_by_default_but_never_hides_destructive_or_stop(
+        self,
+    ):
+        self.answers(actions=DERIVED)
+        code, default_out = self.invoke(
+            "apply", "--yes", "alice/token", "yubikey-primary.openpgp"
+        )
+        self.assertEqual(code, 0)
+        self.assertNotIn("starting (local files)", self.errors)
+        self.assertIn("routine action(s) omitted; use -v for details", default_out)
+
+        _, verbose_out = self.invoke(
+            "apply", "--yes", "-v", "alice/token", "yubikey-primary.openpgp"
+        )
+        self.assertIn("starting (local files)", self.errors)
+        self.assertNotIn("routine action(s) omitted", verbose_out)
+
+        # Destructive completions and STOP summaries are never hidden in default mode.
+        self.answers(actions=DESTRUCTIVE, applet="openpgp")
+        _, destructive_out = self.invoke("apply", "--yes", "yubikey-primary.openpgp")
+        self.assertIn("yubikey-primary.openpgp:", destructive_out)
+
+        stop_err = io.StringIO()
+        with redirect_stderr(stop_err):
+            cli.stopped(["a"], "b", ["c"])
+        self.assertTrue(stop_err.getvalue().startswith("\nSTOP: apply interrupted"))
+        self.assertIn("uncertain: b", stop_err.getvalue())
+
+    def test_session_separates_interactive_pin_prompts_with_blank_line(self):
+        prompts: list[str] = []
+        stderr = io.StringIO()
+        interaction = session.Session(
+            self.home,
+            self.vault,
+            Manifest(MANIFEST_WITH_DEVICE),
+            prompt=lambda text: (prompts.append(text), "123456")[1],
+            interactive=True,
+        )
+        with redirect_stderr(stderr):
+            interaction.resolve([plugins.Requirement("pin", "yubikey-primary.piv.pin")])
+        self.assertEqual(stderr.getvalue(), "\n")
+        self.assertEqual(len(prompts), 1)
+        self.assertIn("current pin for yubikey-primary.piv.pin", prompts[0])
+
+
 if __name__ == "__main__":
     unittest.main()

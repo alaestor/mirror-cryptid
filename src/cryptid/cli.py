@@ -72,6 +72,13 @@ def parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="schema file (default: home/schema/default.nix)",
     )
+    cryptid.add_argument(
+        "-v",
+        "--verbose",
+        action="store_true",
+        default=False,
+        help="show full plan, progress, and routine success lines",
+    )
 
     commands = cryptid.add_subparsers(dest="command", required=True)
 
@@ -82,6 +89,13 @@ def parser() -> argparse.ArgumentParser:
         ("proof", "test capabilities; may open the vault and require PINs or touches"),
     ):
         command = commands.add_parser(name, help=help_text)
+        command.add_argument(
+            "-v",
+            "--verbose",
+            action="store_true",
+            default=argparse.SUPPRESS,
+            help="show full plan, progress, and routine success lines",
+        )
 
         # Whole-schema observation or functional proof is meaningful without an
         # no destructive interpretation. `plan` and `apply` keep demanding names: for
@@ -324,6 +338,7 @@ def report(
     commands: bool = False,
     *,
     threatened: dict[str, tuple[str, ...]] | None = None,
+    omit_consequential: bool = False,
 ) -> None:
     """The derived/generative split, which is what plan output exists to surface, plus the
     destructive/not one layered over it — a reset is both, so it gets its own mark rather
@@ -331,13 +346,19 @@ def report(
     if threatened is None:
         threatened = endangerment(answers, manifest, home)
 
+    emitted = False
     for answer in answers:
         if answer.deferred:
             print(f"DEFER {answer.target.name}: {answer.deferred}")
+            emitted = True
         for action in answer.actions:
+            is_consequential = action.kind == GENERATIVE or action.destructive
+            if omit_consequential and is_consequential:
+                continue
             mark = "CREATE" if action.kind == GENERATIVE else "DERIVE"
             mark = "MUTATE" if action.destructive else mark
             print(f"{mark} {answer.target.name}: {action.summary}")
+            emitted = True
 
             if action.destructive:
                 for name in threatened.get(answer.target.name, ()):
@@ -351,6 +372,8 @@ def report(
                     print(f"    # {command.summary}")
                 print(f"    {command.render()}")
 
+    if emitted:
+        print()
     print(f"requires {budget.describe()}")
 
     if not home.vault_is_open:
@@ -419,12 +442,15 @@ def run_plan(
     print_commands: bool = False,
     *,
     include_cascade: bool = True,
+    verbose: bool = False,
 ) -> int:
+    del verbose
     manifest = Manifest.read(home)
     start, resolved = select_targets(
         targets, manifest, home, include_cascade=include_cascade
     )
-    print_cascade(start, resolved)
+    if print_cascade(start, resolved):
+        print()
 
     answers = planned(resolved, manifest, home)
 
@@ -433,22 +459,27 @@ def run_plan(
     return 0
 
 
-def print_scope(manifest: Manifest, targets: list[str]) -> None:
+def print_scope(manifest: Manifest, targets: list[str]) -> bool:
     """An identity's fan-out, printed before anything else runs."""
+    printed = False
     for name in targets:
         expanded = manifest.expand(name)
 
         if expanded != (name,):
             print(f"{name} -> {', '.join(expanded)}")
+            printed = True
+    return printed
 
 
-def print_cascade(start: tuple[Target, ...], resolved: tuple[Target, ...]) -> None:
+def print_cascade(start: tuple[Target, ...], resolved: tuple[Target, ...]) -> bool:
     """The downstream closure's addition, printed before anything runs."""
     named = {target.name for target in start}
     added = [target.name for target in resolved if target.name not in named]
 
     if added:
         print(f"cascade -> {', '.join(added)}")
+        return True
+    return False
 
 
 def consequence(
@@ -471,12 +502,16 @@ def consequence(
         {name for names in endangered_map.values() for name in names}
     )
 
-    operations = [
-        f"{answer.target.name}: {action.summary}"
-        for answer in answers
-        for action in answer.actions
-        if action.kind == GENERATIVE or action.destructive
-    ]
+    operations = []
+    for answer in answers:
+        for action in answer.actions:
+            if action.kind != GENERATIVE and not action.destructive:
+                continue
+            mark = "MUTATE" if action.destructive else "CREATE"
+            operations.append(f"{mark} {answer.target.name}: {action.summary}")
+            if action.destructive:
+                for name in endangered_map.get(answer.target.name, ()):
+                    operations.append(f"  endangers {name}")
     if threatened_names:
         operations.append("this destroys " + ", ".join(threatened_names))
     return "confirm these operations:\n  " + "\n  ".join(operations)
@@ -484,35 +519,44 @@ def consequence(
 
 def confirmed(question: str) -> bool:
     try:
-        return input(f"{question}; proceed? [y/N] ") in ("y", "Y")
+        prefix = "\n--- confirm ---\n" if sys.stdout.isatty() else "\n"
+        return input(f"{prefix}{question}\nproceed? [y/N] ") in ("y", "Y")
     except EOFError:
         return False
 
 
-def announce(verb: str, target: Target, home: Home) -> None:
+def announce(verb: str, target: Target, home: Home, *, verbose: bool = False) -> None:
     """Public context only; native stderr can contain secrets and stays captured."""
     scoped = ordering.key(target, home)
-    context = "local files"
-    if scoped:
-        device, applet = scoped
-        context = f"device {device}, serial {target.attributes.get('serial') or 'undeclared'}, applet {applet}"
-        if applet == "fido2":
-            context += "; use the FIDO PIN, not the PIV PIN; a wrong PIN spends retries; cancel rather than guess"
-            if verb == "apply":
-                context += "; enrollment and its separate signing proof can each require PIN and touch"
-        elif applet == "piv":
-            context += "; use PIV authentication, not the FIDO PIN"
-    print(f"{verb} {target.name}: starting ({context})", file=sys.stderr, flush=True)
+    if scoped is None:
+        if not verbose:
+            return
+        print(
+            f"{verb} {target.name}: starting (local files)",
+            file=sys.stderr,
+            flush=True,
+        )
+        return
+    device, applet = scoped
+    context = f"device {device}, serial {target.attributes.get('serial') or 'undeclared'}, applet {applet}"
+    if applet == "fido2":
+        context += "; use the FIDO PIN, not the PIV PIN; a wrong PIN spends retries; cancel rather than guess"
+        if verb == "apply":
+            context += "; enrollment and its separate signing proof can each require PIN and touch"
+    elif applet == "piv":
+        context += "; use PIV authentication, not the FIDO PIN"
+    print(f"\n{verb} {target.name}: starting ({context})", file=sys.stderr, flush=True)
 
 
 def stopped(completed: list[str], uncertain: str, pending: list[str]) -> None:
     """Never infer hardware rollback from a failed subprocess or absent generation."""
+    print("\nSTOP: apply interrupted", file=sys.stderr, flush=True)
     for label, names in (
         ("completed", completed),
         ("uncertain", [uncertain]),
         ("not attempted", pending),
     ):
-        print(f"{label}: {', '.join(names) or '(none)'}", file=sys.stderr, flush=True)
+        print(f"  {label}: {', '.join(names) or '(none)'}", file=sys.stderr, flush=True)
     print(
         "Stop: do not restart the whole schema. Inspect the uncertain target's saved candidates, "
         "pending handles, and native state before any authentication or retry. "
@@ -528,6 +572,7 @@ def run_apply(
     assume_yes: bool,
     *,
     include_cascade: bool = True,
+    verbose: bool = False,
 ) -> int:
     manifest = Manifest.read(home)
     container = open_vault(home, manifest)
@@ -537,11 +582,13 @@ def run_apply(
                 "private/ exists without an open vault; inspect it before applying"
             )
         vault.validate_lineage(home, container)
-    print_scope(manifest, targets)
+    scoped_printed = print_scope(manifest, targets)
     start, resolved = select_targets(
         targets, manifest, home, include_cascade=include_cascade
     )
-    print_cascade(start, resolved)
+    cascade_printed = print_cascade(start, resolved)
+    if scoped_printed or cascade_printed:
+        print()
 
     # `plan` first, always: it cannot mutate, and its answer establishes requirements.
     answers = planned(resolved, manifest, home)
@@ -563,21 +610,28 @@ def run_apply(
 
     completed: list[str] = []
     threatened = endangerment(answers, manifest, home)
-    report(answers, budget, manifest, home, threatened=threatened)
-    answers = [answer for answer in answers if not answer.deferred]
+    active = [answer for answer in answers if not answer.deferred]
+    consequential = any(
+        answer.is_generative or answer.is_destructive for answer in active
+    )
+    will_confirm = consequential and not assume_yes
+    report(
+        answers,
+        budget,
+        manifest,
+        home,
+        threatened=threatened,
+        omit_consequential=will_confirm and not verbose,
+    )
+    answers = active
 
     interaction.preflight(budget)
 
-    consequential = any(
-        answer.is_generative or answer.is_destructive for answer in answers
-    )
     if consequential:
         selftest.require_pass()
 
-    if (
-        consequential
-        and not assume_yes
-        and not confirmed(consequence(answers, manifest, home, threatened=threatened))
+    if will_confirm and not confirmed(
+        consequence(answers, manifest, home, threatened=threatened)
     ):
         print("nothing was applied", file=sys.stderr)
         return 1
@@ -587,14 +641,18 @@ def run_apply(
             interaction.prepare(budget, unlock_vault=False)
         except BaseException:
             print(
-                f"preparation stopped; no targets attempted; vault is {'open' if home.vault_is_open else 'closed'}",
+                f"\npreparation stopped; no targets attempted; vault is {'open' if home.vault_is_open else 'closed'}",
                 file=sys.stderr,
             )
             raise
 
+        if answers:
+            print(flush=True)
+
         completed_destructive: set[str] = set()
+        omitted_routine = 0
         for index, answer in enumerate(answers):
-            announce("apply", answer.target, home)
+            announce("apply", answer.target, home, verbose=verbose)
             try:
                 applied = plugins.ask(
                     "apply",
@@ -624,7 +682,21 @@ def run_apply(
             if applied.is_destructive:
                 completed_destructive.add(answer.target.name)
             for action in applied.actions:
-                print(f"{answer.target.name}: {action.summary}", flush=True)
+                routine_derived = (
+                    action.kind != GENERATIVE
+                    and not action.destructive
+                    and len(answers) > 1
+                )
+                if verbose or not routine_derived:
+                    print(f"{answer.target.name}: {action.summary}", flush=True)
+                else:
+                    omitted_routine += 1
+
+        if omitted_routine:
+            print(
+                f"\napplied {len(completed)} target(s) ({omitted_routine} routine action(s) omitted; use -v for details)",
+                flush=True,
+            )
 
         # Refresh inside the session while the vault is still open.
         refresh(home, container, manifest=manifest)
@@ -673,17 +745,32 @@ def whole_schema(manifest: Manifest, targets: list[str]) -> list[str]:
     return targets or [target.name for target in manifest.declared()]
 
 
-def run_verify(home: Home, targets: list[str], werror: bool | None) -> int:
+def run_verify(
+    home: Home, targets: list[str], werror: bool | None, *, verbose: bool = False
+) -> int:
     """Cheap, touchless, and safe to run constantly. No session, because nothing prompts."""
     manifest = Manifest.read(home)
     findings = verify.run(whole_schema(manifest, targets), manifest, home)
 
+    printed = 0
     for finding in findings:
-        print(finding.describe())
+        if verbose or finding.level != verify.Level.OK:
+            print(finding.describe())
+            printed += 1
 
     counts = {level: sum(f.level == level for f in findings) for level in verify.Level}
+    if printed:
+        print()
+    ok_count = counts[verify.Level.OK]
+    ok_hint = (
+        f", {ok_count} ok (use -v for ok lines)"
+        if ok_count and not verbose
+        else f", {ok_count} ok"
+    )
     print(
-        f"observation: {counts[verify.Level.PROBLEM]} problems, {counts[verify.Level.WARNING]} warnings; no functional challenges performed"
+        f"observation: {counts[verify.Level.PROBLEM]} problems, "
+        f"{counts[verify.Level.WARNING]} warnings{ok_hint}; "
+        "no functional challenges performed"
     )
 
     warnings_as_errors = (
@@ -693,13 +780,14 @@ def run_verify(home: Home, targets: list[str], werror: bool | None) -> int:
     return 1 if verify.failed(findings, warnings_as_errors) else 0
 
 
-def run_proof(home: Home, targets: list[str]) -> int:
+def run_proof(home: Home, targets: list[str], *, verbose: bool = False) -> int:
     """Nonprovisioning proof may open the vault and spend authentication attempts.
 
     A member is proved before the group that names it (proof.walk), and `not-applicable`
     is not a failure: only a plugin that actually answered `failed` makes the exit non-zero.
     """
     manifest = Manifest.read(home)
+    explicit = bool(targets)
     resolved = ordering.by_applet(
         proof.walk(whole_schema(manifest, targets), manifest), manifest, home
     )
@@ -717,6 +805,8 @@ def run_proof(home: Home, targets: list[str]) -> int:
     container = open_vault(home, manifest)
     was_open = home.vault_is_open
 
+    printed_lines = 0
+    omitted_routine = 0
     with session.Session(
         home, container, manifest, interactive=sys.stdin.isatty(), allow_producers=False
     ) as interaction:
@@ -725,7 +815,7 @@ def run_proof(home: Home, targets: list[str]) -> int:
 
         proved = []
         for index, answer in enumerate(answers):
-            announce("proof", answer.target, home)
+            announce("proof", answer.target, home, verbose=verbose)
             try:
                 result = plugins.prove(
                     answer.target,
@@ -739,19 +829,29 @@ def run_proof(home: Home, targets: list[str]) -> int:
                     for kind in ("proved", "failed", "not-applicable")
                 }
                 print(
-                    f"functional proof interrupted: {counts['proved']} proved, {counts['failed']} failed, {counts['not-applicable']} not applicable; uncertain: {answer.target.name}; {len(answers) - index - 1} not attempted",
+                    f"\nfunctional proof interrupted: {counts['proved']} proved, {counts['failed']} failed, {counts['not-applicable']} not applicable; uncertain: {answer.target.name}; {len(answers) - index - 1} not attempted",
                     flush=True,
                 )
                 raise
             proved.append(result)
-            print(result.describe(), flush=True)
+            if verbose or explicit or result.failed:
+                if result.failed and printed_lines:
+                    print(flush=True)
+                print(result.describe(), flush=True)
+                printed_lines += 1
+            else:
+                omitted_routine += 1
 
     counts = {
         kind: sum(result.result == kind for result in proved)
         for kind in ("proved", "failed", "not-applicable")
     }
+    if printed_lines or proved:
+        print()
+    hint = " (use -v for per-target details)" if omitted_routine else ""
     print(
-        f"functional proof: {counts['proved']} proved, {counts['failed']} failed, {counts['not-applicable']} not applicable; observation warnings remain separate"
+        f"functional proof: {counts['proved']} proved, {counts['failed']} failed, "
+        f"{counts['not-applicable']} not applicable; observation warnings remain separate{hint}"
     )
     return 1 if any(result.failed for result in proved) else 0
 
@@ -791,6 +891,7 @@ def main(argv: list[str] | None = None) -> int:
                     arguments.targets,
                     arguments.print_commands,
                     include_cascade=arguments.cascade,
+                    verbose=arguments.verbose,
                 )
             case "apply":
                 with home.mutate():
@@ -799,12 +900,18 @@ def main(argv: list[str] | None = None) -> int:
                         arguments.targets,
                         arguments.yes,
                         include_cascade=arguments.cascade,
+                        verbose=arguments.verbose,
                     )
             case "verify":
-                return run_verify(home, arguments.targets, arguments.werror)
+                return run_verify(
+                    home,
+                    arguments.targets,
+                    arguments.werror,
+                    verbose=arguments.verbose,
+                )
             case "proof":
                 with home.mutate():
-                    return run_proof(home, arguments.targets)
+                    return run_proof(home, arguments.targets, verbose=arguments.verbose)
             case "explain":
                 return run_explain(home, arguments.target, arguments.operation)
             case "path":
