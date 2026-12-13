@@ -276,6 +276,7 @@
                 vault = s.vault.provider;
                 devices = builtins.mapAttrs (_: d: d.serial) (s.devices or {});
                 landings = builtins.mapAttrs (_: builtins.attrNames) (s.landings or {});
+                ssh_bg_alg = (s.credentials.\"Alaestor/ssh-resident-bg\".config.algorithm or null);
               }")
             if ! jq -e '
               .vault == "luks"
@@ -285,6 +286,11 @@
             ' >/dev/null <<<"$scope"; then
               echo 'migration-simulated: expected a luks schema declaring at least one serialized device and landing' >&2
               exit 1
+            fi
+            if jq -e '.ssh_bg_alg == "ed25519"' >/dev/null <<<"$scope"; then
+              export CRYPTID_MIGRATION_IMPORT_SSH_BG=''${CRYPTID_MIGRATION_IMPORT_SSH_BG:-1}
+            else
+              export CRYPTID_MIGRATION_IMPORT_SSH_BG=''${CRYPTID_MIGRATION_IMPORT_SSH_BG:-0}
             fi
             export CRYPTID_SIMULATION_SYNTHETIC=1
             export CRYPTID_SIMULATION_USE_DOUBLE_SERIAL=1

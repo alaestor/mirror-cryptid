@@ -44,15 +44,16 @@ gpg --batch --armor --export-secret-keys "$fingerprint" \
 gpg --batch --armor --export "$fingerprint" \
   >"$source_root/persist/pgp-cert/pgp.certificate.asc.20260101T000000"
 
-ssh-keygen -q -t ed25519 -N '' \
-  -f "$source_root/vault/breakglass/breakglass-ssh.20260101T000000"
-mv -- "$source_root/vault/breakglass/breakglass-ssh.20260101T000000.pub" \
-  "$source_root/persist/breakglass/breakglass-ssh.pub.20260101T000000"
-
 "$CRYPTID_MIGRATION_IMPORTER" import-pgp-primary "$CRYPTID_HOME" \
   "$source_root/vault" "$source_root/persist"
-"$CRYPTID_MIGRATION_IMPORTER" import-ssh-breakglass "$CRYPTID_HOME" \
-  "$source_root/vault" "$source_root/persist"
+if [[ ${CRYPTID_MIGRATION_IMPORT_SSH_BG:-1} == 1 ]]; then
+  ssh-keygen -q -t ed25519 -N '' \
+    -f "$source_root/vault/breakglass/breakglass-ssh.20260101T000000"
+  mv -- "$source_root/vault/breakglass/breakglass-ssh.20260101T000000.pub" \
+    "$source_root/persist/breakglass/breakglass-ssh.pub.20260101T000000"
+  "$CRYPTID_MIGRATION_IMPORTER" import-ssh-breakglass "$CRYPTID_HOME" \
+    "$source_root/vault" "$source_root/persist"
+fi
 printf '%s\n' "$fingerprint" >"$HOME/expected-pgp-fingerprint"
 printf '%s\n' "$old_subkey" >"$HOME/old-pgp-subkey-fingerprint"
 echo "Synthetic legacy primary: $fingerprint"
