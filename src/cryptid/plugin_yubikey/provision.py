@@ -55,18 +55,35 @@ def _normalized_serial(serial: str | int | None) -> str:
     return normalized
 
 
-def retry_command(applet: str, serial: str, retries: dict) -> list[str]:
+def retry_argv(applet: str, identifier: str, retries: dict) -> list[str]:
     scope.check_applet(applet)
     order = ("user", "reset", "admin") if applet == OPENPGP else ("pin", "puk")
     return tool.ykman_invocation(
         "--device",
-        _normalized_serial(serial),
+        identifier,
         applet,
         "access",
         "set-retries",
         *(str(retries[role]) for role in order),
         *(["--force"] if applet == OPENPGP else []),
     )
+
+
+def retry_command(applet: str, serial: str, retries: dict) -> list[str]:
+    return retry_argv(applet, _normalized_serial(serial), retries)
+
+
+def require_ykman_present(serial: str) -> str:
+    """Verify exactly one YubiKey matching `serial` is visible to `ykman`."""
+    wanted = _normalized_serial(serial)
+    listing = tool.ykman("list", "--serials")
+    serials = [decimal_serial(line.strip()) for line in listing.splitlines()]
+    matches = serials.count(wanted)
+    if matches == 0:
+        raise CardNotFound(f"no ykman device found with serial '{serial}'")
+    if matches > 1:
+        raise AmbiguousCard(f"multiple ykman devices report serial '{serial}'")
+    return wanted
 
 
 def retry_step(applet: str, serial: str, retries: dict) -> Callable[[], str]:
@@ -100,7 +117,7 @@ def retry_summary(retries: dict) -> str:
 def resolve_identifier(applet: str, serial: str) -> str:
     """The --device serial for ykman or the --card ident for oct."""
     if applet == PIV:
-        return _normalized_serial(serial)
+        return require_ykman_present(serial)
 
     if applet == OPENPGP:
         try:
@@ -166,7 +183,13 @@ def set_command(applet: str, role: str, identifier: str) -> list[str]:
 
     if applet == PIV and role == "management-key":
         return tool.ykman_invocation(
-            "--device", identifier, "piv", "access", "change-management-key"
+            "--device",
+            identifier,
+            "piv",
+            "access",
+            "change-management-key",
+            "--algorithm",
+            "AES192",
         )
 
     raise Refused(f"'{applet}' has no provisioning step for '{role}'")

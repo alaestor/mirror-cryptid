@@ -8,7 +8,7 @@ from .. import _plugin_io, generations, plugins, roles
 from ..cards import decimal_serial
 from ..home import Home, Refused as LayoutRefused, payload_filename
 from ..manual import Command, Step, generation_listing
-from . import pending, provision, scope, tool
+from . import pending, provision, scope
 from .constants import (
     APPLETS,
     MATERIALIZATION_HEADER,
@@ -102,15 +102,15 @@ def _openpgp_state(serial: str) -> str:
 
 def _piv_state(serial: str) -> str:
     try:
-        listing = tool.ykman("list", "--serials")
+        provision.require_ykman_present(serial)
+    except CardNotFound:
+        return "absent"
+    except AmbiguousCard:
+        return "ambiguous"
     except Refused:
         return "unable-to-look"
 
-    serials = [decimal_serial(line.strip()) for line in listing.splitlines()]
-    matches = serials.count(serial)
-    if matches > 1:
-        return "ambiguous"
-    return "present" if matches == 1 else "absent"
+    return "present"
 
 
 def card_present(request: dict[str, Any]) -> dict[str, Any]:
@@ -174,8 +174,8 @@ def _identifier(
     except AmbiguousCard:
         raise
     except Refused:
-        if allow_offline and applet == OPENPGP:
-            return f"<card-for-serial-{serial}>"
+        if allow_offline:
+            return serial if applet == PIV else f"<card-for-serial-{serial}>"
         raise
 
 
@@ -333,9 +333,9 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
             ],
         }
     rotation = _current_values(artifact, names) is not None
+    if not names:
+        raise Refused(f"{device}.{applet} must declare at least one PIN role")
     _retry_policy(applet, retries, artifact, rotation)
-    if rotation and not names:
-        return {"requires": [], "actions": []}
     identifier = _identifier(applet, attributes, allow_offline=True)
 
     if rotation:
@@ -413,9 +413,9 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         }
     existing = _current_values(artifact, names)
     rotation = existing is not None
+    if not names:
+        raise Refused(f"{device}.{applet} must declare at least one PIN role")
     _retry_policy(applet, retries, artifact, rotation)
-    if rotation and not names:
-        return {"requires": [], "actions": []}
     delivered = request.get("secrets", {})
     new_values: dict[str, str] = {}
 
@@ -456,6 +456,8 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
                 )
 
     identifier = _identifier(applet, attributes)
+    if applet == OPENPGP and not rotation and retries:
+        provision.require_ykman_present(serial)
     if rotation:
         steps = provision.rotation_commands(
             applet, identifier, current_values, new_values
@@ -476,14 +478,23 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         new_values,
         retries=retries,
     )
+    redactions = (
+        *current_values.values(),
+        *new_values.values(),
+        *provision.DEFAULTS[applet].values(),
+    )
     for label, step in zip(labels, steps, strict=True):
         record["steps"][label] = "attempted"
         pending.write(directory, record)
         try:
             step()
         except BaseException as error:
+            detail = _plugin_io.redact_secrets(str(error), redactions).strip()
+            cause = f" ({detail})" if detail else ""
             raise Refused(
-                f"{device}.{applet} step {label} has an uncertain outcome; preserved current and candidate values at {directory}; do not retry or guess PINs"
+                f"{device}.{applet} step {label} has an uncertain outcome{cause}; "
+                f"preserved current and candidate values at {directory}; "
+                "do not retry or guess PINs"
             ) from error
         record["steps"][label] = "confirmed"
         pending.write(directory, record)
@@ -656,6 +667,8 @@ def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
     attributes = target["attributes"]
     device = target["name"]
     members = sorted(attributes["members"])
+    for applet in members:
+        scope.check_applet(applet)
     output = payload_filename(attributes["output"])
     home = Home(Path(request["home"]["root"]))
     box = home.prospective("secret", "yubikey", device)
@@ -808,6 +821,8 @@ def materialization_plan(request: dict[str, Any]) -> dict[str, Any]:
     attributes = target["attributes"]
     device = target["name"]
     members = sorted(attributes["members"])
+    for applet in members:
+        scope.check_applet(applet)
     output = payload_filename(attributes["output"])
     home = Home(Path(request["home"]["root"]))
 
@@ -848,6 +863,8 @@ def materialization_apply(request: dict[str, Any]) -> dict[str, Any]:
     output = payload_filename(attributes["output"])
     device = target["name"]
     members = sorted(attributes["members"])
+    for applet in members:
+        scope.check_applet(applet)
     home = Home(Path(request["home"]["root"]))
 
     if not home.vault_is_open:

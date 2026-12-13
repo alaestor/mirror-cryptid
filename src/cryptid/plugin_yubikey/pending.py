@@ -163,6 +163,15 @@ def finish(artifact: Path) -> generations.Generation:
         optional=False,
     )
     assert record is not None
+    steps = record.get("steps")
+    if (
+        not isinstance(steps, dict)
+        or not steps
+        or any(state != "confirmed" for state in steps.values())
+    ):
+        raise Refused(
+            f"pending operation at {directory / RECORD} has unconfirmed steps; refusing to publish"
+        )
     policy = record.get("retries", {})
     if not isinstance(policy, dict):
         raise Refused(f"pending retry policy at {directory / RECORD} is invalid")

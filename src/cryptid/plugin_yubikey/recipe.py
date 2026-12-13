@@ -39,7 +39,9 @@ def recipe(request: dict) -> dict:
             "  role,sep,value=line.partition('=')\n"
             "  role=role.strip()\n"
             "  if not sep or not role: raise ValueError('malformed role data')\n"
-            "  values[applet.upper()+'_'+role.upper().replace('-','_')]=value\n"
+            "  merged=applet.upper()+'_'+role.upper().replace('-','_')\n"
+            "  if merged in values: raise ValueError(f'duplicate role key {merged}')\n"
+            "  values[merged]=value\n"
             f"text={MATERIALIZATION_HEADER!r}+'\\n'\n"
             "text+=''.join(key+'='+values[key]+'\\n' for key in sorted(values))\n"
             "fd=os.open(sys.argv[1],os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)\n"
@@ -71,8 +73,6 @@ def recipe(request: dict) -> dict:
     identifier = serial if applet == PIV else "CARD-ID"
     roles_ = sorted(attrs.get("pins", {}))
     commands = []
-    if applet == OPENPGP:
-        commands.append(Command(("oct", "list"), f"match CARD-ID to serial {serial}"))
     for role in roles_:
         argv = provision.set_command(applet, role, identifier)
         commands.append(
@@ -84,31 +84,22 @@ def recipe(request: dict) -> dict:
                 f"rotate {role}",
             )
         )
+    identify_steps = (
+        [
+            Step(
+                "Identify the OpenPGP card before any hardware command",
+                f"Match CARD-ID to serial {serial} and substitute that exact identifier in every command below.",
+                (Command(("oct", "list"), f"match CARD-ID to serial {serial}"),),
+            )
+        ]
+        if applet == OPENPGP
+        else []
+    )
     retry_steps = []
     retries = attrs.get("retries", {})
     provision.check_retries(applet, retries, attrs.get("pins", {}))
     if retries:
-        retry_argv = (
-            provision.retry_command(applet, serial, retries)
-            if serial != "SERIAL"
-            else [
-                "ykman",
-                "--device",
-                "SERIAL",
-                applet,
-                "access",
-                "set-retries",
-                *(
-                    str(retries[role])
-                    for role in (
-                        ("user", "reset", "admin")
-                        if applet == OPENPGP
-                        else ("pin", "puk")
-                    )
-                ),
-                *(["--force"] if applet == OPENPGP else []),
-            ]
-        )
+        retry_argv = provision.retry_argv(applet, serial, retries)
         retry_steps.append(
             Step(
                 "Set retry limits only during initial provisioning",
@@ -118,6 +109,7 @@ def recipe(request: dict) -> dict:
         )
     return emitted(
         authentication(request, device, applet),
+        *identify_steps,
         Step(
             "Optional first-time destructive reset, never a rotation step",
             "Run this only after separate consent to destroy this applet's keys and credentials. Do not use reset to resolve an uncertain PIN change. A normal rotation skips this step.",
@@ -126,7 +118,7 @@ def recipe(request: dict) -> dict:
         *retry_steps,
         Step(
             "Rotate each role with confirmed current authentication",
-            "For oct, fd 3 contains the current role value and fd 4 its confirmed replacement, supplied through private pipes recreated before each invocation. For ykman, omit secret flags and answer its prompts on the terminal. If using a pipe, confirm the replacement before sending it: ykman skips interactive confirmation on piped input. Save candidates before the first change; record each confirmed role before proceeding. After an uncertain result stop and inspect rather than spending retries. Store confirmed role=value lines literally in secrets.env inside the vault, never as shell assignments to execute.",
+            "For oct, fd 3 contains the current role value and fd 4 its confirmed replacement, supplied through private pipes recreated before each invocation. For ykman, omit secret flags and answer its prompts on the terminal; do not pass --protect or --touch when changing the PIV management key on a Cryptid-managed token. If using a pipe, confirm the replacement before sending it: ykman skips interactive confirmation on piped input. Save candidates before the first change; record each confirmed role before proceeding. After an uncertain result stop and inspect rather than spending retries. Store confirmed role=value lines literally in secrets.env inside the vault, never as shell assignments to execute.",
             tuple(commands),
         ),
     )

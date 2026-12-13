@@ -1,14 +1,4 @@
-"""The YubiKey device plugin, as far as it goes.
-
-This plugin is still partial (see `plugin_yubikey/__init__.py`): `proof` for a device
-secret is not implemented (it needs unverified `ykman`/`oct` CLI surface), and `plan`/
-`apply` for a `deviceSecrets` target only answer the never-provisioned case -- an applet
-already on file needs the reset-versus-rotation classification `scope.py` does not have
-yet. Every verb is otherwise real for both target kinds: the plumbing (`tool`, `scope`,
-`provision`), `describe`, `probe`/`export`/`recover`/`proof` for both a device secret and
-its per-device materialization, and `plan`/`apply` for a `deviceSecrets` target's initial
-provisioning and for a `materializations` target.
-"""
+"""Tests for the YubiKey device plugin (`deviceSecrets`, `materializations`, presence)."""
 
 import copy
 import io
@@ -239,8 +229,9 @@ class CardPresent(unittest.TestCase):
 
 class Cli(unittest.TestCase):
     def test_an_unimplemented_verb_is_refused_rather_than_pretended(self):
-        # `plan` is a real plugin verb (plugins.VERBS) that this stub does not yet answer.
-        code = cli.main(["plan"])
+        stdin = io.StringIO(json.dumps({}))
+        with patch("sys.stdin", stdin):
+            code = cli.main(["not-a-verb"])
 
         self.assertEqual(code, 2)
 
@@ -290,7 +281,8 @@ class Provision(unittest.TestCase):
         self.assertIn("destructive piv applet reset", piv[0]["summary"])
 
     def test_resolve_identifier_is_the_serial_itself_for_piv(self):
-        self.assertEqual(provision.resolve_identifier("piv", "00123456"), "123456")
+        with patch.object(tool, "ykman", return_value="123456\n"):
+            self.assertEqual(provision.resolve_identifier("piv", "00123456"), "123456")
 
     def test_resolve_identifier_matches_an_oct_card_by_serial(self):
         # `list --idents-only` names idents only, never a serial (`oct`'s own JSON
@@ -846,6 +838,7 @@ class RetryLimits(unittest.TestCase):
                     patch.object(
                         provision, "resolve_identifier", return_value="card-ident"
                     ),
+                    patch.object(provision, "require_ykman_present", return_value="1"),
                     patch.object(
                         tool,
                         "run",
@@ -912,6 +905,7 @@ class RetryLimits(unittest.TestCase):
         values = self.configure("openpgp")
         with (
             patch.object(provision, "resolve_identifier", return_value="ident"),
+            patch.object(provision, "require_ykman_present", return_value="1"),
             patch.object(tool, "run", return_value=""),
             patch.object(
                 tool, "run_stdin", side_effect=Refused("uncertain retry change")
@@ -955,6 +949,7 @@ class RetryLimits(unittest.TestCase):
         values = self.configure("openpgp")
         with (
             patch.object(provision, "resolve_identifier", return_value="ident"),
+            patch.object(provision, "require_ykman_present", return_value="1"),
             patch.object(tool, "run", return_value=""),
             patch.object(tool, "run_stdin", return_value=""),
             patch.object(tool, "run_fd_paths", return_value=""),
@@ -1289,12 +1284,15 @@ class Audit3Regressions(unittest.TestCase):
         self.home = Home(Path(self.temporary.name))
         self.home.private.mkdir()
 
-    def _device_target(self, applet="openpgp", serial="12345678", retries=None):
-        pins = (
-            {"admin": "p", "user": "p"}
-            if applet == "openpgp"
-            else {"pin": "p", "puk": "p", "management-key": "p"}
-        )
+    def _device_target(
+        self, applet="openpgp", serial="12345678", retries=None, pins=None
+    ):
+        if pins is None:
+            pins = (
+                {"admin": "p", "user": "p"}
+                if applet == "openpgp"
+                else {"pin": "p", "puk": "p", "management-key": "p"}
+            )
         return {
             "kind": "deviceSecrets",
             "name": f"yubikey-primary.{applet}",
@@ -1491,6 +1489,120 @@ class Audit3Regressions(unittest.TestCase):
         rendered = json.dumps(answer)
         self.assertNotIn('--device", "None"', rendered)
         self.assertIn("SERIAL", rendered)
+
+    def test_piv_apply_checks_card_presence_before_creating_pending_journal(self):
+        target = self._device_target(
+            applet="piv",
+            serial="33205814",
+            pins={"pin": {"prompt": True}},
+        )
+        req = self._req(target)
+        req["secrets"] = {"new-pin:yubikey-primary.piv.pin": deliver("654321")}
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "piv")
+        with patch.object(tool, "ykman", return_value="27413718\n"):
+            with self.assertRaisesRegex(Refused, "no ykman device found"):
+                verbs.apply(req)
+        self.assertFalse((artifact / ".pending").exists())
+
+    def test_openpgp_apply_with_retries_verifies_ykman_before_oct_reset(self):
+        target = self._device_target(
+            applet="openpgp",
+            serial="33205814",
+            pins={"admin": {"prompt": True}, "user": {"prompt": True}},
+            retries={"admin": 3, "reset": 3, "user": 3},
+        )
+        req = self._req(target)
+        req["secrets"] = {
+            "new-pin:yubikey-primary.openpgp.admin": deliver("87654321"),
+            "new-pin:yubikey-primary.openpgp.user": deliver("654321"),
+        }
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        with (
+            patch.object(provision, "resolve_identifier", return_value="0006:33205814"),
+            patch.object(tool, "ykman", return_value="27413718\n"),
+            patch.object(tool, "run") as run_mock,
+        ):
+            with self.assertRaisesRegex(Refused, "no ykman device found"):
+                verbs.apply(req)
+        run_mock.assert_not_called()
+        self.assertFalse((artifact / ".pending").exists())
+
+    def test_step_failure_preserves_redacted_diagnostics_without_leaking_secrets(self):
+        target = self._device_target(
+            applet="piv",
+            serial="33205814",
+            pins={"pin": {"prompt": True}},
+        )
+        req = self._req(target)
+        req["secrets"] = {"new-pin:yubikey-primary.piv.pin": deliver("654321")}
+        with (
+            patch.object(provision, "resolve_identifier", return_value="33205814"),
+            patch.object(tool, "run", return_value=""),
+            patch.object(
+                tool,
+                "run_stdin",
+                side_effect=Refused("PC/SC error: card busy; echoed 654321 and 123456"),
+            ),
+        ):
+            with self.assertRaises(Refused) as raised:
+                verbs.apply(req)
+        message = str(raised.exception)
+        self.assertIn("PC/SC error: card busy", message)
+        self.assertNotIn("654321", message)
+        self.assertNotIn("123456", message)
+        self.assertIn("[redacted]", message)
+
+    def test_piv_management_key_command_explicitly_sets_aes192_and_rotation_passes_old_new(
+        self,
+    ):
+        argv = provision.set_command("piv", "management-key", "33205814")
+        self.assertIn("--algorithm", argv)
+        self.assertIn("AES192", argv)
+        calls: list[tuple[list[str], list[str]]] = []
+        with patch.object(
+            tool,
+            "run_stdin",
+            side_effect=lambda cmd, lines: (calls.append((cmd, lines)), "")[1],
+        ):
+            steps = provision.rotation_commands(
+                "piv",
+                "33205814",
+                {"pin": "111111", "management-key": "00" * 24},
+                {"pin": "222222", "management-key": "11" * 24},
+            )
+            for step in steps:
+                step()
+        self.assertEqual(
+            [lines for _, lines in calls],
+            [["00" * 24, "11" * 24], ["111111", "222222"]],
+        )
+
+    def test_empty_pins_on_initial_provisioning_are_refused(self):
+        target = self._device_target(applet="piv", serial="33205814", pins={})
+        for verb in (verbs.plan, verbs.apply):
+            with self.assertRaisesRegex(Refused, "at least one PIN role"):
+                verb(self._req(target))
+
+    def test_two_tokens_attached_isolates_openpgp_and_piv_to_target_serial(self):
+        def fake_oct(*args):
+            if "list" in args:
+                return json.dumps({"idents": ["0006:27413718", "0006:33205814"]})
+            card = args[args.index("--card") + 1]
+            serial = card.split(":")[1]
+            return json.dumps(
+                {"application_id": f"D276 000124 01 0304 0006 {serial} 0000"}
+            )
+
+        with (
+            patch.object(tool, "oct", side_effect=fake_oct),
+            patch.object(tool, "ykman", return_value="27413718\n33205814\n"),
+        ):
+            self.assertEqual(
+                provision.resolve_identifier("openpgp", "33205814"), "0006:33205814"
+            )
+            self.assertEqual(
+                provision.resolve_identifier("piv", "33205814"), "33205814"
+            )
 
 
 if __name__ == "__main__":

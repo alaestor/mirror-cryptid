@@ -60,9 +60,16 @@ def run_fd_paths(argv: list[str], secrets: dict[str, str]) -> str:
                 pass_fds=fds,
             )
     except OSError as error:
-        raise Refused(f"{argv[0]}: {error}") from error
+        raise Refused(
+            _plugin_io.redact_secrets(f"{argv[0]}: {error}", tuple(secrets.values()))
+        ) from error
 
-    return _finish(substituted, completed)
+    try:
+        return _finish(substituted, completed)
+    except Refused as error:
+        raise Refused(
+            _plugin_io.redact_secrets(str(error), tuple(secrets.values()))
+        ) from error
 
 
 def _finish(argv: list[str], completed: subprocess.CompletedProcess[bytes]) -> str:
