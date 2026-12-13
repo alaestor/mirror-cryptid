@@ -81,6 +81,10 @@ records will report mismatch drift until reconciled.
 
 Software `ssh` credentials support `ed25519`, `ecdsa-p256`, and `mldsa44-ed25519`
 (`ssh-mldsa44-ed25519`). `grant-usable` groups may mix classic and post-quantum keys.
+Upstream OpenBSD/OpenSSH development trees have also added `ssh-mldsa87-p384`
+(`ssh-mldsa87-p384-cert`, ML-DSA-87 + ECDSA NIST P-384 from
+`draft-ietf-sshm-composite-sigs-01`), which is not yet present in pinned OpenSSH 10.6p2;
+check future OpenSSH releases in nixpkgs and adopt it when available.
 
 Hardware landings do not support `mldsa44-ed25519`:
 
