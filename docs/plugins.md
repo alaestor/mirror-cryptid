@@ -38,13 +38,54 @@ New typed values require confirmation. Validation checks format, not whether a P
 authenticates to a token; it spends no hardware retries and does not make a
 multi-target apply atomic.
 
-Credential schema plugins declare physical slot ownership with `landingResources`.
+Credential schema plugins declare physical resource ownership with `landingResources`.
 This function receives `{ landing, credential }`, both evaluated declarations,
-and returns a list of `{ applet, slot }` records. Core pairs each record with the
-normalized device serial and refuses duplicate claims, even
-across plugins or logical device aliases. Different slots on one token may coexist.
+and returns resource records such as `{ applet, slot }` (OpenPGP, PIV) or
+`{ applet, application }` (FIDO2). Core pairs each record with the normalized
+device serial and refuses duplicate claims, even across plugins or logical device
+aliases. Different slots or applications on one token may coexist.
 
 Schema plugins publish configurable finding names in `diagnostics`. Only implemented
 output mechanisms belong in `mechanisms`; QR and paperkey outputs are not supported.
 
-An SSH `copy-to-piv` landing records a generation only after the declared token signs a challenge that verifies against the vault-minted key. `verify` remains touchless and cannot confirm that the key is still on the token; run `proof` for that check.
+## Supported algorithms and landings
+
+### `age`
+
+Software `age` credentials support `x25519` (`age1…`) and `mlkem768x25519` (`age1pq1…`).
+
+PIV `generate-on-card` landings require `config.type` (`"tag"` or `"tagpq"`), `slot`
+(`"82"`–`"95"`), `pinPolicy` (`"always"`, `"once"`, or `"never"`), and `touchPolicy`
+(`"always"`, `"cached"`, or `"never"`):
+
+- **`tag`** generates a classic P-256 key and self-signed PIV certificate (1 signing touch
+  plus 1 proof touch under `touchPolicy = "always"`), emitting a v1 stub and an
+  `age1tag1…` recipient.
+- **`tagpq`** generates a hybrid ML-KEM-768 + P-256 identity, storing an RFC 9925 unsigned
+  certificate (0 certificate-signing touches, 1 proof touch) and a C2SP `piv-data` object
+  at `0x5FA100 | slot`, emitting a v2 stub and an `age1tagpq1…` recipient. When `pinPolicy`
+  is `"once"` or `"always"`, Cryptid seals the ML-KEM-768 seed with AES-256-GCM under the
+  token's PIN-gated PIV Iris key (`0x5FC121`, shared across `tagpq` slots on the token).
+  When `pinPolicy = "never"`, the ML-KEM-768 seed is stored unencrypted (`kind = 0`) in
+  publicly readable PIV data, leaving only the P-256 component hardware-bound.
+
+`mutually-encryptable` groups enforce stanza-family compatibility: classic `x25519`
+credentials pair only with `tag` landings, and post-quantum `mlkem768x25519` credentials
+pair only with `tagpq` landings.
+
+Upgrading from `age-plugin-yubikey` 0.5.x to 0.6.0 changes classic P-256 readback from v0
+stubs and `age1yubikey1…` recipients to v1 stubs and `age1tag1…`. Existing 0.5.x landing
+records will report mismatch drift until reconciled.
+
+### `ssh`
+
+Software `ssh` credentials support `ed25519`, `ecdsa-p256`, and `mldsa44-ed25519`
+(`ssh-mldsa44-ed25519`). `grant-usable` groups may mix classic and post-quantum keys.
+
+Hardware landings do not support `mldsa44-ed25519`:
+
+- **FIDO2** (`generate-on-card`) supports `ed25519` and `ecdsa-p256`.
+- **PIV** (`copy-to-piv`) supports only `ecdsa-p256`. An SSH `copy-to-piv` landing records
+  a generation only after the declared token signs a challenge that verifies against the
+  vault-minted key. `verify` remains touchless and cannot confirm that the key is still on
+  the token; run `proof` for that check.

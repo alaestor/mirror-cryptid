@@ -39,7 +39,12 @@ Recipe destinations are fresh directories; never substitute an existing generati
 The commands reproduce payloads, not publication metadata or operation records.
 They do not automatically perform every proof gate used by apply. Follow each
 inspection gate before proceeding to a destructive command; these recipes are not
-unattended scripts.
+unattended scripts. For `age` `tagpq` landings, `age-plugin-yubikey --generate --type tagpq`
+accepts only a factory-default or PIN-protected PIV management key and refuses
+Cryptid-provisioned custom unprotected management keys. Do not run
+`ykman piv access change-management-key --protect` on a Cryptid-managed token; doing so
+invalidates the vault's stored management key. Use `cryptid apply` for Cryptid-provisioned
+tokens.
 
 Proof prints each target's result as it completes, including non-applicable checks.
 If interrupted, it summarizes completed results, the uncertain target, and work not
@@ -128,7 +133,12 @@ the recovery path, which deletes every credential in that applet. `cryptid plan`
 this consequence on the command that changes the value.
 
 A rehearsal on one disposable YubiKey exercised production-derived credential and
-landing operations with an `age-tarball` vault. A separate VM test exercises real
+landing operations with an `age-tarball` vault (using classic `tag` age landings).
+`age` `tagpq` landings (custom PIV objects `0x5FA100 | slot`, Iris `0x5FC121` PIN gating,
+and RFC 9925 unsigned certificates) have been exercised only on the hardware double, not
+on a physical YubiKey. Under `tagpq` with `pinPolicy = "never"`, the ML-KEM-768 seed is
+stored unencrypted in publicly readable PIV data; choose `"once"` or `"always"` if you
+want the post-quantum seed PIN-sealed. A separate VM test exercises real
 LUKS, including rekey and manual recovery. Neither establishes exact touch-policy
 enforcement, attestation, hardware entropy, or behavior on other firmware. See
 [development](development.md) for what the double covers.

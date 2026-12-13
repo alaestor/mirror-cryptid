@@ -9,11 +9,11 @@ This is a stack. Items are taken from the top and deleted from the list when the
   cutover; only secondary serial `33205814` may enter Cryptid's provisioning scope.
 
 - Cut over with both tokens available. Prove the new SSH path before removing old authorization;
-  re-encrypt each age ciphertext for the new resident recipient and functional x25519
+  re-encrypt each age ciphertext for the new resident recipient (`type = "tag"`) and functional x25519
   break-glass recipient; retain historical PGP decryption material. Whole-schema `proof` and
   `verify`, public fingerprint comparison, independent recovery, and the documented rollback
-  point must pass before retiring the old token. The legacy post-quantum age break-glass key is
-  not working recovery material.
+  point must pass before retiring the old token. Under `type = "tag"`, the legacy post-quantum
+  age break-glass key is not working recovery material.
 
 - Prepare the bootable USB with the self-contained ignored production declaration,
   reviewed helper and legacy-vault scripts, copied public comparison files, and a pinned

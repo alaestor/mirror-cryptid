@@ -47,7 +47,7 @@ Run `cryptid explain alice/primary` to inspect the rule before applying it. The 
 
 The credential is the recipe to apply. Its vault key and public certificate have separate artifact names, `alice/primary.private` and `alice/primary.public`. Use the side-qualified name in a group or output input, and with `cryptid path` when you need one file. Applying the credential also updates derived groups that consume its public artifact. It does not run an output that generates new material; name that output explicitly.
 
-Use `landings.<credential>.<device>` to place a credential on hardware. A landing's recipe and options are plugin-specific. Declare `devices.<name>` separately when Cryptid must provision a token applet. See [plugins](plugins.md) for the supported combinations.
+Use `landings.<credential>.<device>` to place a credential on hardware. A landing's recipe and options are plugin-specific (for example, `age` PIV landings require `config.type` — `"tag"` or `"tagpq"` — alongside `slot`, `pinPolicy`, and `touchPolicy`, and `ssh` hardware landings restrict algorithms to what FIDO2 or PIV supports). Declare `devices.<name>` separately when Cryptid must provision a token applet. See [plugins](plugins.md) for the supported algorithms and landing combinations.
 
 Applet provisioning supports PIN, PUK, and management-key producers and initial
 retry limits. For OpenPGP, declare `retries = { user = 10; reset = 10; admin = 10; };`

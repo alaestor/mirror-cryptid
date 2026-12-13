@@ -19,7 +19,10 @@ tests Cryptid's commands, plugin dispatch, and the protocol it sends to the appl
 does not test a real token's firmware, touch enforcement, attestation, entropy, or
 interoperability. The PIV applet answers attestation requests, because that is how a
 client reads a slot's PIN and touch policies back, but the statements it signs chain to
-nothing and prove no provenance.
+nothing and prove no provenance. It also models Iris (`0x5FC121`) PIN-gated read access
+and `c2sp.org/piv-data` storage for `age` `tagpq` landings, but omits real YubiKey NVM
+limits, firmware-specific custom object-ID support, and arbitrary-APDU `PIN_POLICY_ALWAYS`
+freshness clearing.
 
 Run one schema fixture, the whole applicable schema corpus, or a conformance fixture:
 
