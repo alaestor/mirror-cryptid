@@ -2812,6 +2812,373 @@ class PivHybridTagPq(unittest.TestCase):
         self.assertIn("change-management-key --protect", rendered)
         self.assertNotIn("Authenticate PIV", rendered)
 
+    def test_unsigned_certificate_der_parses_as_rfc9925_with_critical_mlkem_extension(
+        self,
+    ):
+        from datetime import datetime, timezone
+
+        from cryptography import x509
+
+        uncompressed = plugin_age.p256.uncompressed_point(landing_pubkey_pem())
+        p256_spki = plugin_age.p256.spki_der(uncompressed)
+        mlkem_spki = (
+            plugin_age.piv_hybrid.MLKEM768_PUBLIC_PREFIX
+            + b"\x77" * plugin_age.p256.MLKEM768_EK_BYTES
+        )
+        not_before = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
+        cert_der = plugin_age.piv_hybrid.unsigned_certificate_der(
+            "alice/card-encrypt",
+            p256_spki,
+            mlkem_spki,
+            serial_number=42,
+            not_before=not_before,
+        )
+        cert = x509.load_der_x509_certificate(cert_der)
+        self.assertEqual(cert.version, x509.Version.v3)
+        self.assertEqual(cert.serial_number, 42)
+        self.assertEqual(cert.signature_algorithm_oid.dotted_string, "1.3.6.1.5.5.7.6.36")
+        self.assertEqual(cert.signature, b"")
+        self.assertEqual(cert.not_valid_before_utc, not_before)
+        self.assertEqual(
+            cert.not_valid_after_utc, datetime(9999, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+        )
+        self.assertEqual(cert.subject.rfc4514_string(), "CN=alice/card-encrypt,O=cryptid")
+        ext = cert.extensions.get_extension_for_oid(
+            x509.ObjectIdentifier("1.3.6.1.4.1.64829.3.1")
+        )
+        self.assertTrue(ext.critical)
+        self.assertEqual(ext.value.value, mlkem_spki)
+
+    def test_der_oid_large_first_pair_and_encode_iris_duplicate_guard(self):
+        # 2.999.3 has first subidentifier 2*40 + 999 = 1079 (> 127, requires VLQ).
+        encoded = plugin_age.piv_hybrid._der_oid("2.999.3")
+        self.assertEqual(encoded, bytes([0x06, 0x03, 0x88, 0x37, 0x03]))
+        with self.assertRaisesRegex(Refused, "invalid OID"):
+            plugin_age.piv_hybrid._der_oid("3.1")
+        with self.assertRaisesRegex(Refused, "invalid OID"):
+            plugin_age.piv_hybrid._der_oid("1.40")
+
+        existing_with_key = bytes([0xC1, 32]) + b"\x11" * 32
+        with self.assertRaisesRegex(Refused, "already contain a sealing key"):
+            plugin_age.piv_hybrid.encode_iris(existing_with_key, b"\x22" * 32)
+
+    def test_generate_mlkem768_refuses_unexpected_openssl_der_shapes(self):
+        with (
+            patch.object(plugin_age.tool, "run", return_value=b"short"),
+            self.assertRaisesRegex(Refused, "unexpected ML-KEM-768 seed-only DER"),
+        ):
+            plugin_age.piv_hybrid.generate_mlkem768()
+
+        good_priv = (
+            plugin_age.piv_hybrid.MLKEM768_PRIVATE_PREFIX
+            + b"\xaa" * plugin_age.piv_hybrid.MLKEM768_SEED_BYTES
+        )
+        with (
+            patch.object(
+                plugin_age.tool, "run", side_effect=[good_priv, b"bad-spki"]
+            ),
+            self.assertRaisesRegex(Refused, "unexpected ML-KEM-768 SPKI DER"),
+        ):
+            plugin_age.piv_hybrid.generate_mlkem768()
+
+    def _mock_piv_env(self, objects: dict[int, bytes]):
+        """Create a fake YubiKey + PivSession backed by an in-memory object store."""
+        from unittest.mock import MagicMock
+
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from yubikit.core.smartcard import SW, ApduError
+
+        key = ec.generate_private_key(ec.SECP256R1())
+        ops: list[tuple[str, int]] = []
+
+        class FakeSession:
+            def __init__(self, _connection):
+                self.verified_pins: list[str] = []
+                self.authenticated_keys: list[bytes] = []
+
+            def authenticate(self, key_bytes):
+                self.authenticated_keys.append(key_bytes)
+
+            def verify_pin(self, pin):
+                self.verified_pins.append(pin)
+
+            def get_object(self, obj_id):
+                if obj_id not in objects:
+                    raise ApduError(b"", SW.FILE_NOT_FOUND)
+                return objects[obj_id]
+
+            def put_object(self, obj_id, data):
+                ops.append(("put_object", obj_id))
+                objects[obj_id] = data
+
+            def generate_key(self, slot, key_type, pin_policy, touch_policy):
+                ops.append(("generate_key", int(slot)))
+                return key.public_key()
+
+        fake_device = MagicMock()
+        fake_device.open_connection.return_value.__enter__.return_value = MagicMock()
+        priv_der = (
+            plugin_age.piv_hybrid.MLKEM768_PRIVATE_PREFIX
+            + b"\xbb" * plugin_age.piv_hybrid.MLKEM768_SEED_BYTES
+        )
+        ek_pq = b"\xcc" * plugin_age.p256.MLKEM768_EK_BYTES
+        spki_der = plugin_age.piv_hybrid.MLKEM768_PUBLIC_PREFIX + ek_pq
+        return fake_device, FakeSession, ops, (priv_der, spki_der, ek_pq)
+
+    def test_generate_on_card_creates_and_reuses_iris_and_supports_pin_never(self):
+        from yubikit.piv import OBJECT_ID, SLOT
+
+        objects: dict[int, bytes] = {}
+        fake_device, FakeSession, ops, mlkem = self._mock_piv_env(objects)
+        mgmt_hex = "01" * 24
+
+        with (
+            patch("cryptid.cards.connect_yubikey", return_value=fake_device),
+            patch("yubikit.piv.PivSession", side_effect=FakeSession),
+            patch.object(
+                plugin_age.piv_hybrid, "generate_mlkem768", return_value=mlkem
+            ),
+        ):
+            # Slot 0x82 with pin_policy="always": writes Iris, then generates key,
+            # then writes sealed piv-data BEFORE cert.
+            plugin_age.piv_hybrid.generate_on_card(
+                LANDING_SERIAL, 0x82, "123456", mgmt_hex, "always", "always", "slot1"
+            )
+            iris_first = objects[plugin_age.piv_hybrid.IRIS_OBJECT_ID]
+            slot82_obj = plugin_age.piv_hybrid.slot_data_object_id(0x82)
+            cert82_obj = OBJECT_ID.from_slot(SLOT(0x82))
+            self.assertEqual(
+                ops,
+                [
+                    ("put_object", plugin_age.piv_hybrid.IRIS_OBJECT_ID),
+                    ("generate_key", 0x82),
+                    ("put_object", slot82_obj),
+                    ("put_object", cert82_obj),
+                ],
+            )
+            self.assertNotIn(mlkem[0], objects[slot82_obj])
+
+            # Second slot 0x83 with pin_policy="once": reuses Iris without rewriting it.
+            ops.clear()
+            plugin_age.piv_hybrid.generate_on_card(
+                LANDING_SERIAL, 0x83, "123456", mgmt_hex, "once", "cached", "slot2"
+            )
+            self.assertEqual(objects[plugin_age.piv_hybrid.IRIS_OBJECT_ID], iris_first)
+            self.assertEqual(
+                [op[0] for op in ops], ["generate_key", "put_object", "put_object"]
+            )
+
+            # Third slot 0x84 with pin_policy="never" and pin=None: skips Iris and
+            # stores unsealed kind=0 seed.
+            ops.clear()
+            plugin_age.piv_hybrid.generate_on_card(
+                LANDING_SERIAL, 0x84, None, mgmt_hex, "never", "never", "slot3"
+            )
+            slot84_obj = plugin_age.piv_hybrid.slot_data_object_id(0x84)
+            self.assertIn(mlkem[0], objects[slot84_obj])
+
+    def test_generate_on_card_preflight_refusals_do_not_mutate_hardware(self):
+        mgmt_hex = "01" * 24
+
+        # Missing PIN when pin_policy != "never" refuses before touching hardware.
+        with self.assertRaisesRegex(Refused, "PIV PIN is required"):
+            plugin_age.piv_hybrid.generate_on_card(
+                LANDING_SERIAL, 0x82, None, mgmt_hex, "always", "always", "slot1"
+            )
+
+        # Foreign piv-data object refuses before generate_key.
+        slot82_obj = plugin_age.piv_hybrid.slot_data_object_id(0x82)
+        objects = {slot82_obj: b"foreign-object"}
+        fake_device, FakeSession, ops, mlkem = self._mock_piv_env(objects)
+        with (
+            patch("cryptid.cards.connect_yubikey", return_value=fake_device),
+            patch("yubikit.piv.PivSession", side_effect=FakeSession),
+            patch.object(
+                plugin_age.piv_hybrid, "generate_mlkem768", return_value=mlkem
+            ),
+            self.assertRaisesRegex(Refused, "foreign data"),
+        ):
+            plugin_age.piv_hybrid.generate_on_card(
+                LANDING_SERIAL, 0x82, "123456", mgmt_hex, "always", "always", "slot1"
+            )
+        self.assertEqual(ops, [])
+
+        # Iris readback mismatch refuses before generate_key.
+        objects = {}
+        fake_device, FakeSession, ops, mlkem = self._mock_piv_env(objects)
+
+        class BadReadbackSession(FakeSession):
+            def get_object(self, obj_id):
+                if obj_id == plugin_age.piv_hybrid.IRIS_OBJECT_ID and obj_id in objects:
+                    return b"corrupted"
+                return super().get_object(obj_id)
+
+        with (
+            patch("cryptid.cards.connect_yubikey", return_value=fake_device),
+            patch("yubikit.piv.PivSession", side_effect=BadReadbackSession),
+            patch.object(
+                plugin_age.piv_hybrid, "generate_mlkem768", return_value=mlkem
+            ),
+            self.assertRaisesRegex(Refused, "read-back did not match"),
+        ):
+            plugin_age.piv_hybrid.generate_on_card(
+                LANDING_SERIAL, 0x82, "123456", mgmt_hex, "always", "always", "slot1"
+            )
+        self.assertNotIn("generate_key", [op[0] for op in ops])
+
+    def test_generate_on_card_post_mutation_and_smartcard_errors(self):
+        from smartcard.Exceptions import CardConnectionException
+        from yubikit.core.smartcard import ApduError
+
+        mgmt_hex = "01" * 24
+        objects: dict[int, bytes] = {}
+        fake_device, FakeSession, _, mlkem = self._mock_piv_env(objects)
+        slot82_obj = plugin_age.piv_hybrid.slot_data_object_id(0x82)
+
+        class FailAfterKeygenSession(FakeSession):
+            def put_object(self, obj_id, data):
+                if obj_id == slot82_obj:
+                    raise ApduError(b"", 0x6A84)
+                super().put_object(obj_id, data)
+
+        with (
+            patch("cryptid.cards.connect_yubikey", return_value=fake_device),
+            patch("yubikit.piv.PivSession", side_effect=FailAfterKeygenSession),
+            patch.object(
+                plugin_age.piv_hybrid, "generate_mlkem768", return_value=mlkem
+            ),
+            self.assertRaisesRegex(Refused, "already generated on the device"),
+        ):
+            plugin_age.piv_hybrid.generate_on_card(
+                LANDING_SERIAL, 0x82, "123456", mgmt_hex, "always", "always", "slot1"
+            )
+
+        with (
+            patch(
+                "cryptid.cards.connect_yubikey",
+                side_effect=CardConnectionException("card dropped"),
+            ),
+            patch.object(
+                plugin_age.piv_hybrid, "generate_mlkem768", return_value=mlkem
+            ),
+            self.assertRaisesRegex(Refused, "card dropped"),
+        ):
+            plugin_age.piv_hybrid.generate_on_card(
+                LANDING_SERIAL, 0x82, "123456", mgmt_hex, "never", "never", "slot1"
+            )
+
+    def test_tagpq_pin_never_omits_pin_from_plan_and_apply(self):
+        self.schema["landings"][LANDING_NAME]["config"]["pinPolicy"] = "never"
+        self.schema["landings"][LANDING_NAME]["config"]["touchPolicy"] = "never"
+        self.manifest = manifest.Manifest(self.schema)
+
+        with patch.object(plugin_age.landing, "observe", return_value=None):
+            plan = plugin_age.verbs.VERBS["plan"](self.request("plan"))
+        self.assertIn({"pin": f"{LANDING_DEVICE}.piv.management-key"}, plan["requires"])
+        self.assertNotIn({"pin": f"{LANDING_DEVICE}.piv.pin"}, plan["requires"])
+
+        uncompressed = plugin_age.p256.uncompressed_point(landing_pubkey_pem())
+        ek_pq = b"\x55" * plugin_age.p256.MLKEM768_EK_BYTES
+        pq_stub = plugin_age.p256.tagpq_stub(
+            int(LANDING_SERIAL), int(LANDING_SLOT, 16), ek_pq, uncompressed
+        )
+        pq_recipient = plugin_age.p256.tagpq_recipient(ek_pq, uncompressed)
+        observed_after = {
+            "identity": pq_stub,
+            "recipient": pq_recipient,
+            "type": "tagpq",
+            "pin_policy": "Never",
+            "touch_policy": "Never",
+        }
+        r_fd, w_fd = os.pipe()
+        os.write(w_fd, b"01" * 24)
+        os.close(w_fd)
+        req = self.request(
+            "apply", secrets={f"pin:{LANDING_DEVICE}.piv.management-key": r_fd}
+        )
+        with (
+            patch.object(
+                plugin_age.landing, "observe", side_effect=[None, observed_after]
+            ),
+            patch.object(
+                plugin_age.piv_hybrid,
+                "generate_on_card",
+                return_value=(uncompressed, ek_pq),
+            ) as mock_gen,
+            patch.object(
+                plugin_age.landing, "_prove", return_value=(True, "round-tripped")
+            ),
+        ):
+            result = plugin_age.verbs.VERBS["apply"](req)
+        self.assertEqual([a["kind"] for a in result["actions"]], ["generative"])
+        self.assertIsNone(mock_gen.call_args.args[2])
+
+    def test_probe_offline_type_drift_legacy_v0_hint_and_missing_landing_type(self):
+        tag_stub, tag_recipient = landing_expected()
+        box = self.home.artifact("public", "age", LANDING_NAME)
+        with generations.stage(box) as staged:
+            (staged.path / plugin_age.constants.RECIPIENT).write_text(
+                tag_recipient + "\n"
+            )
+            staged.commit()
+        plugin_age.landing._write_landing_record(
+            box,
+            {
+                "identity": tag_stub,
+                "recipient": tag_recipient,
+                "type": "tag",
+                "pin_policy": "Once",
+                "touch_policy": "Always",
+            },
+        )
+        # Token absent: offline probe still detects recorded type vs declared type drift.
+        with patch.object(
+            plugin_age.landing, "observe", side_effect=Refused("no token")
+        ):
+            offline = plugin_age.verbs.VERBS["probe"](self.request("probe"))
+        self.assertIsNone(offline["facts"]["exists"])
+        self.assertIn("age-type-drift", [f["name"] for f in offline["findings"]])
+
+        # Legacy 0.5.x record (age1yubikey1...) against 0.6.0 live readback (age1tag1...)
+        # includes the 0.5.x -> 0.6.0 migration hint.
+        self.schema["landings"][LANDING_NAME]["config"]["type"] = "tag"
+        self.manifest = manifest.Manifest(self.schema)
+        plugin_age.landing._write_landing_record(
+            box,
+            {
+                "identity": "AGE-PLUGIN-YUBIKEY-1LEGACYSTUB",
+                "recipient": "age1yubikey1legacyrecipient",
+                "type": "tag",
+                "pin_policy": "Once",
+                "touch_policy": "Always",
+            },
+        )
+        live = {
+            "identity": tag_stub,
+            "recipient": tag_recipient,
+            "type": "tag",
+            "pin_policy": "Once",
+            "touch_policy": "Always",
+        }
+        with patch.object(plugin_age.landing, "observe", return_value=live):
+            mismatched = plugin_age.verbs.VERBS["probe"](self.request("probe"))
+        mismatch_messages = [
+            f["message"]
+            for f in mismatched["findings"]
+            if f["name"] == "age-landing-mismatch"
+        ]
+        self.assertEqual(len(mismatch_messages), 1)
+        self.assertIn("age-plugin-yubikey 0.5.x", mismatch_messages[0])
+
+        # Missing landing type fails closed in credential probe rather than assuming tag.
+        cred_target = self.manifest.resolve(LANDING_CREDENTIAL)
+        cred_req = json.loads(
+            plugins.request("probe", cred_target, self.manifest, self.home, {})
+        )
+        del cred_req["schema"]["landings"][LANDING_NAME]["config"]["type"]
+        with self.assertRaisesRegex(Refused, "unknown or missing age identity type"):
+            plugin_age.verbs.VERBS["probe"](cred_req)
+
 
 if __name__ == "__main__":
     unittest.main()
