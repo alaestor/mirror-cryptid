@@ -116,3 +116,74 @@ class ExitStatus(unittest.TestCase):
             ),
             1,
         )
+
+
+class PostQuantumSelftests(unittest.TestCase):
+    def test_mlkem768_keygen_fails_on_unexpected_der_shapes(self):
+        from cryptid.plugin_age import piv_hybrid
+
+        with (
+            patch.object(
+                selftest, "run", return_value=SimpleNamespace(stdout=b"bad-priv")
+            ),
+            self.assertRaisesRegex(selftest.Failed, "seed-only DER changed shape"),
+        ):
+            selftest.check_age_mlkem768_keygen(Path("unused"))
+
+        good_priv = (
+            piv_hybrid.MLKEM768_PRIVATE_PREFIX
+            + b"\x11" * piv_hybrid.MLKEM768_SEED_BYTES
+        )
+        with (
+            patch.object(
+                selftest,
+                "run",
+                side_effect=[
+                    SimpleNamespace(stdout=good_priv),
+                    SimpleNamespace(stdout=b"bad-pub"),
+                ],
+            ),
+            self.assertRaisesRegex(selftest.Failed, "SPKI DER changed shape"),
+        ):
+            selftest.check_age_mlkem768_keygen(Path("unused"))
+
+    def test_ssh_postquantum_fails_on_bad_public_prefix_or_verify_rejection(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            with (
+                patch.object(
+                    selftest,
+                    "run",
+                    side_effect=[
+                        SimpleNamespace(stdout=b""),
+                        SimpleNamespace(stdout=b"ssh-ed25519 AAAA\n"),
+                    ],
+                ),
+                self.assertRaisesRegex(
+                    selftest.Failed, "unexpected shape for an mldsa44-ed25519"
+                ),
+            ):
+                selftest.check_ssh_keygen_postquantum(work)
+
+            with (
+                patch.object(
+                    selftest,
+                    "run",
+                    side_effect=[
+                        SimpleNamespace(stdout=b""),
+                        SimpleNamespace(stdout=b"ssh-mldsa44-ed25519 AAAA\n"),
+                        SimpleNamespace(stdout=b"-----BEGIN SSH SIGNATURE-----\n"),
+                    ],
+                ),
+                patch.object(
+                    selftest.subprocess,
+                    "run",
+                    return_value=SimpleNamespace(returncode=1, stderr=b"bad sig"),
+                ),
+                self.assertRaisesRegex(
+                    selftest.Failed, "rejected an mldsa44-ed25519 signature"
+                ),
+            ):
+                selftest.check_ssh_keygen_postquantum(work)

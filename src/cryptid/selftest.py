@@ -297,24 +297,28 @@ def check_age_keygen_postquantum(work: Path) -> str:
 
 
 def check_age_encrypt_decrypt(work: Path) -> str:
-    identity, recipient = age_material(work)
+    for postquantum in (False, True):
+        identity, recipient = age_material(work, postquantum=postquantum)
 
-    ciphertext = run(["age", "-r", recipient, "-o", "-"], stdin=MESSAGE).stdout
-    plaintext = run(
-        ["age", "-d", "-i", str(identity), "-o", "-"], stdin=ciphertext
-    ).stdout
+        ciphertext = run(["age", "-r", recipient, "-o", "-"], stdin=MESSAGE).stdout
+        plaintext = run(
+            ["age", "-d", "-i", str(identity), "-o", "-"], stdin=ciphertext
+        ).stdout
 
-    if plaintext != MESSAGE:
-        raise Failed("decrypted message differs from what was encrypted")
+        if plaintext != MESSAGE:
+            kind = "post-quantum" if postquantum else "x25519"
+            raise Failed(f"decrypted {kind} message differs from what was encrypted")
 
-    return "message encrypted and decrypted with a throwaway identity"
+    return "message encrypted and decrypted with throwaway x25519 and post-quantum identities"
 
 
 def check_age_mlkem768_keygen(_: Path) -> str:
     """Confirm pinned OpenSSL still emits the exact ML-KEM-768 seed-only PKCS#8 and SPKI
     DER layouts `plugin_age.piv_hybrid` stores for `age-plugin-yubikey` `tagpq` slots."""
-    priv_prefix = bytes.fromhex("3054020100300b060960864801650304040204428040")
-    pub_prefix = bytes.fromhex("308204b2300b0609608648016503040402038204a100")
+    from .plugin_age import p256, piv_hybrid
+
+    priv_prefix = piv_hybrid.MLKEM768_PRIVATE_PREFIX
+    pub_prefix = piv_hybrid.MLKEM768_PUBLIC_PREFIX
     priv_der = run(
         [
             "openssl",
@@ -327,7 +331,9 @@ def check_age_mlkem768_keygen(_: Path) -> str:
             "DER",
         ]
     ).stdout
-    if len(priv_der) != len(priv_prefix) + 64 or not priv_der.startswith(priv_prefix):
+    if len(priv_der) != len(
+        priv_prefix
+    ) + piv_hybrid.MLKEM768_SEED_BYTES or not priv_der.startswith(priv_prefix):
         raise Failed(
             f"openssl ML-KEM-768 seed-only DER changed shape ({len(priv_der)} bytes)"
         )
@@ -335,7 +341,9 @@ def check_age_mlkem768_keygen(_: Path) -> str:
         ["openssl", "pkey", "-inform", "DER", "-pubout", "-outform", "DER"],
         stdin=priv_der,
     ).stdout
-    if len(pub_der) != len(pub_prefix) + 1184 or not pub_der.startswith(pub_prefix):
+    if len(pub_der) != len(
+        pub_prefix
+    ) + p256.MLKEM768_EK_BYTES or not pub_der.startswith(pub_prefix):
         raise Failed(
             f"openssl ML-KEM-768 SPKI DER changed shape ({len(pub_der)} bytes)"
         )
@@ -441,23 +449,14 @@ def check_ssh_pubkey_derive(work: Path) -> str:
     return "`ssh-keygen -y` re-derives the public half from the private key"
 
 
-def check_ssh_sign_verify(work: Path) -> str:
-    """The whole of this plugin's proof, including the pipes it hands `-Y verify`.
-
-    A proof that needed the filesystem would be a proof leaving plaintext behind, so
-    `plugin_ssh` passes both the allowed-signers list and the signature as `/dev/fd`
-    pipes. That `ssh-keygen` accepts
-    them is a behaviour, not a promise, and this is where a release that changed it fails.
-    """
-    private, line = ssh_material(work)
-    namespace, principal = "cryptid-selftest", "cryptid-selftest"
-
+def _ssh_sign_verify(
+    private: Path, line: str, *, namespace: str, label: str
+) -> None:
     signature = run(
         ["ssh-keygen", "-Y", "sign", "-q", "-f", str(private), "-n", namespace, "-"],
         stdin=MESSAGE,
     ).stdout
-
-    allowed = f"{principal} {' '.join(line.split()[:2])}\n".encode()
+    allowed = f"{namespace} {' '.join(line.split()[:2])}\n".encode()
 
     with fd_paths.paths(allowed, signature) as (paths, fds):
         verified = subprocess.run(
@@ -468,7 +467,7 @@ def check_ssh_sign_verify(work: Path) -> str:
                 "-f",
                 paths[0],
                 "-I",
-                principal,
+                namespace,
                 "-n",
                 namespace,
                 "-s",
@@ -481,67 +480,61 @@ def check_ssh_sign_verify(work: Path) -> str:
 
     if verified.returncode != 0:
         raise Failed(
-            "`ssh-keygen -Y verify` rejected a good signature read from memory descriptors: "
+            f"`ssh-keygen -Y verify` rejected {label}: "
             f"{verified.stderr.decode(errors='replace').strip()}"
         )
 
+
+def check_ssh_sign_verify(work: Path) -> str:
+    """The whole of this plugin's proof, including the memory descriptors it hands `-Y verify`.
+
+    A proof that needed the filesystem would be a proof leaving plaintext behind, so
+    `plugin_ssh` passes both the allowed-signers list and the signature via `/dev/fd`
+    memory descriptors. That `ssh-keygen` accepts them is a behaviour, not a promise, and
+    this is where a release that changed it fails.
+    """
+    private, line = ssh_material(work)
+    _ssh_sign_verify(
+        private,
+        line,
+        namespace="cryptid-selftest",
+        label="a good signature read from memory descriptors",
+    )
     return "signed a message and verified it with no file on any filesystem"
 
 
 def check_ssh_keygen_postquantum(work: Path) -> str:
     """Confirm pinned OpenSSH supports `mldsa44-ed25519`, emits the `ssh-mldsa44-ed25519`
-    public type `plugin_ssh.scope.algorithm_of` reads, and signs/verifies via pipes."""
+    public type `plugin_ssh.scope.algorithm_of` reads, and signs/verifies via memory
+    descriptors."""
     private = work / "ssh-key-pq"
-    run(
-        [
-            "ssh-keygen",
-            "-q",
-            "-t",
-            "mldsa44-ed25519",
-            "-N",
-            "",
-            "-C",
-            "cryptid selftest pq",
-            "-f",
-            str(private),
-        ]
-    )
+    if not private.exists():
+        run(
+            [
+                "ssh-keygen",
+                "-q",
+                "-t",
+                "mldsa44-ed25519",
+                "-N",
+                "",
+                "-C",
+                "cryptid selftest pq",
+                "-f",
+                str(private),
+            ]
+        )
     line = run(["ssh-keygen", "-y", "-f", str(private)]).stdout.decode().strip()
     if not line.startswith("ssh-mldsa44-ed25519 "):
         raise Failed(
             f"unexpected shape for an mldsa44-ed25519 public line: {line[:80]}"
         )
 
-    namespace, principal = "cryptid-selftest-pq", "cryptid-selftest-pq"
-    signature = run(
-        ["ssh-keygen", "-Y", "sign", "-q", "-f", str(private), "-n", namespace, "-"],
-        stdin=MESSAGE,
-    ).stdout
-    allowed = f"{principal} {' '.join(line.split()[:2])}\n".encode()
-    with fd_paths.paths(allowed, signature) as (paths, fds):
-        verified = subprocess.run(
-            [
-                "ssh-keygen",
-                "-Y",
-                "verify",
-                "-f",
-                paths[0],
-                "-I",
-                principal,
-                "-n",
-                namespace,
-                "-s",
-                paths[1],
-            ],
-            input=MESSAGE,
-            capture_output=True,
-            pass_fds=fds,
-        )
-    if verified.returncode != 0:
-        raise Failed(
-            "`ssh-keygen -Y verify` rejected an mldsa44-ed25519 signature: "
-            f"{verified.stderr.decode(errors='replace').strip()}"
-        )
+    _ssh_sign_verify(
+        private,
+        line,
+        namespace="cryptid-selftest-pq",
+        label="an mldsa44-ed25519 signature",
+    )
     return "generated an mldsa44-ed25519 key, derived its public line, and verified a signature"
 
 
