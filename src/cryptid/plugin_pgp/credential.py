@@ -289,6 +289,7 @@ def probe_credential(
         "certificate": None,
     }
 
+    secret = None
     if producer is None and home.vault_is_open:
         secret = generations.current(scope.secret_artifact(home, name))
         observed["secret"] = secret.name if secret else None
@@ -297,11 +298,24 @@ def probe_credential(
         # Vault is closed or material is card-resident; do not claim the key is absent.
         observed["key"] = None
 
+    cert_purpose_fp: str | None = None
+    key_purpose_fp: str | None = None
+    key_inspect_error: str | None = None
     if public is not None and (public.path / CERT).is_file():
+        purpose = target["attributes"]["purpose"]
         with tool.sq_home() as (_, work):
-            observed["certificate"] = scope.inspect(
-                work, public.path / CERT, target["attributes"]["purpose"]
-            )
+            observed["certificate"] = scope.inspect(work, public.path / CERT, purpose)
+            if producer is None and home.vault_is_open and observed["key"]:
+                assert secret is not None
+                try:
+                    cert_purpose_fp = scope.purpose_fingerprint(
+                        work, public.path / CERT, purpose
+                    )
+                    key_purpose_fp = scope.purpose_fingerprint(
+                        work, secret.path / KEY, purpose
+                    )
+                except Refused as error:
+                    key_inspect_error = str(error)
 
     declared = {**target["attributes"], **target["attributes"].get("config", {})}
     known = facts(observed)
@@ -309,8 +323,54 @@ def probe_credential(
     findings = []
 
     if known["exists"]:
+        certificate = observed["certificate"]
         findings += algorithm_agrees(declared.get("algorithm"), known["algorithm"])
         findings += expiry_is_not_imminent(known["expires"], now_fn=now_fn)
+        if declared.get("purpose") != PURPOSE:
+            primary_expiry = expires(certificate.get("primary_expires"))
+            if primary_expiry is not None and primary_expiry != known["expires"]:
+                findings += expiry_is_not_imminent(primary_expiry, now_fn=now_fn)
+        if certificate.get("revoked"):
+            findings.append(
+                {
+                    "level": "problem",
+                    "message": "certificate or active subkey is revoked",
+                    "name": "pgp-key-revoked",
+                }
+            )
+        if declared.get("purpose") == PURPOSE:
+            flags_text = certificate.get("flags") or ""
+            observed_flags = {
+                flag.strip() for flag in flags_text.split(",") if flag.strip()
+            }
+            if observed_flags:
+                declared_sign = bool(declared.get("canSign", False))
+                observed_sign = "signing" in observed_flags
+                if declared_sign != observed_sign:
+                    findings.append(
+                        {
+                            "level": "problem",
+                            "message": (
+                                f"declares canSign={declared_sign} but certificate "
+                                f"reports signing capability={observed_sign}"
+                            ),
+                            "name": "pgp-cansign-agrees",
+                        }
+                    )
+            declared_uids = declared.get("userids") or []
+            observed_uids = set(certificate.get("userids") or [])
+            missing_uids = [uid for uid in declared_uids if uid not in observed_uids]
+            if missing_uids:
+                findings.append(
+                    {
+                        "level": "problem",
+                        "message": (
+                            "certificate is missing declared user ID(s): "
+                            + ", ".join(missing_uids)
+                        ),
+                        "name": "pgp-userids-agree",
+                    }
+                )
 
     if (
         producer is None
@@ -327,6 +387,24 @@ def probe_credential(
                     "missing or was never produced here"
                 ),
                 "name": "pgp-secret-material-missing",
+            }
+        )
+    elif key_inspect_error is not None:
+        findings.append(
+            {
+                "level": "problem",
+                "message": f"could not verify {KEY} against {CERT}: {key_inspect_error}",
+                "name": "pgp-key-cert-mismatch",
+            }
+        )
+    elif cert_purpose_fp is not None and key_purpose_fp != cert_purpose_fp:
+        findings.append(
+            {
+                "level": "problem",
+                "message": (
+                    f"{KEY} ({key_purpose_fp}) does not match {CERT} ({cert_purpose_fp})"
+                ),
+                "name": "pgp-key-cert-mismatch",
             }
         )
 

@@ -109,8 +109,10 @@ def recipe(request: dict) -> dict:
             command = revoke.command(work, source, out / REVOCATION)
             body = (
                 "Creates a revocation certificate without changing the source key. "
-                "Validate it by importing only the original public certificate and this revocation "
-                "into a fresh GnuPG home, then require revoked validity for the exact primary fingerprint."
+                "Validate it by merging the original public certificate and this revocation "
+                "with `sq keyring merge <cert.pgp> <revocation.pgp> --output revoked-cert.pgp`, "
+                "importing `revoked-cert.pgp` into a fresh GnuPG home, and requiring revoked "
+                "validity for the exact primary fingerprint."
             )
         elif mechanism == "pgp-certify":
             certifier = input_path(
@@ -253,8 +255,8 @@ def recipe(request: dict) -> dict:
         )
         for c in commands
     ]
-    return emitted(
-        authentication(request, scoped["device"], "openpgp"),
-        prepare(public),
-        Step("Land the OpenPGP keyset", body, tuple(commands)),
-    )
+    steps = [authentication(request, scoped["device"], "openpgp")]
+    if scoped["recipe"] != "copy-to-card":
+        steps.append(prepare(public))
+    steps.append(Step("Land the OpenPGP keyset", body, tuple(commands)))
+    return emitted(*steps)

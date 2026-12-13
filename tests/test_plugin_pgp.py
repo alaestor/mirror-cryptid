@@ -13,6 +13,7 @@ import copy
 import base64
 import json
 import os
+import re
 import shlex
 import shutil
 import stat
@@ -963,7 +964,7 @@ class HardwarePrimary(Plugin):
             generations.current(self.home.artifact("secret", "pgp", TARGET))
         )
 
-    def test_probe_warns_of_a_sole_certifier_with_no_landing(self):
+    def test_probe_ignores_sole_certifier_when_not_generated_on_card(self):
         self.schema["landings"] = {}
         self.manifest = manifest.Manifest(self.schema)
         probed = self.run_verb("probe")
@@ -2628,7 +2629,7 @@ class Landing(LandingFixtures, Plugin):
 
         self.assertIn("no vault-resident secret", str(refusal.exception))
 
-    def test_copy_to_card_defers_planning_while_closed(self):
+    def test_copy_to_card_plans_without_card_access_while_closed(self):
         self.declare_copy_to_card()
         request = self.request("plan", "alice/card-auth/yubikey-primary")
         with patch.object(
@@ -2637,14 +2638,25 @@ class Landing(LandingFixtures, Plugin):
             for promised in ([], ["alice/card-auth"]):
                 with self.subTest(promised=promised):
                     request["promised"] = promised
-                    self.assertEqual(
-                        plugin_pgp.landing.landing_plan(request),
-                        {
-                            "requires": ["vault-unlocked"],
-                            "actions": [],
-                            "deferred": "open the vault to plan this landing",
-                        },
+                    planned = plugin_pgp.landing.landing_plan(request)
+                    self.assertNotIn("deferred", planned)
+                    self.assertIn("vault-unlocked", planned["requires"])
+                    self.assertEqual(len(planned["actions"]), 1)
+                    self.assertIn(
+                        "once the vault is open", planned["actions"][0]["summary"]
                     )
+        # End-to-end through plugins.ask so deferral invariants are checked by core.
+        target = self.manifest.resolve("alice/card-auth/yubikey-primary")
+        with patch.object(
+            plugins,
+            "call",
+            side_effect=lambda verb, t, m, h, *_: plugin_pgp.verbs.VERBS[verb](
+                self.request(verb, t.name)
+            ),
+        ):
+            answered = plugins.ask("plan", target, self.manifest, self.home)
+        self.assertIsNone(answered.deferred)
+        self.assertEqual(len(answered.actions), 1)
 
     def test_copy_to_card_plans_against_a_credential_this_batch_promises(self):
         # A batch that mints the credential and lands it plans both before either runs,
@@ -2806,22 +2818,15 @@ class LandingProof(LandingFixtures, Plugin):
         self.assertIn("nothing to prove", proved["reason"])
 
     def test_a_subkey_whose_primary_declares_no_userids_fails(self):
-        # Regression guard: `alice/card-decrypt`'s own credential legitimately declares
-        # `"userids": []` (only a `certification`-purpose credential must declare any) --
-        # `landing_proof` has to borrow `alice/primary`'s userids instead of its own. If
-        # the certifying primary itself has none to lend, that's a real failure, not a
-        # crash.
         self.schema["credentials"]["alice/primary"]["config"]["userids"] = []
         self.manifest = manifest.Manifest(self.schema)
         fingerprint = "DEC0000000000000000000000000000000000BB"
 
         with self.mock_oct({0: {"decryption_key": landing_slot(fingerprint)}}):
-            proved = self.run_verb(
-                "proof", "alice/card-decrypt/yubikey-primary", self.user_secrets()
-            )
-
-        self.assertEqual(proved["result"], "failed")
-        self.assertIn("userids", proved["reason"])
+            with self.assertRaisesRegex(plugin_pgp.errors.Refused, "userids"):
+                self.run_verb(
+                    "proof", "alice/card-decrypt/yubikey-primary", self.user_secrets()
+                )
 
     def test_a_bad_binding_signature_fails(self):
         fingerprint = "51600000000000000000000000000000000000AA"
@@ -3476,6 +3481,262 @@ class Audit3Regressions(LandingFixtures, Plugin):
         self.assertIn(
             "alice/primary/yubikey-primary", subkey_landing_recipe["steps"][0]["body"]
         )
+
+    def test_mint_subkey_exports_only_newly_added_subkey(self):
+        # Primary already carrying a pre-existing secret subkey must not leak it into
+        # a newly minted subkey's `key.pgp`.
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            work = root / "sq"
+            work.mkdir(mode=0o700)
+            primary = root / "primary.pgp"
+            rev = root / "rev.pgp"
+            plugin_pgp.tool.sq(
+                work,
+                "key",
+                "generate",
+                "--own-key",
+                "--without-password",
+                "--can-sign",
+                "--cipher-suite",
+                "cv25519",
+                "--userid=Alice <alice@example.org>",
+                "--output",
+                str(primary),
+                "--rev-cert",
+                str(rev),
+            )
+            before = plugin_pgp.tool.sq(work, "inspect", str(primary))
+            self.assertIn("Subkey:", before)
+
+            out_key = root / "subkey.pgp"
+            out_cert = root / "subcert.pgp"
+            for argv in plugin_pgp.mint.mint_subkey(
+                work,
+                primary,
+                out_key,
+                out_cert,
+                {"purpose": "signing", "algorithm": "ed25519"},
+            ):
+                plugin_pgp.tool.run(argv)
+
+            inspected = plugin_pgp.tool.sq(work, "inspect", str(out_key))
+            subkeys = re.findall(r"Subkey:\s+([0-9A-Fa-f]{40})", inspected)
+            self.assertEqual(len(subkeys), 1)
+            self.assertNotIn(subkeys[0], before)
+
+    def test_purpose_block_skips_revoked_and_refuses_ambiguous_live_subkeys(self):
+        revoked_fp = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+        live_fp = "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+        second_fp = "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+        prose = (
+            "OpenPGP Certificate.\n\n"
+            f"    Subkey: {revoked_fp}\n"
+            "    Revoked: 2026-01-01\n"
+            "    Key flags: signing\n\n"
+            f"    Subkey: {live_fp}\n"
+            "    Key flags: signing\n"
+        )
+        block = plugin_pgp.scope.purpose_block(prose, Path("cert.pgp"), "signing")
+        self.assertIn(live_fp, block)
+
+        ambiguous = (
+            "OpenPGP Certificate.\n\n"
+            f"    Subkey: {live_fp}\n"
+            "    Key flags: signing\n\n"
+            f"    Subkey: {second_fp}\n"
+            "    Key flags: signing\n"
+        )
+        with self.assertRaisesRegex(plugin_pgp.errors.Refused, "2 live signing"):
+            plugin_pgp.scope.purpose_block(ambiguous, Path("cert.pgp"), "signing")
+
+    def test_cached_fixed_and_unknown_touch_policy_validation_and_ordering(self):
+        with self.assertRaisesRegex(plugin_pgp.errors.Refused, "allowIrreversible"):
+            plugin_pgp.card.touch_policy("t", {"touchPolicy": "CachedFixed"})
+        self.assertEqual(
+            plugin_pgp.card.touch_policy(
+                "t", {"touchPolicy": "CachedFixed", "allowIrreversible": True}
+            ),
+            "CachedFixed",
+        )
+        with self.assertRaisesRegex(plugin_pgp.errors.Refused, "unknown touchPolicy"):
+            plugin_pgp.card.touch_policy("t", {"touchPolicy": "fixed"})
+
+        order: list[str] = []
+
+        def fake_run(argv, _secrets):
+            order.append(argv[argv.index("--policy") + 1])
+            return ""
+
+        observed = {
+            "signature_key": landing_slot("AA", "Fixed"),
+            "decryption_key": landing_slot("BB", "On"),
+        }
+        with (
+            patch.object(plugin_pgp.tool, "run_fd_paths", side_effect=fake_run),
+            patch.object(plugin_pgp.card, "status", return_value=observed),
+        ):
+            plugin_pgp.card.set_touch_policies(
+                LANDING_IDENT,
+                {"certification": "Fixed", "encryption": "On"},
+                {"certification": "AA", "encryption": "BB"},
+                "12345678",
+            )
+        self.assertEqual(order, ["On", "Fixed"])
+
+    def test_reprovisioned_generate_on_card_sibling_routes_to_adopt(self):
+        self.open_vault()
+        old_fp = "DEC00000000000000000000000000000000000AA"
+        new_fp = "DEC00000000000000000000000000000000000BB"
+        self.seed_record("alice/card-decrypt/yubikey-primary", old_fp)
+        request = self.request("apply", "alice/card-decrypt/yubikey-primary")
+        request["prior_destructive"] = [f"{LANDING_DEVICE}.openpgp"]
+        with self.mock_oct({0: {"decryption_key": landing_slot(new_fp, "Cached")}}):
+            decision = plugin_pgp.landing._decide(request)
+        self.assertEqual(decision["shape"], "adopt")
+
+    def test_generate_on_card_proves_dec_before_locking_irreversible_policy(self):
+        self.open_vault()
+        sibling = self.schema["landings"]["alice/card-decrypt/yubikey-primary"]
+        sibling["config"] = {"touchPolicy": "Fixed", "allowIrreversible": True}
+        self.manifest = manifest.Manifest(self.schema)
+        secrets, _ = plugins.deliver(
+            {
+                f"pin:{LANDING_DEVICE}.openpgp.admin": b"12345678",
+                f"pin:{LANDING_DEVICE}.openpgp.user": b"123456",
+            }
+        )
+        after = {
+            "signature_key": landing_slot("A" * 40, "Off"),
+            "decryption_key": landing_slot("B" * 40, "Off"),
+        }
+
+        def mutate(argv, _secrets):
+            if "generate" in argv:
+                Path(argv[argv.index("--output") + 1]).write_text("cert")
+            return ""
+
+        with (
+            self.mock_oct({0: {}, 1: after}),
+            patch.object(plugin_pgp.tool, "run_fd_paths", side_effect=mutate),
+            patch.object(
+                plugin_pgp.landing, "landing_proof", return_value={"result": "proved"}
+            ),
+            patch.object(
+                plugin_pgp.landing_proof,
+                "prove_generated_dec",
+                return_value={"result": "failed", "reason": "dec failed"},
+            ),
+            patch.object(plugin_pgp.card, "set_touch_policies") as lock,
+            self.assertRaisesRegex(plugin_pgp.errors.Refused, "nothing was locked"),
+        ):
+            self.run_verb("apply", "alice/primary/yubikey-primary", secrets)
+        lock.assert_not_called()
+
+    def test_revoke_recover_commands_merge_and_import_cleanly_in_gpg(self):
+        self.open_vault()
+        self.schema = {
+            "credentials": {"alice/primary": credential("Alice <alice@example.org>")},
+            "outputs": {
+                "rev-out": {
+                    "mechanism": "pgp-revoke",
+                    "plugin": "pgp",
+                    "type": "pgp",
+                    "class": "public",
+                    "config": {"material": "alice/primary"},
+                }
+            },
+        }
+        self.manifest = manifest.Manifest(self.schema)
+        self.run_verb("apply", "alice/primary")
+        self.run_verb("apply", "rev-out")
+        recovered = self.run_verb("recover", "rev-out")
+        commands = [cmd["argv"] for cmd in recovered["steps"][1]["commands"]]
+        self.assertEqual(commands[0][:3], ["sq", "keyring", "merge"])
+        self.assertEqual(commands[1][:2], ["gpg", "--import"])
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            gnupg = work / "gnupg"
+            gnupg.mkdir(mode=0o700)
+            merged = work / "revoked-cert.pgp"
+            plugin_pgp.tool.run([*commands[0][:-1], str(merged)])
+            plugin_pgp.tool.gpg(gnupg, "--import", str(merged))
+            listed = plugin_pgp.tool.gpg(gnupg, "--list-keys", "--with-colons")
+            self.assertIn("pub:r:", listed)
+
+    def test_certify_and_revoke_refuse_generate_on_card_at_plan_time(self):
+        self.schema["outputs"] = {
+            "rev-card": {
+                "mechanism": "pgp-revoke",
+                "plugin": "pgp",
+                "type": "pgp",
+                "class": "public",
+                "config": {"material": "alice/primary"},
+            },
+            "cert-card": {
+                "mechanism": "pgp-certify",
+                "plugin": "pgp",
+                "type": "pgp",
+                "class": "public",
+                "config": {
+                    "certifier": "alice/primary",
+                    "material": "bob/primary",
+                },
+            },
+        }
+        self.schema["credentials"]["bob/primary"] = credential("Bob <bob@example.org>")
+        self.manifest = manifest.Manifest(self.schema)
+        with self.assertRaisesRegex(plugin_pgp.errors.Refused, "generated on card"):
+            self.run_verb("plan", "rev-card")
+        with self.assertRaisesRegex(plugin_pgp.errors.Refused, "generated on card"):
+            self.run_verb("plan", "cert-card")
+
+    def test_landing_probe_reports_missing_copy_to_card_source_cert(self):
+        self.declare_copy_to_card()
+        fp = "AA" * 20
+        self.seed_record("alice/card-auth/yubikey-primary", fp)
+        with self.mock_oct({0: {"authentication_key": landing_slot(fp, "Cached")}}):
+            probed = self.run_verb("probe", "alice/card-auth/yubikey-primary")
+        self.assertTrue(
+            any(
+                f["name"] == "pgp-source-cert-missing" and f["level"] == "problem"
+                for f in probed["findings"]
+            ),
+            probed["findings"],
+        )
+
+    def test_group_plan_returns_valid_deferral_when_members_missing(self):
+        self.schema["credentials"]["bob/primary"] = credential("Bob <bob@example.org>")
+        self.schema["groups"] = {
+            "team": {
+                "materializedBy": "pgp",
+                "class": "public",
+                "output": "team.pgp",
+                "members": [{"name": "bob/primary"}],
+            }
+        }
+        self.manifest = manifest.Manifest(self.schema)
+        target = self.manifest.resolve("team")
+        with patch.object(
+            plugins,
+            "call",
+            side_effect=lambda verb, t, m, h, *_: plugin_pgp.verbs.VERBS[verb](
+                self.request(verb, t.name)
+            ),
+        ):
+            answered = plugins.ask("plan", target, self.manifest, self.home)
+        self.assertIsNotNone(answered.deferred)
+        self.assertEqual(answered.actions, ())
+        self.assertEqual(answered.requires, ())
+
+    def test_run_fd_paths_redacts_secrets_on_failure(self):
+        with self.assertRaises(plugin_pgp.errors.Refused) as err:
+            plugin_pgp.tool.run_fd_paths(
+                ["sh", "-c", "echo 'leaked 98765432' >&2; exit 1"],
+                {"{admin}": "98765432"},
+            )
+        self.assertNotIn("98765432", str(err.exception))
+        self.assertIn("[redacted]", str(err.exception))
 
 
 if __name__ == "__main__":

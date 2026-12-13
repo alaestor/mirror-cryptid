@@ -118,6 +118,12 @@ def _announce_touch(
     )
 
 
+def _pubkey_phase(label: str, policy: str | None) -> str:
+    if policy in ("On", "Fixed"):
+        return f"{label} (non-cached policy may request multiple touches)"
+    return label
+
+
 def _prove_live_certification(
     request: dict[str, Any],
     serial: str,
@@ -131,7 +137,12 @@ def _prove_live_certification(
 ) -> tuple[Path | None, str | None]:
     """Reconstruct a certificate via `oct pubkey` and verify its live self-certification."""
     pubkey_path = scratch_path / "live-pubkey.pgp"
-    _announce_touch(request, serial, "OpenPGP certification proof (SIG)", touch_policy)
+    _announce_touch(
+        request,
+        serial,
+        _pubkey_phase("OpenPGP certification proof (SIG)", touch_policy),
+        touch_policy,
+    )
     try:
         pubkey_path.write_text(
             tool.run_fd_paths(
@@ -220,6 +231,48 @@ def _prove_decryption(
     return None
 
 
+def prove_generated_dec(
+    request: dict[str, Any],
+    *,
+    serial: str,
+    identifier: str,
+    fingerprint: str,
+    certificate_input: Path,
+    user_pin: str,
+    touch_policy: str | None,
+) -> dict[str, Any]:
+    """Prove a jointly generated DEC slot before locking an irreversible touch policy."""
+    with tool.sq_home() as (scratch_path, work):
+        try:
+            prose = tool.sq(work, "inspect", str(certificate_input))
+        except Refused as failure:
+            return {
+                "result": "failed",
+                "reason": f"could not inspect generated certificate: {failure}",
+            }
+        if problem := binding_problem(prose, fingerprint, "encryption"):
+            return {"result": "failed", "reason": f"{identifier}: {problem}"}
+
+        sample = scratch_path / "sample"
+        sample.write_bytes(PROOF_SAMPLE)
+        if dec_error := _prove_decryption(
+            request,
+            serial,
+            identifier,
+            certificate_input,
+            sample,
+            user_pin,
+            scratch_path,
+            touch_policy,
+        ):
+            return {"result": "failed", "reason": dec_error}
+
+    return {
+        "result": "proved",
+        "reason": f"{fingerprint} is bound and decrypted a round-trip sample",
+    }
+
+
 def landing_proof_plan(request: dict[str, Any], check_scope_fn) -> dict[str, Any]:
     scoped = check_scope_fn(request["target"], request["schema"])
     observed = card.status(card.resolve_identifier(scoped["serial"]))
@@ -297,7 +350,7 @@ def landing_proof(
                 _announce_touch(
                     request,
                     scoped["serial"],
-                    "OpenPGP public key readback (SIG)",
+                    _pubkey_phase("OpenPGP public key readback (SIG)", sig_policy),
                     sig_policy,
                 )
                 try:
@@ -316,12 +369,13 @@ def landing_proof(
             assert vault_pubkey_path is not None
             pubkey_path = vault_pubkey_path
 
-        prose = tool.sq(work, "inspect", str(pubkey_path))
-
-        if certificate_output is not None and live_reconstruction:
-            # The caller stages this copy with the record and publishes neither unless
-            # the binding and private-use checks below succeed.
-            certificate_output.write_bytes(pubkey_path.read_bytes())
+        try:
+            prose = tool.sq(work, "inspect", str(pubkey_path))
+        except Refused as failure:
+            return {
+                "result": "failed",
+                "reason": f"could not inspect {identifier}'s certificate: {failure}",
+            }
 
         if problem := binding_problem(prose, fingerprint, scoped["purpose"]):
             return {
@@ -329,9 +383,14 @@ def landing_proof(
                 "reason": f"{identifier}: {problem}",
             }
 
+        def _publish_cert() -> None:
+            if certificate_output is not None and live_reconstruction:
+                certificate_output.write_bytes(pubkey_path.read_bytes())
+
         binding = f"{fingerprint} is bound by a valid certification on {identifier}"
 
         if scoped["purpose"] == "authentication":
+            _publish_cert()
             return {"result": "proved", "reason": f"{binding}; {AUT_PROOF_UNSUPPORTED}"}
 
         sample = scratch_path / "sample"
@@ -365,6 +424,7 @@ def landing_proof(
                     return {"result": "failed", "reason": live_error}
 
                 if not scoped["can_sign"]:
+                    _publish_cert()
                     return {
                         "result": "proved",
                         "reason": f"{binding}; a live certification signature verified",
@@ -383,6 +443,7 @@ def landing_proof(
             ):
                 return {"result": "failed", "reason": sign_error}
 
+            _publish_cert()
             return {
                 "result": "proved",
                 "reason": f"{binding}; a real signature verified",
@@ -402,6 +463,7 @@ def landing_proof(
             ):
                 return {"result": "failed", "reason": sign_error}
 
+            _publish_cert()
             return {
                 "result": "proved",
                 "reason": f"{binding}; a real signature verified",
@@ -419,4 +481,5 @@ def landing_proof(
         ):
             return {"result": "failed", "reason": dec_error}
 
+        _publish_cert()
         return {"result": "proved", "reason": f"{binding}; a real round trip decrypted"}

@@ -13,7 +13,7 @@ from typing import Any
 from .. import artifact, generations
 from ..home import Home
 from ..manual import Command, Step, generation_listing
-from . import outputs, tool
+from . import outputs, scope, tool
 from .constants import CERTIFICATION, INPUTS, PURPOSE
 from .errors import Refused
 
@@ -48,6 +48,17 @@ def _userids(request: dict[str, Any], config: dict[str, Any]) -> list[str]:
         raise Refused(
             f"certifier '{certifier}' is a {declared_certifier['purpose']} credential; "
             f"only a {PURPOSE} primary can make a certification"
+        )
+
+    if (
+        artifact.generated_landing(
+            request["schema"], artifact.credential_name(certifier)
+        )
+        is not None
+    ):
+        raise Refused(
+            f"certifier '{certifier}' is generated on card and has no vault-resident "
+            "secret key for pgp-certify"
         )
 
     declared_material = _declared(request, material)
@@ -189,6 +200,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     with tool.sq_home(parent=home.private) as (scratch, tool_home):
+        scope.gate(scratch)
         candidate = scratch / CERTIFICATION
 
         tool.run(
@@ -363,9 +375,20 @@ def _proof(
 
     with tool.sq_home() as (work, tool_home):
         keyring = work / "keyring.pgp"
-        keyring.write_bytes(
-            b"\n".join((certifier_certificate.read_bytes(), certification.read_bytes()))
-        )
+        try:
+            tool.run(
+                tool.invocation(
+                    tool_home,
+                    "keyring",
+                    "merge",
+                    str(certifier_certificate),
+                    str(certification),
+                    "--output",
+                    str(keyring),
+                )
+            )
+        except Refused as error:
+            return False, f"could not merge certifier and certification: {error}", ""
 
         for userid in userids:
             try:

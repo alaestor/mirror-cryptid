@@ -153,15 +153,36 @@ def mint_subkey(
         'mkdir -m 700 -- "$1"; '
         "socket_home=$(mktemp -d /tmp/cryptid-gpg.XXXXXXXXXX); "
         'trap \'gpgconf --homedir "$socket_home/keyring" --kill all >/dev/null 2>&1 || true; '
-        'rm -rf -- "$socket_home" "$1" "$2"\' EXIT; '
+        'rm -rf -- "$socket_home" "$1" "$2"\' EXIT INT TERM; '
         'ln -s -- "$1" "$socket_home/keyring"; '
-        'gpg --homedir "$socket_home/keyring" --batch --quiet --import "$2"; '
-        'gpg --homedir "$socket_home/keyring" --batch --armor --export-secret-subkeys > "$3"; '
+        "list_subkeys() { "
+        "want=0; "
+        'gpg --no-options --homedir "$socket_home/keyring" --batch --show-keys --with-colons -- "$1" | '
+        "while IFS=: read -r t _ _ _ _ _ _ _ _ f _; do "
+        'case "$t" in '
+        "ssb|sub) want=1 ;; "
+        'fpr) if [ "$want" = 1 ]; then printf "%s\\n" "$f"; want=0; fi ;; '
+        "*) want=0 ;; "
+        "esac; "
+        "done; "
+        "}; "
+        'before=$(list_subkeys "$4"); '
+        'after=$(list_subkeys "$2"); '
+        'new_fp=""; count=0; '
+        "for fp in $after; do "
+        "seen=0; "
+        'for old in $before; do if [ "$fp" = "$old" ]; then seen=1; break; fi; done; '
+        'if [ "$seen" -eq 0 ]; then new_fp="$fp"; count=$((count + 1)); fi; '
+        "done; "
+        '[ "$count" -eq 1 ] || { echo "expected exactly 1 new subkey, found $count" >&2; exit 1; }; '
+        'gpg --no-options --homedir "$socket_home/keyring" --batch --quiet --import -- "$2"; '
+        'gpg --no-options --homedir "$socket_home/keyring" --batch --armor --export-secret-subkeys "${new_fp}!" > "$3"; '
         'test -s "$3"',
         "strip-primary-secret",
         str((tool_home / "gnupg").absolute()),
         str(complete),
         str(key),
+        str(primary_key),
     ]
     return [
         tool.invocation(tool_home, *add),

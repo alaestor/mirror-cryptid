@@ -4,6 +4,9 @@ import json
 from collections.abc import Callable
 from typing import Any
 
+# Pinned `oct --output-format json` schema version checked by `selftest`.
+OCT_OUTPUT_VERSION = "0.11.0"
+
 
 def decimal_serial(value: str | int | None) -> str | None:
     """YubiKey serials are unsigned ASCII decimal, possibly zero-padded."""
@@ -82,7 +85,16 @@ def openpgp_ident(oct: Callable[..., str], serial: str) -> str:
     if wanted is None:
         raise CardLookupError(f"invalid decimal card serial '{serial}'")
     try:
-        listing = json.loads(oct("--output-format", "json", "list", "--idents-only"))
+        listing = json.loads(
+            oct(
+                "--output-format",
+                "json",
+                "--output-version",
+                OCT_OUTPUT_VERSION,
+                "list",
+                "--idents-only",
+            )
+        )
     except (json.JSONDecodeError, TypeError) as error:
         raise CardLookupError(f"unreadable oct card listing: {error}") from error
     if not isinstance(listing, dict) or not isinstance(listing.get("idents", []), list):
@@ -93,7 +105,17 @@ def openpgp_ident(oct: Callable[..., str], serial: str) -> str:
         if not isinstance(ident, str):
             continue
         try:
-            info = json.loads(oct("--output-format", "json", "info", "--card", ident))
+            info = json.loads(
+                oct(
+                    "--output-format",
+                    "json",
+                    "--output-version",
+                    OCT_OUTPUT_VERSION,
+                    "info",
+                    "--card",
+                    ident,
+                )
+            )
         except Exception as error:
             unreadable.append(f"{ident}: {error}")
             continue

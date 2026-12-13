@@ -7,7 +7,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-from .. import fd_paths
+from .. import _plugin_io, fd_paths
 from .errors import Refused
 
 
@@ -81,13 +81,18 @@ def run(argv: list[str]) -> str:
 
 def run_fd_paths(argv: list[str], secrets: dict[str, str]) -> str:
     """Give oct PINs through anonymous memory-backed fds rather than argv or files."""
+    secret_values = list(secrets.values())
     try:
         with fd_paths.substitute(argv, secrets) as (substituted, fds):
             completed = subprocess.run(substituted, capture_output=True, pass_fds=fds)
     except OSError as error:
-        raise Refused(f"{argv[0]}: {error}") from error
+        raise Refused(
+            _plugin_io.redact_secrets(f"{argv[0]}: {error}", secret_values)
+        ) from error
 
     if completed.returncode != 0:
-        raise Refused(f"{shlex.join(substituted)} failed: {_failure_detail(completed)}")
+        detail = _plugin_io.redact_secrets(_failure_detail(completed), secret_values)
+        cmd = _plugin_io.redact_secrets(shlex.join(substituted), secret_values)
+        raise Refused(f"{cmd} failed: {detail}")
 
     return completed.stdout.decode(errors="replace")

@@ -8,7 +8,7 @@ from typing import Any
 from .. import artifact, generations
 from ..home import Home
 from ..manual import Command, Step, generation_listing
-from . import outputs, tool
+from . import outputs, scope, tool
 from .constants import INPUTS, PURPOSE, REVOCATION, REVOKE_MESSAGE, REVOKE_REASON
 from .errors import Refused
 
@@ -25,6 +25,11 @@ def _check_material(request: dict[str, Any], config: dict[str, Any]) -> None:
         raise Refused(
             f"'{material}' is a {credential.get('purpose')} credential; "
             f"only a {PURPOSE} primary can be revoked with pgp-revoke"
+        )
+    if artifact.generated_landing(request["schema"], name) is not None:
+        raise Refused(
+            f"'{material}' is generated on card and has no vault-resident secret key "
+            "for pgp-revoke"
         )
 
 
@@ -134,6 +139,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         scratch,
         tool_home,
     ):
+        scope.gate(scratch)
         candidate = scratch / REVOCATION
         tool.run(command(tool_home, key, candidate))
         outputs.validate_public_packets(
@@ -396,21 +402,16 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     )
 
     public_cert_hint = ""
-    public_cert_commands: list[Command] = []
     try:
         public_cert = outputs.current_certificate(
             home, config["material"], "reference certificate"
         )
-        public_cert_commands.append(
-            Command(
-                ("gpg", "--import", str(public_cert)),
-                "import the public certificate first so GnuPG can attach the revocation",
-            )
-        )
+        cert_arg = str(public_cert)
     except Refused:
+        cert_arg = "<cert.pgp>"
         public_cert_hint = (
-            f" Ensure '{config['material']}'s public certificate is already imported in "
-            "GnuPG before importing this revocation signature."
+            f" Replace <cert.pgp> with '{config['material']}'s public certificate "
+            "before merging."
         )
 
     public_note = (
@@ -425,16 +426,28 @@ def recover(request: dict[str, Any]) -> dict[str, Any]:
     use = Step(
         title=f"{name}: revoke '{config['material']}' with it",
         body=(
-            "Importing the public certificate and this revocation signature, then "
-            "publishing the merged result, retires the key it names permanently -- there "
-            f"is no undo, and OpenPGP revocation is monotonic. {public_note}"
-            f"{public_cert_hint}"
+            "Merge the public certificate with this revocation signature (standalone "
+            "revocation blocks have no User ID, so upstream GnuPG refuses importing "
+            "them directly), then import and publish the merged certificate to retire "
+            "the key permanently -- there is no undo, and OpenPGP revocation is "
+            f"monotonic. {public_note}{public_cert_hint}"
         ),
         commands=(
-            *public_cert_commands,
             Command(
-                ("gpg", "--import", str(current.path / REVOCATION)),
-                "revoke it, irreversibly",
+                (
+                    "sq",
+                    "keyring",
+                    "merge",
+                    cert_arg,
+                    str(current.path / REVOCATION),
+                    "--output",
+                    "revoked-cert.pgp",
+                ),
+                "attach the revocation signature to the public certificate",
+            ),
+            Command(
+                ("gpg", "--import", "revoked-cert.pgp"),
+                "import the merged revoked certificate, irreversibly",
             ),
         ),
     )

@@ -154,13 +154,9 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
                 ],
             }
         return {
-            "requires": requires,
-            "actions": [
-                {
-                    "kind": "derived",
-                    "summary": f"{first_error}; deferring the merge until every member exists",
-                }
-            ],
+            "requires": [],
+            "actions": [],
+            "deferred": f"{first_error}; deferring the merge until every member exists",
         }
 
     changing = any(

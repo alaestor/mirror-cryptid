@@ -124,7 +124,8 @@ def inspect(
 ) -> dict[str, Any]:
     """What `sq` says about one file, as fields rather than prose."""
     prose = tool.sq(work, "inspect", str(material))
-    block = purpose_block(prose, material, purpose)
+    blocks = SUBKEY_SPLIT.split(prose)
+    block = purpose_block(prose, material, purpose, allow_inactive=True)
 
     observed: dict[str, Any] = {
         field: (match.group(1) if (match := pattern.search(block)) else None)
@@ -133,6 +134,10 @@ def inspect(
     observed["userids"] = USERID.findall(prose)
     primary = FIELDS["fingerprint"].search(prose)
     observed["fingerprint"] = primary.group(1) if primary else None
+    observed["revoked"] = _block_revoked(blocks[0]) or _block_revoked(block)
+    observed["primary_expires"] = (
+        match.group(1) if (match := FIELDS["expires"].search(blocks[0])) else None
+    )
 
     if observed["algorithm"] == "ECDH":
         # P-256 and Curve25519 both appear as "ECDH, 256 bits" in sq inspect.
@@ -153,7 +158,20 @@ def inspect(
     return observed
 
 
-def purpose_block(prose: str, material: Path, purpose: str) -> str:
+def _block_revoked(block: str) -> bool:
+    return any(line.lstrip().startswith("Revoked") for line in block.splitlines())
+
+
+def _block_inactive(block: str) -> bool:
+    return any(
+        line.lstrip().startswith(("Invalid:", "Revoked", "Expired"))
+        for line in block.splitlines()
+    )
+
+
+def purpose_block(
+    prose: str, material: Path, purpose: str, *, allow_inactive: bool = False
+) -> str:
     """Select the key serving the requested purpose, without mixing key fields."""
     blocks = SUBKEY_SPLIT.split(prose)
     if purpose == "certification":
@@ -162,11 +180,24 @@ def purpose_block(prose: str, material: Path, purpose: str) -> str:
         raise Refused(
             f"no key in {material} could serve an unknown purpose '{purpose}'"
         )
+    matches = []
     for block in blocks[1:]:
         flags = FIELDS["flags"].search(block)
         if flags is not None and purpose in flags.group(1):
-            return block
-    raise Refused(f"{material} carries no {purpose} subkey")
+            matches.append(block)
+    if not matches:
+        raise Refused(f"{material} carries no {purpose} subkey")
+    live = [block for block in matches if not _block_inactive(block)]
+    if len(live) == 1:
+        return live[0]
+    if len(live) > 1:
+        raise Refused(
+            f"{material} carries {len(live)} live {purpose} subkeys; "
+            "cannot select one unambiguously"
+        )
+    if allow_inactive and len(matches) == 1:
+        return matches[0]
+    raise Refused(f"{material} carries no live {purpose} subkey")
 
 
 def purpose_fingerprint(work: Path, material: Path, purpose: str) -> str:

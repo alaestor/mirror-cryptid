@@ -21,10 +21,10 @@ from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
 
-from . import fd_paths
+from . import cards, fd_paths
 
 # The `oct` JSON output version requested via `--output-version` and parsed by cryptid.
-OCT_OUTPUT_VERSION = "0.11.0"
+OCT_OUTPUT_VERSION = cards.OCT_OUTPUT_VERSION
 
 FINGERPRINT = re.compile(r"\bFingerprint:\s*([0-9A-F]{40})\b")
 

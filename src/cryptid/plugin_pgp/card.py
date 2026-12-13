@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from .. import _plugin_io, artifact, generations
-from ..cards import CardLookupError, openpgp_ident
+from ..cards import OCT_OUTPUT_VERSION, CardLookupError, openpgp_ident
 from . import tool
 from .constants import (
     APPLET,
@@ -15,6 +15,9 @@ from .constants import (
     PURPOSES,
 )
 from .errors import Refused
+
+TOUCH_POLICIES = frozenset({"Off", "On", "Fixed", "Cached", "CachedFixed"})
+IRREVERSIBLE_TOUCH_POLICIES = frozenset({"Fixed", "CachedFixed"})
 
 
 def resolve_identifier(serial: str) -> str:
@@ -27,7 +30,15 @@ def resolve_identifier(serial: str) -> str:
 def status(identifier: str) -> dict[str, Any]:
     """`oct status` for one card -- read without a PIN, so `probe` and the read-only half
     of `plan`/`apply` stay touchless."""
-    raw = tool.oct("--output-format", "json", "status", "--card", identifier)
+    raw = tool.oct(
+        "--output-format",
+        "json",
+        "--output-version",
+        OCT_OUTPUT_VERSION,
+        "status",
+        "--card",
+        identifier,
+    )
     try:
         observed = json.loads(raw)
     except json.JSONDecodeError as error:
@@ -58,9 +69,17 @@ def read_pin(request: dict[str, Any], device: str, role: str) -> str:
 
 def touch_policy(name: str, config: dict[str, Any]) -> str:
     policy = config["touchPolicy"]
-    if policy == "Fixed" and config.get("allowIrreversible") is not True:
+    if not isinstance(policy, str) or policy not in TOUCH_POLICIES:
+        known = ", ".join(sorted(TOUCH_POLICIES))
         raise Refused(
-            f"'{name}' requires config.allowIrreversible = true for Fixed touch policy; "
+            f"'{name}' declares unknown touchPolicy {policy!r}; expected one of {known}"
+        )
+    if (
+        policy in IRREVERSIBLE_TOUCH_POLICIES
+        and config.get("allowIrreversible") is not True
+    ):
+        raise Refused(
+            f"'{name}' requires config.allowIrreversible = true for {policy} touch policy; "
             "relaxing this policy requires deleting the private key"
         )
     return policy
@@ -311,15 +330,19 @@ def set_touch_policies(
     fingerprints: dict[str, str],
     admin_pin: str,
 ) -> dict[str, Any]:
-    """Set declared policies and verify every affected slot before publishing."""
+    """Set declared policies (reversible before irreversible) and verify every slot."""
+    ordered = sorted(
+        policies.items(),
+        key=lambda item: item[1] in IRREVERSIBLE_TOUCH_POLICIES,
+    )
     try:
-        for purpose, policy in policies.items():
+        for purpose, policy in ordered:
             tool.run_fd_paths(
                 touch_command(identifier, PURPOSES[purpose].touch_slot, policy),
                 {"{admin}": admin_pin},
             )
         observed = status(identifier)
-        for purpose, policy in policies.items():
+        for purpose, policy in ordered:
             slot = observed.get(PURPOSES[purpose].slot_key) or {}
             if slot.get("fingerprint") != fingerprints[purpose]:
                 raise Refused(f"unexpected {purpose} fingerprint on readback")

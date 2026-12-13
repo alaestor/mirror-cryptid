@@ -107,6 +107,11 @@ def check_landing_scope(
             *keyset_members(schema, primary, attributes["device"]).values(),
         ]
         primary_config = schema["credentials"][primary]["config"]
+        if not primary_config.get("userids"):
+            raise Refused(
+                f"'{target['name']}' lands a generate-on-card keyset whose primary "
+                f"'{primary}' declares no userids"
+            )
         for member in keyset:
             config = schema["credentials"][member]["config"]
             if config.get("expiry") not in (None, "never"):
@@ -189,8 +194,18 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
 
     identifier = resolve_identifier(scoped["serial"])
     observed = status(identifier)
-    reset_authorized = f"{scoped['device']}.{APPLET}" in request.get(
-        "prior_destructive", []
+    prior_destructive = request.get("prior_destructive", [])
+    reset_authorized = f"{scoped['device']}.{APPLET}" in prior_destructive
+    sibling_reprovisioned = (
+        scoped["recipe"] == GENERATE_ON_CARD
+        and scoped["purpose"] != "certification"
+        and (
+            reset_authorized
+            or (
+                scoped["certified_by"] is not None
+                and f"{scoped['certified_by']}/{scoped['device']}" in prior_destructive
+            )
+        )
     )
     if reset_authorized and request.get("verb") == "plan":
         observed = {}
@@ -204,7 +219,9 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
     recorded = card.read_record(recorded_generation)
 
     if fingerprint is not None and (
-        recorded is None or recorded.get("fingerprint") == fingerprint
+        recorded is None
+        or recorded.get("fingerprint") == fingerprint
+        or sibling_reprovisioned
     ):
         if not card.slot_algorithm_matches(scoped["algorithm"], slot.get("algorithm")):
             raise Refused(
@@ -255,7 +272,7 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
             "current": recorded_generation,
         }
 
-    if fingerprint is not None and recorded is None:
+    if fingerprint is not None and (recorded is None or sibling_reprovisioned):
         return {
             "shape": "adopt",
             "scoped": scoped,
@@ -385,10 +402,31 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     scoped = check_landing_scope(request["target"], request["schema"])
     home = outputs.home_of(request)
     if not home.vault_is_open:
+        needs_admin = (
+            scoped["recipe"] == COPY_TO_CARD or scoped["purpose"] == "certification"
+        )
+        summary = (
+            f"copy '{scoped['credential']}' to the {scoped['purpose']} slot on "
+            f"{scoped['device']}, once the vault is open"
+            if scoped["recipe"] == COPY_TO_CARD
+            else f"land the {scoped['purpose']} key on {scoped['device']}, once the vault is open"
+        )
         return {
-            "requires": ["vault-unlocked"],
-            "actions": [],
-            "deferred": "open the vault to plan this landing",
+            "requires": _landing_proof_mod.proof_requirements(
+                scoped, {}, admin=needs_admin
+            ),
+            "actions": [
+                {
+                    "kind": (
+                        "generative"
+                        if scoped["recipe"] == GENERATE_ON_CARD
+                        and scoped["purpose"] == "certification"
+                        else "derived"
+                    ),
+                    **({"destructive": True} if needs_admin else {}),
+                    "summary": summary,
+                }
+            ],
         }
 
     credential = scoped["credential"]
@@ -609,7 +647,9 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                     f"'{target['name']}' was imported onto {decision['identifier']} but "
                     f"failed proof, so nothing was recorded: {proved['reason']}. The "
                     "slot's key material was already imported onto the device -- this "
-                    "cannot be undone by cryptid, only by re-provisioning the slot"
+                    "cannot be undone by cryptid; inspect `oct status` and check whether "
+                    "a wrong User PIN or missed touch caused the failure before retrying "
+                    "or re-provisioning the slot"
                 )
 
             observed = card.set_touch_policies(
@@ -653,7 +693,14 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             decision["include_dec"],
             decision["include_aut"],
         )
-        tool.run_fd_paths(argv, {"{admin}": admin_pin, "{user}": user_pin})
+        try:
+            tool.run_fd_paths(argv, {"{admin}": admin_pin, "{user}": user_pin})
+        except Refused as error:
+            raise Refused(
+                f"oct admin generate failed on {decision['identifier']}: {error}. "
+                "Key material on the device may already have changed and cannot be "
+                "undone by cryptid; inspect `oct status` before retrying or reprovisioning"
+            ) from error
 
         observed_after = status(decision["identifier"])
         policies = decision["touch_policies"]
@@ -682,8 +729,33 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 f"'{target['name']}' was generated on {decision['identifier']} but failed "
                 f"proof, so nothing was recorded: {proved['reason']}. The slot's key "
                 "material was already generated on the device -- this cannot be undone "
-                "by cryptid, only by re-provisioning the slot"
+                "by cryptid; inspect `oct status` and check whether a wrong User PIN or "
+                "missed touch caused the failure before retrying or re-provisioning the slot"
             )
+
+        if (
+            decision["include_dec"]
+            and policies.get("encryption") in card.IRREVERSIBLE_TOUCH_POLICIES
+        ):
+            dec_proved = _landing_proof_mod.prove_generated_dec(
+                request,
+                serial=scoped["serial"],
+                identifier=decision["identifier"],
+                fingerprint=fingerprints["encryption"],
+                certificate_input=cert_path,
+                user_pin=user_pin,
+                touch_policy=(observed_after.get("decryption_key") or {}).get(
+                    "touch_policy"
+                ),
+            )
+            if dec_proved["result"] != "proved":
+                raise Refused(
+                    f"'{target['name']}' generated a DEC subkey on {decision['identifier']} "
+                    f"that failed proof before locking touch policy "
+                    f"{policies['encryption']!r}, so nothing was locked or recorded: "
+                    f"{dec_proved['reason']}. Inspect `oct status` before retrying or "
+                    "re-provisioning the slot"
+                )
 
         observed = card.set_touch_policies(
             decision["identifier"], policies, fingerprints, admin_pin
@@ -1041,7 +1113,18 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
 
         if scoped["recipe"] == COPY_TO_CARD:
             desired = _copy_source_fingerprint(home, scoped)
-            if desired is not None and desired != slot_fpr:
+            if desired is None:
+                findings.append(
+                    {
+                        "level": "problem",
+                        "message": (
+                            f"source credential '{scoped['credential']}' has no public "
+                            "certificate to compare against"
+                        ),
+                        "name": "pgp-source-cert-missing",
+                    }
+                )
+            elif desired != slot_fpr:
                 findings.append(
                     {
                         "level": "problem",
