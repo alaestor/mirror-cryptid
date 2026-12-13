@@ -9,6 +9,9 @@
   age-encrypt-exposure = "gives recipients more access than 'alice/primary.private' allows: builder-key";
   age-encrypt-private-recipient = "requires an age group or .public age recipient artifact";
   age-group-incompatible-algorithms = "incompatible algorithms";
+  age-group-tag-with-mlkem = "incompatible algorithms";
+  age-group-tagpq-with-x25519 = "incompatible algorithms";
+  age-landing-invalid-type = ''option `config.type' is not of type `one of "tag", "tagpq"'';
   age-unsupported-purpose = "does not implement";
   artifact-name-collision = "artifact name 'alice/key.public' already used";
   credential-reference-cycle = "is part of a dependency cycle";

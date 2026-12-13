@@ -33,6 +33,7 @@ class GroupRequirements(unittest.TestCase):
                 "device": "token",
                 "serial": "12345678",
                 "config": {
+                    "type": "tag",
                     "slot": slot,
                     "pinPolicy": "always",
                     "touchPolicy": "always",
@@ -114,7 +115,12 @@ class GroupRequirements(unittest.TestCase):
                 age_fixture,
                 plugin_age,
                 "recipients",
-                {"slot": "82", "pinPolicy": "once", "touchPolicy": "always"},
+                {
+                    "type": "tag",
+                    "slot": "82",
+                    "pinPolicy": "once",
+                    "touchPolicy": "always",
+                },
                 "generate-on-card",
             ),
             (

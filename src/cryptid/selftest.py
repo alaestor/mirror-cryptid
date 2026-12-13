@@ -250,10 +250,13 @@ def age_material(work: Path, *, postquantum: bool = False) -> tuple[Path, str]:
     identity = work / ("age-keygen-pq.txt" if postquantum else "age-keygen.txt")
 
     if not identity.exists():
-        args = ["age-keygen"]
-        if postquantum:
-            args.append("-pq")
-        args += ["-o", str(identity)]
+        # age 1.4+ defaults to post-quantum unless `-pq=false` is passed explicitly.
+        args = [
+            "age-keygen",
+            "-pq" if postquantum else "-pq=false",
+            "-o",
+            str(identity),
+        ]
         run(args)
 
     recipient = run(["age-keygen", "-y", str(identity)]).stdout.decode().strip()
@@ -307,6 +310,38 @@ def check_age_encrypt_decrypt(work: Path) -> str:
     return "message encrypted and decrypted with a throwaway identity"
 
 
+def check_age_mlkem768_keygen(_: Path) -> str:
+    """Confirm pinned OpenSSL still emits the exact ML-KEM-768 seed-only PKCS#8 and SPKI
+    DER layouts `plugin_age.piv_hybrid` stores for `age-plugin-yubikey` `tagpq` slots."""
+    priv_prefix = bytes.fromhex("3054020100300b060960864801650304040204428040")
+    pub_prefix = bytes.fromhex("308204b2300b0609608648016503040402038204a100")
+    priv_der = run(
+        [
+            "openssl",
+            "genpkey",
+            "-algorithm",
+            "ML-KEM-768",
+            "-provparam",
+            "ml-kem.output_formats=seed-only",
+            "-outform",
+            "DER",
+        ]
+    ).stdout
+    if len(priv_der) != len(priv_prefix) + 64 or not priv_der.startswith(priv_prefix):
+        raise Failed(
+            f"openssl ML-KEM-768 seed-only DER changed shape ({len(priv_der)} bytes)"
+        )
+    pub_der = run(
+        ["openssl", "pkey", "-inform", "DER", "-pubout", "-outform", "DER"],
+        stdin=priv_der,
+    ).stdout
+    if len(pub_der) != len(pub_prefix) + 1184 or not pub_der.startswith(pub_prefix):
+        raise Failed(
+            f"openssl ML-KEM-768 SPKI DER changed shape ({len(pub_der)} bytes)"
+        )
+    return "generated an ML-KEM-768 seed-only key and derived its SPKI DER"
+
+
 def check_age_passphrase_exclusive(work: Path) -> str:
     """age's passphrase mode must stay exclusive of every other recipient.
 
@@ -316,7 +351,7 @@ def check_age_passphrase_exclusive(work: Path) -> str:
     """
     identity, message = work / "age-key.txt", work / "age-message"
     message.write_bytes(MESSAGE)
-    run(["age-keygen", "-o", str(identity)])
+    run(["age-keygen", "-pq=false", "-o", str(identity)])
     recipient = run(["age-keygen", "-y", str(identity)]).stdout.decode().strip()
 
     # Empty stdin instead of the terminal: a regression here must fail rather than hang at a prompt.
@@ -524,6 +559,7 @@ CHECKS: dict[str, Callable[[Path], str]] = {
     "sqop.encrypt-decrypt": check_sqop_encrypt_decrypt,
     "age.keygen": check_age_keygen,
     "age.keygen-postquantum": check_age_keygen_postquantum,
+    "age.mlkem768-keygen": check_age_mlkem768_keygen,
     "age.encrypt-decrypt": check_age_encrypt_decrypt,
     "age.passphrase-exclusive": check_age_passphrase_exclusive,
     "ssh.keygen": check_ssh_keygen,

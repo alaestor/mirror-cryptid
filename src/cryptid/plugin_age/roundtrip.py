@@ -45,10 +45,12 @@ def round_trip(
 
 
 def _stanza_label(recipient: str) -> str:
-    """`age`'s own two encryption stanza families, told apart the same way
-    `selftest.check_age_keygen_postquantum` does: the `age1pq1` prefix versus everything
-    else. This is a label for a diagnostic, not a third algorithm this plugin invents."""
-    return "post-quantum" if recipient.startswith("age1pq1") else "classic"
+    """`age`'s own two encryption stanza families, told apart by the recipient's own
+    prefix (`age1pq1…` and `age1tagpq1…` versus classic recipients). This is a label for
+    a diagnostic, not a third algorithm this plugin invents."""
+    if recipient.startswith(("age1pq1", "age1tagpq1")):
+        return "post-quantum"
+    return "classic"
 
 
 def _incompatible_recipients_diagnosis(output: Path) -> str:

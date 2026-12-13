@@ -1068,6 +1068,38 @@ class PIVSignPinPolicy(unittest.TestCase):
         self._generate(applet, 0x82, pin_policy=0x01)  # NEVER
         self.assertEqual(self._sign(applet, 0x82)[-2:], SW_OK)
 
+    def test_iris_object_requires_session_pin_and_survives_pin_always_key_op(self):
+        applet = PIVApplet()
+        self._generate(applet, 0x82, pin_policy=0x03)  # ALWAYS
+        iris_put = _c(
+            0x00,
+            0xDB,
+            0x3F,
+            0xFF,
+            tlv(0x5C, bytes.fromhex("5FC121")) + tlv(0x53, b"\xe1\x02\xc1\x00"),
+        )
+        iris_get = _c(0x00, 0xCB, 0x3F, 0xFF, tlv(0x5C, bytes.fromhex("5FC121")))
+        self.assertEqual(applet.handle(iris_put), SW_OK)
+
+        # Unauthenticated GET DATA on Iris must be refused.
+        self.assertEqual(applet.handle(iris_get), b"\x69\x82")
+
+        # VERIFY -> PIN-always sign -> GET DATA Iris must succeed, while a second
+        # PIN-always sign without a fresh VERIFY must still fail.
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"123456\xff\xff")), SW_OK
+        )
+        self.assertEqual(self._sign(applet, 0x82)[-2:], SW_OK)
+        self.assertEqual(applet.handle(iris_get)[-2:], SW_OK)
+        self.assertEqual(self._sign(applet, 0x82)[-2:], b"\x69\x82")
+
+        # Reading Iris before a PIN-always op consumes single-use PIN freshness.
+        self.assertEqual(
+            applet.handle(_c(0x00, 0x20, 0x00, 0x80, b"123456\xff\xff")), SW_OK
+        )
+        self.assertEqual(applet.handle(iris_get)[-2:], SW_OK)
+        self.assertEqual(self._sign(applet, 0x82)[-2:], b"\x69\x82")
+
 
 class PIVImport(unittest.TestCase):
     def _import(self, applet, key, data=None):

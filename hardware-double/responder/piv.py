@@ -129,6 +129,9 @@ _APPLICATION_LABEL = b"YubiKey PIV"
 # PUT DATA to create. `scdaemon` reads both before it will treat the applet as usable.
 _OBJECT_CHUID = bytes.fromhex("5FC102")
 _OBJECT_DISCOVERY = bytes.fromhex("5FC107")
+# Cardholder Iris Images (SP 800-73-4) -- PIN-protected on read; C2SP piv-data stores
+# the AES-256-GCM sealing key for hybrid ML-KEM-768 seeds here.
+_OBJECT_IRIS = bytes.fromhex("5FC121")
 # The Card Holder Unique Identifier's own fields: FASC-N ('30'), GUID ('34'), expiry date
 # ('35' -- 'YYYYMMDD' in ASCII), signature ('3E', empty: the double signs nothing) and the
 # error-detection code ('FE', empty by definition). The FASC-N is the all-purpose
@@ -246,6 +249,10 @@ class PIVApplet:
     management_algorithm: int = _ALGORITHM_TDES
     management_touch_policy: int = _TOUCH_POLICY_NEVER
     pin_verified: bool = False
+    # Single-use PIN freshness for PIN_POLICY_ALWAYS, distinct from session `pin_verified`:
+    # a PIN-always key op consumes `pin_fresh` while leaving session `pin_verified` intact
+    # so subsequent PIN-protected GET DATA (e.g. Iris 0x5FC121) still succeeds.
+    pin_fresh: bool = False
     management_key_authenticated: bool = False
     # Generated and imported keys keyed by slot reference (`_KEY_REFERENCES`).
     keys: dict[int, ec.EllipticCurvePrivateKey] = field(default_factory=dict)
@@ -270,6 +277,7 @@ class PIVApplet:
         self.management_algorithm = _ALGORITHM_TDES
         self.management_touch_policy = _TOUCH_POLICY_NEVER
         self.pin_verified = False
+        self.pin_fresh = False
         self.management_key_authenticated = False
         self.keys = {}
         self.imported_slots = set()
@@ -285,6 +293,7 @@ class PIVApplet:
         GENERAL AUTHENTICATE handshake) is cleared -- see `OpenPGPApplet.deselect()`'s
         own docstring for how this was found empirically, not reasoned out in advance."""
         self.pin_verified = False
+        self.pin_fresh = False
         self.management_key_authenticated = False
         self._pending_witness = None
 
@@ -311,6 +320,7 @@ class PIVApplet:
             self.pin = _Counter(_pad(_DEFAULT_PIN), apdu.p1, apdu.p1)
             self.puk = _Counter(_pad(_DEFAULT_PUK), apdu.p2, apdu.p2)
             self.pin_verified = False
+            self.pin_fresh = False
             return response(b"", SW_OK)
         if apdu.ins == 0x20:
             return self._verify(apdu)
@@ -349,6 +359,7 @@ class PIVApplet:
             if apdu.data:
                 return response(b"", SW_INCORRECT_PARAMETERS)
             self.pin_verified = False
+            self.pin_fresh = False
             return response(b"", SW_OK)
         if apdu.p1 != 0x00:
             return response(b"", SW_WRONG_P1P2)
@@ -364,8 +375,10 @@ class PIVApplet:
             return response(b"", SW_AUTH_METHOD_BLOCKED)
         if self.pin.check(apdu.data):
             self.pin_verified = True
+            self.pin_fresh = True
             return response(b"", SW_OK)
         self.pin_verified = False
+        self.pin_fresh = False
         if self.pin.blocked():
             return response(b"", SW_AUTH_METHOD_BLOCKED)
         return response(b"", sw_retries_remaining(self.pin.retries_left))
@@ -382,12 +395,14 @@ class PIVApplet:
         if not counter.check(current):
             if apdu.p2 == _KEY_REF_PIN:
                 self.pin_verified = False
+                self.pin_fresh = False
             if counter.blocked():
                 return response(b"", SW_AUTH_METHOD_BLOCKED)
             return response(b"", sw_retries_remaining(counter.retries_left))
         counter.value = _pad(new)
         if apdu.p2 == _KEY_REF_PIN:
             self.pin_verified = True
+            self.pin_fresh = True
         return response(b"", SW_OK)
 
     def _reset_retry_counter(self, apdu: CommandAPDU) -> bytes:
@@ -400,11 +415,13 @@ class PIVApplet:
         puk, new_pin = apdu.data[:8], apdu.data[8:]
         if not self.puk.check(puk):
             self.pin_verified = False
+            self.pin_fresh = False
             if self.puk.blocked():
                 return response(b"", SW_AUTH_METHOD_BLOCKED)
             return response(b"", sw_retries_remaining(self.puk.retries_left))
         self.pin = _Counter(_pad(new_pin), self.pin.retry_limit, self.pin.retry_limit)
         self.pin_verified = False
+        self.pin_fresh = False
         return response(b"", SW_OK)
 
     def _general_authenticate(self, apdu: CommandAPDU) -> bytes:
@@ -459,6 +476,13 @@ class PIVApplet:
         configured = self.pin_policies.get(slot, _PIN_POLICY_DEFAULT)
         return configured or _SLOT_DEFAULT_PIN_POLICY.get(slot, _PIN_POLICY_ONCE)
 
+    def _pin_satisfied(self, policy: int) -> bool:
+        if policy == _PIN_POLICY_NEVER:
+            return True
+        if policy == _PIN_POLICY_ALWAYS:
+            return self.pin_fresh
+        return self.pin_verified
+
     def _sign(self, apdu: CommandAPDU, message: bytes | None) -> bytes:
         """GENERAL AUTHENTICATE's sign shape: `7C <len> 82 00 81 <len> <message>`, an
         empty '82' (the response placeholder) followed by the already-hashed message to
@@ -472,7 +496,7 @@ class PIVApplet:
 
         # Gate signing on PIN verification according to the slot's configured policy.
         policy = self._pin_policy(apdu.p2)
-        if policy != _PIN_POLICY_NEVER and not self.pin_verified:
+        if not self._pin_satisfied(policy):
             return response(b"", SW_SECURITY_NOT_SATISFIED)
 
         if message is None or len(message) != SHA256().digest_size:
@@ -480,7 +504,7 @@ class PIVApplet:
 
         signature = key.sign(message, ec.ECDSA(utils.Prehashed(SHA256())))
         if policy == _PIN_POLICY_ALWAYS:
-            self.pin_verified = False
+            self.pin_fresh = False
         return response(tlv(0x7C, tlv(0x82, signature)), SW_OK)
 
     def _key_agree(self, apdu: CommandAPDU, point: bytes) -> bytes:
@@ -491,7 +515,7 @@ class PIVApplet:
 
         # Gate key agreement on PIN verification according to the slot's configured policy.
         policy = self._pin_policy(apdu.p2)
-        if policy != _PIN_POLICY_NEVER and not self.pin_verified:
+        if not self._pin_satisfied(policy):
             return response(b"", SW_SECURITY_NOT_SATISFIED)
 
         try:
@@ -503,7 +527,7 @@ class PIVApplet:
 
         shared_secret = key.exchange(ec.ECDH(), peer_public_key)
         if policy == _PIN_POLICY_ALWAYS:
-            self.pin_verified = False
+            self.pin_fresh = False
         return response(tlv(0x7C, tlv(0x82, shared_secret)), SW_OK)
 
     def _reset_applet(self, apdu: CommandAPDU) -> bytes:
@@ -583,6 +607,12 @@ class PIVApplet:
         if len(entries) != 1 or entries[0][0] != 0x5C:
             return response(b"", SW_INCORRECT_PARAMETERS)
         object_id = entries[0][1]
+        if object_id == _OBJECT_IRIS:
+            if not self.pin_verified:
+                return response(b"", SW_SECURITY_NOT_SATISFIED)
+            # Reading a PIN-protected object consumes single-use PIN_POLICY_ALWAYS freshness,
+            # matching real YubiKey firmware (so clients must run PIN-always ECDH before Iris).
+            self.pin_fresh = False
         stored = self.objects.get(object_id)
         if stored is None:
             return response(b"", SW_FILE_NOT_FOUND)

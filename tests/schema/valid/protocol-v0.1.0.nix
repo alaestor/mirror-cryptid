@@ -196,6 +196,7 @@
     "alice/laptop-age"."yubikey-primary" = {
       recipe = "generate-on-card";
       config = {
+        type = "tag";
         slot = "82";
         pinPolicy = "once";
         touchPolicy = "always";

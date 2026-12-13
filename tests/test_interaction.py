@@ -154,6 +154,7 @@ class PluginTouchOrdering(unittest.TestCase):
                     "serial": "33205814",
                     "recipe": "generate-on-card",
                     "config": {
+                        "type": "tag",
                         "slot": "82",
                         "pinPolicy": "once",
                         "touchPolicy": "cached",
@@ -169,7 +170,8 @@ class PluginTouchOrdering(unittest.TestCase):
         }
         observed = {
             "identity": "AGE-PLUGIN-YUBIKEY-1STUB",
-            "recipient": "age1yubikey1recipient",
+            "recipient": "age1tag1recipient",
+            "type": "tag",
             "pin_policy": "once",
             "touch_policy": "cached",
         }
@@ -281,6 +283,7 @@ class PluginTouchOrdering(unittest.TestCase):
                         "public": "alice/hw/yk",
                     },
                     "config": {
+                        "type": "tag",
                         "slot": "82",
                         "pinPolicy": "once",
                         "touchPolicy": "always",

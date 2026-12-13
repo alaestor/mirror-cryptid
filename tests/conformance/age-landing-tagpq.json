@@ -1,0 +1,62 @@
+{
+  "converges": true,
+  "target": {
+    "name": "alice/laptop-age-pq/double",
+    "kind": "landings",
+    "type": "age",
+    "attributes": {
+      "recipe": "generate-on-card",
+      "credential": "alice/laptop-age-pq",
+      "device": "double",
+      "serial": "12345678",
+      "config": {
+        "type": "tagpq",
+        "slot": "83",
+        "pinPolicy": "always",
+        "touchPolicy": "always"
+      }
+    }
+  },
+  "schema": {
+    "schemaVersion": 1,
+    "vault": {
+      "provider": "age-tarball"
+    },
+    "identities": {
+      "alice": {
+        "meta": {
+          "description": ""
+        }
+      }
+    },
+    "credentials": {
+      "alice/laptop-age-pq": {
+        "type": "age",
+        "identity": "alice",
+        "purpose": "encryption",
+        "policy": {"maxExposure": "hardware", "rotationCadence": "1y"},
+        "config": {
+          "algorithm": "mlkem768x25519"
+        }
+      }
+    },
+    "landings": {
+      "alice/laptop-age-pq/double": {
+        "type": "age",
+        "credential": "alice/laptop-age-pq",
+        "device": "double",
+        "recipe": "generate-on-card",
+        "config": {
+          "type": "tagpq",
+          "slot": "83",
+          "pinPolicy": "always",
+          "touchPolicy": "always"
+        }
+      }
+    }
+  },
+  "secrets": {
+    "pin:double.piv.management-key": "010203040506070801020304050607080102030405060708",
+    "pin:double.piv.pin": "123456"
+  }
+}

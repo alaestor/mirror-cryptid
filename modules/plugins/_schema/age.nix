@@ -10,6 +10,7 @@
     "age-attestation-unavailable"
     "age-pin-policy-drift"
     "age-touch-policy-drift"
+    "age-type-drift"
     "age-secret-material-missing"
     "age-algorithm-agrees"
     "age-encrypt-currency"
@@ -81,11 +82,25 @@
     }
   ];
 
-  # `age-plugin-yubikey` flags (from `--help` in 0.5.1): `--slot`, `--pin-policy
-  # {always,once,never}`, and `--touch-policy {always,cached,never}`. None have defaults here.
+  # `age-plugin-yubikey` flags (from `--help` in 0.6.0): `--slot`, `--type {tag,tagpq}`,
+  # `--pin-policy {always,once,never}`, and `--touch-policy {always,cached,never}`.
+  # None have defaults here.
   landing =
     { lib, ... }:
     {
+      options.type = lib.mkOption {
+        type = lib.types.enum [
+          "tag"
+          "tagpq"
+        ];
+        description = ''
+          `age-plugin-yubikey --type` for this slot: `tag` (classic P-256) or `tagpq`
+          (hybrid ML-KEM-768 + P-256, storing a PIN-sealed ML-KEM-768 seed in PIV data).
+          Mandatory, no default -- the choice governs both the security posture and which
+          software recipients this landing can share a `mutually-encryptable` group with.
+        '';
+      };
+
       options.slot = lib.mkOption {
         # PIV's twenty retired key slots (`0x82`-`0x95`), spelled as two lowercase hex digits.
         type = lib.types.enum [
@@ -150,6 +165,7 @@
       credentials,
       credentialOf,
       exposureRank,
+      landingsByCredential,
       ...
     }:
     {
@@ -163,13 +179,16 @@
               stanzaFamily =
                 cred:
                 let
-                  landings = config.landings.${cred} or { };
-                  onCard = lib.any (landing: landing.recipe == "generate-on-card") (lib.attrValues landings);
+                  onCardLandings = lib.filter (landing: landing.recipe == "generate-on-card") (
+                    lib.attrValues (landingsByCredential.${cred} or { })
+                  );
                 in
-                if onCard || credentials.${cred}.config.algorithm == "x25519" then
+                if onCardLandings != [ ] then
+                  if (lib.head onCardLandings).config.type == "tagpq" then "post-quantum" else "classic"
+                else if credentials.${cred}.config.algorithm == "x25519" then
                   "classic"
                 else
-                  credentials.${cred}.config.algorithm;
+                  "post-quantum";
               algorithms = lib.unique (map (member: stanzaFamily (credentialOf member.name)) members);
             in
             [

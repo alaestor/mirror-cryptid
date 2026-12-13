@@ -122,9 +122,9 @@ import_ssh() {
   read -r source_type source_blob _ <"$public_source" || true
   [[ $derived_type == ssh-ed25519 && $derived_type == "$source_type" &&
     -n $derived_blob && $derived_blob == "$source_blob" ]] || {
-    echo 'legacy SSH public file does not match its private key' >&2
-    exit 1
-  }
+      echo 'legacy SSH public file does not match its private key' >&2
+      exit 1
+    }
   printf '%s\n' "$derived" >"$public_stage/key.pub"
   chmod 644 "$public_stage/key.pub"
   commit_pair

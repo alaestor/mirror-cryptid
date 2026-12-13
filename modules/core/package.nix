@@ -93,6 +93,8 @@ top@{ ... }:
           age = pkgs.age;
           age-keygen = pkgs.age;
           age-plugin-yubikey = pkgs.age-plugin-yubikey;
+          # Used by `plugin_age` to generate ML-KEM-768 keys for `tagpq` PIV landings.
+          openssl = pkgs.openssl;
           # Core evaluates the app home's schema at runtime using `nix-instantiate`.
           nix-instantiate = pkgs.nix;
           # The age-tarball backend's container is a tarball, so `tar` is part of its toolchain.

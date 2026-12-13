@@ -985,7 +985,7 @@ class IncompatibleRecipientsDiagnosis(unittest.TestCase):
 
     def test_a_real_mismatched_pair_names_both_members_and_their_labels(self):
         classic_id, pq_id = self.tmp / "classic.txt", self.tmp / "pq.txt"
-        tool.run(["age-keygen", "-o", str(classic_id)])
+        tool.run(["age-keygen", "-pq=false", "-o", str(classic_id)])
         tool.run(["age-keygen", "-pq", "-o", str(pq_id)])
         classic_rec = tool.run(["age-keygen", "-y", str(classic_id)]).decode().strip()
         pq_rec = tool.run(["age-keygen", "-y", str(pq_id)]).decode().strip()
@@ -1004,8 +1004,12 @@ class IncompatibleRecipientsDiagnosis(unittest.TestCase):
 
     def test_stanza_label_tells_classic_from_post_quantum(self):
         self.assertEqual(plugin_age.roundtrip._stanza_label("age1abc"), "classic")
+        self.assertEqual(plugin_age.roundtrip._stanza_label("age1tag1abc"), "classic")
         self.assertEqual(
             plugin_age.roundtrip._stanza_label("age1pq1abc"), "post-quantum"
+        )
+        self.assertEqual(
+            plugin_age.roundtrip._stanza_label("age1tagpq1abc"), "post-quantum"
         )
 
     def test_diagnosis_names_every_labelled_member_in_the_file(self):
@@ -1304,7 +1308,12 @@ class Mechanism(Plugin):
                 "recipe": "generate-on-card",
                 "device": "test-token",
                 "serial": "123456",
-                "config": {"slot": "82", "pinPolicy": "once", "touchPolicy": "always"},
+                "config": {
+                    "type": "tag",
+                    "slot": "82",
+                    "pinPolicy": "once",
+                    "touchPolicy": "always",
+                },
                 "artifacts": {
                     "secret": {"class": "secret"},
                     "public": {"class": "public"},
@@ -1730,6 +1739,7 @@ def landing_schema() -> dict:
                 "recipe": "generate-on-card",
                 "serial": LANDING_SERIAL,
                 "config": {
+                    "type": "tag",
                     "slot": LANDING_SLOT,
                     "pinPolicy": "once",
                     "touchPolicy": "cached",
@@ -1822,6 +1832,7 @@ class Landing(unittest.TestCase):
                     {
                         "identity": stub,
                         "recipient": recipient,
+                        "type": "tag",
                         "pin_policy": "Once",
                         "touch_policy": "Cached",
                     },
@@ -1889,6 +1900,7 @@ class Landing(unittest.TestCase):
                 {
                     "identity": stub,
                     "recipient": recipient,
+                    "type": "tag",
                     "pin_policy": "Once",
                     "touch_policy": "Cached",
                 }
@@ -1976,6 +1988,7 @@ class Landing(unittest.TestCase):
                 {
                     "identity": stub,
                     "recipient": recipient,
+                    "type": "tag",
                     "pin_policy": "Once",
                     "touch_policy": "Cached",
                 }
@@ -2460,6 +2473,7 @@ class Landing(unittest.TestCase):
                     {
                         "identity": stub,
                         "recipient": recipient,
+                        "type": "tag",
                         "pin_policy": "Never",
                         "touch_policy": "Cached",
                     },
@@ -2608,6 +2622,7 @@ class LandingRecover(unittest.TestCase):
             {
                 "identity": stub,
                 "recipient": recipient,
+                "type": "tag",
                 "pin_policy": "Once",
                 "touch_policy": "Cached",
             },
@@ -2650,6 +2665,151 @@ class LandingRecover(unittest.TestCase):
             rendered = json.dumps(self.run_verb("recover"))
 
         self.assertIn("alice/laptop-age-bg", rendered)
+
+
+class PivHybridTagPq(unittest.TestCase):
+    """Unit coverage for `tagpq` (ML-KEM-768 + P-256) C2SP piv-data, RFC 9925 unsigned
+    certificates, v2 stubs, and landing/probe/recipe behavior."""
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.home = Home(self.root)
+        self.home.create()
+        self.home.private.mkdir(exist_ok=True)
+        self.schema = landing_schema()
+        self.schema["credentials"][LANDING_CREDENTIAL]["config"]["algorithm"] = (
+            "mlkem768x25519"
+        )
+        self.schema["landings"][LANDING_NAME]["config"]["type"] = "tagpq"
+        self.schema["landings"][LANDING_NAME]["config"]["touchPolicy"] = "always"
+        self.manifest = manifest.Manifest(self.schema)
+
+    def request(self, verb: str, secrets: dict | None = None) -> dict:
+        target = self.manifest.resolve(LANDING_NAME)
+        return json.loads(
+            plugins.request(verb, target, self.manifest, self.home, secrets or {})
+        )
+
+    def test_iris_roundtrip_preserves_unknown_fields_and_refuses_foreign_layout(self):
+        # High-tag-number reserved TLV (tag 0xDF8101, len 2, value 0xCAFE) preserved untouched.
+        foreign_field = bytes.fromhex("df810102cafe")
+        initial = b"\xe1" + bytes([len(foreign_field)]) + foreign_field
+        fields, existing_key = plugin_age.piv_hybrid.parse_iris(initial)
+        self.assertIsNone(existing_key)
+        self.assertEqual(fields, foreign_field)
+
+        sealing_key = b"\x42" * 32
+        encoded = plugin_age.piv_hybrid.encode_iris(fields, sealing_key)
+        parsed_fields, parsed_key = plugin_age.piv_hybrid.parse_iris(encoded)
+        self.assertEqual(parsed_key, sealing_key)
+        self.assertTrue(parsed_fields.startswith(foreign_field))
+
+        with self.assertRaisesRegex(Refused, "not in C2SP piv-data layout"):
+            plugin_age.piv_hybrid.parse_iris(b"\x53\x02\xaa\xbb")
+
+    def test_slot_data_sealing_and_foreign_object_refusal(self):
+        with self.assertRaisesRegex(Refused, "foreign data"):
+            plugin_age.piv_hybrid.check_slot_data_writable(b"not-piv-data")
+
+        obj_id = plugin_age.piv_hybrid.slot_data_object_id(0x82)
+        binding = b"\x11" * 32
+        secret = b"\x22" * 86
+        sealing_key = b"\x33" * 32
+
+        sealed = plugin_age.piv_hybrid.encode_slot_data(
+            obj_id, binding, secret, sealing_key
+        )
+        self.assertTrue(
+            sealed.startswith(plugin_age.piv_hybrid.PIV_DATA_MAGIC + binding)
+        )
+        self.assertNotIn(secret, sealed)
+
+        unsealed = plugin_age.piv_hybrid.encode_slot_data(obj_id, binding, secret, None)
+        self.assertIn(secret, unsealed)
+
+    def test_tagpq_plan_budgets_one_touch_even_for_always_policy(self):
+        with patch.object(plugin_age.landing, "observe", return_value=None):
+            plan = plugin_age.verbs.VERBS["plan"](self.request("plan"))
+        self.assertIn({"touch": 1}, plan["requires"])
+        self.assertNotIn({"touch": 2}, plan["requires"])
+        self.assertIn("tagpq", plan["actions"][0]["summary"])
+
+    def test_tagpq_decide_and_probe_detect_identity_type_drift(self):
+        tag_stub, tag_recipient = landing_expected()
+        box = self.home.artifact("public", "age", LANDING_NAME)
+        with generations.stage(box) as staged:
+            (staged.path / plugin_age.constants.RECIPIENT).write_text(
+                tag_recipient + "\n"
+            )
+            staged.commit()
+        plugin_age.landing._write_landing_record(
+            box,
+            {
+                "identity": tag_stub,
+                "recipient": tag_recipient,
+                "type": "tag",
+                "pin_policy": "Once",
+                "touch_policy": "Always",
+            },
+        )
+        observed = {
+            "identity": tag_stub,
+            "recipient": tag_recipient,
+            "type": "tag",
+            "pin_policy": "Once",
+            "touch_policy": "Always",
+        }
+        with (
+            patch.object(plugin_age.landing, "observe", return_value=observed),
+            self.assertRaisesRegex(
+                Refused, "reports identity type 'tag', not declared 'tagpq'"
+            ),
+        ):
+            plugin_age.verbs.VERBS["plan"](self.request("plan"))
+
+        with patch.object(plugin_age.landing, "observe", return_value=observed):
+            probed = plugin_age.verbs.VERBS["probe"](self.request("probe"))
+        self.assertIn(
+            "age-type-drift",
+            [finding["name"] for finding in probed["findings"]],
+        )
+
+    def test_tagpq_credential_probe_observes_mlkem768p256_algorithm(self):
+        uncompressed = plugin_age.p256.uncompressed_point(landing_pubkey_pem())
+        ek_pq = b"\x55" * plugin_age.p256.MLKEM768_EK_BYTES
+        pq_recipient = plugin_age.p256.tagpq_recipient(ek_pq, uncompressed)
+        pq_stub = plugin_age.p256.tagpq_stub(
+            int(LANDING_SERIAL), int(LANDING_SLOT, 16), ek_pq, uncompressed
+        )
+        self.assertTrue(pq_recipient.startswith("age1tagpq1"))
+        self.assertGreater(len(pq_recipient), 2000)
+        self.assertTrue(pq_stub.startswith("AGE-PLUGIN-YUBIKEY-1"))
+        self.assertGreater(len(pq_stub), 90)
+
+        box = self.home.artifact("public", "age", LANDING_NAME)
+        with generations.stage(box) as staged:
+            (staged.path / plugin_age.constants.RECIPIENT).write_text(
+                pq_recipient + "\n"
+            )
+            staged.commit()
+
+        cred_target = self.manifest.resolve(LANDING_CREDENTIAL)
+        cred_req = json.loads(
+            plugins.request("probe", cred_target, self.manifest, self.home, {})
+        )
+        probed = plugin_age.verbs.VERBS["probe"](cred_req)
+        self.assertEqual(probed["observed"]["algorithm"], "mlkem768p256")
+        self.assertEqual(
+            [f["level"] for f in probed["findings"]],
+            ["ok"],
+        )
+
+    def test_tagpq_recipe_emits_age_plugin_yubikey_type_tagpq(self):
+        rendered = json.dumps(plugin_age.verbs.VERBS["recipe"](self.request("recipe")))
+        self.assertIn("--type", rendered)
+        self.assertIn("tagpq", rendered)
 
 
 if __name__ == "__main__":

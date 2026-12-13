@@ -9,7 +9,7 @@ from typing import Any
 from .. import artifact, generations, plugins
 from ..home import Home
 from ..manual import Command, Step, card_credential_recovery, generation_listing
-from . import group, landing, mechanism, mint, roundtrip, scope, tool
+from . import group, landing, mechanism, mint, p256, roundtrip, scope, tool
 from .constants import (
     APPLET,
     EXPOSURE,
@@ -18,7 +18,6 @@ from .constants import (
     OPERATIONS,
     PURPOSE,
     RECIPIENT,
-    RECIPIENT_PREFIX,
 )
 from .errors import Refused
 from .recipe import recipe
@@ -402,7 +401,10 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     if public is not None and (public.path / RECIPIENT).is_file():
         recipient = (public.path / RECIPIENT).read_text().strip()
         observed["recipient"] = recipient
-        if producer is not None and recipient.startswith(f"{RECIPIENT_PREFIX}1"):
+        hardware_type = p256.recipient_type(recipient) if producer is not None else None
+        if hardware_type == "tagpq":
+            observed["algorithm"] = "mlkem768p256"
+        elif hardware_type == "tag":
             observed["algorithm"] = "p256"
         else:
             observed["algorithm"] = scope.algorithm_of(recipient)
@@ -421,7 +423,14 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     findings = []
 
     if exists:
-        expected = "p256" if producer is not None else declared.get("algorithm")
+        if producer is not None:
+            landing_attrs = (
+                request.get("schema", {}).get("landings", {}).get(producer, {})
+            )
+            landing_type = landing_attrs.get("config", {}).get("type", "tag")
+            expected = "mlkem768p256" if landing_type == "tagpq" else "p256"
+        else:
+            expected = declared.get("algorithm")
         findings += algorithm_agrees(expected, observed["algorithm"])
 
     if producer is None and home.vault_is_open and exists and not observed["identity"]:

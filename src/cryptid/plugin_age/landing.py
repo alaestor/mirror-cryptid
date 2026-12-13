@@ -7,11 +7,12 @@ from typing import Any
 from .. import _plugin_io, generations, interaction
 from ..home import Home
 from ..manual import Command, Step
-from . import p256, roundtrip, tool
+from . import p256, piv_hybrid, roundtrip, tool
 from .constants import (
     APPLET,
     GENERATE_ON_CARD,
     IDENTITY,
+    IDENTITY_TYPES,
     LANDING_RECORD,
     PURPOSE,
     RECIPIENT,
@@ -92,6 +93,14 @@ def check_landing_scope(
             f"'{target['name']}' declares invalid PIV slot {slot!r}; expected 82-95"
         )
 
+    identity_type = attributes["config"].get("type")
+    if identity_type not in IDENTITY_TYPES:
+        known = ", ".join(IDENTITY_TYPES)
+        raise Refused(
+            f"'{target['name']}' declares invalid PIV identity type {identity_type!r}; "
+            f"expected one of {known}"
+        )
+
     subject_for(target["name"])
 
     return {
@@ -99,6 +108,7 @@ def check_landing_scope(
         "device": attributes["device"],
         "serial": serial,
         "slot": slot,
+        "identity_type": identity_type,
         "pin_policy": attributes["config"]["pinPolicy"],
         "touch_policy": attributes["config"]["touchPolicy"],
     }
@@ -185,6 +195,7 @@ def _write_landing_record(public_box: Path, observed: dict[str, Any]) -> None:
         {
             "identity": observed["identity"],
             "recipient": observed["recipient"],
+            "type": observed["type"],
             "pin_policy": observed["pin_policy"],
             "touch_policy": observed["touch_policy"],
         },
@@ -233,9 +244,18 @@ def observe(serial: str, slot: str) -> dict[str, Any] | None:
             "age identity; refusing replacement"
         )
 
+    recipient_value = recipient.group(1)
+    identity_type = p256.recipient_type(recipient_value)
+    if identity_type is None:
+        raise Refused(
+            f"PIV slot {slot} of serial {serial} reports unrecognized age recipient "
+            f"{recipient_value!r}; refusing replacement"
+        )
+
     return {
         "identity": identity.group(0),
-        "recipient": recipient.group(1),
+        "recipient": recipient_value,
+        "type": identity_type,
         "pin_policy": pin_policy.group(1) if pin_policy else None,
         "touch_policy": touch_policy.group(1) if touch_policy else None,
     }
@@ -272,6 +292,14 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
         )
 
     if observed is not None:
+        if observed.get("type") != scoped["identity_type"]:
+            raise Refused(
+                f"'{target['name']}' slot {scoped['slot']} of serial {scoped['serial']} "
+                f"reports identity type {observed.get('type')!r}, not declared "
+                f"{scoped['identity_type']!r}. Inspect age-plugin-yubikey --identity; "
+                "changing identity type requires explicit native key replacement. "
+                "Preserve the existing identity first."
+            )
         for policy in ("pin_policy", "touch_policy"):
             actual = observed.get(policy)
             if actual is None or actual.lower() != scoped[policy]:
@@ -375,11 +403,18 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         {"pin": f"{device}.{APPLET}.management-key"},
         {"pin": f"{device}.{APPLET}.pin"},
     ]
-    if scoped["touch_policy"] == "always":
-        # Certificate generation signs once on card and the post-generation proof decrypts.
+    if scoped["identity_type"] == "tag" and scoped["touch_policy"] == "always":
+        # Self-signed certificate generation signs once on card and the post-generation proof decrypts.
         requires.append({"touch": 2})
     elif scoped["touch_policy"] != "never":
+        # `tagpq` uses an unsigned RFC 9925 certificate (0 touches) + 1 proof touch;
+        # `tag` with cached touch reuses the cert touch for proof.
         requires.append({"touch": 1})
+    kind_label = (
+        "ML-KEM-768 + P-256 (tagpq)"
+        if scoped["identity_type"] == "tagpq"
+        else "P-256 (tag)"
+    )
     return {
         "requires": requires,
         "actions": [
@@ -387,7 +422,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
                 "kind": "generative",
                 "destructive": True,
                 "summary": (
-                    f"generate a P-256 identity in slot {scoped['slot']} of "
+                    f"generate a {kind_label} identity in slot {scoped['slot']} of "
                     f"{device} (serial {scoped['serial']})"
                 ),
             }
@@ -546,47 +581,65 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
     with generations.stage(
         decision["secret_box"], operation=generations.operation_id()
     ) as staged_secret:
-        pubkey_path = staged_secret.path / "pubkey.pem"
-        pem = tool.run_stdin(
-            keys_command(
+        serial_int = int(scoped["serial"])
+        slot_int = int(scoped["slot"], 16)
+        pubkey_path: Path | None = None
+
+        if scoped["identity_type"] == "tagpq":
+            uncompressed, ek_pq = piv_hybrid.generate_on_card(
                 scoped["serial"],
-                scoped["slot"],
+                slot_int,
+                pin,
+                management_key,
                 scoped["pin_policy"],
                 scoped["touch_policy"],
-            ),
-            [management_key, pin],
-        )
-        pubkey_path.write_bytes(pem)
+                target["name"],
+            )
+            stub = p256.tagpq_stub(serial_int, slot_int, ek_pq, uncompressed)
+            recipient = p256.tagpq_recipient(ek_pq, uncompressed)
+        else:
+            pubkey_path = staged_secret.path / "pubkey.pem"
+            pem = tool.run_stdin(
+                keys_command(
+                    scoped["serial"],
+                    scoped["slot"],
+                    scoped["pin_policy"],
+                    scoped["touch_policy"],
+                ),
+                [management_key, pin],
+            )
+            pubkey_path.write_bytes(pem)
 
-        point = p256.uncompressed_point(pem)
-        compressed = p256.compress(point)
-        stub = p256.stub(int(scoped["serial"]), int(scoped["slot"], 16), compressed)
-        recipient = p256.recipient(compressed)
+            point = p256.uncompressed_point(pem)
+            compressed = p256.compress(point)
+            stub = p256.stub(serial_int, slot_int, compressed)
+            recipient = p256.recipient(compressed)
 
-        if scoped["touch_policy"] != "never":
-            # Freshly generated slot key has not been touched yet, so even `cached`
-            # requires a real touch to self-sign the PIV certificate.
-            interaction.touch(
-                request,
-                phase=f"generating PIV self-signed certificate (slot {scoped['slot']})",
-                serial=scoped["serial"],
-                applet=APPLET,
-                pin_domain="PIV PIN and management key (supplied, not FIDO)",
-                certainty="required",
+            if scoped["touch_policy"] != "never":
+                # Freshly generated slot key has not been touched yet, so even `cached`
+                # requires a real touch to self-sign the PIV certificate.
+                interaction.touch(
+                    request,
+                    phase=f"generating PIV self-signed certificate (slot {scoped['slot']})",
+                    serial=scoped["serial"],
+                    applet=APPLET,
+                    pin_domain="PIV PIN and management key (supplied, not FIDO)",
+                    certainty="required",
+                )
+
+            tool.run_stdin(
+                certificates_command(
+                    scoped["serial"],
+                    scoped["slot"],
+                    subject_for(target["name"]),
+                    pubkey_path,
+                ),
+                [management_key, pin],
             )
 
-        tool.run_stdin(
-            certificates_command(
-                scoped["serial"],
-                scoped["slot"],
-                subject_for(target["name"]),
-                pubkey_path,
-            ),
-            [management_key, pin],
-        )
-
         observed = observe(scoped["serial"], scoped["slot"])
-        pubkey_path.unlink(missing_ok=True)
+        if pubkey_path is not None:
+            pubkey_path.unlink(missing_ok=True)
 
         if observed is None:
             raise Refused(
@@ -763,6 +816,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
         "generation": current.name if current else None,
         "identity": observed_identity["identity"] if observed_identity else None,
         "recipient": observed_identity["recipient"] if observed_identity else None,
+        "type": observed_identity["type"] if observed_identity else None,
         "pin_policy": observed_identity["pin_policy"] if observed_identity else None,
         "touch_policy": observed_identity["touch_policy"]
         if observed_identity
@@ -790,7 +844,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     if recorded is None and observed_identity is not None:
-        compatible = all(
+        compatible = observed_identity.get("type") == scoped["identity_type"] and all(
             (observed_identity.get(policy) or "").lower() == scoped[policy]
             for policy in ("pin_policy", "touch_policy")
         )
@@ -867,6 +921,18 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                         "name": "age-landing-matches",
                     }
                 )
+
+        if observed["type"] is not None and scoped["identity_type"] != observed["type"]:
+            findings.append(
+                {
+                    "level": "warning",
+                    "message": (
+                        f"declares identity type '{scoped['identity_type']}' but "
+                        f"slot reports '{observed['type']}'"
+                    ),
+                    "name": "age-type-drift",
+                }
+            )
 
         if observed["pin_policy"] is None or observed["touch_policy"] is None:
             findings.append(

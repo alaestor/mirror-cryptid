@@ -59,12 +59,14 @@ def convertbits(data: bytes, frombits: int, tobits: int, pad: bool = True) -> li
 def encode(hrp: str, payload: bytes) -> str:
     """Bech32-encode `payload` (arbitrary bytes, regrouped into 5-bit words here) under
     `hrp`, lowercase -- callers that want `age-plugin-yubikey`'s all-uppercase identity
-    stub apply `.upper()` themselves, since the recipient encoding (`age1yubikey1...`) is
-    not uppercased and both go through this one function."""
+    stub apply `.upper()` themselves, since the recipient encoding (`age1tag1...` /
+    `age1tagpq1...`) is not uppercased and both go through this one function.
+
+    No 90-character BIP-0173 cap: age's `age_core::primitives::bech32_encode` omits it
+    so v2 stubs (94 chars) and post-quantum recipients (~2015 chars) encode cleanly.
+    """
     if not hrp or any(not 33 <= ord(char) <= 126 for char in hrp) or hrp != hrp.lower():
         raise ValueError("Bech32 prefix must be lowercase printable ASCII")
     data = convertbits(payload, 8, 5)
-    if len(hrp) + 7 + len(data) > 90:
-        raise ValueError("Bech32 encoding exceeds 90 characters")
     combined = data + _create_checksum(hrp, data)
     return hrp + "1" + "".join(CHARSET[d] for d in combined)

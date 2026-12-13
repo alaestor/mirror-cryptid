@@ -97,6 +97,50 @@ def recipe(request: dict) -> dict:
                 destination(request, "secret"),
                 destination(request, "public"),
             )
+            if scoped["identity_type"] == "tagpq":
+                return emitted(
+                    authentication(request, scoped["device"], "piv"),
+                    prepare(secret, public),
+                    Step(
+                        "Generate a hybrid ML-KEM-768 + P-256 (tagpq) identity in a confirmed empty PIV slot",
+                        f"Serial {serial}, slot {slot}. Inspect keys info first; an unreadable slot is not empty. "
+                        "Confirmed absence also exits nonzero: inspect that diagnostic separately before running generation, not as one unchecked shell sequence. "
+                        "Generation changes hardware and has no filesystem rollback. "
+                        "Outside cryptid, `age-plugin-yubikey --generate --type tagpq` creates the P-256 key, C2SP piv-data hybrid seed, and RFC 9925 unsigned certificate (requiring a PIN-protected management key); "
+                        "cryptid provisions the same layout directly with the vault's management key. "
+                        f"Save the printed identity stub and recipient as {secret / IDENTITY} and {public / RECIPIENT} respectively. "
+                        "These are not FIDO PIN prompts.",
+                        (
+                            Command(
+                                tuple(
+                                    tool.ykman_invocation(
+                                        "--device", serial, "piv", "keys", "info", slot
+                                    )
+                                )
+                            ),
+                            Command(
+                                tuple(
+                                    tool.age_plugin_yubikey_invocation(
+                                        "--generate",
+                                        "--type",
+                                        "tagpq",
+                                        "--serial",
+                                        serial,
+                                        "--slot",
+                                        landing.slot_ui(slot),
+                                        "--pin-policy",
+                                        scoped["pin_policy"],
+                                        "--touch-policy",
+                                        scoped["touch_policy"],
+                                        "--name",
+                                        target["name"],
+                                    )
+                                )
+                            ),
+                            Command(tuple(landing.identity_command(serial, slot))),
+                        ),
+                    ),
+                )
             pem = secret / "public.pem"
             return emitted(
                 authentication(request, scoped["device"], "piv"),

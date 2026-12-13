@@ -294,6 +294,7 @@ class PromisedGroupChanges(unittest.TestCase):
                         "recipe": "generate-on-card",
                         "artifacts": {"public": {}, "secret": {}},
                         "config": {
+                            "type": "tag",
                             "slot": "82",
                             "pinPolicy": "once",
                             "touchPolicy": "always",

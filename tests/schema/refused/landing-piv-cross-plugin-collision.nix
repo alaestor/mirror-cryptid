@@ -21,6 +21,7 @@ base
     "alice/age".token = {
       recipe = "generate-on-card";
       config = {
+        type = "tag";
         slot = "82";
         pinPolicy = "once";
         touchPolicy = "always";

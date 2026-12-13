@@ -374,6 +374,7 @@ class ClosedVaultAndAbsentTokenRehearsal(unittest.TestCase):
                     "recipe": "generate-on-card",
                     "serial": "12345678",
                     "config": {
+                        "type": "tag",
                         "slot": "82",
                         "pinPolicy": "once",
                         "touchPolicy": "cached",

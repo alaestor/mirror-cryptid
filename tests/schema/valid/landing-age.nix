@@ -47,6 +47,7 @@
   };
   landings."alice/card-encrypt"."yubikey-primary" = {
     recipe = "generate-on-card";
+    config.type = "tag";
     config.slot = "82";
     config.pinPolicy = "once";
     config.touchPolicy = "cached";
