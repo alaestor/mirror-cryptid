@@ -114,7 +114,9 @@ def luks_open(root: Path, container: Path, mapper: str) -> Command:
         + """\
 working=$root/.vault-work/vault.img
 test ! -e "$working"
+test ! -L "$working"
 test ! -e "$private"
+test ! -L "$private"
 test ! -e "/dev/mapper/$3"
 mkdir -p -- "$root/.vault-work"
 cp --reflink=auto -- "$2" "$working"
@@ -123,6 +125,7 @@ cmp -- "$2" "$working"
 as_root cryptsetup open "$working" "$3"
 mkdir -m 700 -- "$private"
 as_root mount "/dev/mapper/$3" "$private"
+as_root chmod 700 -- "$private"
 """,
         root,
         str(container),

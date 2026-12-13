@@ -7,13 +7,15 @@ will ever reproduce. Second, the verb set is the same five for every backend, si
 is the whole reason the interface exists.
 """
 
+import io
 import os
 import shutil
 import subprocess
 import tempfile
-from types import SimpleNamespace
 import unittest
+from contextlib import redirect_stderr
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from cryptid import generations, luks, vault
@@ -37,6 +39,8 @@ class Machine:
         self.calls.append((argv, input))
 
         match argv:
+            case ["cryptsetup", "open", "--test-passphrase", *_]:
+                pass
             case ["cryptsetup", "open", *rest]:
                 (self.mapper_dir / rest[-1]).write_text(rest[-2])
             case ["cryptsetup", "close", name]:
@@ -763,3 +767,21 @@ class Lineage(unittest.TestCase):
         self.publish()
         vault.record_lineage(self.home, self.container)
         vault.validate_lineage(self.home, self.container)
+        self.assertEqual(vault.lineage_path(self.home).stat().st_mode & 0o777, 0o600)
+
+    def test_pruning_failure_after_publish_does_not_abort_close_cleanup(self):
+        from cryptid.age import AgeTarball
+
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.create()
+            container = AgeTarball(home)
+            container.retain = 1
+            container.init("passphrase")
+            container.open("passphrase")
+            with patch.object(container, "collect", side_effect=OSError("locked")):
+                stderr = io.StringIO()
+                with redirect_stderr(stderr):
+                    container.close()
+            self.assertFalse(home.private.exists())
+            self.assertIn("could not prune old vault generations", stderr.getvalue())

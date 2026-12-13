@@ -90,7 +90,7 @@ class Home:
 
     @property
     def vault_is_open(self) -> bool:
-        return self.private.is_dir()
+        return self.private.is_dir() and not self.private.is_symlink()
 
     def create(self) -> None:
         """Create what exists with the vault closed. `private/` arrives with the vault."""

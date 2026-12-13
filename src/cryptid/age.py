@@ -56,7 +56,7 @@ class AgeTarball(Vault):
         """Type into a private PTY; the archive travels on a separate descriptor."""
         validate_passphrase(passphrase)
         line = passphrase.encode() + b"\n"
-        if len(line) * prompts > 4096:
+        if len(line) * prompts >= 4096:
             raise VaultError("the age vault passphrase is too long for its terminal")
         # Diagnostics have a separate anonymous file so they cannot block the data pipe.
         with tempfile.TemporaryFile() as errors:
@@ -199,9 +199,15 @@ class AgeTarball(Vault):
         AgeTarball.check("chmod", result.returncode, result.stderr)
         contents.chmod(0o700)
 
+    def check_open(self) -> None:
+        super().check_open()
+        if self.home.private.exists() or self.home.private.is_symlink():
+            raise VaultError(
+                "private/ already exists; inspect it before opening the vault"
+            )
+
     def init(self, passphrase: str) -> None:
-        if self.generation is not None:
-            raise VaultError("a vault already exists; nothing was overwritten")
+        self.check_init()
 
         # An empty vault is an empty tarball, so there is no format-specific empty case.
         with self.work() as empty:
@@ -210,17 +216,9 @@ class AgeTarball(Vault):
             )
 
     def open(self, passphrase: str) -> None:
+        self.check_open()
         current = self.generation
-        if current is None:
-            raise VaultError("no vault has been initialized; there is no vault to open")
-
-        if self.status().is_open:
-            raise VaultError("the vault is already open")
-
-        if self.home.private.exists() or self.home.private.is_symlink():
-            raise VaultError(
-                "private/ already exists; inspect it before opening the vault"
-            )
+        assert current is not None
         with self.work() as directory:
             contents = Path(directory) / "private"
             contents.mkdir(mode=0o700)
@@ -277,16 +275,9 @@ class AgeTarball(Vault):
         )
 
     def rekey(self, passphrase: str, replacement: str) -> None:
+        self.check_rekey()
         current = self.generation
-        if current is None:
-            raise VaultError(
-                "no vault has been initialized; there is no vault to rekey"
-            )
-
-        # Rekeying an open vault would leave `close` holding the passphrase it was opened with.
-        if self.status().is_open:
-            raise VaultError("close the vault before changing its passphrase")
-
+        assert current is not None
         validate_passphrase(replacement)
 
         def reseal(destination: Path) -> None:

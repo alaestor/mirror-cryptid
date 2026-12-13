@@ -28,13 +28,14 @@ import hashlib
 import json
 import os
 import shutil
+import sys
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import TypeVar
 from pathlib import Path
+from typing import TypeVar
 
-from . import generations
+from . import _plugin_io, generations
 from .generations import Generation
 from .home import Home
 from .manual import Step
@@ -84,9 +85,12 @@ def record_lineage(home: Home, container: "Vault") -> None:
 
     payload = {"generation": generation.name, "digest": digest(container.container)}
     destination = lineage_path(home)
-    temporary = destination.with_name(f".{destination.name}.tmp")
-    temporary.write_text(json.dumps(payload, sort_keys=True) + "\n")
-    os.replace(temporary, destination)
+    try:
+        _plugin_io.write_json_record(destination, payload, mode=0o600)
+    except OSError as error:
+        raise VaultError(
+            f"cannot write vault lineage manifest {destination}: {error}"
+        ) from error
 
 
 def reconcile_open(home: Home, container: "Vault", was_open: bool) -> None:
@@ -308,7 +312,13 @@ class Vault(ABC):
             seal(staging.path / self.filename)
 
         assert staging.generation is not None
-        self.collect()
+        try:
+            self.collect()
+        except OSError as error:
+            print(
+                f"cryptid: warning: could not prune old vault generations: {error}",
+                file=sys.stderr,
+            )
         if (
             self.generation != staging.generation
             or not (staging.generation.path / self.filename).is_file()
@@ -317,6 +327,27 @@ class Vault(ABC):
                 "new vault publication is unavailable; working state retained"
             )
         return staging.generation
+
+    def check_init(self) -> None:
+        """Validate `init` preconditions before prompting for passphrases."""
+        if self.generation is not None:
+            raise VaultError("a vault already exists; nothing was overwritten")
+
+    def check_open(self) -> None:
+        """Validate `open` preconditions before prompting for passphrases."""
+        if self.generation is None:
+            raise VaultError("no vault has been initialized; there is no vault to open")
+        if self.status().is_open:
+            raise VaultError("the vault is already open")
+
+    def check_rekey(self) -> None:
+        """Validate `rekey` preconditions before prompting for passphrases."""
+        if self.generation is None:
+            raise VaultError(
+                "no vault has been initialized; there is no vault to rekey"
+            )
+        if self.status().is_open:
+            raise VaultError("close the vault before changing its passphrase")
 
     def collect(self) -> None:
         """Remove every generation past `self.retain`, oldest first. Never the current one."""

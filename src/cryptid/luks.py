@@ -77,13 +77,27 @@ class Luks(Vault):
                 f"the luks backend needs root to {verb} (device-mapper, mount)"
             )
 
-    def init(self, passphrase: str) -> None:
-        validate_passphrase(passphrase)
-        if self.generation is not None:
-            raise VaultError("a vault already exists; nothing was overwritten")
-
+    def check_init(self) -> None:
+        super().check_init()
         self.needs_root("initialize a vault")
         self.require_closed_image()
+
+    def check_open(self) -> None:
+        super().check_open()
+        self.require_closed_image()
+        if self.home.private.exists() or self.home.private.is_symlink():
+            raise VaultError(
+                "private/ exists without a vault mount; inspect it before opening"
+            )
+        self.needs_root("open a vault")
+
+    def check_rekey(self) -> None:
+        super().check_rekey()
+        self.require_closed_image()
+
+    def init(self, passphrase: str) -> None:
+        validate_passphrase(passphrase)
+        self.check_init()
 
         def seal(destination: Path) -> None:
             # Allocate first: luksFormat writes a header into a file that has to be there.
@@ -154,20 +168,9 @@ class Luks(Vault):
 
     def open(self, passphrase: str) -> None:
         validate_passphrase(passphrase)
+        self.check_open()
         current = self.generation
-        if current is None:
-            raise VaultError("no vault has been initialized; there is no vault to open")
-
-        if self.status().is_open:
-            raise VaultError("the vault is already open")
-
-        self.require_closed_image()
-        if self.home.private.exists() or self.home.private.is_symlink():
-            raise VaultError(
-                "private/ exists without a vault mount; inspect it before opening"
-            )
-
-        self.needs_root("open a vault")
+        assert current is not None
         # Protect legacy filesystems too, including the interval before chmod on
         # the mounted root. The app home is not a deployment directory.
         self.home.root.chmod(0o700)
@@ -320,17 +323,9 @@ class Luks(Vault):
     def rekey(self, passphrase: str, replacement: str) -> None:
         validate_passphrase(passphrase)
         validate_passphrase(replacement)
-
+        self.check_rekey()
         current = self.generation
-        if current is None:
-            raise VaultError(
-                "no vault has been initialized; there is no vault to rekey"
-            )
-
-        if self.status().is_open:
-            raise VaultError("close the vault before changing its passphrase")
-
-        self.require_closed_image()
+        assert current is not None
 
         def seal(destination: Path) -> None:
             try:
@@ -343,6 +338,17 @@ class Luks(Vault):
             self.run(
                 ["cryptsetup", "luksChangeKey", "--batch-mode", str(destination)],
                 f"{passphrase}\n{replacement}",
+            )
+            self.run(
+                [
+                    "cryptsetup",
+                    "open",
+                    "--test-passphrase",
+                    "--key-file",
+                    "-",
+                    str(destination),
+                ],
+                replacement,
             )
 
         self.publish(seal)

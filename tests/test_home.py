@@ -67,6 +67,12 @@ class Layout(unittest.TestCase):
         self.assertFalse(self.home.private.exists())
         self.assertFalse(self.home.vault_is_open)
 
+    def test_symlinked_private_is_not_treated_as_an_open_vault(self):
+        target = self.root / "elsewhere"
+        target.mkdir(mode=0o700)
+        self.home.private.symlink_to(target)
+        self.assertFalse(self.home.vault_is_open)
+
     def test_create_does_not_write_to_an_external_schema_location(self):
         selected = self.root / "config" / "generated.nix"
         home = Home(self.root / "other-state", schema_path=selected)
