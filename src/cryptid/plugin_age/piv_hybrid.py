@@ -18,9 +18,9 @@ from .errors import Refused
 
 # Exact DER prefixes from `age-plugin-yubikey` 0.6.0 (`mlkem768p256tag/storage.rs`) and
 # OpenSSL 3.5+ (`genpkey -algorithm ML-KEM-768 -provparam ml-kem.output_formats=seed-only`).
-_MLKEM768_PRIVATE_PREFIX = bytes.fromhex("3054020100300b060960864801650304040204428040")
-_MLKEM768_PUBLIC_PREFIX = bytes.fromhex("308204b2300b0609608648016503040402038204a100")
-_MLKEM768_SEED_BYTES = 64
+MLKEM768_PRIVATE_PREFIX = bytes.fromhex("3054020100300b060960864801650304040204428040")
+MLKEM768_PUBLIC_PREFIX = bytes.fromhex("308204b2300b0609608648016503040402038204a100")
+MLKEM768_SEED_BYTES = 64
 
 # C2SP piv-data constants (`piv_data.rs`).
 PIV_DATA_MAGIC = b"c2sp.org/piv-data"
@@ -62,9 +62,9 @@ def generate_mlkem768() -> tuple[bytes, bytes, bytes]:
             "DER",
         ]
     )
-    expected_priv_len = len(_MLKEM768_PRIVATE_PREFIX) + _MLKEM768_SEED_BYTES
+    expected_priv_len = len(MLKEM768_PRIVATE_PREFIX) + MLKEM768_SEED_BYTES
     if len(priv_der) != expected_priv_len or not priv_der.startswith(
-        _MLKEM768_PRIVATE_PREFIX
+        MLKEM768_PRIVATE_PREFIX
     ):
         raise Refused(
             f"unexpected ML-KEM-768 seed-only DER from openssl ({len(priv_der)} bytes)"
@@ -74,15 +74,15 @@ def generate_mlkem768() -> tuple[bytes, bytes, bytes]:
         ["openssl", "pkey", "-inform", "DER", "-pubout", "-outform", "DER"],
         stdin=priv_der,
     )
-    expected_pub_len = len(_MLKEM768_PUBLIC_PREFIX) + p256.MLKEM768_EK_BYTES
+    expected_pub_len = len(MLKEM768_PUBLIC_PREFIX) + p256.MLKEM768_EK_BYTES
     if len(pub_spki_der) != expected_pub_len or not pub_spki_der.startswith(
-        _MLKEM768_PUBLIC_PREFIX
+        MLKEM768_PUBLIC_PREFIX
     ):
         raise Refused(
             f"unexpected ML-KEM-768 SPKI DER from openssl ({len(pub_spki_der)} bytes)"
         )
 
-    ek_pq = pub_spki_der[len(_MLKEM768_PUBLIC_PREFIX) :]
+    ek_pq = pub_spki_der[len(MLKEM768_PUBLIC_PREFIX) :]
     return priv_der, pub_spki_der, ek_pq
 
 
@@ -109,20 +109,31 @@ def _der_int(value: int) -> bytes:
     return _der(0x02, raw)
 
 
+def _der_oid_subidentifier(out: bytearray, value: int) -> None:
+    chunks = [value & 0x7F]
+    value >>= 7
+    while value:
+        chunks.append((value & 0x7F) | 0x80)
+        value >>= 7
+    out.extend(reversed(chunks))
+
+
 def _der_oid(oid: str) -> bytes:
     arcs = [int(part) for part in oid.split(".")]
-    if len(arcs) < 2 or arcs[0] > 2 or (arcs[0] < 2 and arcs[1] >= 40):
+    if (
+        len(arcs) < 2
+        or arcs[0] < 0
+        or arcs[0] > 2
+        or arcs[1] < 0
+        or (arcs[0] < 2 and arcs[1] >= 40)
+    ):
         raise Refused(f"invalid OID: {oid!r}")
-    out = bytearray([arcs[0] * 40 + arcs[1]])
+    out = bytearray()
+    _der_oid_subidentifier(out, arcs[0] * 40 + arcs[1])
     for arc in arcs[2:]:
         if arc < 0:
             raise Refused(f"invalid OID arc: {oid!r}")
-        chunks = [arc & 0x7F]
-        arc >>= 7
-        while arc:
-            chunks.append((arc & 0x7F) | 0x80)
-            arc >>= 7
-        out.extend(reversed(chunks))
+        _der_oid_subidentifier(out, arc)
     return _der(0x06, bytes(out))
 
 
@@ -258,6 +269,12 @@ def parse_iris(data: bytes) -> tuple[bytes, bytes | None]:
 def encode_iris(existing_fields: bytes, sealing_key: bytes) -> bytes:
     if len(sealing_key) != _SEALING_KEY_BYTES:
         raise Refused("sealing key must be 32 bytes")
+    if existing_fields:
+        _, existing_key = parse_iris(
+            bytes([_IRIS_OUTER_TAG]) + _der_len(len(existing_fields)) + existing_fields
+        )
+        if existing_key is not None:
+            raise Refused("PIV Iris fields already contain a sealing key")
     body = existing_fields + bytes([_IRIS_KEY_TAG, _SEALING_KEY_BYTES]) + sealing_key
     return bytes([_IRIS_OUTER_TAG]) + _der_len(len(body)) + body
 
@@ -271,45 +288,11 @@ def check_slot_data_writable(raw: bytes | None) -> None:
         )
 
 
-def _parse_bound_entries(raw: bytes, binding: bytes) -> list[tuple[bytes, int, bytes]]:
-    check_slot_data_writable(raw)
-    rest = raw[len(PIV_DATA_MAGIC) :]
-    if len(rest) < 32:
-        raise Refused("truncated binding in existing PIV slot data object")
-    if rest[:32] != binding:
-        # Left behind by a previous key in this slot; does not apply to the new key.
-        return []
-    pos = 32
-    entries: list[tuple[bytes, int, bytes]] = []
-    seen: set[bytes] = set()
-    while pos < len(rest):
-        name_len = rest[pos]
-        pos += 1
-        if pos + name_len + 3 > len(rest):
-            raise Refused("truncated entry in existing PIV slot data object")
-        name = rest[pos : pos + name_len]
-        pos += name_len
-        if not name or any(not 0x21 <= b <= 0x7E for b in name) or name in seen:
-            raise Refused("invalid or duplicate entry name in PIV slot data object")
-        kind = rest[pos]
-        value_len = int.from_bytes(rest[pos + 1 : pos + 3], "big")
-        pos += 3
-        if pos + value_len > len(rest):
-            raise Refused("truncated entry value in existing PIV slot data object")
-        value = rest[pos : pos + value_len]
-        pos += value_len
-        seen.add(name)
-        entries.append((name, kind, value))
-    return entries
-
-
 def encode_slot_data(
     object_id: int,
     binding: bytes,
     hybrid_priv_der: bytes,
     sealing_key: bytes | None,
-    *,
-    existing_raw: bytes | None = None,
 ) -> bytes:
     """Encode a C2SP `piv-data` object carrying `c2sp.org/piv-hybrid`.
 
@@ -322,15 +305,6 @@ def encode_slot_data(
     if len(binding) != 32:
         raise Refused("PIV slot data binding must be a 32-byte SHA-256 digest")
 
-    entries = (
-        _parse_bound_entries(existing_raw, binding) if existing_raw is not None else []
-    )
-    for name, kind, _ in entries:
-        if name == HYBRID_ENTRY_NAME and kind > 1:
-            raise Refused(
-                f"existing PIV slot data has unsupported hybrid entry kind {kind}"
-            )
-
     if sealing_key is not None:
         if len(sealing_key) != _SEALING_KEY_BYTES:
             raise Refused("sealing key must be 32 bytes")
@@ -341,19 +315,16 @@ def encode_slot_data(
     else:
         entry_kind, entry_value = 0, hybrid_priv_der
 
-    kept = [entry for entry in entries if entry[0] != HYBRID_ENTRY_NAME]
-    kept.append((HYBRID_ENTRY_NAME, entry_kind, entry_value))
+    if len(HYBRID_ENTRY_NAME) > 0xFF or len(entry_value) > 0xFFFF:
+        raise Refused("PIV slot data entry exceeds format limits")
 
     out = bytearray(PIV_DATA_MAGIC)
     out.extend(binding)
-    for name, kind, value in kept:
-        if len(name) > 0xFF or len(value) > 0xFFFF:
-            raise Refused("PIV slot data entry exceeds format limits")
-        out.append(len(name))
-        out.extend(name)
-        out.append(kind)
-        out.extend(len(value).to_bytes(2, "big"))
-        out.extend(value)
+    out.append(len(HYBRID_ENTRY_NAME))
+    out.extend(HYBRID_ENTRY_NAME)
+    out.append(entry_kind)
+    out.extend(len(entry_value).to_bytes(2, "big"))
+    out.extend(entry_value)
     return bytes(out)
 
 
@@ -371,7 +342,7 @@ def _read_optional_object(session, object_id: int) -> bytes | None:
 def generate_on_card(
     serial: str,
     slot: int,
-    pin: str,
+    pin: str | None,
     management_key: str,
     pin_policy: str,
     touch_policy: str,
@@ -401,11 +372,14 @@ def generate_on_card(
     )
 
     key_bytes = cards.decode_piv_management_key(management_key, Refused)
+    if pin_policy != "never" and not pin:
+        raise Refused("PIV PIN is required for this slot policy")
 
     # Generate ML-KEM-768 before touching the smartcard.
     priv_der, mlkem_spki_der, ek_pq = generate_mlkem768()
     slot_enum = SLOT(slot)
     slot_obj_id = slot_data_object_id(slot)
+    mutated = False
 
     try:
         device = cards.connect_yubikey(serial, Refused)
@@ -413,6 +387,7 @@ def generate_on_card(
             session = PivSession(connection)
             session.authenticate(key_bytes)
             if pin_policy != "never":
+                assert pin is not None
                 session.verify_pin(pin)
 
             # Pre-flight before generating any key on hardware.
@@ -442,6 +417,7 @@ def generate_on_card(
                 PIN_POLICY[pin_policy.upper()],
                 TOUCH_POLICY[touch_policy.upper()],
             )
+            mutated = True
             uncompressed = pubkey.public_bytes(
                 Encoding.X962, PublicFormat.UncompressedPoint
             )
@@ -453,7 +429,6 @@ def generate_on_card(
                 binding,
                 priv_der,
                 sealing_key,
-                existing_raw=existing_slot_data,
             )
             session.put_object(slot_obj_id, slot_data)
 
@@ -466,9 +441,20 @@ def generate_on_card(
                 + Tlv(TAG_LRC)
             )
             session.put_object(OBJECT_ID.from_slot(slot_enum), cert_tlv)
-    except Refused:
+    except Refused as error:
+        if mutated:
+            raise Refused(
+                f"{error}. The slot's key was already generated on the device -- "
+                "this cannot be undone by cryptid, only by re-provisioning the slot"
+            ) from error
         raise
     except cards.piv_errors() as error:
+        if mutated:
+            raise Refused(
+                f"PIV tagpq generation failed after generating the slot key: {error}. "
+                "The slot's key was already generated on the device -- this cannot be "
+                "undone by cryptid, only by re-provisioning the slot"
+            ) from error
         raise Refused(f"PIV tagpq generation failed: {error}") from error
 
     return uncompressed, ek_pq

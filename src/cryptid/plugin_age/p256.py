@@ -89,12 +89,6 @@ def _validate_hybrid(ek_pq: bytes, uncompressed: bytes) -> None:
         raise Refused(f"not a 65-byte uncompressed SEC-1 point: {uncompressed.hex()}")
 
 
-def tag(compressed: bytes) -> bytes:
-    """`sha256(compressed pubkey)[0:4]` -- `p256.rs::Recipient::tag`'s own definition."""
-    _validate_compressed(compressed)
-    return hashlib.sha256(compressed).digest()[:TAG_BYTES]
-
-
 def stub(serial: int, slot: int, compressed: bytes) -> str:
     """The `age-plugin-yubikey` 0.6.0 v1 `tag` identity stub (`key.rs::Stub::to_bytes`):
     `serial` (`u32` LE) `|| slot || 0x01 || sha256(compressed pubkey)`, Bech32-encoded

@@ -427,8 +427,16 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
             landing_attrs = (
                 request.get("schema", {}).get("landings", {}).get(producer, {})
             )
-            landing_type = landing_attrs.get("config", {}).get("type", "tag")
-            expected = "mlkem768p256" if landing_type == "tagpq" else "p256"
+            landing_type = landing_attrs.get("config", {}).get("type")
+            if landing_type == "tagpq":
+                expected = "mlkem768p256"
+            elif landing_type == "tag":
+                expected = "p256"
+            else:
+                raise Refused(
+                    f"landing '{producer}' declares unknown or missing age identity "
+                    f"type {landing_type!r}"
+                )
         else:
             expected = declared.get("algorithm")
         findings += algorithm_agrees(expected, observed["algorithm"])

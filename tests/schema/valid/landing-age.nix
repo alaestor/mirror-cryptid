@@ -1,7 +1,7 @@
 # A real plugin's landing `config`, not the synthetic `signing-only` fixture's: `age`
-# publishes only `generate-on-card` (PIV cannot import) and a `landing` module with `slot`
-# (one of PIV's twenty retired slots, 82-95), `pinPolicy`, and `touchPolicy`, in
-# `age-plugin-yubikey`'s own vocabulary.
+# publishes only `generate-on-card` (PIV cannot import) and a `landing` module with `type`
+# (`tag` or `tagpq`), `slot` (one of PIV's twenty retired slots, 82-95), `pinPolicy`, and
+# `touchPolicy`, in `age-plugin-yubikey`'s own vocabulary.
 {
   schemaVersion = 1;
   vault.provider = "luks";

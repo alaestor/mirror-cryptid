@@ -14,8 +14,10 @@ from .constants import (
     IDENTITY,
     IDENTITY_TYPES,
     LANDING_RECORD,
+    LEGACY_RECIPIENT_PREFIX,
     PURPOSE,
     RECIPIENT,
+    TAG_RECIPIENT_PREFIX,
 )
 from .errors import Refused
 
@@ -42,9 +44,10 @@ def check_landing_scope(
 ) -> dict[str, Any]:
     """Refuse what this module does not implement, and fold the landing's own attributes
     together with the credential's, the way `plugin_pgp.landing.check_landing_scope`
-    does. No `algorithm` check: PIV always produces a P-256 key (`age-plugin-yubikey`'s
-    own choice, not this landing's), so the credential's `algorithm` field -- x25519 or
-    mlkem768x25519, this plugin's software vocabulary -- has nothing to say about it."""
+    does. No `algorithm` check: PIV landings declare their hardware identity format via
+    `config.type` (`tag` for P-256 or `tagpq` for ML-KEM-768 + P-256), while the
+    credential's `algorithm` field (`x25519` or `mlkem768x25519`) is this plugin's
+    software vocabulary."""
     attributes = target["attributes"]
 
     if attributes["recipe"] != GENERATE_ON_CARD:
@@ -361,6 +364,13 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _needs_pin_for_apply(scoped: dict[str, Any]) -> bool:
+    """`tag` self-signs a PIV certificate via `ykman` (requiring the PIN); `tagpq` uses
+    an unsigned RFC 9925 certificate and needs the PIN only to seal/proof when
+    `pin_policy != "never"`."""
+    return scoped["identity_type"] == "tag" or scoped["pin_policy"] != "never"
+
+
 def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     """Plan a landing only when the vault is available for reconciliation."""
     if not Home(Path(request["home"]["root"])).vault_is_open:
@@ -401,8 +411,9 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         "vault-unlocked",
         {"card-present": device},
         {"pin": f"{device}.{APPLET}.management-key"},
-        {"pin": f"{device}.{APPLET}.pin"},
     ]
+    if _needs_pin_for_apply(scoped):
+        requires.append({"pin": f"{device}.{APPLET}.pin"})
     if scoped["identity_type"] == "tag" and scoped["touch_policy"] == "always":
         # Self-signed certificate generation signs once on card and the post-generation proof decrypts.
         requires.append({"touch": 2})
@@ -576,7 +587,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 
     device = scoped["device"]
     management_key = read_secret(request, device, "management-key")
-    pin = read_secret(request, device, "pin")
+    pin = read_secret(request, device, "pin") if _needs_pin_for_apply(scoped) else None
 
     with generations.stage(
         decision["secret_box"], operation=generations.operation_id()
@@ -598,6 +609,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             stub = p256.tagpq_stub(serial_int, slot_int, ek_pq, uncompressed)
             recipient = p256.tagpq_recipient(ek_pq, uncompressed)
         else:
+            assert pin is not None
             pubkey_path = staged_secret.path / "pubkey.pem"
             pem = tool.run_stdin(
                 keys_command(
@@ -643,7 +655,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 
         if observed is None:
             raise Refused(
-                f"ykman ran, but slot {scoped['slot']} of {scoped['serial']} still "
+                f"generation ran, but slot {scoped['slot']} of {scoped['serial']} still "
                 "reports no identity; nothing was recorded. The slot's key and "
                 "certificate were already regenerated on the device -- this cannot be "
                 "undone by cryptid, only by re-provisioning the slot"
@@ -835,6 +847,21 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
         )
 
     if not observable:
+        if (
+            recorded is not None
+            and recorded.get("type") is not None
+            and recorded.get("type") != scoped["identity_type"]
+        ):
+            findings.append(
+                {
+                    "level": "warning",
+                    "message": (
+                        f"declares identity type '{scoped['identity_type']}' but "
+                        f"recorded landing has '{recorded['type']}'"
+                    ),
+                    "name": "age-type-drift",
+                }
+            )
         return {
             "requires": [],
             "actions": [],
@@ -865,7 +892,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                     "level": "problem",
                     "message": (
                         f"slot {scoped['slot']} of {scoped['serial']} carries an identity "
-                        "this plugin has no record of, and its policies do not match "
+                        "this plugin has no record of, and its type or policies do not match "
                         "declared configuration; apply will refuse rather than adopt"
                     ),
                     "name": "age-landing-unrecorded",
@@ -884,13 +911,22 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
             }
         )
     elif recorded is not None and recorded.get("identity") != observed["identity"]:
+        legacy_hint = (
+            " (the recorded age1yubikey1… recipient is from age-plugin-yubikey 0.5.x; "
+            "0.6.0 emits age1tag1… and v1 stubs for the same classic P-256 slot)"
+            if isinstance(recorded.get("recipient"), str)
+            and recorded["recipient"].startswith(f"{LEGACY_RECIPIENT_PREFIX}1")
+            and isinstance(observed.get("recipient"), str)
+            and observed["recipient"].startswith(f"{TAG_RECIPIENT_PREFIX}1")
+            else ""
+        )
         findings.append(
             {
                 "level": "problem",
                 "message": (
                     f"recorded {recorded.get('identity')} but slot {scoped['slot']} of "
-                    f"{scoped['serial']} reports {observed['identity']}; this needs "
-                    "investigation, not an apply"
+                    f"{scoped['serial']} reports {observed['identity']}{legacy_hint}; "
+                    "this needs investigation, not an apply"
                 ),
                 "name": "age-landing-mismatch",
             }

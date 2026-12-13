@@ -99,16 +99,15 @@ def recipe(request: dict) -> dict:
             )
             if scoped["identity_type"] == "tagpq":
                 return emitted(
-                    authentication(request, scoped["device"], "piv"),
                     prepare(secret, public),
                     Step(
                         "Generate a hybrid ML-KEM-768 + P-256 (tagpq) identity in a confirmed empty PIV slot",
                         f"Serial {serial}, slot {slot}. Inspect keys info first; an unreadable slot is not empty. "
                         "Confirmed absence also exits nonzero: inspect that diagnostic separately before running generation, not as one unchecked shell sequence. "
                         "Generation changes hardware and has no filesystem rollback. "
-                        "Outside cryptid, `age-plugin-yubikey --generate --type tagpq` creates the P-256 key, C2SP piv-data hybrid seed, and RFC 9925 unsigned certificate (requiring a PIN-protected management key); "
-                        "cryptid provisions the same layout directly with the vault's management key. "
-                        f"Save the printed identity stub and recipient as {secret / IDENTITY} and {public / RECIPIENT} respectively. "
+                        "`age-plugin-yubikey --generate --type tagpq` requires a factory-default or PIN-protected PIV management key and refuses Cryptid-provisioned custom unprotected management keys; "
+                        "do NOT run `ykman piv access change-management-key --protect` on a Cryptid-managed token, as that invalidates the vault's stored management key (use `cryptid apply` for Cryptid-provisioned tokens). "
+                        f"On a token with a compatible management key, save the printed identity stub and recipient as {secret / IDENTITY} and {public / RECIPIENT} respectively. "
                         "These are not FIDO PIN prompts.",
                         (
                             Command(

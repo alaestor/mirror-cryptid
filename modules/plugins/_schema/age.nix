@@ -95,7 +95,10 @@
         ];
         description = ''
           `age-plugin-yubikey --type` for this slot: `tag` (classic P-256) or `tagpq`
-          (hybrid ML-KEM-768 + P-256, storing a PIN-sealed ML-KEM-768 seed in PIV data).
+          (hybrid ML-KEM-768 + P-256). Under `tagpq`, the ML-KEM-768 seed is AES-256-GCM
+          sealed under the PIN-gated PIV Iris key (`0x5FC121`) when `pinPolicy` is `"once"`
+          or `"always"`, and stored unencrypted (`kind = 0`) in publicly readable PIV data
+          (`0x5FA100 | slot`) when `pinPolicy = "never"`.
           Mandatory, no default -- the choice governs both the security posture and which
           software recipients this landing can share a `mutually-encryptable` group with.
         '';
@@ -189,7 +192,7 @@
                   "classic"
                 else
                   "post-quantum";
-              algorithms = lib.unique (map (member: stanzaFamily (credentialOf member.name)) members);
+              stanzaFamilies = lib.unique (map (member: stanzaFamily (credentialOf member.name)) members);
             in
             [
               {
@@ -197,8 +200,8 @@
                   members != group.members
                   || !ageMembers
                   || group.recipe != "mutually-encryptable"
-                  || lib.length algorithms <= 1;
-                message = "group '${name}' requires mutual encryptability, but its members record incompatible algorithms: ${toString algorithms}";
+                  || lib.length stanzaFamilies <= 1;
+                message = "group '${name}' requires mutual encryptability, but its members record incompatible algorithms: ${toString stanzaFamilies}";
               }
             ]
           ) config.groups

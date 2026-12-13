@@ -1688,11 +1688,9 @@ class PivPublicKey(unittest.TestCase):
         with self.assertRaisesRegex(Refused, "8-bit slot"):
             plugin_age.p256.stub(123, 0x100, b"")
         with self.assertRaisesRegex(Refused, "33-byte compressed"):
-            plugin_age.p256.tag(b"short")
-        with self.assertRaisesRegex(Refused, "33-byte compressed"):
             plugin_age.p256.stub(123, 0x82, b"\x04" + b"\x00" * 32)
         with self.assertRaisesRegex(Refused, "33-byte compressed"):
-            plugin_age.p256.recipient(b"")
+            plugin_age.p256.recipient(b"short")
 
 
 def identity_metadata(
@@ -2806,10 +2804,13 @@ class PivHybridTagPq(unittest.TestCase):
             ["ok"],
         )
 
-    def test_tagpq_recipe_emits_age_plugin_yubikey_type_tagpq(self):
-        rendered = json.dumps(plugin_age.verbs.VERBS["recipe"](self.request("recipe")))
+    def test_tagpq_recipe_warns_about_management_key_and_omits_vault_auth(self):
+        steps = plugin_age.verbs.VERBS["recipe"](self.request("recipe"))["steps"]
+        rendered = json.dumps(steps)
         self.assertIn("--type", rendered)
         self.assertIn("tagpq", rendered)
+        self.assertIn("change-management-key --protect", rendered)
+        self.assertNotIn("Authenticate PIV", rendered)
 
 
 if __name__ == "__main__":
