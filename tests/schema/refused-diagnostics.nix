@@ -93,7 +93,10 @@
   ssh-group-mutually-encryptable = "does not publish";
   ssh-fido2-application-whitespace = "is not of type";
   ssh-fido2-duplicate-application = ''physical resource collision on serial 12345678 {"applet":"fido2","application":"ssh:shared"}'';
+  ssh-fido2-pq-algorithm = "does not support algorithm 'mldsa44-ed25519'; FIDO2 supports only ed25519 and ecdsa-p256";
   ssh-fido2-with-piv-option = "requires only discoverable, application, verifyRequired, and touchRequired";
+  ssh-piv-ed25519-algorithm = "does not support algorithm 'ed25519'; PIV supports only ecdsa-p256";
+  ssh-piv-pq-algorithm = "does not support algorithm 'mldsa44-ed25519'; PIV supports only ecdsa-p256";
   ssh-piv-with-fido2-option = "requires only slot, pinPolicy, and touchPolicy";
   ssh-unsupported-purpose = "does not implement";
   credential-zero-cadence = "is not of type";

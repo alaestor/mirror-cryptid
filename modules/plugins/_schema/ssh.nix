@@ -41,11 +41,13 @@
         type = lib.types.enum [
           "ed25519"
           "ecdsa-p256"
+          "mldsa44-ed25519"
         ];
         description = ''
           The concrete key algorithm, in OpenSSH's own vocabulary rather than a free
           string. Deliberately shorter than the format's full list: `rsa` and `dsa` are
-          absent because nothing here wants to mint them, and the `-sk` variants
+          absent because nothing here wants to mint them, `mldsa44-ed25519` is OpenSSH's
+          file-backed post-quantum hybrid signature algorithm, and the `-sk` variants
           (`ed25519-sk`, `ecdsa-sk`) are hardware-backed and declared on a landing
           instead. Only this plugin interprets it -- equality across two curve names is a
           coincidence of spelling, not compatibility.
@@ -217,6 +219,7 @@
                   complete = lib.all (value: value != null);
                   empty = lib.all (value: value == null);
                   serial = config.devices.${device}.serial or null;
+                  algorithm = credentials.${credential}.config.algorithm;
                 in
                 [
                   {
@@ -224,8 +227,21 @@
                     message = "SSH FIDO2 landing '${credential}'.'${device}' requires a device serial";
                   }
                   {
+                    assertion =
+                      landing.recipe != "generate-on-card"
+                      || lib.elem algorithm [
+                        "ed25519"
+                        "ecdsa-p256"
+                      ];
+                    message = "SSH FIDO2 landing '${credential}'.'${device}' does not support algorithm '${algorithm}'; FIDO2 supports only ed25519 and ecdsa-p256";
+                  }
+                  {
                     assertion = landing.recipe != "generate-on-card" || (complete fido && empty piv);
                     message = "SSH FIDO2 landing '${credential}'.'${device}' requires only discoverable, application, verifyRequired, and touchRequired";
+                  }
+                  {
+                    assertion = landing.recipe != "copy-to-piv" || algorithm == "ecdsa-p256";
+                    message = "SSH PIV landing '${credential}'.'${device}' does not support algorithm '${algorithm}'; PIV supports only ecdsa-p256";
                   }
                   {
                     assertion = landing.recipe != "copy-to-piv" || (complete piv && empty fido);

@@ -488,6 +488,63 @@ def check_ssh_sign_verify(work: Path) -> str:
     return "signed a message and verified it with no file on any filesystem"
 
 
+def check_ssh_keygen_postquantum(work: Path) -> str:
+    """Confirm pinned OpenSSH supports `mldsa44-ed25519`, emits the `ssh-mldsa44-ed25519`
+    public type `plugin_ssh.scope.algorithm_of` reads, and signs/verifies via pipes."""
+    private = work / "ssh-key-pq"
+    run(
+        [
+            "ssh-keygen",
+            "-q",
+            "-t",
+            "mldsa44-ed25519",
+            "-N",
+            "",
+            "-C",
+            "cryptid selftest pq",
+            "-f",
+            str(private),
+        ]
+    )
+    line = run(["ssh-keygen", "-y", "-f", str(private)]).stdout.decode().strip()
+    if not line.startswith("ssh-mldsa44-ed25519 "):
+        raise Failed(
+            f"unexpected shape for an mldsa44-ed25519 public line: {line[:80]}"
+        )
+
+    namespace, principal = "cryptid-selftest-pq", "cryptid-selftest-pq"
+    signature = run(
+        ["ssh-keygen", "-Y", "sign", "-q", "-f", str(private), "-n", namespace, "-"],
+        stdin=MESSAGE,
+    ).stdout
+    allowed = f"{principal} {' '.join(line.split()[:2])}\n".encode()
+    with fd_paths.paths(allowed, signature) as (paths, fds):
+        verified = subprocess.run(
+            [
+                "ssh-keygen",
+                "-Y",
+                "verify",
+                "-f",
+                paths[0],
+                "-I",
+                principal,
+                "-n",
+                namespace,
+                "-s",
+                paths[1],
+            ],
+            input=MESSAGE,
+            capture_output=True,
+            pass_fds=fds,
+        )
+    if verified.returncode != 0:
+        raise Failed(
+            "`ssh-keygen -Y verify` rejected an mldsa44-ed25519 signature: "
+            f"{verified.stderr.decode(errors='replace').strip()}"
+        )
+    return "generated an mldsa44-ed25519 key, derived its public line, and verified a signature"
+
+
 def check_oct_output_version(_: Path) -> str:
     offered = run(["oct", "output-versions"]).stdout.decode(errors="replace")
 
@@ -563,6 +620,7 @@ CHECKS: dict[str, Callable[[Path], str]] = {
     "age.encrypt-decrypt": check_age_encrypt_decrypt,
     "age.passphrase-exclusive": check_age_passphrase_exclusive,
     "ssh.keygen": check_ssh_keygen,
+    "ssh.keygen-postquantum": check_ssh_keygen_postquantum,
     "ssh.pubkey-derive": check_ssh_pubkey_derive,
     "ssh.sign-verify": check_ssh_sign_verify,
     "oct.output-version": check_oct_output_version,

@@ -13,11 +13,13 @@ PUBLIC = "key.pub"
 KEYGEN_FLAGS: dict[str, tuple[str, ...]] = {
     "ed25519": ("-t", "ed25519"),
     "ecdsa-p256": ("-t", "ecdsa", "-b", "256"),
+    "mldsa44-ed25519": ("-t", "mldsa44-ed25519"),
 }
 
 KEY_TYPES: dict[str, str] = {
     "ssh-ed25519": "ed25519",
     "ecdsa-sha2-nistp256": "ecdsa-p256",
+    "ssh-mldsa44-ed25519": "mldsa44-ed25519",
     "sk-ssh-ed25519@openssh.com": "ed25519",
     "sk-ecdsa-sha2-nistp256@openssh.com": "ecdsa-p256",
 }

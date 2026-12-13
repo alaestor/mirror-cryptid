@@ -641,6 +641,7 @@ class Describe(Plugin):
         self.assertEqual(described["exposures"], ["offline", "hardware"])
         self.assertIn("ed25519", described["algorithms"])
         self.assertIn("ecdsa-p256", described["algorithms"])
+        self.assertIn("mldsa44-ed25519", described["algorithms"])
 
     def test_says_nothing_about_hardware_key_types(self):
         # `-sk` is plan/09-hardware-credentials. A plugin that advertised it and then
@@ -2346,6 +2347,126 @@ class Audit3SshRegressions(unittest.TestCase):
                 applied = plugin_ssh.landing.landing_apply(req)
             self.assertFalse(path.exists())
             self.assertIn("cleaning up pending", applied["actions"][0]["summary"])
+
+
+class PostQuantum(Plugin):
+    """File-backed `mldsa44-ed25519` credentials and hardware-landing refusals."""
+
+    def setUp(self):
+        super().setUp()
+        self.schema["credentials"][TARGET]["config"]["algorithm"] = "mldsa44-ed25519"
+        self.manifest = manifest.Manifest(self.schema)
+
+    @unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+    def test_apply_probe_proof_and_recipe(self):
+        self.open_vault()
+
+        applied = self.run_verb("apply")
+        self.assertEqual([a["kind"] for a in applied["actions"]], ["generative"])
+
+        pub = (self.public().path / "key.pub").read_text()
+        self.assertTrue(pub.startswith("ssh-mldsa44-ed25519 "))
+
+        probed = self.run_verb("probe")
+        self.assertEqual(probed["observed"]["algorithm"], "mldsa44-ed25519")
+        self.assertEqual(
+            [(f["name"], f["level"]) for f in probed["findings"]],
+            [("ssh-algorithm-agrees", "ok")],
+        )
+
+        proved = self.run_verb("proof")
+        self.assertEqual(proved["result"], "proved")
+
+        recipe_steps = self.run_verb("recipe")["steps"]
+        argv = [
+            cmd["argv"] for step in recipe_steps for cmd in step.get("commands", [])
+        ]
+        self.assertTrue(
+            any(
+                len(cmd) >= 3
+                and cmd[0] == "ssh-keygen"
+                and "-t" in cmd
+                and "mldsa44-ed25519" in cmd
+                for cmd in argv
+            )
+        )
+
+        # Changing the declared algorithm to classic ed25519 must be detected as drift.
+        self.schema["credentials"][TARGET]["config"]["algorithm"] = "ed25519"
+        self.manifest = manifest.Manifest(self.schema)
+        drifted = self.run_verb("probe")
+        self.assertEqual(drifted["observed"]["algorithm"], "mldsa44-ed25519")
+        self.assertTrue(
+            any(
+                f["name"] == "ssh-algorithm-agrees" and f["level"] == "problem"
+                for f in drifted["findings"]
+            )
+        )
+
+    @unittest.skipUnless(have_ssh_keygen(), "ssh-keygen is not on PATH")
+    def test_grant_usable_group_mixes_pq_and_classic_keys(self):
+        self.schema = group_schema(gated=True)
+        self.schema["credentials"][GROUP_MEMBERS[0]]["config"]["algorithm"] = (
+            "mldsa44-ed25519"
+        )
+        self.manifest = manifest.Manifest(self.schema)
+        self.open_vault()
+
+        for member in GROUP_MEMBERS:
+            self.run_verb("apply", member)
+
+        applied = self.run_verb("apply", "builders")
+        self.assertEqual([a["kind"] for a in applied["actions"]], ["derived"])
+        self.assertEqual(self.run_verb("proof", "builders")["result"], "proved")
+
+        merged = (
+            generations.current(self.home.artifact("public", "ssh", "builders")).path
+            / "authorized_keys"
+        ).read_text()
+        self.assertIn("ssh-mldsa44-ed25519 ", merged)
+        self.assertIn("ssh-ed25519 ", merged)
+
+    def test_fido2_landing_refuses_postquantum_algorithm(self):
+        schema = landing_schema()
+        schema["credentials"][LANDING_CREDENTIAL]["config"]["algorithm"] = (
+            "mldsa44-ed25519"
+        )
+        target = {
+            "name": LANDING_NAME,
+            "kind": "landings",
+            "type": "ssh",
+            "attributes": schema["landings"][LANDING_NAME],
+        }
+        with self.assertRaises(plugin_ssh.errors.Refused) as raised:
+            plugin_ssh.landing.check_landing_scope(target, schema)
+        self.assertIn("mldsa44-ed25519", str(raised.exception))
+
+    def test_piv_landing_refuses_postquantum_algorithm(self):
+        schema = {
+            "credentials": {
+                "alice/ca": {
+                    "purpose": "signing",
+                    "policy": {"maxExposure": "hardware"},
+                    "config": {"algorithm": "mldsa44-ed25519"},
+                }
+            }
+        }
+        target = {
+            "name": "alice/ca/yubikey-test",
+            "attributes": {
+                "credential": "alice/ca",
+                "device": "yubikey-test",
+                "serial": "33205814",
+                "config": {
+                    "slot": "9c",
+                    "pinPolicy": "once",
+                    "touchPolicy": "never",
+                },
+            },
+        }
+        with self.assertRaises(plugin_ssh.errors.Refused) as raised:
+            piv.check(target, schema)
+        self.assertIn("ecdsa-p256", str(raised.exception))
 
 
 if __name__ == "__main__":
