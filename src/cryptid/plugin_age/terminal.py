@@ -11,9 +11,12 @@ import time
 from collections.abc import Callable
 from contextlib import suppress
 
+from .. import cards
 from .errors import Refused
 
-_PIN_PROMPT = re.compile(rb"Enter PIN for YubiKey with serial (\S+) ")
+_PIN_PROMPT = re.compile(
+    rb"Enter PIN for YubiKey with serial (?:\xe2\x81\xa8)?([0-9]+)(?:\xe2\x81\xa9)?(?: |:)"
+)
 _TOUCH_PROMPT = re.compile(rb"(?:please\s+)?touch\b", re.IGNORECASE)
 
 
@@ -40,6 +43,9 @@ def decrypt(
     A new session prevents age from opening the user's /dev/tty. Its pinned terminal
     implementation then falls back to the private terminal on stdin.
     """
+    expected_serial = cards.decimal_serial(serial)
+    if expected_serial is None:
+        raise Refused(f"invalid PIV YubiKey serial {serial!r}")
     if pin is not None and (
         not pin
         or any(ord(character) < 32 or ord(character) == 127 for character in pin)
@@ -109,10 +115,10 @@ def decrypt(
                         pending.extend(chunk)
                         if (match := _PIN_PROMPT.search(pending)) is not None:
                             prompted_serial = match.group(1).decode(errors="replace")
-                            if prompted_serial != serial:
+                            if cards.decimal_serial(prompted_serial) != expected_serial:
                                 raise Refused(
                                     f"age requested PIN for YubiKey serial {prompted_serial}, "
-                                    f"expected {serial}"
+                                    f"expected {expected_serial}"
                                 )
                             if pin is None:
                                 raise Refused("age requested an unbudgeted PIV PIN")

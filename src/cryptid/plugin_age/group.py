@@ -216,7 +216,7 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
         and (current.path / output_name).read_text() == content
     ):
         return {
-            "requires": ["vault-unlocked"] if attributes["class"] == "secret" else [],
+            "requires": [],
             "actions": [],
         }
 

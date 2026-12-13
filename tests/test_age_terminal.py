@@ -15,7 +15,7 @@ from cryptid.plugin_age.errors import Refused
 
 
 class CachedPin(unittest.TestCase):
-    def invoke(self, body):
+    def invoke(self, body, *, pin="654321", serial="12345678", on_touch=None):
         with tempfile.TemporaryDirectory() as directory:
             executable = Path(directory) / "age"
             executable.write_text(
@@ -24,13 +24,15 @@ class CachedPin(unittest.TestCase):
                 "assert '654321' not in repr(sys.argv)\n"
                 "assert '654321' not in repr(dict(os.environ))\n"
                 "assert open(sys.argv[-1], 'rb').read() == b'ciphertext'\n"
-                "def prompt(serial='12345678'):\n"
-                "    os.write(0, ('Enter PIN for YubiKey with serial ' + serial + ' ').encode())\n"
+                "def prompt(serial='12345678', suffix=' '):\n"
+                "    os.write(0, ('Enter PIN for YubiKey with serial ' + serial + suffix).encode())\n"
                 "    return os.read(0, 1024)\n" + body
             )
             executable.chmod(0o700)
             with patch.dict(os.environ, {"PATH": directory}):
-                return terminal.decrypt("identity", b"ciphertext", "654321", "12345678")
+                return terminal.decrypt(
+                    "identity", b"ciphertext", pin, serial, on_touch=on_touch
+                )
 
     def test_delivers_cached_pin_without_echo_or_user_terminal(self):
         self.assertEqual(
@@ -54,6 +56,33 @@ class CachedPin(unittest.TestCase):
     def test_wrong_serial_pin_prompt_fails_fast(self):
         with self.assertRaisesRegex(Refused, "serial 99999999, expected 12345678"):
             self.invoke("prompt('99999999')\n")
+
+    def test_accepts_colon_suffix_bidi_isolates_and_zero_padded_serial(self):
+        self.assertEqual(
+            self.invoke(
+                "assert prompt('\\u20681234567\\u2069', ': ') == b'654321\\n'\n"
+                "os.write(1, b'ok')\n",
+                serial="01234567",
+            ),
+            b"ok",
+        )
+
+    def test_on_touch_invoked_on_touch_prompt(self):
+        touches: list[int] = []
+        self.assertEqual(
+            self.invoke(
+                "os.write(2, b'Please touch your YubiKey\\n')\nos.write(1, b'ok')\n",
+                on_touch=lambda: touches.append(1),
+            ),
+            b"ok",
+        )
+        self.assertEqual(touches, [1])
+
+    def test_unbudgeted_pin_and_control_char_pin_refused(self):
+        with self.assertRaisesRegex(Refused, "unbudgeted PIV PIN"):
+            self.invoke("prompt()\n", pin=None)
+        with self.assertRaisesRegex(Refused, "control delimiter"):
+            terminal.decrypt("identity", b"ciphertext", "123\n456", "12345678")
 
     def test_termios_error_is_translated_to_refused(self):
         with (

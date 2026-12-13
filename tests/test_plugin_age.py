@@ -1353,8 +1353,10 @@ class Mechanism(Plugin):
 
             self.assertEqual(self.run_verb("plan", "sealed")["requires"], needs)
             # Use the copied software key to stand in for a card decrypting the ciphertext.
-            decrypt.side_effect = lambda identity, ciphertext, _pin, _serial: tool.run(
-                ["age", "-d", "-i", identity], stdin=ciphertext
+            decrypt.side_effect = (
+                lambda identity, ciphertext, _pin, _serial, *, on_touch=None: tool.run(
+                    ["age", "-d", "-i", identity], stdin=ciphertext
+                )
             )
             for verb in ("apply", "proof"):
                 request = self.request(verb, "sealed")
@@ -1371,6 +1373,7 @@ class Mechanism(Plugin):
                 identity, _, supplied_pin, serial = decrypt.call_args.args
                 self.assertTrue(Path(identity).is_relative_to(landing))
                 self.assertEqual((supplied_pin, serial), ("654321", "123456"))
+                self.assertTrue(callable(decrypt.call_args.kwargs.get("on_touch")))
 
     def test_proof_fails_cleanly_when_no_recipient_is_age_typed(self):
         self.run_verb("apply", "sealed")
@@ -2723,6 +2726,21 @@ class PivHybridTagPq(unittest.TestCase):
             sealed.startswith(plugin_age.piv_hybrid.PIV_DATA_MAGIC + binding)
         )
         self.assertNotIn(secret, sealed)
+        # Verify the binary C2SP piv-data envelope and AES-256-GCM AAD/nonce decrypt back.
+        from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+
+        header = plugin_age.piv_hybrid.PIV_DATA_MAGIC + binding
+        rest = sealed[len(header) :]
+        name_len = rest[0]
+        entry_name = rest[1 : 1 + name_len]
+        self.assertEqual(entry_name, plugin_age.piv_hybrid.HYBRID_ENTRY_NAME)
+        entry_kind = rest[1 + name_len]
+        self.assertEqual(entry_kind, 1)
+        val_len = int.from_bytes(rest[2 + name_len : 4 + name_len], "big")
+        val = rest[4 + name_len : 4 + name_len + val_len]
+        nonce, ciphertext = val[:12], val[12:]
+        aad = obj_id.to_bytes(3, "big") + binding + entry_name
+        self.assertEqual(AESGCM(sealing_key).decrypt(nonce, ciphertext, aad), secret)
 
         unsealed = plugin_age.piv_hybrid.encode_slot_data(obj_id, binding, secret, None)
         self.assertIn(secret, unsealed)
@@ -2894,6 +2912,8 @@ class PivHybridTagPq(unittest.TestCase):
         key = ec.generate_private_key(ec.SECP256R1())
         ops: list[tuple[str, int]] = []
 
+        generated_slots: set[int] = set()
+
         class FakeSession:
             def __init__(self, _connection):
                 self.verified_pins: list[str] = []
@@ -2904,6 +2924,11 @@ class PivHybridTagPq(unittest.TestCase):
 
             def verify_pin(self, pin):
                 self.verified_pins.append(pin)
+
+            def get_slot_metadata(self, slot):
+                if int(slot) not in generated_slots:
+                    raise ApduError(b"", SW.REFERENCE_DATA_NOT_FOUND)
+                return MagicMock()
 
             def get_object(self, obj_id):
                 if obj_id not in objects:
@@ -2916,6 +2941,7 @@ class PivHybridTagPq(unittest.TestCase):
 
             def generate_key(self, slot, key_type, pin_policy, touch_policy):
                 ops.append(("generate_key", int(slot)))
+                generated_slots.add(int(slot))
                 return key.public_key()
 
         fake_device = MagicMock()
@@ -3181,6 +3207,82 @@ class PivHybridTagPq(unittest.TestCase):
         del cred_req["schema"]["landings"][LANDING_NAME]["config"]["type"]
         with self.assertRaisesRegex(Refused, "unknown or missing age identity type"):
             plugin_age.verbs.VERBS["probe"](cred_req)
+
+    def test_landing_probe_reports_slot_error_as_problem(self):
+        with patch.object(
+            plugin_age.landing,
+            "observe",
+            side_effect=plugin_age.errors.SlotError("corrupt slot"),
+        ):
+            probed = plugin_age.verbs.VERBS["probe"](self.request("probe"))
+        self.assertIs(probed["facts"]["exists"], True)
+        self.assertTrue(
+            any(
+                f["name"] == "age-slot-unreadable" and f["level"] == "problem"
+                for f in probed["findings"]
+            ),
+            probed["findings"],
+        )
+
+    def test_generate_on_card_checks_slot_before_pin_and_redacts_errors(self):
+        from unittest.mock import MagicMock
+
+        objects: dict[int, bytes] = {}
+        fake_device, FakeSession, ops, mlkem = self._mock_piv_env(objects)
+
+        class OccupiedSession(FakeSession):
+            def get_slot_metadata(self, slot):
+                return MagicMock()
+
+            def verify_pin(self, pin):
+                raise AssertionError("verify_pin must not run on an occupied slot")
+
+        mgmt_hex = "ab" * 24
+        with (
+            patch("cryptid.cards.connect_yubikey", return_value=fake_device),
+            patch("yubikit.piv.PivSession", side_effect=OccupiedSession),
+            patch.object(
+                plugin_age.piv_hybrid, "generate_mlkem768", return_value=mlkem
+            ),
+            self.assertRaisesRegex(Refused, "already holds a key"),
+        ):
+            plugin_age.piv_hybrid.generate_on_card(
+                LANDING_SERIAL, 0x82, "654321", mgmt_hex, "always", "always", "slot1"
+            )
+        self.assertEqual(ops, [])
+
+        class LeakySession(FakeSession):
+            def verify_pin(self, pin):
+                raise RuntimeError(f"leaked {pin} and {mgmt_hex}")
+
+        with (
+            patch("cryptid.cards.connect_yubikey", return_value=fake_device),
+            patch("yubikit.piv.PivSession", side_effect=LeakySession),
+            patch.object(
+                plugin_age.piv_hybrid, "generate_mlkem768", return_value=mlkem
+            ),
+            self.assertRaises(Refused) as err,
+        ):
+            plugin_age.piv_hybrid.generate_on_card(
+                LANDING_SERIAL, 0x82, "654321", mgmt_hex, "always", "always", "slot1"
+            )
+        self.assertNotIn("654321", str(err.exception))
+        self.assertNotIn(mgmt_hex, str(err.exception))
+
+    def test_empty_recipient_file_is_not_reported_as_existing(self):
+        self.schema["landings"] = {}
+        self.manifest = manifest.Manifest(self.schema)
+        box = self.home.artifact("public", "age", LANDING_CREDENTIAL)
+        with generations.stage(box) as staged:
+            (staged.path / plugin_age.constants.RECIPIENT).write_text("   \n")
+            staged.commit()
+        cred_target = self.manifest.resolve(LANDING_CREDENTIAL)
+        cred_req = json.loads(
+            plugins.request("probe", cred_target, self.manifest, self.home, {})
+        )
+        probed = plugin_age.verbs.VERBS["probe"](cred_req)
+        self.assertIs(probed["facts"]["exists"], False)
+        self.assertIn("age-recipient-empty", [f["name"] for f in probed["findings"]])
 
 
 if __name__ == "__main__":

@@ -46,7 +46,14 @@
         "type": "age",
         "credential": "alice/laptop-age",
         "device": "double",
-        "recipe": "generate-on-card"
+        "serial": "12345678",
+        "recipe": "generate-on-card",
+        "config": {
+          "type": "tag",
+          "slot": "82",
+          "pinPolicy": "once",
+          "touchPolicy": "always"
+        }
       }
     }
   },

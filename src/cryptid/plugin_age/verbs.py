@@ -398,16 +398,22 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         "algorithm": None,
     }
 
+    empty_recipient = False
     if public is not None and (public.path / RECIPIENT).is_file():
         recipient = (public.path / RECIPIENT).read_text().strip()
-        observed["recipient"] = recipient
-        hardware_type = p256.recipient_type(recipient) if producer is not None else None
-        if hardware_type == "tagpq":
-            observed["algorithm"] = "mlkem768p256"
-        elif hardware_type == "tag":
-            observed["algorithm"] = "p256"
+        if recipient:
+            observed["recipient"] = recipient
+            hardware_type = (
+                p256.recipient_type(recipient) if producer is not None else None
+            )
+            if hardware_type == "tagpq":
+                observed["algorithm"] = "mlkem768p256"
+            elif hardware_type == "tag":
+                observed["algorithm"] = "p256"
+            else:
+                observed["algorithm"] = scope.algorithm_of(recipient)
         else:
-            observed["algorithm"] = scope.algorithm_of(recipient)
+            empty_recipient = True
 
     if producer is None and home.vault_is_open:
         secret = generations.current(scope.secret_artifact(home, name))
@@ -421,6 +427,15 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
     exists = observed["recipient"] is not None
 
     findings = []
+
+    if empty_recipient:
+        findings.append(
+            {
+                "level": "problem",
+                "message": f"{RECIPIENT} exists but is empty",
+                "name": "age-recipient-empty",
+            }
+        )
 
     if exists:
         if producer is not None:

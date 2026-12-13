@@ -1,16 +1,28 @@
 """Running `age`, `age-keygen`, `ykman`, and `age-plugin-yubikey`."""
 
+import os
 import shlex
 import subprocess
 
 from .. import _plugin_io
 from .errors import Refused
 
+_ENGLISH_LOCALE = {
+    "LC_ALL": "C.UTF-8",
+    "LANG": "C.UTF-8",
+    "LANGUAGE": "en_US",
+}
+
 
 def run(argv: list[str], stdin: bytes | None = None) -> bytes:
     """Run one built invocation, and hand back what it printed on stdout."""
     try:
-        completed = subprocess.run(argv, input=stdin, capture_output=True)
+        completed = subprocess.run(
+            argv,
+            input=stdin,
+            capture_output=True,
+            env={**os.environ, **_ENGLISH_LOCALE},
+        )
     except OSError as error:
         raise Refused(f"{argv[0]}: {error}") from error
 

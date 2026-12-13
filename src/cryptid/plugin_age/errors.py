@@ -2,6 +2,14 @@ class Refused(Exception):
     """This plugin will not do what was asked, and has changed nothing."""
 
 
+class Unobservable(Refused):
+    """The token or PIV slot state could not be observed (absent token or transport)."""
+
+
+class SlotError(Refused):
+    """The PIV slot is occupied, but its age identity or certificate is unreadable."""
+
+
 class NotReady(Refused):
     """A group member is declared but has never had a single generation -- not a
     configuration error, just a group still mid-buildout (a `DAG`, not a batch: members

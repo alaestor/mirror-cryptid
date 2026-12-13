@@ -4,7 +4,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from .. import _plugin_io, generations, interaction
+from .. import _plugin_io, cards, generations, interaction
 from ..home import Home
 from ..manual import Command, Step
 from . import p256, piv_hybrid, roundtrip, tool
@@ -19,7 +19,7 @@ from .constants import (
     RECIPIENT,
     TAG_RECIPIENT_PREFIX,
 )
-from .errors import Refused
+from .errors import Refused, SlotError, Unobservable
 
 # `age-plugin-yubikey`'s own printed metadata block (`yubikey-metadata`/`yubikey-identity`).
 _RECIPIENT = re.compile(r"^\s*#\s*Recipient:\s*(\S+)\s*$", re.MULTILINE)
@@ -80,15 +80,14 @@ def check_landing_scope(
             f"'{target['name']}' lands on '{attributes['device']}', which declares no "
             "serial to scope this operation to a single physical token"
         )
-    if (
-        not isinstance(serial, str)
-        or not serial.isascii()
-        or not serial.isdigit()
-        or not 0 <= int(serial, 10) < 2**32
-    ):
+    normalized_serial = (
+        cards.decimal_serial(serial) if isinstance(serial, str) else None
+    )
+    if normalized_serial is None or not 0 <= int(normalized_serial, 10) < 2**32:
         raise Refused(
             f"'{target['name']}' declares invalid 32-bit PIV serial {serial!r}"
         )
+    serial = normalized_serial
 
     slot = attributes["config"]["slot"]
     if slot not in VALID_SLOTS:
@@ -150,6 +149,8 @@ def certificates_command(
         "piv",
         "certificates",
         "generate",
+        "-d",
+        "36500",
         "-s",
         subject,
         slot,
@@ -222,7 +223,7 @@ def observe(serial: str, slot: str) -> dict[str, Any] | None:
             f"ykman --device {serial} piv keys info {slot} failed: "
         ) in (f"ERROR: {empty}", f"Error: {empty}"):
             return None
-        raise Refused(
+        raise Unobservable(
             f"cannot establish whether PIV slot {slot} of serial {serial} is empty; "
             "no generation is authorized. Inspect it with ykman piv keys info "
             f"and preserve any existing key. Native detail: {error}"
@@ -231,7 +232,7 @@ def observe(serial: str, slot: str) -> dict[str, Any] | None:
     try:
         printed = tool.age_plugin_yubikey(*_identity_args(serial, slot)).decode()
     except (Refused, UnicodeError) as error:
-        raise Refused(
+        raise SlotError(
             f"PIV slot {slot} of serial {serial} is occupied but its age identity "
             f"cannot be read; refusing replacement. Native detail: {error}"
         ) from error
@@ -242,7 +243,7 @@ def observe(serial: str, slot: str) -> dict[str, Any] | None:
     touch_policy = _TOUCH_POLICY.search(printed)
 
     if identity is None or recipient is None:
-        raise Refused(
+        raise SlotError(
             f"PIV slot {slot} of serial {serial} is occupied but has no recognizable "
             "age identity; refusing replacement"
         )
@@ -250,7 +251,7 @@ def observe(serial: str, slot: str) -> dict[str, Any] | None:
     recipient_value = recipient.group(1)
     identity_type = p256.recipient_type(recipient_value)
     if identity_type is None:
-        raise Refused(
+        raise SlotError(
             f"PIV slot {slot} of serial {serial} reports unrecognized age recipient "
             f"{recipient_value!r}; refusing replacement"
         )
@@ -771,13 +772,19 @@ def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
         ),
     )
 
+    version_note = (
+        " Requires `age-plugin-yubikey >= 0.6.0` and `age >= 1.3.0` for `tagpq` slots."
+        if scoped["identity_type"] == "tagpq"
+        else ""
+    )
+
     use = Step(
         title=f"{name}: use it",
         body=(
             "`age -d -i` takes the printed `AGE-PLUGIN-YUBIKEY-1...` stub directly, the "
             "same as any other identity file; the plugin itself talks to the token for "
             "the private operation and asks for the PIV PIN and touch as this slot's own "
-            "policy requires."
+            f"policy requires.{version_note}"
         ),
         commands=(
             Command(
@@ -817,9 +824,17 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
     current = generations.current(public_box)
     recorded = _record(public_box)
 
+    slot_error: str | None = None
     try:
         observed_identity = observe(scoped["serial"], scoped["slot"])
         observable = True
+    except SlotError as error:
+        observed_identity = None
+        observable = False
+        slot_error = str(error)
+    except Unobservable:
+        observed_identity = None
+        observable = False
     except Refused:
         observed_identity = None
         observable = False
@@ -845,6 +860,22 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                 "name": "age-landing-orphaned",
             }
         )
+
+    if slot_error is not None:
+        findings.append(
+            {
+                "level": "problem",
+                "message": slot_error,
+                "name": "age-slot-unreadable",
+            }
+        )
+        return {
+            "requires": [],
+            "actions": [],
+            "observed": observed,
+            "facts": {"exists": True},
+            "findings": findings,
+        }
 
     if not observable:
         if (

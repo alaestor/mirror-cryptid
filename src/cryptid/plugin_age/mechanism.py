@@ -387,7 +387,11 @@ def _proof(sealed: Path, home: Home, request: dict[str, Any]) -> tuple[bool, str
                     else landing.read_secret(request, scoped["device"], "pin")
                 )
                 plaintext = terminal.decrypt(
-                    str(identity_file), sealed.read_bytes(), pin, scoped["serial"]
+                    str(identity_file),
+                    sealed.read_bytes(),
+                    pin,
+                    scoped["serial"],
+                    on_touch=landing.announce_proof_touch(request, scoped),
                 )
             else:
                 plaintext = tool.run(
@@ -400,6 +404,11 @@ def _proof(sealed: Path, home: Home, request: dict[str, Any]) -> tuple[bool, str
 
         if plaintext == expected:
             return True, "decrypted and compared", name
+        return (
+            False,
+            f"'{name}' decrypted to bytes that differ from '{config['material']}'",
+            "",
+        )
 
     return False, "no candidate recipient's identity decrypted this blob", ""
 

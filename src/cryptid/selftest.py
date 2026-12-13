@@ -350,6 +350,37 @@ def check_age_mlkem768_keygen(_: Path) -> str:
     return "generated an ML-KEM-768 seed-only key and derived its SPKI DER"
 
 
+def check_age_plugin_yubikey(_: Path) -> str:
+    """Confirm `age-plugin-yubikey` is installed and answers `--version`."""
+    version = (
+        run(["age-plugin-yubikey", "--version"]).stdout.decode(errors="replace").strip()
+    )
+    if not version:
+        raise Failed("`age-plugin-yubikey --version` produced empty output")
+    return version
+
+
+def check_age_tag_recipients(_: Path) -> str:
+    """Confirm pinned `age` encrypts to native `age1tag1` and `age1tagpq1` recipients."""
+    from cryptography.hazmat.primitives.asymmetric import ec
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    from .plugin_age import p256, piv_hybrid
+
+    key = ec.generate_private_key(ec.SECP256R1())
+    uncompressed = key.public_key().public_bytes(
+        Encoding.X962, PublicFormat.UncompressedPoint
+    )
+    _, _, ek_pq = piv_hybrid.generate_mlkem768()
+    tag = p256.recipient(p256.compress(uncompressed))
+    tagpq = p256.tagpq_recipient(ek_pq, uncompressed)
+    for label, recipient in (("tag", tag), ("tagpq", tagpq)):
+        ciphertext = run(["age", "-r", recipient], stdin=MESSAGE).stdout
+        if not ciphertext:
+            raise Failed(f"age produced empty ciphertext for {label} recipient")
+    return "age encrypted to synthetic tag and tagpq recipients"
+
+
 def check_age_passphrase_exclusive(work: Path) -> str:
     """age's passphrase mode must stay exclusive of every other recipient.
 
@@ -614,6 +645,8 @@ CHECKS: dict[str, Callable[[Path], str]] = {
     "age.keygen": check_age_keygen,
     "age.keygen-postquantum": check_age_keygen_postquantum,
     "age.mlkem768-keygen": check_age_mlkem768_keygen,
+    "age.plugin-yubikey": check_age_plugin_yubikey,
+    "age.tag-recipients": check_age_tag_recipients,
     "age.encrypt-decrypt": check_age_encrypt_decrypt,
     "age.passphrase-exclusive": check_age_passphrase_exclusive,
     "ssh.keygen": check_ssh_keygen,

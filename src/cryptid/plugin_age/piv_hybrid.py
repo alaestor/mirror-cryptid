@@ -12,7 +12,7 @@ import hashlib
 import secrets
 from datetime import datetime, timezone
 
-from .. import cards
+from .. import _plugin_io, cards
 from . import p256, tool
 from .errors import Refused
 
@@ -358,7 +358,7 @@ def generate_on_card(
     """
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
     from yubikit.core import Tlv
-    from yubikit.core.smartcard import SmartCardConnection
+    from yubikit.core.smartcard import SW, ApduError, SmartCardConnection
     from yubikit.piv import (
         KEY_TYPE,
         OBJECT_ID,
@@ -380,19 +380,31 @@ def generate_on_card(
     slot_enum = SLOT(slot)
     slot_obj_id = slot_data_object_id(slot)
     mutated = False
+    secret_values = [management_key, *([pin] if pin else [])]
 
     try:
         device = cards.connect_yubikey(serial, Refused)
         with device.open_connection(SmartCardConnection) as connection:
             session = PivSession(connection)
+
+            # Pre-flight world-readable slot state before authenticating or spending PIN.
+            try:
+                session.get_slot_metadata(slot_enum)
+            except ApduError as error:
+                if error.sw != SW.REFERENCE_DATA_NOT_FOUND:
+                    raise
+            else:
+                raise Refused(
+                    f"PIV slot {slot:02x} of serial {serial} already holds a key; "
+                    "refusing to overwrite"
+                )
+            existing_slot_data = _read_optional_object(session, slot_obj_id)
+            check_slot_data_writable(existing_slot_data)
+
             session.authenticate(key_bytes)
             if pin_policy != "never":
                 assert pin is not None
                 session.verify_pin(pin)
-
-            # Pre-flight before generating any key on hardware.
-            existing_slot_data = _read_optional_object(session, slot_obj_id)
-            check_slot_data_writable(existing_slot_data)
 
             sealing_key: bytes | None = None
             if pin_policy != "never":
@@ -442,19 +454,21 @@ def generate_on_card(
             )
             session.put_object(OBJECT_ID.from_slot(slot_enum), cert_tlv)
     except Refused as error:
+        redacted = _plugin_io.redact_secrets(str(error), secret_values)
         if mutated:
             raise Refused(
-                f"{error}. The slot's key was already generated on the device -- "
+                f"{redacted}. The slot's key was already generated on the device -- "
                 "this cannot be undone by cryptid, only by re-provisioning the slot"
             ) from error
-        raise
+        raise Refused(redacted) from error
     except cards.piv_errors() as error:
+        redacted = _plugin_io.redact_secrets(str(error), secret_values)
         if mutated:
             raise Refused(
-                f"PIV tagpq generation failed after generating the slot key: {error}. "
+                f"PIV tagpq generation failed after generating the slot key: {redacted}. "
                 "The slot's key was already generated on the device -- this cannot be "
                 "undone by cryptid, only by re-provisioning the slot"
             ) from error
-        raise Refused(f"PIV tagpq generation failed: {error}") from error
+        raise Refused(f"PIV tagpq generation failed: {redacted}") from error
 
     return uncompressed, ek_pq
