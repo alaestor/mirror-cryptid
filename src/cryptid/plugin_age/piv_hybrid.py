@@ -12,7 +12,7 @@ import hashlib
 import secrets
 from datetime import datetime, timezone
 
-from ..cards import decimal_serial
+from .. import cards
 from . import p256, tool
 from .errors import Refused
 
@@ -357,23 +357,6 @@ def encode_slot_data(
     return bytes(out)
 
 
-def _connect_device(serial: str):
-    from ykman.device import list_all_devices
-    from yubikit.core.smartcard import SmartCardConnection
-
-    wanted = decimal_serial(serial)
-    matches = [
-        device
-        for device, info in list_all_devices((SmartCardConnection,))
-        if decimal_serial(info.serial) == wanted
-    ]
-    if len(matches) != 1:
-        raise Refused(
-            f"expected one connected YubiKey with serial {serial}; found {len(matches)}"
-        )
-    return matches[0]
-
-
 def _read_optional_object(session, object_id: int) -> bytes | None:
     from yubikit.core.smartcard import SW, ApduError
 
@@ -403,8 +386,8 @@ def generate_on_card(
     Returns `(uncompressed_p256_point, ek_pq)`.
     """
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
-    from yubikit.core import CommandError, InvalidPinError, NotSupportedError, Tlv
-    from yubikit.core.smartcard import ApduError, SmartCardConnection
+    from yubikit.core import Tlv
+    from yubikit.core.smartcard import SmartCardConnection
     from yubikit.piv import (
         KEY_TYPE,
         OBJECT_ID,
@@ -417,10 +400,7 @@ def generate_on_card(
         PivSession,
     )
 
-    try:
-        key_bytes = bytes.fromhex(management_key)
-    except ValueError as error:
-        raise Refused(f"invalid PIV management key hex: {error}") from error
+    key_bytes = cards.decode_piv_management_key(management_key, Refused)
 
     # Generate ML-KEM-768 before touching the smartcard.
     priv_der, mlkem_spki_der, ek_pq = generate_mlkem768()
@@ -428,7 +408,7 @@ def generate_on_card(
     slot_obj_id = slot_data_object_id(slot)
 
     try:
-        device = _connect_device(serial)
+        device = cards.connect_yubikey(serial, Refused)
         with device.open_connection(SmartCardConnection) as connection:
             session = PivSession(connection)
             session.authenticate(key_bytes)
@@ -488,15 +468,7 @@ def generate_on_card(
             session.put_object(OBJECT_ID.from_slot(slot_enum), cert_tlv)
     except Refused:
         raise
-    except (
-        ApduError,
-        CommandError,
-        InvalidPinError,
-        NotSupportedError,
-        OSError,
-        ValueError,
-        RuntimeError,
-    ) as error:
+    except cards.piv_errors() as error:
         raise Refused(f"PIV tagpq generation failed: {error}") from error
 
     return uncompressed, ek_pq

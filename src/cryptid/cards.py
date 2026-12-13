@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Callable
+from typing import Any
 
 
 def decimal_serial(value: str | int | None) -> str | None:
@@ -12,6 +13,52 @@ def decimal_serial(value: str | int | None) -> str | None:
     if not serial.isascii() or not serial.isdecimal():
         return None
     return serial.lstrip("0") or "0"
+
+
+def decode_piv_management_key(
+    management_key: str, refused: type[Exception]
+) -> bytes:
+    """Decode a hex-encoded PIV management key, translating format errors."""
+    try:
+        return bytes.fromhex(management_key)
+    except ValueError as error:
+        raise refused(f"invalid PIV management key hex: {error}") from error
+
+
+def connect_yubikey(serial: str, refused: type[Exception]) -> Any:
+    """Locate the single connected YubiKey carrying `serial` over CCID."""
+    from ykman.device import list_all_devices
+    from yubikit.core.smartcard import SmartCardConnection
+
+    wanted = decimal_serial(serial)
+    matches = [
+        device
+        for device, info in list_all_devices((SmartCardConnection,))
+        if decimal_serial(info.serial) == wanted
+    ]
+    if len(matches) != 1:
+        raise refused(
+            f"expected one connected YubiKey with serial {serial}; found {len(matches)}"
+        )
+    return matches[0]
+
+
+def piv_errors() -> tuple[type[Exception], ...]:
+    """Exception classes raised by `ykman`/`yubikit`/`pyscard` PIV operations."""
+    from smartcard.Exceptions import SmartcardException
+    from yubikit.core import CommandError, InvalidPinError, NotSupportedError
+    from yubikit.core.smartcard import ApduError
+
+    return (
+        ApduError,
+        CommandError,
+        InvalidPinError,
+        NotSupportedError,
+        SmartcardException,
+        OSError,
+        ValueError,
+        RuntimeError,
+    )
 
 
 class CardLookupError(Exception):

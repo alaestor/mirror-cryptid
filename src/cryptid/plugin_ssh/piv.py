@@ -6,7 +6,7 @@ import secrets
 from pathlib import Path
 from typing import Any
 
-from .. import _plugin_io, artifact, generations, interaction
+from .. import _plugin_io, artifact, cards, generations, interaction
 from ..cards import decimal_serial
 from ..home import Home
 from ..manual import Step, generation_listing
@@ -154,36 +154,16 @@ def _proof_requirements(scoped: dict[str, str]) -> list[Any]:
     return needs
 
 
-def _connect_device(serial: str):
-    from ykman.device import list_all_devices
-    from yubikit.core.smartcard import SmartCardConnection
-
-    matches = [
-        device
-        for device, info in list_all_devices((SmartCardConnection,))
-        if decimal_serial(info.serial) == serial
-    ]
-    if len(matches) != 1:
-        raise Refused(
-            f"expected one connected YubiKey with serial {serial}; found {len(matches)}"
-        )
-    return matches[0]
-
-
 def _import_key(
     scoped: dict[str, str], management_key: str, private_path: Path
 ) -> None:
     """Import an OpenSSH ECDSA P-256 private key directly via `yubikit.piv.PivSession`."""
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.hazmat.primitives.serialization import load_ssh_private_key
-    from yubikit.core import CommandError, InvalidPinError, NotSupportedError
-    from yubikit.core.smartcard import ApduError, SmartCardConnection
+    from yubikit.core.smartcard import SmartCardConnection
     from yubikit.piv import PIN_POLICY, PivSession, SLOT, TOUCH_POLICY
 
-    try:
-        key_bytes = bytes.fromhex(management_key)
-    except ValueError as error:
-        raise Refused(f"invalid PIV management key hex: {error}") from error
+    key_bytes = cards.decode_piv_management_key(management_key, Refused)
 
     try:
         private_key = load_ssh_private_key(private_path.read_bytes(), password=None)
@@ -199,7 +179,7 @@ def _import_key(
         raise Refused("PIV import requires an ECDSA P-256 private key")
 
     try:
-        device = _connect_device(scoped["serial"])
+        device = cards.connect_yubikey(scoped["serial"], Refused)
         with device.open_connection(SmartCardConnection) as connection:
             session = PivSession(connection)
             session.authenticate(key_bytes)
@@ -211,15 +191,7 @@ def _import_key(
             )
     except Refused:
         raise
-    except (
-        ApduError,
-        CommandError,
-        InvalidPinError,
-        NotSupportedError,
-        OSError,
-        ValueError,
-        RuntimeError,
-    ) as error:
+    except cards.piv_errors() as error:
         raise Refused(f"PIV key import failed: {error}") from error
 
 
@@ -235,8 +207,7 @@ def _challenge(
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric import ec
     from cryptography.hazmat.primitives.serialization import load_ssh_public_key
-    from yubikit.core import CommandError, InvalidPinError, NotSupportedError
-    from yubikit.core.smartcard import ApduError, SmartCardConnection
+    from yubikit.core.smartcard import SmartCardConnection
     from yubikit.piv import KEY_TYPE, PivSession, SLOT
 
     try:
@@ -250,7 +221,7 @@ def _challenge(
         return False, "the recorded public key is not ECDSA P-256"
 
     try:
-        device = _connect_device(scoped["serial"])
+        device = cards.connect_yubikey(scoped["serial"], Refused)
         with device.open_connection(SmartCardConnection) as connection:
             session = PivSession(connection)
             if scoped["pin_policy"] != "never":
@@ -282,15 +253,7 @@ def _challenge(
         return False, "the PIV slot signed with a different key"
     except Refused as error:
         return False, str(error)
-    except (
-        ApduError,
-        CommandError,
-        InvalidPinError,
-        NotSupportedError,
-        OSError,
-        ValueError,
-        RuntimeError,
-    ) as error:
+    except cards.piv_errors() as error:
         return False, f"PIV signature check failed: {error}"
 
     return (

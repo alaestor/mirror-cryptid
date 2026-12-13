@@ -2468,6 +2468,34 @@ class PostQuantum(Plugin):
             piv.check(target, schema)
         self.assertIn("ecdsa-p256", str(raised.exception))
 
+    def test_piv_challenge_catches_smartcard_exception(self):
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from cryptography.hazmat.primitives.serialization import (
+            Encoding,
+            PublicFormat,
+        )
+        from smartcard.Exceptions import CardConnectionException
+
+        key = ec.generate_private_key(ec.SECP256R1())
+        pub_line = (
+            key.public_key()
+            .public_bytes(Encoding.OpenSSH, PublicFormat.OpenSSH)
+            .decode()
+        )
+        scoped = {
+            "serial": "33205814",
+            "slot": "9c",
+            "pin_policy": "never",
+            "touch_policy": "never",
+        }
+        with patch(
+            "cryptid.cards.connect_yubikey",
+            side_effect=CardConnectionException("card removed"),
+        ):
+            ok, reason = piv._challenge(scoped, None, pub_line)
+        self.assertFalse(ok)
+        self.assertIn("card removed", reason)
+
 
 if __name__ == "__main__":
     unittest.main()

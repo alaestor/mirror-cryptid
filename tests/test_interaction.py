@@ -466,7 +466,7 @@ class PluginTouchOrdering(unittest.TestCase):
             fake_pub.__class__ = ec.EllipticCurvePublicKey
             fake_pub.curve.name = "secp256r1"
             with (
-                patch.object(ssh_piv, "_connect_device", return_value=fake_device),
+                patch("cryptid.cards.connect_yubikey", return_value=fake_device),
                 patch(
                     "cryptography.hazmat.primitives.serialization.load_ssh_public_key",
                     return_value=fake_pub,
