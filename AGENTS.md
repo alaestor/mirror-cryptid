@@ -12,11 +12,9 @@ Note that nix flakes can't see untracked files: you're expected to stage new fil
 
 ## Valid Scopes
 
-One vocabulary, two spellings. A scope names an area of the codebase; the list below is
-the whole vocabulary.
+A scope names an area of the codebase; the list below is the whole vocabulary.
 
 - `nix` -- the flake, dev shell, and checks
-- `plan` -- segment and task notes
 - `agents` -- changes to agent-facing documentation
 - `design` -- grilling/finalizing `docs/brainstorming/`, `docs/adr/`, `CONTEXT.md`
 - `core` -- the dispatcher, target resolution, `plan`/`apply`/`verify`/`explain`
@@ -26,24 +24,6 @@ the whole vocabulary.
 - `pgp`, `age`, `ssh`, `yubikey` -- one per shipped plugin
 - list to be expanded as needed; submit suggestions for user approval before adding to this list.
 
-### In frontmatter
-
-`#scope/*` tags may nest into a path, for Obsidian's benefit. The hierarchy exists so tags
-are traversable by a human and carries no meaning beyond grouping:
-
-```text
-scope/core/schema
-scope/plugin/pgp
-scope/nix/check/format
-```
-
-Intermediate segments (`plugin/`, `check/`) need not be scopes themselves.
-
-### In commit messages
-
-Conventional-commit scopes are flat: `feat(schema):`, never `feat(core/schema):`. Given a
-frontmatter tag, the commit scope is the **deepest segment that appears in the vocabulary
-above** -- `scope/core/schema` commits as `schema`, `scope/plugin/pgp` as `pgp`, and
-`scope/nix/check/format` as `nix`.
+Conventional-commit scopes are flat: `feat(schema):`, never `feat(core/schema):`.
 
 `docs` and `build` aren't scopes, but conventional commits (`docs:` and `build:` with optional scopes). Documentation changes take the scope of what they document, or are conventional-commit `docs:` with no scope.

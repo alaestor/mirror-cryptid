@@ -1,4 +1,0 @@
-todo
-doing
-done
-dropped

@@ -15,9 +15,3 @@ npm-debug.log*
 !.cz.toml
 !.prettierrc
 !.prettierignore
-!.obsidian/
-!.obsidianignore
-.obsidian/workspace.json
-.obsidian/graph.json
-.obsidian/app.json
-.obsidian/plugins/ignore/data.json
