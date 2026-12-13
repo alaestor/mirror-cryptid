@@ -12,11 +12,15 @@ def home_of(request: dict) -> Home:
     return Home(Path(request["home"]["root"]))
 
 
+def _vault_open(request: dict) -> bool:
+    return request.get("home", {}).get("private") is not None
+
+
 def destination(request: dict, side: str, name: str | None = None) -> Path:
     target = request["target"]
     home = home_of(request)
     box = home.prospective(side, target["type"], name or target["name"])
-    if side == "secret" and not home.vault_is_open:
+    if side == "secret" and not _vault_open(request):
         return box / "NEXT_GENERATION"
     # A recipe never writes to an existing generation. mkdir below refuses collisions.
     return box / f"{generations.now()}@{generations.next_number(box)}"
@@ -30,7 +34,7 @@ def input_path(request: dict, name: str, filename: str) -> Path:
     owner = artifact.box_name(resolved, schema, side)
     box = home.prospective(side, resolved.type, owner)
     current = (
-        generations.current(box) if side != "secret" or home.vault_is_open else None
+        generations.current(box) if side != "secret" or _vault_open(request) else None
     )
     payload = attrs.get("payload") or attrs.get("output") or filename
     return (current.path if current else box / "GENERATION") / payload
@@ -58,9 +62,10 @@ def prepare(*directories: Path) -> Step:
         "operation records, or automatic proof gates. Keep all secret scratch in the vault.",
         (
             Command(("umask", "077")),
-            Command(("mkdir", "-p", *parents)),
+            Command(("mkdir", "-p", "--", *parents)),
             Command(
-                ("mkdir", "-m", "700", *(str(p) for p in directories)), mkdir_summary
+                ("mkdir", "-m", "700", "--", *(str(p) for p in directories)),
+                mkdir_summary,
             ),
         ),
     )

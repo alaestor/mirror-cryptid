@@ -13,7 +13,13 @@ from . import plugins, roles
 from .home import Home, Refused as HomeRefused
 from .manifest import Manifest, Target
 from .plugins import Answer, Requirement
-from .vault import PASSPHRASE_ENV, Vault, VaultError, with_vault_passphrase
+from .vault import (
+    PASSPHRASE_ENV,
+    Vault,
+    VaultError,
+    record_lineage,
+    with_vault_passphrase,
+)
 
 # Requirement kinds core knows how to satisfy; any unknown kind causes an early refusal.
 UNLOCKED = "vault-unlocked"
@@ -117,7 +123,7 @@ class Session:
     home: Home
     vault: Vault
     manifest: Manifest
-    prompt: Callable[[str], str] = getpass.getpass
+    prompt: Callable[[str], str] = field(default_factory=lambda: getpass.getpass)
     interactive: bool = True
     allow_producers: bool = True
     secrets: dict[str, bytes] = field(default_factory=dict)
@@ -294,12 +300,17 @@ class Session:
                 )
                 if serial:
                     text += f" [serial {serial}]"
-            value = self.prompt(f"{label} {text}{hint}: ")
-            if requirement.kind == NEW_PIN:
-                if self.prompt(f"confirm replacement {text}: ") != value:
-                    raise Refused(
-                        f"{requirement.describe()}: confirmation did not match"
-                    )
+            try:
+                value = self.prompt(f"{label} {text}{hint}: ")
+                if requirement.kind == NEW_PIN:
+                    if self.prompt(f"confirm replacement {text}: ") != value:
+                        raise Refused(
+                            f"{requirement.describe()}: confirmation did not match"
+                        )
+            except EOFError as error:
+                raise Refused(
+                    f"{requirement.describe()}: no PIN was provided"
+                ) from error
             self.hold(requirement, value)
 
     def constraint(self, requirement: Requirement) -> dict[str, Any]:
@@ -387,6 +398,11 @@ class Session:
                 f"{requirement.describe()}: expected {constraint['description']}"
             )
 
+        if roles.UNSAFE.search(value):
+            raise Refused(
+                f"{requirement.describe()} contains a control character or line separator"
+            )
+
         self.secrets[requirement.name] = value.encode()
 
     def for_target(self, requirements: Iterable[Requirement]) -> dict[str, bytes]:
@@ -440,6 +456,8 @@ class Session:
             with_vault_passphrase(
                 self.vault.open, self.ask, f"passphrase for {self.vault.filename}: "
             )
+            if self.home.vault_is_open:
+                record_lineage(self.home, self.vault)
         except VaultError as error:
             raise Refused(str(error)) from error
 

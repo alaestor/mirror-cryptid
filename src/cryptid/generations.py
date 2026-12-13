@@ -72,8 +72,14 @@ class Metadata:
             key = key.strip()
             if key not in ("created", "deployed", "operation"):
                 raise Refused(f"metadata carries an unknown field '{key}'")
+            if key in fields:
+                raise Refused(f"metadata duplicates field '{key}'")
 
-            fields[key] = value.strip()
+            stripped = value.strip()
+            if not stripped:
+                raise Refused(f"metadata field '{key}' is empty")
+
+            fields[key] = stripped
 
         if "created" not in fields:
             raise Refused("metadata records no creation timestamp")

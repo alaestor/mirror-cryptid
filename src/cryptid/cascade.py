@@ -11,6 +11,11 @@ def _producer(name: str, manifest: Manifest) -> set[str]:
         "outputs", {}
     ):
         return {name}
+    base, dot, side = name.rpartition(".")
+    if dot:
+        landing_entry = manifest.data.get("landings", {}).get(base)
+        if landing_entry and side in landing_entry.get("artifacts", {}):
+            return {base}
     credential = (
         name
         if name in manifest.data.get("credentials", {})

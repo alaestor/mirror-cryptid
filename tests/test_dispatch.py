@@ -10,6 +10,7 @@ import io
 import json
 import os
 import tempfile
+import types
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
@@ -2052,6 +2053,67 @@ class TerminalOutput(Plugged):
         self.assertEqual(stderr.getvalue(), "\n")
         self.assertEqual(len(prompts), 1)
         self.assertIn("current pin for yubikey-primary.piv.pin", prompts[0])
+
+    def test_announce_resolves_device_serial_from_manifest(self):
+        target = Target(
+            "yubikey-primary.openpgp",
+            "deviceSecrets",
+            "yubikey",
+            {"device": "yubikey-primary", "applet": "openpgp"},
+        )
+        manifest = Manifest(
+            {
+                **MANIFEST_WITH_DEVICE,
+                "devices": {"yubikey-primary": {"serial": "12345678"}},
+            }
+        )
+        output = io.StringIO()
+        with redirect_stderr(output):
+            cli.announce("apply", target, self.home, manifest)
+        self.assertIn("serial 12345678", output.getvalue())
+
+    def test_empty_cryptid_home_and_keyboard_interrupt_are_handled_cleanly(self):
+        stderr = io.StringIO()
+        with (
+            patch.dict(os.environ, {"CRYPTID_HOME": ""}),
+            redirect_stderr(stderr),
+        ):
+            code = cli.main(["selftest"])
+        self.assertEqual(code, 1)
+        self.assertIn("$CRYPTID_HOME is set but empty", stderr.getvalue())
+
+        stderr = io.StringIO()
+        with (
+            patch.object(cli.selftest, "main", side_effect=KeyboardInterrupt),
+            redirect_stderr(stderr),
+        ):
+            code = cli.main(["--home", str(self.home.root), "selftest"])
+        self.assertEqual(code, 130)
+        self.assertIn("interrupted", stderr.getvalue())
+
+    def test_connect_yubikey_rejects_invalid_serial_even_if_device_hides_serial(self):
+        from cryptid import cards
+
+        fake_info = types.SimpleNamespace(serial=None)
+        with patch(
+            "ykman.device.list_all_devices", return_value=[(object(), fake_info)]
+        ):
+            with self.assertRaisesRegex(RuntimeError, "invalid YubiKey serial"):
+                cards.connect_yubikey("", RuntimeError)
+
+    def test_openpgp_ident_skips_unreadable_unrelated_card(self):
+        from cryptid import cards
+
+        def fake_oct(*args):
+            if "list" in args:
+                return json.dumps({"idents": ["BAD:1", "GOOD:2"]})
+            if "BAD:1" in args:
+                raise RuntimeError("busy")
+            return json.dumps(
+                {"application_id": "D276 000124 01 0304 0006 12345678 0000"}
+            )
+
+        self.assertEqual(cards.openpgp_ident(fake_oct, "12345678"), "GOOD:2")
 
 
 if __name__ == "__main__":

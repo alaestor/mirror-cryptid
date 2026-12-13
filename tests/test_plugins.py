@@ -137,7 +137,7 @@ class Invocation(Plugged):
         self.answers()
         with (
             tempfile.TemporaryFile(mode="w+") as output,
-            patch("sys.stdout", output),
+            patch("sys.stderr", output),
             patch.dict(os.environ, {"FAKE_PROGRESS": "1"}),
         ):
             answer = plugins.call("apply", target(), SCHEMA, self.home)

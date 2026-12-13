@@ -231,6 +231,26 @@ def no_secret_outside_the_vault(
     ]
 
 
+def _current_generation(
+    target: Target,
+    home: Home,
+    sides: tuple[str, ...],
+    schema: dict | None = None,
+) -> generations.Generation | None:
+    for artifact_class in sides:
+        try:
+            artifact = home.artifact(
+                artifact_class, target.type, box_name(target, schema, artifact_class)
+            )
+        except (Refused, ValueError):
+            continue
+
+        found = generations.current(artifact)
+        if found is not None:
+            return found
+    return None
+
+
 def stale_landing(
     target: Target, facts: dict, home: Home, schema: dict | None = None
 ) -> list[Finding]:
@@ -242,19 +262,7 @@ def stale_landing(
     if not observed:
         return []
 
-    current = None
-    for artifact_class in ("public", "secret"):
-        try:
-            artifact = home.artifact(
-                artifact_class, target.type, box_name(target, schema, artifact_class)
-            )
-        except (Refused, ValueError):
-            continue
-
-        found = generations.current(artifact)
-        if found is not None:
-            current = found
-            break
+    current = _current_generation(target, home, ("public", "secret"), schema)
 
     if current is None or current.name == observed:
         return []
@@ -292,7 +300,13 @@ def parse_cadence(value: str) -> timedelta | None:
             f"(expected e.g. '13mo', '3mo', '1y', or 'never')"
         )
 
-    return timedelta(days=int(match["count"]) * CADENCE_UNITS[match["unit"]])
+    count = int(match["count"])
+    if count < 1:
+        raise Refused(f"rotationCadence '{value}' must be positive")
+    try:
+        return timedelta(days=count * CADENCE_UNITS[match["unit"]])
+    except OverflowError as error:
+        raise Refused(f"rotationCadence '{value}' is out of range") from error
 
 
 def rotation_overdue(
@@ -306,24 +320,12 @@ def rotation_overdue(
     if cadence is None:
         return []
 
-    current = None
     sides = (
         (target.attributes["class"],)
         if target.kind == "artifacts"
         else ("secret", "public")
     )
-    for artifact_class in sides:
-        try:
-            artifact = home.artifact(
-                artifact_class, target.type, box_name(target, schema, artifact_class)
-            )
-        except (Refused, ValueError):
-            continue
-
-        found = generations.current(artifact)
-        if found is not None:
-            current = found
-            break
+    current = _current_generation(target, home, sides, schema)
 
     if current is None:
         return []

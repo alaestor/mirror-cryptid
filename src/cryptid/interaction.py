@@ -83,9 +83,14 @@ def fido(
     member: str | None = None,
 ) -> None:
     """Announce a FIDO2 hardware operation immediately before calling ssh-keygen."""
-    resolved_serial = serial or request.get("target", {}).get("attributes", {}).get(
-        "serial"
+    attributes = request.get("target", {}).get("attributes", {})
+    device = attributes.get("device")
+    declared_serial = (
+        request.get("schema", {}).get("devices", {}).get(device, {}).get("serial")
+        if device
+        else None
     )
+    resolved_serial = serial or attributes.get("serial") or declared_serial
     pin_domain = (
         "FIDO2 PIN (at terminal, not PIV; wrong PIN spends retries)"
         if verify_required

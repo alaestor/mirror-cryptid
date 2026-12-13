@@ -11,7 +11,7 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from cryptid import age, cli, plugins, proof, vault
 from cryptid.home import Home
@@ -73,6 +73,52 @@ class VaultLifecycle(unittest.TestCase):
             backend.open("disposable passphrase")
             vault.reconcile_open(home, backend, False)
             vault.validate_lineage(home, backend)
+
+    def test_proof_records_lineage_immediately_when_unlocking_even_if_pin_prompt_aborts(
+        self,
+    ):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.create()
+            backend = age.AgeTarball(home)
+            backend.init("disposable passphrase")
+            target = MANIFEST.resolve("alice/one")
+            answer = plugins.Answer(
+                target,
+                (
+                    plugins.Requirement("vault-unlocked"),
+                    plugins.Requirement("pin", "yk.piv.pin"),
+                ),
+                (),
+            )
+            with (
+                patch.dict(os.environ, {vault.PASSPHRASE_ENV: "disposable passphrase"}),
+                patch.object(cli.Manifest, "read", return_value=MANIFEST),
+                patch.object(cli, "open_vault", return_value=backend),
+                patch.object(cli.plugins, "ask", return_value=answer),
+                patch.object(cli.plugins, "precheck"),
+                patch("sys.stdin.isatty", return_value=True),
+                patch("getpass.getpass", side_effect=EOFError),
+            ):
+                with self.assertRaises(cli.session.Refused):
+                    cli.run_proof(home, [target.name])
+            self.assertTrue(home.vault_is_open)
+            vault.validate_lineage(home, backend)
+
+    def test_proof_refuses_stray_private_directory_before_opening_vault(self):
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.create()
+            home.private.mkdir(mode=0o700)
+            backend = MagicMock()
+            backend.status.return_value = vault.Status("luks", False, Path("/tmp/v"))
+            with (
+                patch.object(cli.Manifest, "read", return_value=MANIFEST),
+                patch.object(cli, "open_vault", return_value=backend),
+            ):
+                with self.assertRaisesRegex(vault.VaultError, "without an open vault"):
+                    cli.run_proof(home, ["alice/one"])
+            backend.open.assert_not_called()
 
 
 class Walk(unittest.TestCase):

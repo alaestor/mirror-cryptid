@@ -29,10 +29,14 @@ def connect_yubikey(serial: str, refused: type[Exception]) -> Any:
     from yubikit.core.smartcard import SmartCardConnection
 
     wanted = decimal_serial(serial)
+    if wanted is None:
+        raise refused(f"invalid YubiKey serial '{serial}'")
+    try:
+        devices = list_all_devices((SmartCardConnection,))
+    except piv_errors() as error:
+        raise refused(f"failed to list connected YubiKeys: {error}") from error
     matches = [
-        device
-        for device, info in list_all_devices((SmartCardConnection,))
-        if decimal_serial(info.serial) == wanted
+        device for device, info in devices if decimal_serial(info.serial) == wanted
     ]
     if len(matches) != 1:
         raise refused(
@@ -84,21 +88,26 @@ def openpgp_ident(oct: Callable[..., str], serial: str) -> str:
     if not isinstance(listing, dict) or not isinstance(listing.get("idents", []), list):
         raise CardLookupError("unreadable oct card listing: expected JSON object")
     matches = []
+    unreadable: list[str] = []
     for ident in listing.get("idents", []):
         if not isinstance(ident, str):
             continue
         try:
             info = json.loads(oct("--output-format", "json", "info", "--card", ident))
-        except (json.JSONDecodeError, TypeError) as error:
-            raise CardLookupError(
-                f"unreadable oct info for card '{ident}': {error}"
-            ) from error
+        except Exception as error:
+            unreadable.append(f"{ident}: {error}")
+            continue
         if not isinstance(info, dict):
             continue
         groups = str(info.get("application_id", "")).split()
         if len(groups) >= 2 and decimal_serial(groups[-2]) == wanted:
             matches.append(ident)
     if not matches:
+        if unreadable:
+            raise CardLookupError(
+                f"no readable oct card matched serial '{serial}' "
+                f"(unreadable: {'; '.join(unreadable)})"
+            )
         raise CardNotFoundError(f"no oct card found with serial '{serial}'")
     if len(matches) != 1:
         raise MultipleCardsError(f"multiple oct cards report serial '{serial}'")

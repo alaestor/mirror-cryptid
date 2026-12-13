@@ -1,4 +1,4 @@
-"""Scheduling a resolved target list by (device, applet), so a multi-target invocation."""
+"""Scheduling a resolved target list by (device, applet) for multi-target invocations."""
 
 from .cards import decimal_serial
 from .home import Home

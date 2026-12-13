@@ -363,19 +363,22 @@ def check_age_passphrase_exclusive(work: Path) -> str:
     recipient = run(["age-keygen", "-y", str(identity)]).stdout.decode().strip()
 
     # Empty stdin instead of the terminal: a regression here must fail rather than hang at a prompt.
-    combined = subprocess.run(
-        [
-            "age",
-            "--passphrase",
-            "-r",
-            recipient,
-            "-o",
-            str(work / "age-out"),
-            str(message),
-        ],
-        input=b"",
-        capture_output=True,
-    )
+    try:
+        combined = subprocess.run(
+            [
+                "age",
+                "--passphrase",
+                "-r",
+                recipient,
+                "-o",
+                str(work / "age-out"),
+                str(message),
+            ],
+            input=b"",
+            capture_output=True,
+        )
+    except OSError as error:
+        raise Failed(f"age: {error}") from error
     stderr = combined.stderr.decode(errors="replace").strip()
 
     if combined.returncode == 0:
@@ -456,25 +459,28 @@ def _ssh_sign_verify(private: Path, line: str, *, namespace: str, label: str) ->
     ).stdout
     allowed = f"{namespace} {' '.join(line.split()[:2])}\n".encode()
 
-    with fd_paths.paths(allowed, signature) as (paths, fds):
-        verified = subprocess.run(
-            [
-                "ssh-keygen",
-                "-Y",
-                "verify",
-                "-f",
-                paths[0],
-                "-I",
-                namespace,
-                "-n",
-                namespace,
-                "-s",
-                paths[1],
-            ],
-            input=MESSAGE,
-            capture_output=True,
-            pass_fds=fds,
-        )
+    try:
+        with fd_paths.paths(allowed, signature) as (paths, fds):
+            verified = subprocess.run(
+                [
+                    "ssh-keygen",
+                    "-Y",
+                    "verify",
+                    "-f",
+                    paths[0],
+                    "-I",
+                    namespace,
+                    "-n",
+                    namespace,
+                    "-s",
+                    paths[1],
+                ],
+                input=MESSAGE,
+                capture_output=True,
+                pass_fds=fds,
+            )
+    except OSError as error:
+        raise Failed(f"`ssh-keygen -Y verify` ({label}): {error}") from error
 
     if verified.returncode != 0:
         raise Failed(

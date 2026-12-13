@@ -17,17 +17,38 @@ def by(target: Target, manifest: Manifest, home: Home) -> tuple[str, ...]:
     if scope is None:
         return ()
 
+    physical = scope[:2]
     endangered = []
 
     for name, entry in sorted(
         manifest.data.get("landings", {}).items(),
         key=lambda pair: pair[1]["credential"],
     ):
-        if ordering.physical_key(manifest.resolve(name), manifest, home) != scope:
+        landing_target = manifest.resolve(name)
+        landing_scope = ordering.physical_key(landing_target, manifest, home)
+        if landing_scope == scope:
+            unknown_applet = False
+        elif (
+            landing_scope is None
+            and (device := entry.get("device"))
+            and ordering.physical_device(device, manifest) == physical
+        ):
+            unknown_applet = True
+        else:
             continue
 
         slot = entry.get("config", {}).get("slot")
-        name = entry["credential"]
-        endangered.append(f"{name} (slot {slot})" if slot else name)
+        credential = entry["credential"]
+        details = [
+            part
+            for part in (
+                f"slot {slot}" if slot else "",
+                "applet unknown" if unknown_applet else "",
+            )
+            if part
+        ]
+        endangered.append(
+            f"{credential} ({', '.join(details)})" if details else credential
+        )
 
     return tuple(endangered)

@@ -276,6 +276,22 @@ def _check_one(
         if before is not None and _snapshot(home) != before:
             raise Nonconformant("read-only verb changed the synthetic app home")
         checker(answered, ceiling, home.vault_is_open)
+        if (
+            verb == "probe"
+            and not home.vault_is_open
+            and (
+                target.kind == "deviceSecrets"
+                or (
+                    target.kind == "artifacts"
+                    and target.attributes.get("class") == "secret"
+                )
+            )
+            and answered.get("facts", {}).get("exists") is not None
+        ):
+            raise Nonconformant(
+                "probe answered a definite 'exists' for a vault-only target with the "
+                "vault shut; 'null' was expected"
+            )
         if expect_no_actions and answered.get("actions"):
             raise Nonconformant("plan still announces actions after a successful apply")
     except Nonconformant as error:

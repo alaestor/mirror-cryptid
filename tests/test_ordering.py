@@ -183,3 +183,20 @@ class ByApplet(Plugged):
         )
         self.assertEqual(endangered.by(reset, declaration, self.home), ("key",))
         self.assertEqual(endangered.by(unrelated, declaration, self.home), ())
+
+    def test_endangerment_includes_landings_with_unknown_applet_on_same_device(self):
+        self.answers()
+        reset = self.deviceSecret("token.piv", "token", "piv")
+        landing = self.landing("key/token", "key", "token")
+        declaration = manifest.Manifest(
+            {
+                "devices": {"token": {"serial": "12345678"}},
+                "landings": {
+                    landing.name: {**landing.attributes, "type": landing.type}
+                },
+            }
+        )
+        self.assertEqual(
+            endangered.by(reset, declaration, self.home),
+            ("key (applet unknown)",),
+        )

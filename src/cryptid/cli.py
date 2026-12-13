@@ -51,7 +51,10 @@ REGENERATES = ("init", "open", "rekey")
 
 def default_home() -> Path:
     if "CRYPTID_HOME" in os.environ:
-        return Path(os.environ["CRYPTID_HOME"])
+        configured = os.environ["CRYPTID_HOME"]
+        if not configured:
+            raise Refused("$CRYPTID_HOME is set but empty")
+        return Path(configured)
 
     state = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
 
@@ -98,8 +101,9 @@ def parser() -> argparse.ArgumentParser:
         )
 
         # Whole-schema observation or functional proof is meaningful without an
-        # no destructive interpretation. `plan` and `apply` keep demanding names: for
-        # `apply` that is the safety property, and `plan` is its rehearsal.
+        # explicit target list because it has no destructive interpretation. `plan` and
+        # `apply` keep demanding names: for `apply` that is the safety property, and
+        # `plan` is its rehearsal.
         command.add_argument(
             "targets",
             nargs="*" if name in WHOLE_SCHEMA else "+",
@@ -248,6 +252,7 @@ def run_vault(home: Home, verb: str, assume_yes: bool = False) -> int:
                 vault.validate_lineage(home, container)
             print(status.describe())
         case "init":
+            container.check_init()
             container.init(
                 vault.vault_passphrase(
                     getpass.getpass, "new vault passphrase: ", confirm=True
@@ -255,6 +260,7 @@ def run_vault(home: Home, verb: str, assume_yes: bool = False) -> int:
             )
             print(f"initialized {container.container}")
         case "open":
+            container.check_open()
             vault.with_vault_passphrase(
                 container.open,
                 getpass.getpass,
@@ -286,14 +292,20 @@ def run_vault(home: Home, verb: str, assume_yes: bool = False) -> int:
                 )
             print(after.describe())
         case "rekey":
+            container.check_rekey()
+            from_env = vault.PASSPHRASE_ENV in os.environ
+            current = vault.vault_passphrase(getpass.getpass, "current passphrase: ")
             replacement = vault.prompt_passphrase(
                 getpass.getpass, "replacement passphrase: ", confirm=True
             )
-            vault.with_vault_passphrase(
-                lambda current: container.rekey(current, replacement),
-                getpass.getpass,
-                "current passphrase: ",
-            )
+            try:
+                container.rekey(current, replacement)
+            except vault.VaultError as error:
+                if from_env:
+                    raise vault.VaultError(
+                        f"${vault.PASSPHRASE_ENV}: {error}"
+                    ) from error
+                raise
             print(f"rekeyed {container.container}")
         case "adopt":
             if not home.vault_is_open:
@@ -525,7 +537,14 @@ def confirmed(question: str) -> bool:
         return False
 
 
-def announce(verb: str, target: Target, home: Home, *, verbose: bool = False) -> None:
+def announce(
+    verb: str,
+    target: Target,
+    home: Home,
+    manifest: Manifest | None = None,
+    *,
+    verbose: bool = False,
+) -> None:
     """Public context only; native stderr can contain secrets and stays captured."""
     scoped = ordering.key(target, home)
     if scoped is None:
@@ -538,7 +557,12 @@ def announce(verb: str, target: Target, home: Home, *, verbose: bool = False) ->
         )
         return
     device, applet = scoped
-    context = f"device {device}, serial {target.attributes.get('serial') or 'undeclared'}, applet {applet}"
+    serial = target.attributes.get("serial") or (
+        manifest.data.get("devices", {}).get(device, {}).get("serial")
+        if manifest is not None
+        else None
+    )
+    context = f"device {device}, serial {serial or 'undeclared'}, applet {applet}"
     if applet == "fido2":
         context += "; use the FIDO PIN, not the PIV PIN; a wrong PIN spends retries; cancel rather than guess"
         if verb == "apply":
@@ -652,7 +676,7 @@ def run_apply(
         completed_destructive: set[str] = set()
         omitted_routine = 0
         for index, answer in enumerate(answers):
-            announce("apply", answer.target, home, verbose=verbose)
+            announce("apply", answer.target, home, manifest, verbose=verbose)
             try:
                 applied = plugins.ask(
                     "apply",
@@ -726,8 +750,12 @@ def run_path(
 
     if generations:
         _, _, found = path.generations_of(home, manifest, target)
-        for entry in reversed(found):
-            print(entry.name)
+        names = [entry.name for entry in reversed(found)]
+        if as_json:
+            print(json.dumps(names))
+        else:
+            for name in names:
+                print(name)
         return 0
 
     location = path.locate(home, manifest, target, generation)
@@ -750,7 +778,8 @@ def run_verify(
 ) -> int:
     """Cheap, touchless, and safe to run constantly. No session, because nothing prompts."""
     manifest = Manifest.read(home)
-    findings = verify.run(whole_schema(manifest, targets), manifest, home)
+    names = whole_schema(manifest, targets)
+    findings = verify.run(names, manifest, home) if names else []
 
     printed = 0
     for finding in findings:
@@ -787,9 +816,17 @@ def run_proof(home: Home, targets: list[str], *, verbose: bool = False) -> int:
     is not a failure: only a plugin that actually answered `failed` makes the exit non-zero.
     """
     manifest = Manifest.read(home)
+    container = open_vault(home, manifest)
+    if home.vault_is_open:
+        if not container.status().is_open:
+            raise vault.VaultError(
+                "private/ exists without an open vault; inspect it before proving"
+            )
+        vault.validate_lineage(home, container)
     explicit = bool(targets)
-    resolved = ordering.by_applet(
-        proof.walk(whole_schema(manifest, targets), manifest), manifest, home
+    names = whole_schema(manifest, targets)
+    resolved = (
+        ordering.by_applet(proof.walk(names, manifest), manifest, home) if names else []
     )
 
     answers = [plugins.ask("proof-plan", target, manifest, home) for target in resolved]
@@ -802,7 +839,6 @@ def run_proof(home: Home, targets: list[str], *, verbose: bool = False) -> int:
             )
     budget = session.Budget.of(answers)
 
-    container = open_vault(home, manifest)
     was_open = home.vault_is_open
 
     printed_lines = 0
@@ -815,7 +851,7 @@ def run_proof(home: Home, targets: list[str], *, verbose: bool = False) -> int:
 
         proved = []
         for index, answer in enumerate(answers):
-            announce("proof", answer.target, home, verbose=verbose)
+            announce("proof", answer.target, home, manifest, verbose=verbose)
             try:
                 result = plugins.prove(
                     answer.target,
@@ -859,12 +895,12 @@ def run_proof(home: Home, targets: list[str], *, verbose: bool = False) -> int:
 def main(argv: list[str] | None = None) -> int:
     arguments = parser().parse_args(sys.argv[1:] if argv is None else argv)
     schema = os.environ.get("CRYPTID_SCHEMA")
-    home = Home(
-        arguments.home or default_home(),
-        schema_path=arguments.schema or (Path(schema) if schema else None),
-    )
 
     try:
+        home = Home(
+            arguments.home or default_home(),
+            schema_path=arguments.schema or (Path(schema) if schema else None),
+        )
         match arguments.command:
             case "selftest":
                 return selftest.main()
@@ -925,6 +961,9 @@ def main(argv: list[str] | None = None) -> int:
     except FAILURES as failure:
         print(f"cryptid: {failure}", file=sys.stderr)
         return 1
+    except KeyboardInterrupt:
+        print("cryptid: interrupted", file=sys.stderr)
+        return 130
 
     return 0
 

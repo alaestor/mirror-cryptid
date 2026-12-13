@@ -61,8 +61,18 @@ def parse(text: str) -> dict[str, str]:
 
 
 def read(payload: Path) -> dict[str, str]:
+    if payload.is_symlink():
+        raise Refused(f"{payload} must not be a symlink")
     # Preserve CR bytes for the parser instead of normalizing them to valid separators.
-    return parse(payload.read_bytes().decode())
+    try:
+        raw = payload.read_bytes()
+    except OSError as error:
+        raise Refused(f"could not read {payload}: {error}") from error
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise Refused(f"{payload} is not valid UTF-8: {error}") from error
+    return parse(text)
 
 
 def current(artifact: Path) -> dict[str, str] | None:
@@ -72,9 +82,10 @@ def current(artifact: Path) -> dict[str, str] | None:
     generation that exists and does not hold the role being asked for. The caller decides
     what to do about each, because the two have different remedies.
     """
-    if (artifact / ".pending").exists():
+    pending = artifact / ".pending"
+    if pending.exists() or pending.is_symlink():
         raise Refused(
-            f"pending hardware state at {artifact / '.pending'}; do not authenticate until reconciled"
+            f"pending hardware state at {pending}; do not authenticate until reconciled"
         )
     generation = generations.current(artifact)
 
@@ -83,7 +94,7 @@ def current(artifact: Path) -> dict[str, str] | None:
 
     payload = generation.path / FILE
 
-    if not payload.is_file():
+    if payload.is_symlink() or not payload.is_file():
         raise Refused(
             f"{generation.name} holds no {FILE}; it is not a role-keyed secret"
         )

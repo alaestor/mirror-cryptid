@@ -248,7 +248,6 @@ def deliver(secrets: dict[str, bytes]) -> tuple[dict[str, int], list[int]]:
                     offset += count
             finally:
                 os.close(write)
-            os.set_inheritable(read, True)
     except BaseException:
         for descriptor in named.values():
             os.close(descriptor)
@@ -292,8 +291,8 @@ def call(
         progress = None
         if verb in ("apply", "proof"):
             try:
-                sys.stdout.flush()
-                progress = fcntl.fcntl(sys.stdout.fileno(), fcntl.F_DUPFD_CLOEXEC, 3)
+                sys.stderr.flush()
+                progress = fcntl.fcntl(sys.stderr.fileno(), fcntl.F_DUPFD_CLOEXEC, 3)
                 descriptors.append(progress)
             except (AttributeError, OSError, ValueError):
                 pass
@@ -316,7 +315,7 @@ def call(
     except OSError as error:
         raise PluginError(f"{executable}: {error}") from error
     finally:
-        # The child has its own copies; ours would otherwise hold the write ends open.
+        # The child has its own copies; close our read ends and progress fd here.
         for descriptor in descriptors:
             os.close(descriptor)
 
