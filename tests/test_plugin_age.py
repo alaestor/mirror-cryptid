@@ -2836,13 +2836,18 @@ class PivHybridTagPq(unittest.TestCase):
         cert = x509.load_der_x509_certificate(cert_der)
         self.assertEqual(cert.version, x509.Version.v3)
         self.assertEqual(cert.serial_number, 42)
-        self.assertEqual(cert.signature_algorithm_oid.dotted_string, "1.3.6.1.5.5.7.6.36")
+        self.assertEqual(
+            cert.signature_algorithm_oid.dotted_string, "1.3.6.1.5.5.7.6.36"
+        )
         self.assertEqual(cert.signature, b"")
         self.assertEqual(cert.not_valid_before_utc, not_before)
         self.assertEqual(
-            cert.not_valid_after_utc, datetime(9999, 12, 31, 23, 59, 59, tzinfo=timezone.utc)
+            cert.not_valid_after_utc,
+            datetime(9999, 12, 31, 23, 59, 59, tzinfo=timezone.utc),
         )
-        self.assertEqual(cert.subject.rfc4514_string(), "CN=alice/card-encrypt,O=cryptid")
+        self.assertEqual(
+            cert.subject.rfc4514_string(), "CN=alice/card-encrypt,O=cryptid"
+        )
         ext = cert.extensions.get_extension_for_oid(
             x509.ObjectIdentifier("1.3.6.1.4.1.64829.3.1")
         )
@@ -2874,9 +2879,7 @@ class PivHybridTagPq(unittest.TestCase):
             + b"\xaa" * plugin_age.piv_hybrid.MLKEM768_SEED_BYTES
         )
         with (
-            patch.object(
-                plugin_age.tool, "run", side_effect=[good_priv, b"bad-spki"]
-            ),
+            patch.object(plugin_age.tool, "run", side_effect=[good_priv, b"bad-spki"]),
             self.assertRaisesRegex(Refused, "unexpected ML-KEM-768 SPKI DER"),
         ):
             plugin_age.piv_hybrid.generate_mlkem768()

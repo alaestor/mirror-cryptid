@@ -449,9 +449,7 @@ def check_ssh_pubkey_derive(work: Path) -> str:
     return "`ssh-keygen -y` re-derives the public half from the private key"
 
 
-def _ssh_sign_verify(
-    private: Path, line: str, *, namespace: str, label: str
-) -> None:
+def _ssh_sign_verify(private: Path, line: str, *, namespace: str, label: str) -> None:
     signature = run(
         ["ssh-keygen", "-Y", "sign", "-q", "-f", str(private), "-n", namespace, "-"],
         stdin=MESSAGE,

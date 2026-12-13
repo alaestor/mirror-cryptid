@@ -15,9 +15,7 @@ def decimal_serial(value: str | int | None) -> str | None:
     return serial.lstrip("0") or "0"
 
 
-def decode_piv_management_key(
-    management_key: str, refused: type[Exception]
-) -> bytes:
+def decode_piv_management_key(management_key: str, refused: type[Exception]) -> bytes:
     """Decode a hex-encoded PIV management key, translating format errors."""
     try:
         return bytes.fromhex(management_key)
