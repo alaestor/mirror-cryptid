@@ -9,7 +9,9 @@ dynamic = ["version"]
 dependencies = []
 
 [project.optional-dependencies]
-ssh = ["yubikey-manager"]
+plugins = ["cryptography", "yubikey-manager"]
+age = ["cryptography", "yubikey-manager"]
+ssh = ["cryptography", "yubikey-manager"]
 
 [project.scripts]
 cryptid = "cryptid.cli:main"

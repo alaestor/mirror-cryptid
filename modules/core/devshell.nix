@@ -8,15 +8,26 @@
 # want it on `$PATH`.
 {
   perSystem =
-    { pkgs, config, ... }:
+    {
+      pkgs,
+      lib,
+      config,
+      ...
+    }:
     let
-      development = [
-        config.packages.hardware-double-python
-        config.formatter
-        pkgs.expect
-        pkgs.ruff
-      ]
-      ++ builtins.attrValues (config.cryptid.tools // config.cryptid.ceremonyTools);
+      ceremonyPackages = lib.unique (
+        builtins.attrValues (config.cryptid.tools // config.cryptid.ceremonyTools)
+      );
+      development = lib.unique (
+        [
+          config.packages.hardware-double-python
+          config.formatter
+          pkgs.expect
+          pkgs.ruff
+          pkgs.shellcheck
+        ]
+        ++ ceremonyPackages
+      );
     in
     {
       devShells.default = pkgs.mkShellNoCC {
@@ -28,7 +39,7 @@
       };
 
       devShells.ceremony = pkgs.mkShellNoCC {
-        packages = builtins.attrValues (config.cryptid.tools // config.cryptid.ceremonyTools) ++ [
+        packages = ceremonyPackages ++ [
           config.packages.cryptid
         ];
       };

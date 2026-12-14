@@ -74,6 +74,8 @@ top@{ ... }:
           sh = pkgs.bash;
           bash = pkgs.bash;
           chmod = pkgs.coreutils;
+          cmp = pkgs.diffutils;
+          grep = pkgs.gnugrep;
           ln = pkgs.coreutils;
           mkdir = pkgs.coreutils;
           mktemp = pkgs.coreutils;
@@ -120,14 +122,19 @@ top@{ ... }:
 
           build-system = [ pkgs.python3Packages.setuptools ];
 
-          # The SSH plugin uses the vendor library to enumerate FIDO devices.
-          dependencies = [ pkgs.yubikey-manager ];
+          # Plugins directly import cryptography (PIV hybrid / X.509) and yubikey-manager (PIV/FIDO/PC/SC).
+          dependencies = [
+            pkgs.python3Packages.cryptography
+            pkgs.yubikey-manager
+          ];
 
           makeWrapperArgs = [
             "--prefix"
             "PATH"
             ":"
-            (lib.makeBinPath (lib.attrValues config.cryptid.tools))
+            (lib.makeBinPath (
+              lib.unique (lib.attrValues (config.cryptid.tools // config.cryptid.ceremonyTools))
+            ))
             "--set"
             "CRYPTID_PLUGIN_DIR"
             "${placeholder "out"}/bin"
@@ -141,9 +148,12 @@ top@{ ... }:
 
           pythonImportsCheck = [
             "cryptid"
+            "cryptid.cards"
             "cryptid.plugin_age"
+            "cryptid.plugin_age.piv_hybrid"
             "cryptid.plugin_pgp"
             "cryptid.plugin_ssh"
+            "cryptid.plugin_ssh.piv"
             "cryptid.plugin_yubikey"
           ];
 
@@ -153,6 +163,26 @@ top@{ ... }:
             platforms = lib.platforms.linux;
           };
         };
+
+        packages.ceremony =
+          let
+            helperBins = pkgs.runCommandLocal "cryptid-ceremony-helpers" { } ''
+              mkdir -p "$out/bin"
+              install -m 755 ${../../helpers/legacy-migration.sh} "$out/bin/cryptid-legacy-migration"
+              install -m 755 ${../../helpers/fido-askpass.sh} "$out/bin/cryptid-fido-askpass"
+              install -m 755 ${../../helpers/reset-secondary-applets.sh} "$out/bin/cryptid-reset-secondary-applets"
+            '';
+          in
+          pkgs.buildEnv {
+            name = "cryptid-ceremony";
+            paths = lib.unique (
+              [
+                config.packages.cryptid
+                helperBins
+              ]
+              ++ lib.attrValues (config.cryptid.tools // config.cryptid.ceremonyTools)
+            );
+          };
 
         packages.default = config.packages.cryptid;
       };

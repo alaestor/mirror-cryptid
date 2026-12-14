@@ -69,16 +69,34 @@
       # A schema, run for real rather than merely evaluated -- `nix-instantiate --eval`
       packages.schema-simulated = pkgs.writeShellApplication {
         name = "schema-simulated";
-        runtimeInputs = builtins.attrValues config.cryptid.ceremonyTools ++ [
-          pkgs.nix
-          pkgs.jq
-          pkgs.gnupg
-          pkgs.sequoia-sq
-          pkgs.openssh
-        ];
+        runtimeInputs = lib.unique (
+          builtins.attrValues config.cryptid.ceremonyTools
+          ++ [
+            pkgs.gawk
+            pkgs.gnugrep
+            pkgs.nix
+            pkgs.jq
+            pkgs.gnupg
+            pkgs.sequoia-sq
+            pkgs.openssh
+          ]
+        );
         text = ''
+            double_device="''${CRYPTID_SIMULATION_DOUBLE_DEVICE:-}"
+            while [ "$#" -gt 0 ]; do
+              case "$1" in
+                --device)
+                  [ "$#" -ge 2 ] || { printf '%s\n' 'schema-simulated: --device requires a device name' >&2; exit 2; }
+                  double_device=$2
+                  shift 2
+                  ;;
+                *)
+                  break
+                  ;;
+              esac
+            done
             if [ "$#" -ne 1 ]; then
-              printf '%s\n' 'usage: schema-simulated SCHEMA.nix' >&2
+              printf '%s\n' 'usage: schema-simulated [--device NAME] SCHEMA.nix' >&2
               exit 2
             fi
             schema=$1
@@ -104,10 +122,22 @@
             # self-contained declaration with the simulator's backend and serial.
             nix-instantiate --eval --strict --json \
               --option allow-import-from-derivation false "$(realpath "$schema")" |
-              jq --arg useDoubleSerial "''${CRYPTID_SIMULATION_USE_DOUBLE_SERIAL:-}" '
+              jq \
+                --arg useDoubleSerial "''${CRYPTID_SIMULATION_USE_DOUBLE_SERIAL:-}" \
+                --arg doubleDevice "$double_device" '
                 .vault.provider = "age-tarball" |
-                if $useDoubleSerial == "1" and .devices != null
-                then .devices |= map_values(.serial = "12345678")
+                if $useDoubleSerial == "1" and .devices != null then
+                  if $doubleDevice != "" then
+                    if (.devices | has($doubleDevice)) then
+                      .devices[$doubleDevice].serial = "12345678"
+                    else
+                      error("unknown device: " + $doubleDevice)
+                    end
+                  elif (.devices | length) == 1 then
+                    .devices |= map_values(.serial = "12345678")
+                  else
+                    error("multi-device schema requires --device NAME (or CRYPTID_SIMULATION_DOUBLE_DEVICE) when rewriting to double serial 12345678")
+                  end
                 else . end
               ' > "$CRYPTID_HOME/schema/declaration.json"
             echo 'builtins.fromJSON (builtins.readFile ./declaration.json)' > "$CRYPTID_HOME/schema/default.nix"
@@ -171,8 +201,9 @@
 
               if [ -n "''${CRYPTID_SIMULATION_PREAPPLY:-}" ]; then
                 echo "== preapply recovery"
-                "$CRYPTID_RUN" plan "$CRYPTID_SIMULATION_PREAPPLY"
-                "$CRYPTID_RUN" apply --yes "$CRYPTID_SIMULATION_PREAPPLY"
+                read -r -a preapply_targets <<<"$CRYPTID_SIMULATION_PREAPPLY"
+                "$CRYPTID_RUN" plan "''${preapply_targets[@]}"
+                prompted apply --yes "''${preapply_targets[@]}"
               fi
 
               echo "== plan"

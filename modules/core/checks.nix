@@ -38,15 +38,23 @@ top@{ inputs, ... }:
         touch $out
       '';
 
-      # The toolchain is keyed by the binary name cryptid invokes; verify each resolves on PATH.
+      # The toolchain is keyed by the binary name cryptid invokes; verify each resolves on
+      # both the composed dev/ceremony PATH and packages.cryptid's own wrapped PATH.
       checks.toolchain = pkgs.runCommandLocal "check-toolchain" { } ''
-        composed=${lib.makeBinPath (lib.attrValues (config.cryptid.tools // config.cryptid.ceremonyTools))}
+        composed=${
+          lib.makeBinPath (lib.unique (lib.attrValues (config.cryptid.tools // config.cryptid.ceremonyTools)))
+        }
+        wrapped=$(grep -oE "/nix/store/[^:\"\']+/bin" ${lib.getExe config.packages.cryptid} | paste -sd: -)
         status=0
         for tool in ${
           lib.escapeShellArgs (lib.attrNames (config.cryptid.tools // config.cryptid.ceremonyTools))
         }; do
           PATH=$composed command -v "$tool" > /dev/null || {
             printf '%s\n' "not on the composed PATH: $tool" >&2
+            status=1
+          }
+          PATH=$wrapped command -v "$tool" > /dev/null || {
+            printf '%s\n' "not on packages.cryptid wrapped PATH: $tool" >&2
             status=1
           }
         done
@@ -249,6 +257,7 @@ top@{ inputs, ... }:
       checks.lint = pkgs.runCommandLocal "check-lint" { } ''
         cd ${inputs.self}
         ${lib.getExe pkgs.ruff} check --no-cache src tests hardware-double
+        ${lib.getExe pkgs.shellcheck} helpers/*.sh hardware-double/harness/*.sh hardware-double/reader/*.sh
         touch $out
       '';
 
