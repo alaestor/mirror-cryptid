@@ -33,13 +33,11 @@ Every ADR carries YAML frontmatter with a `status` of `proposed`, `accepted`, `d
 | [0028](0028-secret-producers-are-declared-and-validated.md) | A device secret's producer is declared, and its output is validated |
 | [0029](0029-landing-origin-is-a-recipe.md) | A landing's origin is a recipe, and its discoverability is a parameter |
 | [0030](0030-touch-policy-belongs-to-the-landing.md) | Touch policy belongs to the landing, not to the applet |
-| [0031](0031-certifiedby-is-a-co-residency-claim.md) | `certifiedBy` is a co-residency claim for a sign-capable subkey |
 | [0032](0032-on-card-keyset-is-one-certificate.md) | An on-card PGP keyset is one certificate minted by the primary's landing |
 | [0033](0033-landings-are-addressed-per-side.md) | A landing is addressed per side, not per pairing |
 | [0034](0034-no-shipped-branch-takes-a-double.md) | No shipped branch may take a hardware double |
 | [0035](0035-double-is-isolated-by-namespace.md) | A hardware double is isolated by namespace, not by addressing |
 | [0036](0036-double-may-use-a-real-crypto-library.md) | The hardware double may depend on a real crypto library |
-| [0037](0037-pgp-accepts-hardware-exposure-for-a-primary.md) | `pgp` accepts `hardware` exposure for a primary |
 | [0038](0038-host-material-sealing-is-an-age-mechanism.md) | Host material sealing is a mechanism the `age` plugin publishes |
 | [0039](0039-irreversible-hardware-policy-requires-local-opt-in.md) | Irreversible hardware policy requires local opt-in |
 | [0040](0040-credential-artifacts-are-addressed-per-side.md) | Credential artifacts are addressed per side |

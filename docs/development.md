@@ -24,13 +24,13 @@ and `c2sp.org/piv-data` storage for `age` `tagpq` landings, but omits real YubiK
 limits, firmware-specific custom object-ID support, and arbitrary-APDU `PIN_POLICY_ALWAYS`
 freshness clearing.
 
-Run one schema fixture, the whole applicable schema corpus, or a conformance fixture:
+Run one schema fixture, the whole applicable schema corpus, a conformance fixture, or the simulated migration:
 
 ```sh
 nix run .#schema-simulated -- tests/schema/valid/protocol-v0.1.0.nix
 nix run .#schema-simulated-corpus
 nix run .#conformance-simulated -- tests/conformance/pgp-landing.json
+nix run .#migration-simulated -- tests/migration-pq-schema.nix
 ```
 
-`nix flake check` runs the corpus and every simulated conformance fixture. The corpus skips
-only fixtures named in `tests/schema/simulated-refusals.nix`.
+`nix flake check` runs the schema corpus, every simulated conformance fixture (checking response shape, read-only behavior, and convergence for fixtures with `"converges": true`), `checks.migration-simulated`, and NixOS VM tests (`checks.luks` for real LUKS lifecycle/rekey/recovery and `checks.migration-vm` for a full post-quantum migration combining real LUKS with the hardware double). The schema corpus skips only fixtures named in `tests/schema/simulated-refusals.nix`. Recovery and real-token interoperability still require physical hardware checks.

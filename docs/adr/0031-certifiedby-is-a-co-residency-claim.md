@@ -1,5 +1,5 @@
 ---
-status: accepted
+status: superseded by ADR-0032
 ---
 
 # `certifiedBy` is a co-residency claim for a sign-capable subkey

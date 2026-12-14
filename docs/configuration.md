@@ -1,24 +1,32 @@
 # Configuration
 
-The app home defaults to `$CRYPTID_HOME`, then `$XDG_STATE_HOME/cryptid`, then `~/.local/state/cryptid`. Use `--home` when operating a different home. It holds the vault, generated artifacts, and recovery instructions.
+The app home defaults to `$CRYPTID_HOME`, then `$XDG_STATE_HOME/cryptid`, then `~/.local/state/cryptid`. Pass `--home` to target a different home. It holds the vault, generated artifacts, and `RECOVERY.md`.
 
-Cryptid reads `schema/default.nix` in the app home unless you set
-`CRYPTID_SCHEMA` or pass `--schema FILE`. The flag takes precedence over the
-environment variable. A flake can generate the schema separately and point
-Cryptid at it without moving or replacing the app home:
+Cryptid evaluates `schema/default.nix` inside the app home unless `CRYPTID_SCHEMA` or `--schema FILE` is set (`--schema` takes precedence):
 
 ```sh
 cryptid --home /var/lib/cryptid --schema /etc/cryptid/system.nix plan alice/primary
 ```
 
-The schema must be self-contained. Relative imports can read files in its
-directory, including when that directory is deployed as a symlink to a Nix store
-bundle. Runtime evaluation does not fetch inputs, build derivations, or contact
-the Nix daemon. If the configuration depends on flake inputs or NixOS settings,
-assemble those values into the schema at build time. Do not put decrypted
-secrets in the schema or the Nix store.
+Schemas must be self-contained. Relative imports may read files inside the schema directory (including when symlinked to a Nix store bundle). Runtime evaluation is restricted: it never fetches inputs, builds derivations, or contacts the Nix daemon. Assemble flake or NixOS values at build time, and never put decrypted secrets in a schema or the Nix store.
 
-This declaration creates an offline PGP certification key:
+## Top-level blocks
+
+| Block | Purpose |
+| --- | --- |
+| `schemaVersion` | Must be `1`. |
+| `vault` | `{ provider = "luks" \| "age-tarball"; retain = 5; }` (`retain` controls kept vault generations). |
+| `identities` | Optional named identity metadata; credentials reference them via `identity = "<name>"` so CLI selectors can target a whole identity. |
+| `devices` | Hardware tokens keyed by logical name (`serial`, `meta`, and optional `provision.openpgp` / `provision.piv`). |
+| `credentials` | Declared keys; plugin-specific options always nest under `config`. |
+| `landings` | `landings.<credential>.<device>` places a credential on hardware with a plugin-specific `recipe` and `config`. |
+| `groups` | Derived collections of member artifacts (for example `mutually-encryptable` age recipient lists or `grant-usable` SSH `authorized_keys`). |
+| `outputs` | Explicit derived outputs using a plugin mechanism (for example `age-encrypt`, OpenPGP certification, or revocation). |
+| `settings` | `warnings-as-errors = false;` and `diagnostics.<name> = "problem" \| "warning" \| "info" \| "ignore";` to override individual diagnostic levels. |
+
+## Example
+
+This declaration creates an offline PGP certification primary:
 
 ```nix
 {
@@ -43,39 +51,21 @@ This declaration creates an offline PGP certification key:
 }
 ```
 
-Run `cryptid explain alice/primary` to inspect the rule before applying it. The schema rejects unknown options and invalid combinations. Plugin-specific options always go in `config`.
+Run `cryptid explain alice/primary` to inspect the rule before applying. The schema rejects unknown options and invalid combinations.
 
-The credential is the recipe to apply. Its vault key and public certificate have separate artifact names, `alice/primary.private` and `alice/primary.public`. Use the side-qualified name in a group or output input, and with `cryptid path` when you need one file. Applying the credential also updates derived groups that consume its public artifact. It does not run an output that generates new material; name that output explicitly.
+A credential's private and public halves have separate artifact names: `alice/primary.private` and `alice/primary.public`. Use side-qualified names in group members, output inputs, and `cryptid path`. Applying a credential cascades to derived groups and `age-encrypt` outputs; OpenPGP certification/revocation outputs still require explicit naming.
 
-Use `landings.<credential>.<device>` to place a credential on hardware. A landing's recipe and options are plugin-specific (for example, `age` PIV landings require `config.type` — `"tag"` or `"tagpq"` — alongside `slot`, `pinPolicy`, and `touchPolicy`, and `ssh` hardware landings restrict algorithms to what FIDO2 or PIV supports). Declare `devices.<name>` separately when Cryptid must provision a token applet. See [plugins](plugins.md) for the supported algorithms and landing combinations.
+See [plugins](plugins.md) for supported algorithms, landing recipes, and group/output rules.
 
-Applet provisioning supports PIN, PUK, and management-key producers and initial
-retry limits. For OpenPGP, declare `retries = { user = 10; reset = 10; admin = 10; };`
-alongside user and admin PIN producers. Each limit must be 1 through 99. For PIV,
-declare `retries = { pin = 10; puk = 10; };` alongside PIN, PUK, and management-key
-producers. Each limit must be 1 through 255. Supply every limit for the applet;
-omitting `retries` leaves factory limits in effect after initial reset.
+## Applet provisioning and retry limits
 
-Cryptid sets limits after the initial destructive reset and before replacing
-secrets. This ordering matters: PIV's retry command restores its factory PIN and
-PUK; older OpenPGP tokens can also restore factory PINs. A failed or uncertain step
-blocks further provisioning and preserves the recovery journal. A reset-code limit
-does not install an OpenPGP reset code.
+Declare `devices.<name>.provision.<applet>` only when Cryptid should manage that applet's PINs/PUKs/management key. Every known role for a declared applet must specify a producer (`{ prompt = true; }` or `{ command = [ "exe" "arg" ... ]; }`):
 
-Ordinary PIN rotations preserve the recorded retry policy without running the
-retry command again. Changing the policy, or adding one to an existing generation
-without a recorded policy, refuses before hardware access. Such changes require a
-separately reviewed reprovisioning procedure, not a blind retry or deletion of state.
-Hardware support still depends on the token and firmware; a native-tool refusal
-does not authorize a fallback. Nonempty transport policies and other applet-wide
-policy fields remain refused. Landing-specific touch policies remain plugin-owned.
+- **OpenPGP** (`provision.openpgp`): `pins.{user,admin}`; optional `retries = { user = 10; reset = 10; admin = 10; };` (each `1..99`). Setting a reset-code retry limit does not install an OpenPGP reset code.
+- **PIV** (`provision.piv`): `pins.{pin,puk,management-key}`; optional `retries = { pin = 10; puk = 10; };` (each `1..255`).
 
-Group outputs must be single filenames, not absolute paths or nested paths.
-Bookkeeping names such as `metadata` and `inputs.json` are reserved. Provisioned
-device names must also produce a single `<device>.env` filename. Command producers
-require nonempty argv with a nonempty executable name.
+Omitting `retries` leaves factory limits after initial reset. Cryptid sets retry limits immediately after the initial destructive reset and before setting replacement secrets (since changing PIV retries resets factory PIN/PUK). Ordinary PIN rotations preserve the recorded retry policy without rerunning the retry command; changing `retries` on an existing generation refuses before hardware access and requires a reviewed reprovisioning procedure. Nonempty `transports` policies are refused; landing touch policies remain plugin-owned.
 
-`path` addresses the primary payload declared by the owning plugin, including
-artifacts that also carry provenance or landing records. It never discards JSON
-files by extension. An undeclared legacy payload remains addressable only when its
-generation contains exactly one file besides metadata.
+## Naming rules
+
+Group outputs must be single filenames (no slashes, never `metadata` or `inputs.json`). Provisioned device names must yield a valid single `<device>.env` filename. Command producers require a nonempty argv with a nonempty executable name.

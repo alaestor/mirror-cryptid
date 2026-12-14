@@ -3,9 +3,9 @@
 Cryptid declares cryptographic credentials and applies their lifecycle. It keeps private artifacts in an encrypted vault, writes public artifacts to the app home, and records generations so that `verify` can compare the declaration with observed state.
 
 This is pre-release software. One production-derived run completed on a disposable
-secondary YubiKey, with manual retries and a test-only PIN helper. It used
-`age-tarball`; LUKS is tested separately in a VM. Do not use Cryptid to provision
-or reset a token that holds credentials you need. See the
+secondary YubiKey with an `age-tarball` vault; real LUKS lifecycle and full simulated
+post-quantum migrations are tested in NixOS VMs (`checks.luks` and `checks.migration-vm`).
+Do not use Cryptid to provision or reset a token that holds credentials you need. See the
 [hardware warning](docs/operation.md#hardware-warning) for what these tests establish.
 
 ## Start here
@@ -18,9 +18,9 @@ cryptid --help
 ```
 
 The default `nix develop` shell contains tools, not the CLI. Use
-`nix develop .#ceremony` for the CLI and shipped producer tools during a ceremony.
+`nix develop .#ceremony` (or `nix build .#ceremony`) for the CLI and shipped producer tools during a ceremony.
 
-Create an app home and put a Nix declaration at `schema/default.nix`. The smallest useful declaration is in [docs/configuration.md](docs/configuration.md). Then review work before making it:
+Create an app home and put a Nix declaration at `schema/default.nix`. The smallest useful declaration is in [docs/configuration.md](docs/configuration.md) (note: `vault.provider = "luks"` requires root for `vault init`, `open`, `close`, and `rekey`; `age-tarball` runs unprivileged). Then review work before making it:
 
 ```sh
 cryptid --home /path/to/home vault init

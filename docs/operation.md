@@ -1,144 +1,77 @@
 # Operating Cryptid
 
-Run Cryptid from a controlled environment. An offline, disposable machine limits the time that vault plaintext and tool working files exist. Cryptid cannot protect a vault passphrase entered into a compromised machine, a malicious token or toolchain, or an operator under coercion.
+Run Cryptid from a controlled environment. An offline, disposable machine limits the time vault plaintext and working files exist. Cryptid cannot protect a vault passphrase entered on a compromised machine, a malicious token or toolchain, or an operator under coercion.
 
 ## Normal workflow
 
-Enter the pinned operator environment with `nix develop .#ceremony`. It includes
-Cryptid and the producers used by the shipped protocol, including `diceware`,
-`openssl`, and `shuf`. The simulator uses the same producer dependency list.
-Custom declarations must supply their own additional producer executables.
-Apply checks producer availability before asking for destructive consent. It runs
-producers only when preparing replacement PINs.
+Enter the pinned operator shell with `nix develop .#ceremony` (or use `nix build .#ceremony`). It provides `cryptid` and the producer tools used by the shipped protocol (`diceware`, `openssl`, `shuf`, `stty`). Custom schemas must supply any extra producer binaries on `PATH`. `apply` checks producer availability before asking for consent and runs producers only when preparing replacement PINs.
 
-1. Create the app home and declaration.
-2. Initialize and open the vault with `cryptid vault init` and `cryptid vault open`.
-3. Run `cryptid plan TARGET` and read the plan.
-4. Run `cryptid apply TARGET` only after accepting its effects.
-5. Run `cryptid verify TARGET` and close the vault.
+1. Create the app home and `schema/default.nix`.
+2. Initialize and open the vault: `cryptid vault init && cryptid vault open`.
+3. Inspect work: `cryptid plan TARGET...`.
+4. Apply after reviewing effects: `cryptid apply TARGET...`.
+5. Verify (`cryptid -v verify`), optionally prove (`cryptid -v proof`), and close (`cryptid vault close`).
 
-Apply never unlocks the vault. Open it explicitly before applying vault-dependent
-changes, even when using `--yes`. Public-only changes can run with the vault closed.
+**Vault open/close rules:**
+- `apply` never unlocks the vault, even with `--yes`. Open it explicitly before vault-dependent work; public-only changes can run while closed.
+- `proof` **may unlock a closed vault** (prompting for the passphrase or reading `CRYPTID_VAULT_PASSPHRASE`) and leaves closing it to the operator. Under `luks`, unlocking requires root and leaves `$CRYPTID_HOME/private` mounted until you run `cryptid vault close`.
+- `plan` and `apply` cascade downstream to derived groups and `age-encrypt` outputs unless `--no-cascade` is passed. OpenPGP certification and revocation outputs still require explicit naming.
 
-`plan` and `apply` include downstream derived artifacts, including `age-encrypt`
-outputs. Resealing waits for its inputs and proves the new ciphertext before storing
-it. It does not export or deploy the result. OpenPGP certification and revocation
-still require explicitly naming their outputs.
+## CLI reference
 
-`proof TARGET` tests a declared joint operation, such as encrypting to every member of a group. `verify` and `proof` take no target to mean every name the schema declares; `plan` and `apply` always require an explicit list. `explain TARGET` prints the declared rule, inputs, outputs, and commands. `path TARGET` prints an applied artifact's current path. `path` never copies or deploys it.
+Global flags: `--home DIR`, `--schema FILE`, `-v`/`--verbose`, `--version`.
+`TARGET` may name a credential, landing, group, output, device secret, device materialization, or a declared identity (selecting all credentials with that `identity`).
+
+| Command | Purpose & key flags |
+| --- | --- |
+| `plan TARGET...` | Show actions and requirements without mutating state. `--no-cascade`, `--print-commands`, `-v`. |
+| `apply TARGET...` | Execute planned actions. `--no-cascade`, `--yes`, `-v`. |
+| `verify [TARGET...]` | Touchless observation against declared state (omitting targets checks the whole schema). Suppresses `ok` findings without `-v`. `--werror` / `--no-werror` override `settings.warnings-as-errors`. |
+| `proof [TARGET...]` | Run functional challenges (may unlock vault and request PINs/touches; omitting targets checks the whole schema). Bare `proof` prints a summary and failures/warnings; pass `-v` (or name targets) to print every `proved` and `not-applicable` line. |
+| `explain TARGET [OP]` | Print the declared rule, inputs, outputs, and native-tool recipe (`OP` defaults to `apply`) without probing hardware or running producers. |
+| `path TARGET` | Print the current generation's primary payload path (never copies or exports). `--generation NAME`, `--generations` (newest first), `--json`. Takes **one** target. |
+| `vault VERB` | `init`, `open`, `close`, `status`, `rekey`, or `adopt [--yes]` (`adopt` commits out-of-band changes made inside an open `private/` tree as a new vault generation and refreshes `RECOVERY.md`). |
+| `selftest` | Exercise the pinned native toolchain against disposable material. |
+
+Set `CRYPTID_VAULT_PASSPHRASE` only in non-interactive automation or rehearsals (never in interactive ceremonies).
+
+`path` resolves the primary payload declared by the owning plugin without filtering by extension (so JSON payloads work alongside provenance files). An undeclared legacy generation resolves only when it contains exactly one file besides `metadata`.
 
 ## Native recipes and proof results
 
-For shipped plugins, `explain TARGET` describes a native recipe independently of
-whether apply has work to do. It does not run PIN producers or inspect a token.
-Replace marked input generations, card identifiers, and device paths only after
-checking their identities. Authentication instructions distinguish current values
-from replacements and identify the private input channels.
+`explain TARGET` prints native commands into fresh staging directories — never point a recipe at an existing generation. Native recipes reproduce payloads, not Cryptid metadata or every proof gate; follow each inspection step before running destructive commands.
 
-Recipe destinations are fresh directories; never substitute an existing generation.
-The commands reproduce payloads, not publication metadata or operation records.
-They do not automatically perform every proof gate used by apply. Follow each
-inspection gate before proceeding to a destructive command; these recipes are not
-unattended scripts. For `age` `tagpq` landings, `age-plugin-yubikey --generate --type tagpq`
-accepts only a factory-default or PIN-protected PIV management key and refuses
-Cryptid-provisioned custom unprotected management keys. Do not run
-`ykman piv access change-management-key --protect` on a Cryptid-managed token; doing so
-invalidates the vault's stored management key. Use `cryptid apply` for Cryptid-provisioned
-tokens.
-
-Proof prints each target's result as it completes, including non-applicable checks.
-If interrupted, it summarizes completed results, the uncertain target, and work not
-attempted. A successful functional challenge does not resolve a PIN-gated observation
-warning or establish a token's complete policy. FIDO enrollment and its separate
-signing proof announce their phases and may each require the FIDO PIN and touch.
+If `proof` is interrupted, it summarizes completed targets, the uncertain target, and unattempted work. A passing challenge does not clear a PIN-gated observation warning or verify every token policy. FIDO enrollment and signing proof announce their phases separately and may each request the FIDO PIN and a touch.
 
 ## Generation order and retention
 
-Within each artifact's history, the number in `<timestamp>@<number>` defines publication
-order. The highest number is current, even after a clock correction. Retention removes
-the lowest numbers first. Timestamps remain readable records of the clock at publication,
-not authority for choosing the newest material.
+Within each artifact, the sequence number in `<timestamp>@<number>` defines order (highest is current, lowest is pruned first under retention). Hand-built or imported histories must use unique increasing numbers; duplicates are refused.
 
-Hand-built and imported histories must use unique, increasing numbers within each
-artifact. A history with duplicate numbers is refused. Preserve a copy and resolve its
-intended order before renumbering; do not use timestamps alone to guess that order.
-Numbers in separate artifacts are independent.
-
-Private and public halves carry the same `operation` identity in their metadata.
-Each directory rename is atomic, but publishing the two halves is not one atomic
-operation. If interrupted between them, apply can derive the missing public half
-from the preserved private material without minting another key. Legacy pairs without
-operation identities are matched by timestamp only when that second is unambiguous
-in both histories.
-
-Cryptid syncs each generation's contents and publication directory before reporting
-success. If sync fails after the rename, inspect the visible generation before
-retrying. Unpublished staging directories left by an interruption do not block a
-retry. Keep independent recovery copies.
+Private and public halves share an `operation` ID in `metadata`. Each directory rename is atomic, but publishing both halves is two renames; if interrupted between them, `apply` derives the missing public half from the preserved private half without minting a new key. Cryptid syncs contents and directories before reporting success; unpublished `.staging.*` directories do not block retries.
 
 ## Interrupted applet provisioning
 
-Before changing an applet, Cryptid saves `.pending/current.env`,
-`.pending/candidate.env`, and `.pending/operation.json` in that applet's private
-artifact directory. These are ordinary private files. Saved candidates are not
-confirmed current values. Each reset or role change is recorded as `saved`,
-`attempted`, then `confirmed` only after its command succeeds.
+Before changing an applet, Cryptid writes `.pending/{current.env,candidate.env,operation.json}` under the applet's private artifact directory. Steps transition `saved` → `attempted` → `confirmed`. If provisioning stops mid-way:
 
-If an operation stops, preserve all three files and the previous generations.
-`attempted` means the device outcome is uncertain, even when a command reported an
-error. Do not retry apply, reset as rollback, or try both PINs. Probe reports pending
-state, and consumers refuse to authenticate with stored values until it is resolved.
-
-Use the record to identify the physical serial, applet, and exact unfinished step.
-For a role never attempted, the previous value remains in force. For a confirmed
-role, the candidate is in force. A confirmed reset establishes only that applet's
-factory state. Establish an attempted step's outcome independently before any
-further authentication; if that is impossible, stop and plan recovery rather than
-spend retry attempts guessing. Complete only the remaining native operations and
-mark their steps confirmed after successful execution. Never mark a saved value
-confirmed merely because its file exists.
-
-When every step is confirmed, a narrow apply of the device-secret target finishes
-local publication without touching the hardware. This also resumes a failed local
-publication after successful hardware changes. It does not rotate the applet again.
+1. **Stop and preserve state.** Keep all `.pending/` files and prior generations. Do not retry `apply`, reset as rollback, or guess PINs (`probe` reports pending state and consumers refuse stored secrets until resolved).
+2. **Read `.pending/operation.json`.** Identify the serial, applet, and the exact step left in `attempted` or `saved`.
+3. **Establish actual token state.** Unattempted roles still hold `current.env`; `confirmed` roles hold `candidate.env`; a `confirmed` reset establishes factory state. For an `attempted` step, confirm its outcome independently without guessing retries (if uncertain, plan recovery instead).
+4. **Finish remaining native steps manually.** Execute only unfinished changes and mark each `confirmed` in `operation.json` only after it actually succeeds.
+5. **Finalize locally.** Once every step is `confirmed`, run a narrow `cryptid apply <device>.<applet>` to publish the generation without touching hardware again (this also recovers a failed local publication after confirmed hardware changes).
 
 ## Rehearse first
 
-Before provisioning a token, rehearse the schema on the hardware double from a checkout:
+Rehearse any schema on the isolated hardware double before touching a physical token:
 
 ```sh
 nix run .#schema-simulated -- path/to/schema.nix
 ```
 
-The rehearsal runs Cryptid and its plugins against simulated applets. It catches mistakes
-in Cryptid's plan and apply paths before a reset touches a token. A fake we wrote proves
-our tools behave, not that a real YubiKey does.
-
-Conformance checks response shape and read-only behavior in a synthetic app home.
-Fixtures with `"converges": true` also require a plan with no actions after apply.
-Recovery and cryptographic capability need separate workflow and native-consumer
-checks. A physical-token acceptance run needs explicit authorization.
+This tests Cryptid's `plan`, `apply`, `proof`, `verify`, and `RECOVERY.md` paths against simulated applets. A simulator proves our software behaves, not that a specific physical token or firmware does. See [development](development.md) for coverage and limits.
 
 ## Hardware warning
 
-Applying device provisioning can reset a declared applet. Cryptid touches only applets explicitly declared for provisioning, but a reset destroys the applet's existing configuration and credentials. Read the plan, confirm the serial number, and keep independent recovery material before continuing.
-
-OpenPGP `Fixed` touch policy cannot be relaxed without deleting the private key. A landing
-must set `config.allowIrreversible = true` beside `touchPolicy = "Fixed"`; `apply --yes`
-does not substitute for that acknowledgement.
-
-Cryptid can provision the OpenPGP admin PIN and PIV management key. Both can be rotated
-while the current value is known. Losing either value leaves destructive applet reset as
-the recovery path, which deletes every credential in that applet. `cryptid plan` states
-this consequence on the command that changes the value.
-
-A rehearsal on one disposable YubiKey exercised production-derived credential and
-landing operations with an `age-tarball` vault (using classic `tag` age landings).
-`age` `tagpq` landings (custom PIV objects `0x5FA100 | slot`, Iris `0x5FC121` PIN gating,
-and RFC 9925 unsigned certificates) have been exercised only on the hardware double, not
-on a physical YubiKey. Under `tagpq` with `pinPolicy = "never"`, the ML-KEM-768 seed is
-stored unencrypted in publicly readable PIV data; choose `"once"` or `"always"` if you
-want the post-quantum seed PIN-sealed. A separate VM test exercises real
-LUKS, including rekey and manual recovery. Neither establishes exact touch-policy
-enforcement, attestation, hardware entropy, or behavior on other firmware. See
-[development](development.md) for what the double covers.
+- **Destructive resets:** Device provisioning resets only explicitly declared applets, destroying their existing keys and configuration. Confirm the serial number and keep independent recovery copies before consenting.
+- **Irreversible touch policies:** OpenPGP `Fixed` / `CachedFixed` cannot be relaxed without deleting the key and require `config.allowIrreversible = true` (`--yes` does not bypass this).
+- **Losing admin secrets:** Losing an OpenPGP admin PIN or PIV management key leaves destructive applet reset as the only recovery path.
+- **Testing scope:** One production-derived rehearsal ran on a disposable YubiKey with `age-tarball` and classic `tag` age landings. `age` `tagpq` landings have been exercised only on the hardware double, not yet on physical hardware. Real LUKS lifecycle (`checks.luks`) and full simulated post-quantum migrations (`checks.migration-vm`) are tested in NixOS VMs. Neither proves real-token firmware quirks, touch enforcement, attestation, or hardware entropy.
