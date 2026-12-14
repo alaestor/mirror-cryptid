@@ -707,3 +707,47 @@ class CardDispatchHardening(unittest.TestCase):
             left.close()
             worker.join(timeout=2)
         self.assertFalse(worker.is_alive())
+
+    def test_chained_put_data_over_1400_bytes_and_piv_object_limits(self):
+        card = Card()
+        _select_piv(card)
+        _authenticate_management_key(card)
+        payload = bytes(range(256)) * 6  # 1,536 bytes (> 1,400 bytes, like tagpq data)
+        object_id = bytes([0x5F, 0xA1, 0x82])
+        self.assertEqual(_put_data(card, object_id, payload), SW_OK)
+
+        full = _get_data(card, object_id)
+        self.assertEqual(full[-2:], SW_OK)
+        length, value = decode_ber_length(full[1:-2])
+        self.assertEqual(length, len(payload))
+        self.assertEqual(value, payload)
+
+        # Oversized (>3052 bytes) and non-5Fxxxx object IDs are refused like YubiKey 5.
+        self.assertEqual(_put_data(card, object_id, b"A" * 3053), b"\x6a\x80")
+        self.assertEqual(_put_data(card, bytes([0x5E, 0x01, 0x02]), b"ok"), b"\x6a\x80")
+
+        # Short (<6 byte) PIN changes are refused.
+        short_pin = b"123456\xff\xff" + b"1234\xff\xff\xff\xff"
+        self.assertEqual(
+            card.handle(bytes([0x00, 0x24, 0x00, 0x80, len(short_pin)]) + short_pin),
+            b"\x6a\x80",
+        )
+
+    def test_serve_catches_unexpected_card_error_and_returns_6f00(self):
+        left, right = socket.socketpair()
+        self.addCleanup(left.close)
+        self.addCleanup(right.close)
+        card = Card()
+        card.handle = Mock(side_effect=RuntimeError("synthetic boom"))
+        stop = threading.Event()
+        atr = threading.Event()
+        worker = threading.Thread(target=client.serve, args=(card, right, stop, atr))
+        worker.start()
+        try:
+            client.send_frame(left, bytes.fromhex("00F8000000"))
+            self.assertEqual(client.recv_frame(left), b"\x6f\x00")
+        finally:
+            stop.set()
+            left.close()
+            worker.join(timeout=2)
+        self.assertFalse(worker.is_alive())

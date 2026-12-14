@@ -23,6 +23,7 @@ on_signal() {
 }
 trap 'on_signal 129' HUP
 trap 'on_signal 130' INT
+trap 'on_signal 131' QUIT
 trap 'on_signal 143' TERM
 # Disable echo before announcing readiness: input can arrive as soon as the
 # operator sees the prompt, before read itself starts.

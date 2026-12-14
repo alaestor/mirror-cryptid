@@ -118,6 +118,12 @@ class LegacySshImport(unittest.TestCase):
         (self.home / "private").rmdir()
         self.assertNotEqual(self.run_import().returncode, 0)
 
+    def test_creates_public_directory_when_fresh_home_has_none(self):
+        (self.home / "public").rmdir()
+        result = self.run_import()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.home / "public/ssh/Alaestor/ssh-resident-bg").is_dir())
+
     def test_refuses_unmounted_private_directory(self):
         result = self.run_import({**self.env, "TEST_MOUNTED": "0"})
         self.assertNotEqual(result.returncode, 0)
@@ -472,6 +478,18 @@ class SecondaryReset(unittest.TestCase):
     def test_runs_only_three_scoped_resets(self):
         result = self.run_reset()
         self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            self.calls(),
+            [
+                "list",
+                "list",
+                "--device 33205814 fido reset",
+                "list",
+                "--device 33205814 piv reset --force",
+                "list",
+                "--device 33205814 openpgp reset --force",
+            ],
+        )
 
     def test_eof_prints_reset_cancelled(self):
         result = self.run_reset(answer="")

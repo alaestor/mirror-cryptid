@@ -20,8 +20,12 @@ for arg in "$home" "$legacy_vault" "$legacy_persist"; do
   fi
 done
 
-[[ -d $home/private && -d $home/public ]] || {
-  echo 'Cryptid home must have an open vault and public directory' >&2
+[[ -d $home && -d $home/private && ! -L $home/private ]] || {
+  echo 'Cryptid home must have an open vault' >&2
+  exit 1
+}
+[[ ! -L $home/public && (! -e $home/public || -d $home/public) ]] || {
+  echo 'Cryptid public path must be a directory' >&2
   exit 1
 }
 mountpoint -q -- "$home/private" || {
@@ -109,9 +113,12 @@ commit_pair() {
 
 import_ssh() {
   local private_source public_source derived derived_type derived_blob source_type='' source_blob=''
+  local target_name=${CRYPTID_MIGRATION_SSH_BG:-Alaestor/ssh-resident-bg}
   private_source=$(latest "$legacy_vault/breakglass/breakglass-ssh")
   public_source=$(latest "$legacy_persist/breakglass/breakglass-ssh.pub")
-  prepare ssh Alaestor/ssh-resident-bg
+  echo "Selected SSH private source: $private_source"
+  echo "Selected SSH public source:  $public_source"
+  prepare ssh "$target_name"
   cp -- "$private_source" "$secret_stage/key"
   chmod 600 "$secret_stage/key"
   derived=$(ssh-keygen -y -P '' -f "$secret_stage/key") || {
@@ -140,9 +147,12 @@ pgp_fingerprint() {
 
 import_pgp() {
   local private_source public_source count stubbed fingerprint source_fp imported_fp inspection
+  local target_name=${CRYPTID_MIGRATION_PGP_PRIMARY:-Alaestor/pgp-primary}
   private_source=$(latest "$legacy_vault/pgp/pgp.key.asc")
   public_source=$(latest "$legacy_persist/pgp-cert/pgp.certificate.asc")
-  prepare pgp Alaestor/pgp-primary
+  echo "Selected PGP private source: $private_source"
+  echo "Selected PGP public source:  $public_source"
+  prepare pgp "$target_name"
   gpg_home=$secret_stage/gnupg
   mkdir -m 700 "$gpg_home"
   # Never let this disposable agent probe a connected hardware token.
@@ -160,14 +170,22 @@ import_pgp() {
     echo 'GPG agent preflight failed; no key imported' >&2
     exit 1
   }
-  GNUPGHOME=$gpg_home gpg --quiet --batch --pinentry-mode loopback --passphrase '' \
-    --import "$private_source"
+  local import_err
+  if ! import_err=$(GNUPGHOME=$gpg_home gpg --quiet --batch --pinentry-mode loopback --passphrase '' \
+    --import "$private_source" 2>&1); then
+    if grep -Eiq 'bad passphrase|decryption failed|need passphrase|inappropriate ioctl' <<<"$import_err"; then
+      echo 'legacy PGP private export appears to be passphrase-protected; unlock/strip the export passphrase inside the open vault first' >&2
+    else
+      printf '%s\n' "$import_err" >&2
+    fi
+    exit 1
+  fi
   local listing
   listing=$(GNUPGHOME=$gpg_home gpg --batch --with-colons --list-secret-keys 2>/dev/null)
   count=$(awk -F: '$1 == "sec" && $15 == "+" { n++ } END { print n+0 }' <<<"$listing")
   stubbed=$(awk -F: '$1 == "sec" && $15 != "+" { n++ } END { print n+0 }' <<<"$listing")
   [[ $count == 1 && $stubbed == 0 ]] || {
-    echo 'legacy PGP export must contain exactly one non-stubbed primary secret key' >&2
+    echo 'legacy PGP export must contain exactly one non-stubbed primary secret key (if passphrase-protected, remove the passphrase inside the open vault first)' >&2
     exit 1
   }
   fingerprint=$(awk -F: '$1 == "fpr" && !seen++ { print $10 }' <<<"$listing")
@@ -180,9 +198,17 @@ import_pgp() {
   # Old signing/decryption subkeys remain in the legacy backup and on the old token.
   # The new primary artifact must contain no old subkeys: Cryptid's new subkey
   # landing identifies a key by purpose, and an old one would be ambiguous.
-  GNUPGHOME=$gpg_home gpg --batch --pinentry-mode loopback --passphrase '' \
+  local export_err
+  if ! export_err=$(GNUPGHOME=$gpg_home gpg --batch --armor --pinentry-mode loopback --passphrase '' \
     --export-filter 'drop-subkey=fpr -n' --export-secret-keys "$fingerprint" \
-    >"$secret_stage/key.pgp"
+    2>&1 >"$secret_stage/key.pgp"); then
+    if grep -Eiq 'bad passphrase|decryption failed|need passphrase' <<<"$export_err"; then
+      echo 'legacy PGP secret key is passphrase-protected; remove its passphrase inside the open vault before importing' >&2
+    else
+      printf '%s\n' "$export_err" >&2
+    fi
+    exit 1
+  fi
   [[ -s $secret_stage/key.pgp ]] || {
     echo 'filtered PGP primary export is empty' >&2
     exit 1
@@ -195,6 +221,11 @@ import_pgp() {
   fi
   sq --home none --key-store none --cert-store none key delete \
     --cert-file "$secret_stage/key.pgp" --output "$public_stage/cert.pgp"
+  if sq --home none --key-store none --cert-store none packet dump "$public_stage/cert.pgp" |
+    grep -Eq 'Secret-Key|Secret-Subkey'; then
+    echo 'derived PGP public certificate unexpectedly contains secret key material' >&2
+    exit 1
+  fi
   imported_fp=$(pgp_fingerprint "$public_stage/cert.pgp")
   [[ $imported_fp == "$fingerprint" ]] || {
     echo 'filtered PGP primary changed fingerprint' >&2

@@ -97,7 +97,13 @@ def _install_absent_hardware_stubs(bin_dir: Path) -> None:
             "  *) echo 'No YubiKey detected' >&2; exit 1 ;;\n"
             "esac\n"
         ),
-        "age-plugin-yubikey": ("#!/bin/sh\necho 'No YubiKeys found' >&2\nexit 1\n"),
+        "age-plugin-yubikey": (
+            "#!/bin/sh\n"
+            'case "$*" in\n'
+            "  *--version*) printf 'age-plugin-yubikey 0.6.0\\n'; exit 0 ;;\n"
+            "  *) echo 'No YubiKeys found' >&2; exit 1 ;;\n"
+            "esac\n"
+        ),
     }
     for name, body in stubs.items():
         tool = bin_dir / name
@@ -442,16 +448,58 @@ class ClosedVaultAndAbsentTokenRehearsal(unittest.TestCase):
             mod.verbs.VERBS["apply"](req)
 
         # Stage recorded landing state for the two absent-token landings.
-        primary_pub = generations.current(
-            self.home.artifact("public", "pgp", "alice/primary")
+        card_key = self.root / "card-primary-key.pgp"
+        card_cert = self.root / "card-primary-cert.pgp"
+        subprocess.run(
+            [
+                "sq",
+                "--home",
+                "none",
+                "--key-store",
+                "none",
+                "--cert-store",
+                "none",
+                "key",
+                "generate",
+                "--without-password",
+                "--own-key",
+                "--cannot-encrypt",
+                "--cannot-authenticate",
+                "--can-sign",
+                "--userid",
+                "Card <card@example.org>",
+                "--output",
+                str(card_key),
+                "--rev-cert",
+                str(self.root / "card-primary.rev"),
+            ],
+            check=True,
+            capture_output=True,
+        )
+        subprocess.run(
+            [
+                "sq",
+                "--home",
+                "none",
+                "--key-store",
+                "none",
+                "--cert-store",
+                "none",
+                "key",
+                "delete",
+                "--cert-file",
+                str(card_key),
+                "--output",
+                str(card_cert),
+            ],
+            check=True,
+            capture_output=True,
         )
         with generations.stage(
             self.home.artifact("public", "pgp", "alice/card-primary/token"),
             written="20260101T000000",
         ) as staged:
-            (staged.path / "cert.pgp").write_bytes(
-                (primary_pub.path / "cert.pgp").read_bytes()
-            )
+            (staged.path / "cert.pgp").write_bytes(card_cert.read_bytes())
             plugin_pgp.card.write_record(
                 staged.path,
                 {
@@ -978,18 +1026,34 @@ class AdversarialHardwareDoubleAndPluginState(unittest.TestCase):
 
     def test_piv_responder_handles_truncated_tlv_cleanly(self):
         applet = PIVApplet()
-        applet.handle(
-            CommandAPDU(0x00, 0xA4, 0x04, 0x00, bytes.fromhex("A00000030800001000"))
-        )
-        # Truncated TLV payloads to PUT DATA (0xDB) and GENERAL AUTHENTICATE (0x87).
-        for ins, data in (
-            (0xDB, b"\x5c\x03\x5f"),  # truncated length/value
-            (0xDB, b"\x5c\x82\x01"),  # truncated multi-byte length
-            (0x87, b"\x7c\x10\x82\x05"),  # truncated dynamic auth template
+        # Authenticate management key so PUT DATA (0xDB) actually reaches decode_tlv.
+        applet.management_key_authenticated = True
+        for data in (
+            b"\x5c\x03\x5f",  # truncated length/value
+            b"\x5c\x82\x01",  # truncated multi-byte length
         ):
-            with self.subTest(ins=hex(ins), data=data.hex()):
-                response = applet.handle(CommandAPDU(0x00, ins, 0x3F, 0xFF, data))
-                self.assertNotEqual(response[-2:], b"\x90\x00")
+            with self.subTest(ins="0xdb", data=data.hex()):
+                reply = applet.handle(CommandAPDU(0x00, 0xDB, 0x3F, 0xFF, data))
+                self.assertEqual(reply[-2:], b"\x6a\x80")
+
+        # Generate a P-256 key in slot 9A and verify PIN so GENERAL AUTHENTICATE (0x87)
+        # reaches _parse_general_authenticate_ecc.
+        gen = applet.handle(
+            CommandAPDU(0x00, 0x47, 0x00, 0x9A, b"\xac\x03\x80\x01\x11")
+        )
+        self.assertEqual(gen[-2:], b"\x90\x00")
+        applet.pin_verified = True
+        reply_ecc = applet.handle(
+            CommandAPDU(0x00, 0x87, 0x11, 0x9A, b"\x7c\x10\x82\x00\x81\x05")
+        )
+        self.assertEqual(reply_ecc[-2:], b"\x6a\x80")
+
+        # Also exercise truncated dynamic auth template on management-key auth (0x03/0x9B).
+        applet._pending_witness = b"\x00" * 8
+        reply_mgmt = applet.handle(
+            CommandAPDU(0x00, 0x87, 0x03, 0x9B, b"\x7c\x10\x80\x08")
+        )
+        self.assertEqual(reply_mgmt[-2:], b"\x6a\x80")
 
     def test_plugins_refuse_corrupt_json_records_symlinks_and_bad_secret_fds(self):
         with tempfile.TemporaryDirectory() as directory:

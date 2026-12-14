@@ -399,6 +399,9 @@ class PIVApplet:
             if counter.blocked():
                 return response(b"", SW_AUTH_METHOD_BLOCKED)
             return response(b"", sw_retries_remaining(counter.retries_left))
+        raw_new = new.rstrip(b"\xff")
+        if not (6 <= len(raw_new) <= 8):
+            return response(b"", SW_INCORRECT_PARAMETERS)
         counter.value = _pad(new)
         if apdu.p2 == _KEY_REF_PIN:
             self.pin_verified = True
@@ -419,6 +422,9 @@ class PIVApplet:
             if self.puk.blocked():
                 return response(b"", SW_AUTH_METHOD_BLOCKED)
             return response(b"", sw_retries_remaining(self.puk.retries_left))
+        raw_new_pin = new_pin.rstrip(b"\xff")
+        if not (6 <= len(raw_new_pin) <= 8):
+            return response(b"", SW_INCORRECT_PARAMETERS)
         self.pin = _Counter(_pad(new_pin), self.pin.retry_limit, self.pin.retry_limit)
         self.pin_verified = False
         self.pin_fresh = False
@@ -635,6 +641,9 @@ class PIVApplet:
         if len(entries) != 2 or entries[0][0] != 0x5C or entries[1][0] != 0x53:
             return response(b"", SW_INCORRECT_PARAMETERS)
         object_id, data = entries[0][1], entries[1][1]
+        # Match YubiKey 5 PIV object constraints: 3-byte 5Fxxxx object IDs and 3052-byte max size.
+        if len(object_id) != 3 or object_id[0] != 0x5F or len(data) > 3052:
+            return response(b"", SW_INCORRECT_PARAMETERS)
         self.objects[object_id] = data
         return response(b"", SW_OK)
 

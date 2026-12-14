@@ -61,6 +61,8 @@ in
         machine.succeed(f"test ! -e {home}/private && test ! -e {home}/.vault-work/vault.img")
         machine.succeed(with_passphrase(initial, "open"))
         machine.succeed(f"mountpoint -q {home}/private && test $(stat -c %a {home}/private) = 700")
+        mapper = machine.succeed(f"findmnt --noheadings --output SOURCE --mountpoint {home}/private").strip()
+        assert mapper.startswith("/dev/mapper/"), mapper
         machine.succeed(f"{cli} apply backup --yes")
         machine.succeed(f"{cli} proof backup")
         relative = "private/age/backup"
@@ -69,7 +71,7 @@ in
         recipient = machine.succeed(f"age-keygen -y {shlex.quote(identity)}")
         machine.succeed(f"{cli} vault close")
         assert machine.succeed(f"sha256sum {shlex.quote(image)}") == fingerprint
-        machine.succeed(f"test ! -e {home}/private")
+        machine.succeed(f"test ! -e {home}/private && test ! -e {shlex.quote(mapper)}")
 
     with subtest("rekey and recover using the generated native commands"):
         confirmation = shlex.quote(f"{replacement}\n{replacement}\n")

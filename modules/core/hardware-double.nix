@@ -301,8 +301,10 @@
             fi
             production=$(realpath -- "$1")
             preapply="''${2:-''${CRYPTID_SIMULATION_PREAPPLY:-}}"
+            state_dir=$(mktemp -d)
+            trap 'rm -rf "$state_dir"' EXIT
             production_literal=$(printf '%s' "$production" | jq -Rs .)
-            scope=$(nix-instantiate --eval --strict --json --expr \
+            scope=$(NIX_REMOTE=dummy:// NIX_STATE_DIR="$state_dir" nix-instantiate --eval --strict --json --expr \
               "let s = import (builtins.toPath $production_literal); in {
                 vault = s.vault.provider;
                 devices = builtins.mapAttrs (_: d: d.serial) (s.devices or {});

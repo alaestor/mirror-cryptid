@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import traceback
 from typing import Callable
 
 from responder import (
@@ -247,6 +248,9 @@ def serve(
                 reply = card.handle(frame)
             except ValueError:
                 reply = response(b"", SW_INCORRECT_PARAMETERS)
+            except Exception:
+                traceback.print_exc(file=sys.stderr)
+                reply = response(b"", b"\x6f\x00")
             send_frame(sock, reply)
         except (ConnectionError, OSError):
             return

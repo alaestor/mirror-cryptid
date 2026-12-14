@@ -67,10 +67,24 @@ top@{ inputs, ... }:
         ${lib.getExe config.packages.cryptid} selftest | tee $out
       '';
 
+      checks.migration-simulated = pkgs.runCommandLocal "check-migration-simulated" { } ''
+        ${lib.getExe config.packages.migration-simulated} ${../../tests/migration-pq-schema.nix}
+        touch $out
+      '';
+
       checks.luks = pkgs.testers.runNixOSTest (
         import ../../tests/vm/luks.nix {
           inherit pkgs;
           inherit (config.packages) cryptid;
+        }
+      );
+
+      checks.migration-vm = pkgs.testers.runNixOSTest (
+        import ../../tests/vm/migration.nix {
+          inherit pkgs lib;
+          inherit (config.packages) cryptid ceremony;
+          hardwareDoubleReader = config.packages.hardware-double-reader;
+          inherit (config.cryptid) schemaEvaluator;
         }
       );
 
