@@ -402,32 +402,11 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     scoped = check_landing_scope(request["target"], request["schema"])
     home = outputs.home_of(request)
     if not home.vault_is_open:
-        needs_admin = (
-            scoped["recipe"] == COPY_TO_CARD or scoped["purpose"] == "certification"
+        raise Refused(
+            f"'{request['target']['name']}': the vault is shut, so whether this landing "
+            "requires a destructive card write cannot be determined; open the vault and "
+            "plan again"
         )
-        summary = (
-            f"copy '{scoped['credential']}' to the {scoped['purpose']} slot on "
-            f"{scoped['device']}, once the vault is open"
-            if scoped["recipe"] == COPY_TO_CARD
-            else f"land the {scoped['purpose']} key on {scoped['device']}, once the vault is open"
-        )
-        return {
-            "requires": _landing_proof_mod.proof_requirements(
-                scoped, {}, admin=needs_admin
-            ),
-            "actions": [
-                {
-                    "kind": (
-                        "generative"
-                        if scoped["recipe"] == GENERATE_ON_CARD
-                        and scoped["purpose"] == "certification"
-                        else "derived"
-                    ),
-                    **({"destructive": True} if needs_admin else {}),
-                    "summary": summary,
-                }
-            ],
-        }
 
     credential = scoped["credential"]
     promised = request.get("promised", [])

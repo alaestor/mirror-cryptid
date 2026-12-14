@@ -2638,25 +2638,10 @@ class Landing(LandingFixtures, Plugin):
             for promised in ([], ["alice/card-auth"]):
                 with self.subTest(promised=promised):
                     request["promised"] = promised
-                    planned = plugin_pgp.landing.landing_plan(request)
-                    self.assertNotIn("deferred", planned)
-                    self.assertIn("vault-unlocked", planned["requires"])
-                    self.assertEqual(len(planned["actions"]), 1)
-                    self.assertIn(
-                        "once the vault is open", planned["actions"][0]["summary"]
-                    )
-        # End-to-end through plugins.ask so deferral invariants are checked by core.
-        target = self.manifest.resolve("alice/card-auth/yubikey-primary")
-        with patch.object(
-            plugins,
-            "call",
-            side_effect=lambda verb, t, m, h, *_: plugin_pgp.verbs.VERBS[verb](
-                self.request(verb, t.name)
-            ),
-        ):
-            answered = plugins.ask("plan", target, self.manifest, self.home)
-        self.assertIsNone(answered.deferred)
-        self.assertEqual(len(answered.actions), 1)
+                    with self.assertRaisesRegex(
+                        plugin_pgp.errors.Refused, "vault is shut"
+                    ):
+                        plugin_pgp.landing.landing_plan(request)
 
     def test_copy_to_card_plans_against_a_credential_this_batch_promises(self):
         # A batch that mints the credential and lands it plans both before either runs,
