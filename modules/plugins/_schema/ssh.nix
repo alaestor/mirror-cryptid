@@ -194,63 +194,96 @@
       ...
     }:
     {
-      config.assertions = lib.concatLists (
-        lib.mapAttrsToList (
-          credential: landings:
-          if !(credentials ? ${credential}) || credentials.${credential}.type != "ssh" then
-            [ ]
-          else
-            lib.concatLists (
-              lib.mapAttrsToList (
-                device: landing:
-                let
-                  landingConfig = landing.config;
-                  fido = [
-                    landingConfig.discoverable
-                    landingConfig.application
-                    landingConfig.verifyRequired
-                    landingConfig.touchRequired
-                  ];
-                  piv = [
-                    landingConfig.slot
-                    landingConfig.pinPolicy
-                    landingConfig.touchPolicy
-                  ];
-                  complete = lib.all (value: value != null);
-                  empty = lib.all (value: value == null);
-                  serial = config.devices.${device}.serial or null;
-                  algorithm = credentials.${credential}.config.algorithm;
-                in
-                [
-                  {
-                    assertion = landing.recipe != "generate-on-card" || (serial != null && serial != "");
-                    message = "SSH FIDO2 landing '${credential}'.'${device}' requires a device serial";
-                  }
-                  {
-                    assertion =
-                      landing.recipe != "generate-on-card"
-                      || lib.elem algorithm [
-                        "ed25519"
-                        "ecdsa-p256"
-                      ];
-                    message = "SSH FIDO2 landing '${credential}'.'${device}' does not support algorithm '${algorithm}'; FIDO2 supports only ed25519 and ecdsa-p256";
-                  }
-                  {
-                    assertion = landing.recipe != "generate-on-card" || (complete fido && empty piv);
-                    message = "SSH FIDO2 landing '${credential}'.'${device}' requires only discoverable, application, verifyRequired, and touchRequired";
-                  }
-                  {
-                    assertion = landing.recipe != "copy-to-piv" || algorithm == "ecdsa-p256";
-                    message = "SSH PIV landing '${credential}'.'${device}' does not support algorithm '${algorithm}'; PIV supports only ecdsa-p256";
-                  }
-                  {
-                    assertion = landing.recipe != "copy-to-piv" || (complete piv && empty fido);
-                    message = "SSH PIV landing '${credential}'.'${device}' requires only slot, pinPolicy, and touchPolicy";
-                  }
-                ]
-              ) landings
-            )
-        ) landingsByCredential
-      );
+      config.assertions =
+        lib.concatLists (
+          lib.mapAttrsToList (
+            name: credential:
+            if credential.type != "ssh" then
+              [ ]
+            else
+              [
+                {
+                  assertion = credential.policy.maxExposure != "host-resident";
+                  message = "SSH credential '${name}' cannot declare maxExposure = \"host-resident\"; use \"offline\" or \"hardware\"";
+                }
+              ]
+          ) credentials
+        )
+        ++ lib.concatLists (
+          lib.mapAttrsToList (
+            credential: landings:
+            if !(credentials ? ${credential}) || credentials.${credential}.type != "ssh" then
+              [ ]
+            else
+              lib.concatLists (
+                lib.mapAttrsToList (
+                  device: landing:
+                  let
+                    landingConfig = landing.config;
+                    fido = [
+                      landingConfig.discoverable
+                      landingConfig.application
+                      landingConfig.verifyRequired
+                      landingConfig.touchRequired
+                    ];
+                    piv = [
+                      landingConfig.slot
+                      landingConfig.pinPolicy
+                      landingConfig.touchPolicy
+                    ];
+                    complete = lib.all (value: value != null);
+                    empty = lib.all (value: value == null);
+                    serial = config.devices.${device}.serial or null;
+                    algorithm = credentials.${credential}.config.algorithm;
+                    purpose = credentials.${credential}.purpose;
+                    maxExposure = credentials.${credential}.policy.maxExposure;
+                  in
+                  [
+                    {
+                      assertion = landing.recipe != "generate-on-card" || purpose == "authentication";
+                      message = "SSH FIDO2 landing '${credential}'.'${device}' requires purpose = \"authentication\" (got '${purpose}')";
+                    }
+                    {
+                      assertion = landing.recipe != "generate-on-card" || maxExposure == "hardware";
+                      message = "SSH FIDO2 landing '${credential}'.'${device}' requires maxExposure = \"hardware\" (got '${maxExposure}')";
+                    }
+                    {
+                      assertion = landing.recipe != "generate-on-card" || (serial != null && serial != "");
+                      message = "SSH FIDO2 landing '${credential}'.'${device}' requires a device serial";
+                    }
+                    {
+                      assertion =
+                        landing.recipe != "generate-on-card"
+                        || lib.elem algorithm [
+                          "ed25519"
+                          "ecdsa-p256"
+                        ];
+                      message = "SSH FIDO2 landing '${credential}'.'${device}' does not support algorithm '${algorithm}'; FIDO2 supports only ed25519 and ecdsa-p256";
+                    }
+                    {
+                      assertion = landing.recipe != "generate-on-card" || (complete fido && empty piv);
+                      message = "SSH FIDO2 landing '${credential}'.'${device}' requires only discoverable, application, verifyRequired, and touchRequired";
+                    }
+                    {
+                      assertion = landing.recipe != "copy-to-piv" || purpose == "signing";
+                      message = "SSH PIV landing '${credential}'.'${device}' requires purpose = \"signing\" (got '${purpose}')";
+                    }
+                    {
+                      assertion = landing.recipe != "copy-to-piv" || maxExposure == "hardware";
+                      message = "SSH PIV landing '${credential}'.'${device}' requires maxExposure = \"hardware\" (got '${maxExposure}')";
+                    }
+                    {
+                      assertion = landing.recipe != "copy-to-piv" || algorithm == "ecdsa-p256";
+                      message = "SSH PIV landing '${credential}'.'${device}' does not support algorithm '${algorithm}'; PIV supports only ecdsa-p256";
+                    }
+                    {
+                      assertion = landing.recipe != "copy-to-piv" || (complete piv && empty fido);
+                      message = "SSH PIV landing '${credential}'.'${device}' requires only slot, pinPolicy, and touchPolicy";
+                    }
+                  ]
+                ) landings
+              )
+          ) landingsByCredential
+        );
     };
 }

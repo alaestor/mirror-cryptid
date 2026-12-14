@@ -109,4 +109,15 @@
   unknown-vault-provider = "is not of type";
   unsupported-schema-version = "schemaVersion";
   unsupported-purpose = "does not implement";
+  device-provision-partial-pins = "must declare every piv PIN role";
+  device-serial-non-decimal = "is not of type";
+  device-serial-overflow = "32-bit unsigned decimal integer";
+  ssh-host-resident = "cannot declare maxExposure = \"host-resident\"";
+  ssh-fido2-signing-purpose = "requires purpose = \"authentication\"";
+  ssh-piv-authentication-purpose = "requires purpose = \"signing\"";
+  age-landing-algorithm-type-mismatch = "disagrees with credential algorithm";
+  age-group-mixed-unreciped = "incompatible algorithms";
+  age-encrypt-chained-secret-exposure = "gives recipients more access than";
+  pgp-primary-blank-userid = "must not contain blank user IDs";
+  pgp-subkey-userids = "must not declare config.userids";
 }

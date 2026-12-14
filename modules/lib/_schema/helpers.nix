@@ -8,6 +8,18 @@ rec {
     else
       lib.removeSuffix ".public" name;
 
+  normalizeSerial =
+    serial:
+    if
+      serial != null
+      && builtins.match "[0-9]+" serial != null
+      && lib.hasPrefix "0" serial
+      && builtins.stringLength serial > 1
+    then
+      normalizeSerial (lib.removePrefix "0" serial)
+    else
+      serial;
+
   generatedOnCard =
     landingsByCredential: name:
     lib.any (landing: landing.recipe == "generate-on-card") (
@@ -84,7 +96,7 @@ rec {
           map (name: {
             inherit name;
             value = { };
-          }) [ ${lib.concatMapStringsSep " " (name: "\"${name}\"") backendNames} ]
+          }) [ ${lib.concatMapStringsSep " " lib.strings.escapeNixString backendNames} ]
         );
       }) { file = /. + file; }
     '';

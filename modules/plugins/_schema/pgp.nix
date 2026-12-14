@@ -6,7 +6,12 @@
     "pgp-landing-mismatch"
     "pgp-landing-matches"
     "pgp-touch-policy-drift"
+    "pgp-source-cert-missing"
     "pgp-secret-material-missing"
+    "pgp-key-revoked"
+    "pgp-cansign-agrees"
+    "pgp-userids-agree"
+    "pgp-key-cert-mismatch"
     "pgp-algorithm-agrees"
     "pgp-expiry-imminent"
     "sole-certifier"
@@ -250,67 +255,74 @@
           reference = credential.config.certifiedBy;
           primary = if reference == null then "" else lib.removeSuffix ".private" reference;
         in
-        if isPrimary name then
-          [
-            {
-              assertion = reference == null;
-              message = "certification primary '${name}' may not set certifiedBy";
-            }
-            {
-              assertion = credential.config.userids != [ ];
-              message = "certification primary '${name}' must declare at least one user ID in config.userids";
-            }
-            {
-              assertion = hasVaultPrivate name || credential.config.canSign;
-              message = "OpenPGP certification primary '${name}' uses generate-on-card and must set config.canSign = true: OpenPGP cards always mint the SIG slot with both Certify and Sign";
-            }
-            {
-              assertion =
-                hasVaultPrivate name || credential.config.expiry == null || credential.config.expiry == "never";
-              message = "OpenPGP credential '${name}' uses generate-on-card and cannot declare a finite expiry (${toString credential.config.expiry}); oct admin generate sets no expiry";
-            }
-          ]
-        else
-          [
-            {
-              assertion = reference != null && lib.hasSuffix ".private" reference && isPrimary primary;
-              message = "OpenPGP subkey '${name}' requires certifiedBy to name the .private side of an OpenPGP certification primary";
-            }
-            {
-              assertion = !credential.config.canSign;
-              message = "OpenPGP subkey '${name}' cannot set config.canSign; only certification primaries opt into signing capability";
-            }
-            {
-              assertion = !(credential.purpose == "signing" && !hasVaultPrivate name);
-              message = "OpenPGP signing subkey '${name}' cannot use generate-on-card; OpenPGP cards place the certification primary in the SIG slot";
-            }
-            {
-              assertion =
-                hasVaultPrivate name || credential.config.expiry == null || credential.config.expiry == "never";
-              message = "OpenPGP credential '${name}' uses generate-on-card and cannot declare a finite expiry (${toString credential.config.expiry}); oct admin generate sets no expiry";
-            }
-            {
-              assertion =
-                !(isPrimary primary && !hasVaultPrivate name)
-                || credential.config.algorithm == credentials.${primary}.config.algorithm;
-              message = "OpenPGP subkey '${name}' (${credential.config.algorithm}) must match its generate-on-card primary '${primary}' (${
-                credentials.${primary}.config.algorithm
-              })";
-            }
-          ]
-          ++
-            map
-              (device: {
+        [
+          {
+            assertion =
+              hasVaultPrivate name || credential.config.expiry == null || credential.config.expiry == "never";
+            message = "OpenPGP credential '${name}' uses generate-on-card and cannot declare a finite expiry (${toString credential.config.expiry}); oct admin generate sets no expiry";
+          }
+        ]
+        ++ (
+          if isPrimary name then
+            [
+              {
+                assertion = reference == null;
+                message = "certification primary '${name}' may not set certifiedBy";
+              }
+              {
+                assertion = credential.config.userids != [ ];
+                message = "certification primary '${name}' must declare at least one user ID in config.userids";
+              }
+              {
+                assertion = lib.all (uid: builtins.match "[[:space:]]*" uid == null) credential.config.userids;
+                message = "certification primary '${name}' must not contain blank user IDs in config.userids";
+              }
+              {
+                assertion = hasVaultPrivate name || credential.config.canSign;
+                message = "OpenPGP certification primary '${name}' uses generate-on-card and must set config.canSign = true: OpenPGP cards always mint the SIG slot with both Certify and Sign";
+              }
+            ]
+          else
+            [
+              {
+                assertion = reference != null && lib.hasSuffix ".private" reference && isPrimary primary;
+                message = "OpenPGP subkey '${name}' requires certifiedBy to name the .private side of an OpenPGP certification primary";
+              }
+              {
+                assertion = credential.config.userids == [ ];
+                message = "OpenPGP subkey '${name}' must not declare config.userids; user IDs belong to the certification primary";
+              }
+              {
+                assertion = !credential.config.canSign;
+                message = "OpenPGP subkey '${name}' cannot set config.canSign; only certification primaries opt into signing capability";
+              }
+              {
+                assertion = !(credential.purpose == "signing" && !hasVaultPrivate name);
+                message = "OpenPGP signing subkey '${name}' cannot use generate-on-card; OpenPGP cards place the certification primary in the SIG slot";
+              }
+              {
                 assertion =
-                  isPrimary primary
-                  && (landingsByCredential.${primary}.${device}.recipe or null) == "generate-on-card";
-                message = "OpenPGP subkey '${name}' must be co-resident with its declared certification primary on '${device}': the primary's generate-on-card landing mints the whole keyset";
-              })
-              (
-                lib.filter (device: landingsByCredential.${name}.${device}.recipe == "generate-on-card") (
-                  landedOn name
+                  !(isPrimary primary && !hasVaultPrivate name)
+                  || credential.config.algorithm == credentials.${primary}.config.algorithm;
+                message = "OpenPGP subkey '${name}' (${credential.config.algorithm}) must match its generate-on-card primary '${primary}' (${
+                  credentials.${primary}.config.algorithm
+                })";
+              }
+            ]
+            ++
+              map
+                (device: {
+                  assertion =
+                    isPrimary primary
+                    && (landingsByCredential.${primary}.${device}.recipe or null) == "generate-on-card";
+                  message = "OpenPGP subkey '${name}' must be co-resident with its declared certification primary on '${device}': the primary's generate-on-card landing mints the whole keyset";
+                })
+                (
+                  lib.filter (device: landingsByCredential.${name}.${device}.recipe == "generate-on-card") (
+                    landedOn name
+                  )
                 )
-              )
+        )
       ) pgpCredentialNames;
 
       # A certification is a statement about a separate entity's identity, so each of

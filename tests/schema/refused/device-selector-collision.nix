@@ -6,6 +6,10 @@ in
   credentials.token = base.credentials.same;
   devices.token = {
     serial = "12345678";
-    provision.piv.pins.pin.prompt = true;
+    provision.piv.pins = {
+      pin.prompt = true;
+      puk.prompt = true;
+      management-key.prompt = true;
+    };
   };
 }

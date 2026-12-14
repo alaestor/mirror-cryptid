@@ -93,7 +93,19 @@ let
   transportAssertions = lib.concatLists (
     lib.mapAttrsToList (
       device: declaration:
-      lib.mapAttrsToList (applet: settings: {
+      [
+        {
+          assertion =
+            declaration.serial == null
+            || (
+              builtins.stringLength declaration.serial <= 10
+              && lib.toInt declaration.serial >= 0
+              && lib.toInt declaration.serial <= 4294967295
+            );
+          message = "device '${device}' serial '${toString declaration.serial}' must be a 32-bit unsigned decimal integer (0..4294967295)";
+        }
+      ]
+      ++ lib.mapAttrsToList (applet: settings: {
         assertion = settings.transports == [ ];
         message = "device '${device}' provision.${applet}.transports is unsupported; configure transport policy explicitly outside cryptid";
       }) declaration.provision
@@ -149,7 +161,7 @@ let
     ];
   };
 
-  # Each provisioned applet must name at least one valid PIN role with exactly one producer.
+  # Each provisioned applet must declare every required PIN role with exactly one producer.
   pinProducerAssertions = lib.concatLists (
     lib.mapAttrsToList (
       device: declaration:
@@ -162,6 +174,12 @@ let
               message = "device '${device}' provision.${applet} must declare at least one PIN producer";
             }
           ]
+          ++ lib.optional (knownPinRoles ? ${applet}) {
+            assertion = lib.all (role: builtins.hasAttr role settings.pins) knownPinRoles.${applet};
+            message = "device '${device}' provision.${applet}.pins must declare every ${applet} PIN role (${
+              toString knownPinRoles.${applet}
+            }) so no factory-default secret remains on hardware";
+          }
           ++ lib.concatLists (
             lib.mapAttrsToList (
               pin: producer:
@@ -511,9 +529,10 @@ in
             };
 
             serial = lib.mkOption {
-              type = lib.types.nullOr lib.types.str;
+              type = lib.types.nullOr (lib.types.strMatching "[0-9]+");
               default = null;
-              description = "The token's serial, as the device plugin enumerates it. Public.";
+              apply = helpers.normalizeSerial;
+              description = "The token's decimal serial, as the device plugin enumerates it. Public.";
             };
 
             provision = lib.mkOption {

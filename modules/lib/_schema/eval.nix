@@ -181,7 +181,7 @@ let
       claim.serial
       claim.resource
     ]
-  ) resourceClaims;
+  ) (lib.filter (claim: claim.serial != null && claim.serial != "") resourceClaims);
   resourceAssertions =
     map (claim: {
       assertion = claim.serial != null && claim.serial != "";
@@ -196,20 +196,8 @@ let
 
   # Emit the same physical identity for collision checks and runtime consumers.
   devices = lib.mapAttrs (
-    _: device: device // { serial = normalizeSerial device.serial; }
+    _: device: device // { serial = helpers.normalizeSerial device.serial; }
   ) top.devices;
-
-  normalizeSerial =
-    serial:
-    if
-      serial != null
-      && builtins.match "[0-9]+" serial != null
-      && lib.hasPrefix "0" serial
-      && builtins.stringLength serial > 1
-    then
-      normalizeSerial (lib.removePrefix "0" serial)
-    else
-      serial;
 
   provisioningClaims = lib.concatLists (
     lib.mapAttrsToList (

@@ -11,6 +11,8 @@
     "age-pin-policy-drift"
     "age-touch-policy-drift"
     "age-type-drift"
+    "age-slot-unreadable"
+    "age-recipient-empty"
     "age-secret-material-missing"
     "age-algorithm-agrees"
     "age-encrypt-currency"
@@ -175,6 +177,32 @@
       config.assertions =
         lib.concatLists (
           lib.mapAttrsToList (
+            credential: landings:
+            if !(credentials ? ${credential}) || credentials.${credential}.type != "age" then
+              [ ]
+            else
+              lib.concatLists (
+                lib.mapAttrsToList (
+                  device: landing:
+                  let
+                    algorithm = credentials.${credential}.config.algorithm;
+                    landingType = landing.config.type;
+                    agrees =
+                      (algorithm == "x25519" && landingType == "tag")
+                      || (algorithm == "mlkem768x25519" && landingType == "tagpq");
+                  in
+                  [
+                    {
+                      assertion = agrees;
+                      message = "age landing '${credential}'.'${device}' type '${landingType}' disagrees with credential algorithm '${algorithm}' (x25519 pairs with tag; mlkem768x25519 pairs with tagpq)";
+                    }
+                  ]
+                ) landings
+              )
+          ) landingsByCredential
+        )
+        ++ lib.concatLists (
+          lib.mapAttrsToList (
             name: group:
             let
               members = lib.filter (member: credentials ? ${credentialOf member.name}) group.members;
@@ -196,11 +224,7 @@
             in
             [
               {
-                assertion =
-                  members != group.members
-                  || !ageMembers
-                  || group.recipe != "mutually-encryptable"
-                  || lib.length stanzaFamilies <= 1;
+                assertion = members != group.members || !ageMembers || lib.length stanzaFamilies <= 1;
                 message = "group '${name}' requires mutual encryptability, but its members record incompatible algorithms: ${toString stanzaFamilies}";
               }
             ]
@@ -220,9 +244,28 @@
                 else
                   [ recipientCredential ];
               material = output.config.material;
-              exposure = name: credentials.${name}.policy.maxExposure or null;
-              materialExposure =
-                if lib.hasSuffix ".private" material then exposure (credentialOf material) else null;
+              exposure = credName: credentials.${credName}.policy.maxExposure or null;
+              strictestExposure =
+                visited: item:
+                if lib.hasSuffix ".private" item then
+                  exposure (credentialOf item)
+                else if
+                  !(lib.elem item visited) && config.outputs ? ${item} && config.outputs.${item}.class == "secret"
+                then
+                  let
+                    candidates = lib.filter (e: e != null) (
+                      map (strictestExposure (visited ++ [ item ])) config.outputs.${item}.inputs
+                    );
+                  in
+                  if candidates == [ ] then
+                    null
+                  else
+                    lib.foldl' (
+                      best: next: if exposureRank.${next} < exposureRank.${best} then next else best
+                    ) (lib.head candidates) (lib.tail candidates)
+                else
+                  null;
+              materialExposure = strictestExposure [ ] material;
               tooExposed = lib.filter (
                 name:
                 let
