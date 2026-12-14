@@ -55,35 +55,47 @@ def _same_scope(recorded: dict, declared: dict) -> bool:
     return True
 
 
-def begin(box: Path, scoped: dict) -> tuple[Path, dict, bool]:
-    path = box / DIRECTORY
+def _read_validated_intent(path: Path, scoped: dict) -> dict:
     if path.is_symlink():
         raise Refused(
             f"pending enrollment at {path} is a symlink; inspect it before retrying"
         )
-    if path.exists():
-        try:
-            intent = _plugin_io.read_json_record(
-                path / INTENT, Refused, label="pending intent", optional=False
-            )
-        except Refused as error:
-            raise Refused(
-                f"unreadable pending enrollment at {path}; inspect it before retrying"
-            ) from error
-        assert intent is not None
-        if (
-            not isinstance(intent.get("scoped"), dict)
-            or not isinstance(intent.get("operation"), str)
-            or not isinstance(intent.get("written"), str)
-        ):
-            raise Refused(
-                f"unreadable pending enrollment at {path}; inspect it before retrying"
-            )
-        if not _same_scope(intent["scoped"], scoped):
-            raise Refused(
-                f"pending enrollment at {path} belongs to a different declaration; inspect it before changing policy"
-            )
-        return path, intent, False
+    try:
+        intent = _plugin_io.read_json_record(
+            path / INTENT, Refused, label="pending intent", optional=False
+        )
+    except Refused as error:
+        raise Refused(
+            f"unreadable pending enrollment at {path}; inspect it before retrying"
+        ) from error
+    assert intent is not None
+    if (
+        not isinstance(intent.get("scoped"), dict)
+        or not isinstance(intent.get("operation"), str)
+        or not isinstance(intent.get("written"), str)
+    ):
+        raise Refused(
+            f"unreadable pending enrollment at {path}; inspect it before retrying"
+        )
+    if not _same_scope(intent["scoped"], scoped):
+        raise Refused(
+            f"pending enrollment at {path} belongs to a different declaration; inspect it before changing policy"
+        )
+    return intent
+
+
+def inspect(box: Path, scoped: dict) -> tuple[Path, dict] | None:
+    """Validate an existing `.pending` directory without creating one."""
+    path = box / DIRECTORY
+    if not path.exists() and not path.is_symlink():
+        return None
+    return path, _read_validated_intent(path, scoped)
+
+
+def begin(box: Path, scoped: dict) -> tuple[Path, dict, bool]:
+    path = box / DIRECTORY
+    if path.exists() or path.is_symlink():
+        return path, _read_validated_intent(path, scoped), False
     _mkdir_and_sync(box)
     intent = {
         "scoped": scoped,
@@ -149,18 +161,27 @@ def promote(
     published = publish(
         public,
         intent,
-        {PUBLIC: record["line"] + "\n", LANDING_RECORD: json.dumps(record)},
+        {
+            PUBLIC: record["line"] + "\n",
+            LANDING_RECORD: json.dumps(record, indent=2) + "\n",
+        },
     )
     shutil.rmtree(path)
     _plugin_io.sync_directory(path.parent)
     return secret, published
 
 
-def guidance(path: Path) -> str:
-    return (
-        f"Pending enrollment retained at {path}. The authenticator may already hold a credential; "
-        "do not reset it or repeat enrollment. Retry this target to prove and publish the saved handle. "
+def guidance(path: Path, *, discoverable: bool = True) -> str:
+    recovery = (
         "If the handle or public half is missing, inspect the selected device with fido2-token -L; "
         "from a new private directory inside the open vault use ssh-keygen -K -O device=DEVICE "
         "to download resident handles. Match their public fingerprints before any narrowly scoped cleanup."
+        if discoverable
+        else "This credential is non-discoverable, so the token cannot re-export its handle with "
+        "ssh-keygen -K; preserve the files under this directory or inspect before any cleanup."
+    )
+    return (
+        f"Pending enrollment retained at {path}. The authenticator may already hold a credential; "
+        "do not reset it or repeat enrollment. Retry this target to prove and publish the saved handle. "
+        + recovery
     )

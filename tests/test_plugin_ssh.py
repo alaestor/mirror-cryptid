@@ -130,11 +130,10 @@ class PIVScope(unittest.TestCase):
         with self.assertRaises(plugin_ssh.errors.Refused):
             piv.check(self.target, self.schema)
 
-    def test_copy_to_piv_translates_the_schema_touch_policy_for_ykman(self):
+    def test_copy_to_piv_translates_the_schema_touch_policy_for_yubikit(self):
         scoped = piv.check(self.target, self.schema)
-        command = piv._command(scoped, Path("/tmp/test-key"))
-
-        self.assertEqual(command[command.index("--touch-policy") + 1], "never")
+        self.assertEqual(scoped["touch_policy"], "never")
+        self.assertIn(scoped["touch_policy"], piv.TOUCH_POLICIES)
 
     def test_copy_to_piv_probe_names_its_finding(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -243,7 +242,7 @@ class PIVScope(unittest.TestCase):
 
             imported = []
 
-            def inspect_import(scoped, management_key, private_path):
+            def inspect_import(scoped, management_key, private_path, **_kwargs):
                 self.assertEqual(scoped["touch_policy"], "always")
                 self.assertEqual(management_key, "00" * 24)
                 self.assertEqual(private_path, source)
@@ -351,7 +350,7 @@ class PIVScope(unittest.TestCase):
                     with (
                         self.subTest(changes=changes, verb=verb.__name__),
                         patch.object(piv, "_secret") as secret,
-                        patch.object(piv.tool, "run_stdin") as mutate,
+                        patch.object(piv, "_import_key") as mutate,
                         self.assertRaisesRegex(
                             plugin_ssh.errors.Refused,
                             "differs from the recorded PIV source or slot policy",
@@ -417,6 +416,9 @@ class PIVScope(unittest.TestCase):
             ),
             patch.object(yubikit_piv, "PivSession") as session,
         ):
+            session.return_value.get_certificate.return_value = (
+                piv._build_slot_certificate(private, self.target["name"])
+            )
             session.return_value.sign.side_effect = lambda _slot, _kind, data, _hash: (
                 private.sign(data, ec.ECDSA(hashes.SHA256()))
             )
@@ -1166,13 +1168,20 @@ class Group(Plugin):
     def merged(self):
         return generations.current(self.home.artifact("public", "ssh", "builders"))
 
-    def move_member_artifacts_to_landing(self, member: str, landing: str) -> None:
+    def move_member_artifacts_to_landing(
+        self, member: str, landing: str, *, serial: str | None = "33205814"
+    ) -> None:
         self.schema["credentials"][member]["policy"]["maxExposure"] = "hardware"
-        self.schema.setdefault("landings", {})[landing] = {
+        declaration: dict = {
             "credential": member,
             "recipe": "generate-on-card",
+            "device": "yubikey-primary",
+            "config": {"verifyRequired": False, "touchRequired": True},
             "artifacts": {"public": ["key.pub"], "secret": ["key"]},
         }
+        if serial is not None:
+            declaration["serial"] = serial
+        self.schema.setdefault("landings", {})[landing] = declaration
         self.manifest = manifest.Manifest(self.schema)
 
         for side in ("public", "secret"):
@@ -1312,7 +1321,11 @@ class Group(Plugin):
             f"# {GROUP_MEMBERS[0]}",
             (self.merged().path / "authorized_keys").read_text(),
         )
-        self.assertEqual(self.run_verb("proof", "builders")["result"], "proved")
+        with patch.object(
+            plugin_ssh.group.binding, "resolve", return_value="/dev/hidraw0"
+        ) as resolved:
+            self.assertEqual(self.run_verb("proof", "builders")["result"], "proved")
+        resolved.assert_called_once_with("33205814")
 
     def test_proof_fails_before_anything_is_materialized(self):
         self.mint_members()
@@ -1503,6 +1516,9 @@ class Landing(unittest.TestCase):
         )
         binding.start()
         self.addCleanup(binding.stop)
+        askpass = patch.object(plugin_ssh.tool, "check_fido_askpass")
+        askpass.start()
+        self.addCleanup(askpass.stop)
 
     def request(self, verb: str) -> dict:
         target = self.manifest.resolve(LANDING_NAME)
@@ -1994,6 +2010,9 @@ class Fido2StandIn(unittest.TestCase):
         )
         binding.start()
         self.addCleanup(binding.stop)
+        askpass = patch.object(plugin_ssh.tool, "check_fido_askpass")
+        askpass.start()
+        self.addCleanup(askpass.stop)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
@@ -2296,7 +2315,11 @@ class Audit3SshRegressions(unittest.TestCase):
                 {"target": target, "schema": schema, "home": {"root": directory}}
             )
         rendered = json.dumps(answer)
+        script_text = answer["steps"][-1]["commands"][0]["argv"][-1]
         self.assertNotIn("ykman piv keys sign", rendered)
+        self.assertNotIn("SCRATCH/import.pem", rendered)
+        self.assertIn('"$scratch/import.pem"', script_text)
+        self.assertIn("piv certificates import", script_text)
         self.assertIn("trap", rendered)
         self.assertIn("mktemp -d", rendered)
 
@@ -2495,6 +2518,465 @@ class PostQuantum(Plugin):
             ok, reason = piv._challenge(scoped, None, pub_line)
         self.assertFalse(ok)
         self.assertIn("card removed", reason)
+
+
+class Audit4SSHRegressions(unittest.TestCase):
+    def _piv_schema_and_target(self, *, pin_policy: str = "once") -> tuple[dict, dict]:
+        schema = {
+            "credentials": {
+                "alice/ca": {
+                    "type": "ssh",
+                    "purpose": "signing",
+                    "policy": {"maxExposure": "hardware"},
+                    "config": {"algorithm": "ecdsa-p256"},
+                }
+            },
+            "landings": {},
+            "deviceSecrets": {},
+        }
+        target = {
+            "name": "alice/ca/yubikey-test",
+            "kind": "landings",
+            "type": "ssh",
+            "attributes": {
+                "recipe": "copy-to-piv",
+                "credential": "alice/ca",
+                "device": "yubikey-test",
+                "serial": "33205814",
+                "config": {
+                    "slot": "9c",
+                    "pinPolicy": pin_policy,
+                    "touchPolicy": "never",
+                },
+            },
+        }
+        return schema, target
+
+    def test_piv_import_writes_matching_slot_certificate_and_challenge_checks_it(self):
+        schema, target = self._piv_schema_and_target(pin_policy="once")
+        scoped = piv.check(target, schema)
+        private = ec.generate_private_key(ec.SECP256R1())
+        pub_line = (
+            private.public_key()
+            .public_bytes(
+                serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH
+            )
+            .decode()
+        )
+        priv_bytes = private.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.OpenSSH,
+            serialization.NoEncryption(),
+        )
+        other_private = ec.generate_private_key(ec.SECP256R1())
+        wrong_cert = piv._build_slot_certificate(other_private, "other")
+
+        stored: dict[str, object] = {}
+
+        class FakeSession:
+            def authenticate(self, key):
+                stored["mgmt"] = key
+
+            def put_key(self, slot, key, pin_policy, touch_policy):
+                stored["key_slot"] = slot
+                stored["pin_policy"] = pin_policy
+                stored["touch_policy"] = touch_policy
+
+            def put_certificate(self, slot, cert):
+                stored["cert_slot"] = slot
+                stored["cert"] = cert
+
+            def get_certificate(self, slot):
+                return stored.get("cert")
+
+            def verify_pin(self, pin):
+                stored["pin"] = pin
+
+            def sign(self, _slot, _kind, data, _hash):
+                return private.sign(data, ec.ECDSA(hashes.SHA256()))
+
+        fake_session = FakeSession()
+        fake_conn = MagicMock()
+        fake_conn.__enter__.return_value = fake_conn
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch("cryptid.cards.connect_yubikey", return_value=fake_conn),
+            patch.object(yubikit_piv, "PivSession", return_value=fake_session),
+        ):
+            key_path = Path(directory) / "key"
+            key_path.write_bytes(priv_bytes)
+            piv._import_key(
+                scoped,
+                "0102030405060708090a0b0c0d0e0f101112131415161718",
+                key_path,
+                expected_line=pub_line,
+                target_name=target["name"],
+            )
+            self.assertEqual(stored["cert_slot"], yubikit_piv.SLOT.SIGNATURE)
+            self.assertIsNotNone(stored["cert"])
+
+            proved, reason = piv._challenge(scoped, "123456", pub_line)
+            self.assertTrue(proved, reason)
+
+            # Missing or mismatched slot certificate fails proof (C1).
+            stored["cert"] = wrong_cert
+            proved_wrong, reason_wrong = piv._challenge(scoped, "123456", pub_line)
+            self.assertFalse(proved_wrong)
+            self.assertIn("certificate", reason_wrong)
+
+            from yubikit.core.smartcard import ApduError
+
+            stored["cert"] = None
+            fake_session.get_certificate = MagicMock(side_effect=ApduError(b"", 0x6A82))
+            proved_missing, reason_missing = piv._challenge(scoped, "123456", pub_line)
+            self.assertFalse(proved_missing)
+            self.assertIn("certificate", reason_missing)
+
+    def test_piv_import_refuses_mismatched_keypair_before_touching_card(self):
+        schema, target = self._piv_schema_and_target()
+        scoped = piv.check(target, schema)
+        priv_a = ec.generate_private_key(ec.SECP256R1())
+        pub_b = (
+            ec.generate_private_key(ec.SECP256R1())
+            .public_key()
+            .public_bytes(
+                serialization.Encoding.OpenSSH, serialization.PublicFormat.OpenSSH
+            )
+            .decode()
+        )
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch(
+                "cryptid.cards.connect_yubikey",
+                side_effect=AssertionError("must not connect on key mismatch"),
+            ),
+        ):
+            key_path = Path(directory) / "key"
+            key_path.write_bytes(
+                priv_a.private_bytes(
+                    serialization.Encoding.PEM,
+                    serialization.PrivateFormat.OpenSSH,
+                    serialization.NoEncryption(),
+                )
+            )
+            with self.assertRaisesRegex(plugin_ssh.errors.Refused, "does not match"):
+                piv._import_key(
+                    scoped,
+                    "0102030405060708090a0b0c0d0e0f101112131415161718",
+                    key_path,
+                    expected_line=pub_b,
+                    target_name=target["name"],
+                )
+
+    def test_piv_check_rejects_invalid_slot_and_policies(self):
+        for field, bad_value in (
+            ("slot", "99"),
+            ("pinPolicy", "bogus"),
+            ("touchPolicy", "fixed"),
+        ):
+            with self.subTest(field=field):
+                schema, target = self._piv_schema_and_target()
+                target["attributes"]["config"][field] = bad_value
+                with self.assertRaises(plugin_ssh.errors.Refused):
+                    piv.check(target, schema)
+
+    def test_piv_proof_plan_omits_vault_unlocked_when_pin_policy_never(self):
+        schema, target = self._piv_schema_and_target(pin_policy="never")
+        scoped = piv.check(target, schema)
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            with generations.stage(
+                piv.scope.public_artifact(home, "alice/ca")
+            ) as staged:
+                (staged.path / "key.pub").write_text("ecdsa-sha2-nistp256 AAAA\n")
+                staged.commit()
+            with generations.stage(
+                piv.scope.public_artifact(home, target["name"])
+            ) as staged:
+                (staged.path / piv.LANDING_RECORD).write_text(
+                    json.dumps({**scoped, "line": "ecdsa-sha2-nistp256 AAAA"})
+                )
+                staged.commit()
+            planned = piv.landing_proof_plan(
+                {"target": target, "schema": schema, "home": {"root": directory}}
+            )
+            self.assertNotIn("vault-unlocked", planned["requires"])
+            self.assertIn({"card-present": "yubikey-test"}, planned["requires"])
+
+    def test_piv_proof_catches_missing_secret_and_returns_failed(self):
+        schema, target = self._piv_schema_and_target(pin_policy="once")
+        scoped = piv.check(target, schema)
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            with generations.stage(
+                piv.scope.public_artifact(home, "alice/ca")
+            ) as staged:
+                (staged.path / "key.pub").write_text("ecdsa-sha2-nistp256 AAAA\n")
+                staged.commit()
+            with generations.stage(
+                piv.scope.public_artifact(home, target["name"])
+            ) as staged:
+                (staged.path / piv.LANDING_RECORD).write_text(
+                    json.dumps({**scoped, "line": "ecdsa-sha2-nistp256 AAAA"})
+                )
+                staged.commit()
+            result = piv.landing_proof(
+                {"target": target, "schema": schema, "home": {"root": directory}}
+            )
+            self.assertEqual(result["result"], "failed")
+            self.assertIn("piv.pin", result["reason"])
+
+    def test_piv_plan_refuses_promised_source_when_prior_record_exists(self):
+        schema, target = self._piv_schema_and_target()
+        scoped = piv.check(target, schema)
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            with generations.stage(
+                piv.scope.public_artifact(home, target["name"])
+            ) as staged:
+                (staged.path / piv.LANDING_RECORD).write_text(
+                    json.dumps({**scoped, "line": "ecdsa-sha2-nistp256 OLD"})
+                )
+                staged.commit()
+            with self.assertRaisesRegex(
+                plugin_ssh.errors.Refused, "reset yubikey-test.piv"
+            ):
+                piv.landing_plan(
+                    {
+                        "target": target,
+                        "schema": schema,
+                        "home": {"root": directory},
+                        "promised": ["alice/ca.private", "alice/ca.public"],
+                    }
+                )
+
+    def test_fido_binding_failure_leaves_no_pending_and_allows_retry(self):
+        schema = landing_schema()
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.create()
+            home.private.mkdir(exist_ok=True)
+            req = {
+                "target": {
+                    "name": LANDING_NAME,
+                    "kind": "landings",
+                    "type": "ssh",
+                    "attributes": schema["landings"][LANDING_NAME],
+                },
+                "schema": schema,
+                "home": {"root": directory},
+            }
+            with (
+                patch.object(
+                    plugin_ssh.landing.binding,
+                    "resolve",
+                    side_effect=plugin_ssh.errors.Refused("two tokens attached"),
+                ),
+                patch.object(plugin_ssh.tool, "check_fido_askpass"),
+            ):
+                with self.assertRaisesRegex(
+                    plugin_ssh.errors.Refused, "two tokens attached"
+                ):
+                    plugin_ssh.landing.landing_apply(req)
+
+            pending_dir = (
+                plugin_ssh.scope.secret_artifact(home, LANDING_NAME)
+                / plugin_ssh.pending.DIRECTORY
+            )
+            self.assertFalse(pending_dir.exists())
+
+    def test_duplicate_discoverable_fido_application_on_same_serial_refused(self):
+        schema = landing_schema()
+        schema["landings"]["alice/other/yubikey-primary"] = copy.deepcopy(
+            schema["landings"][LANDING_NAME]
+        )
+        target = {
+            "name": LANDING_NAME,
+            "kind": "landings",
+            "type": "ssh",
+            "attributes": schema["landings"][LANDING_NAME],
+        }
+        with self.assertRaisesRegex(
+            plugin_ssh.errors.Refused, "duplicate discoverable"
+        ):
+            plugin_ssh.landing.check_landing_scope(target, schema)
+
+    def test_check_fido_askpass_enforces_non_tty_requirements(self):
+        with tempfile.TemporaryDirectory() as directory:
+            script = Path(directory) / "askpass.sh"
+            script.write_text("#!/bin/sh\n")
+            script.chmod(0o700)
+            non_exec = Path(directory) / "not-exec.sh"
+            non_exec.write_text("#!/bin/sh\n")
+            non_exec.chmod(0o600)
+
+            with patch.object(plugin_ssh.tool.sys.stdin, "isatty", return_value=False):
+                with patch.dict(os.environ, {}, clear=True):
+                    with self.assertRaisesRegex(
+                        plugin_ssh.errors.Refused, "SSH_ASKPASS"
+                    ):
+                        plugin_ssh.tool.check_fido_askpass()
+                with patch.dict(
+                    os.environ,
+                    {"SSH_ASKPASS": str(non_exec), "SSH_ASKPASS_REQUIRE": "force"},
+                    clear=True,
+                ):
+                    with self.assertRaisesRegex(
+                        plugin_ssh.errors.Refused, "executable"
+                    ):
+                        plugin_ssh.tool.check_fido_askpass()
+                with patch.dict(os.environ, {"SSH_ASKPASS": str(script)}, clear=True):
+                    with self.assertRaisesRegex(
+                        plugin_ssh.errors.Refused, "SSH_ASKPASS_REQUIRE=force"
+                    ):
+                        plugin_ssh.tool.check_fido_askpass()
+                with patch.dict(
+                    os.environ,
+                    {"SSH_ASKPASS": str(script), "SSH_ASKPASS_REQUIRE": "force"},
+                    clear=True,
+                ):
+                    plugin_ssh.tool.check_fido_askpass()
+                with patch.dict(
+                    os.environ,
+                    {"SSH_ASKPASS": str(script), "DISPLAY": ":0"},
+                    clear=True,
+                ):
+                    plugin_ssh.tool.check_fido_askpass()
+
+    def test_fido_group_refuses_missing_serial_and_multi_yubikey_proof(self):
+        schema = group_schema()
+        schema["groups"]["builders"]["recipe"] = "grant-usable"
+        schema["credentials"][GROUP_MEMBERS[0]]["policy"]["maxExposure"] = "hardware"
+        schema["credentials"][GROUP_MEMBERS[1]]["policy"]["maxExposure"] = "hardware"
+        schema["landings"] = {
+            "hw/one": {
+                "credential": GROUP_MEMBERS[0],
+                "recipe": "generate-on-card",
+                "device": "yk1",
+                "config": {"verifyRequired": False, "touchRequired": True},
+            }
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            req = {
+                "target": {
+                    "name": "builders",
+                    "kind": "groups",
+                    "type": "ssh",
+                    "attributes": schema["groups"]["builders"],
+                },
+                "schema": schema,
+                "home": {"root": directory},
+            }
+            with self.assertRaisesRegex(
+                plugin_ssh.errors.Refused, "valid decimal serial"
+            ):
+                plugin_ssh.group.group_plan(req)
+
+            schema["landings"]["hw/one"]["serial"] = "33205814"
+            schema["landings"]["hw/two"] = {
+                "credential": GROUP_MEMBERS[1],
+                "recipe": "generate-on-card",
+                "device": "yk2",
+                "serial": "27413718",
+                "config": {"verifyRequired": False, "touchRequired": True},
+            }
+            with self.assertRaisesRegex(
+                plugin_ssh.errors.Refused, "multiple FIDO2 authenticators"
+            ):
+                plugin_ssh.group.group_plan(req)
+
+    def test_secret_group_probe_returns_none_when_vault_is_shut(self):
+        schema = group_schema()
+        schema["groups"]["builders"]["class"] = "secret"
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.create()
+            # Vault stays closed (home.private absent).
+            probed = plugin_ssh.group.group_probe(
+                {
+                    "target": {
+                        "name": "builders",
+                        "kind": "groups",
+                        "type": "ssh",
+                        "attributes": schema["groups"]["builders"],
+                    },
+                    "schema": schema,
+                    "home": {"root": directory},
+                }
+            )
+            self.assertIsNone(probed["facts"]["exists"])
+            self.assertEqual(probed["findings"], [])
+
+    def test_landing_probe_does_not_duplicate_application_mismatch(self):
+        schema = landing_schema()
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.create()
+            home.private.mkdir(exist_ok=True)
+            req = {
+                "target": {
+                    "name": LANDING_NAME,
+                    "kind": "landings",
+                    "type": "ssh",
+                    "attributes": schema["landings"][LANDING_NAME],
+                },
+                "schema": schema,
+                "home": {"root": directory},
+            }
+            scoped = plugin_ssh.landing.check_landing_scope(req["target"], schema)
+            with generations.stage(
+                plugin_ssh.scope.public_artifact(home, LANDING_NAME)
+            ) as staged:
+                (staged.path / "key.pub").write_text("ssh-ed25519 AAAA\n")
+                (staged.path / plugin_ssh.landing.LANDING_RECORD).write_text(
+                    json.dumps(
+                        {
+                            **scoped,
+                            "application": "ssh:other",
+                            "line": "ssh-ed25519 AAAA",
+                        }
+                    )
+                )
+                staged.commit()
+            probed = plugin_ssh.landing.landing_probe(req)
+            names = [f["name"] for f in probed["findings"]]
+            self.assertIn("ssh-landing-application-mismatch", names)
+            self.assertNotIn("ssh-landing-scope-mismatch", names)
+
+    def test_landing_plan_detects_already_committed_pending_without_touch(self):
+        schema = landing_schema()
+        with tempfile.TemporaryDirectory() as directory:
+            home = Home(Path(directory))
+            home.create()
+            home.private.mkdir(exist_ok=True)
+            req = {
+                "target": {
+                    "name": LANDING_NAME,
+                    "kind": "landings",
+                    "type": "ssh",
+                    "attributes": schema["landings"][LANDING_NAME],
+                },
+                "schema": schema,
+                "home": {"root": directory},
+            }
+            scoped = plugin_ssh.landing.check_landing_scope(req["target"], schema)
+            secret_box = plugin_ssh.scope.secret_artifact(home, LANDING_NAME)
+            public_box = plugin_ssh.scope.public_artifact(home, LANDING_NAME)
+            _, intent, _ = plugin_ssh.pending.begin(secret_box, scoped)
+            plugin_ssh.pending.publish(secret_box, intent, {"key": "handle"})
+            plugin_ssh.pending.publish(
+                public_box,
+                intent,
+                {
+                    "key.pub": "ssh-ed25519 AAAA\n",
+                    plugin_ssh.landing.LANDING_RECORD: json.dumps(
+                        {**scoped, "line": "ssh-ed25519 AAAA"}
+                    ),
+                },
+            )
+            planned = plugin_ssh.landing.landing_plan(req)
+            self.assertEqual(planned["requires"], ["vault-unlocked"])
 
 
 if __name__ == "__main__":

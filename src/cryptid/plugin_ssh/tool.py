@@ -3,23 +3,40 @@
 Every other module reaches this by attribute (`tool.run(...)`), so tests patching
 `plugin_ssh.tool.run` intercept every call site."""
 
+import os
 import shlex
 import subprocess
+import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
+from pathlib import Path
 
-from .. import _plugin_io, fd_paths
+from .. import fd_paths
 from .errors import Refused
 
 
-def ykman_invocation(*args: str) -> list[str]:
-    return ["ykman", *args]
-
-
-def run_stdin(argv: list[str], lines: list[str]) -> bytes:
-    return _plugin_io.run_stdin(
-        lambda cmd, payload: run(cmd, stdin=payload), argv, lines, Refused
-    )
+def check_fido_askpass() -> None:
+    """Refuse non-interactive FIDO2 operations unless SSH_ASKPASS is configured."""
+    if sys.stdin.isatty():
+        return
+    askpass = os.environ.get("SSH_ASKPASS", "")
+    require = os.environ.get("SSH_ASKPASS_REQUIRE", "")
+    display = os.environ.get("DISPLAY", "")
+    if not askpass:
+        raise Refused(
+            "non-interactive FIDO2 operation requires SSH_ASKPASS "
+            "(for example helpers/fido-askpass.sh with SSH_ASKPASS_REQUIRE=force)"
+        )
+    path = Path(askpass)
+    if not path.is_file() or not os.access(path, os.X_OK):
+        raise Refused(
+            f"SSH_ASKPASS points to '{askpass}', which is not an executable file"
+        )
+    if require != "force" and not display:
+        raise Refused(
+            "non-interactive FIDO2 operation with SSH_ASKPASS requires "
+            "SSH_ASKPASS_REQUIRE=force (or a non-empty DISPLAY)"
+        )
 
 
 def run(

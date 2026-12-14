@@ -79,6 +79,25 @@ def check_landing_scope(
             "verifyRequired, and touchRequired"
         )
 
+    if config["discoverable"]:
+        for other_name, other in schema.get("landings", {}).items():
+            if other_name == target["name"] or not isinstance(other, dict):
+                continue
+            if other.get("type") != "ssh" or other.get("recipe") != GENERATE_ON_CARD:
+                continue
+            other_config = other.get("config") or {}
+            if not other_config.get("discoverable"):
+                continue
+            if (
+                decimal_serial(other.get("serial")) == serial
+                and other_config.get("application") == config["application"]
+            ):
+                raise Refused(
+                    f"'{target['name']}' and '{other_name}' declare duplicate discoverable "
+                    f"FIDO2 application '{config['application']}' on serial {serial}; "
+                    "a second resident enrollment with the same RP ID would overwrite the first"
+                )
+
     return {
         "credential": attributes["credential"],
         "device": attributes["device"],
@@ -235,6 +254,24 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         return {"requires": ["vault-unlocked"], "actions": []}
 
     if is_pending:
+        inspected = pending.inspect(scope.secret_artifact(home, target["name"]), scoped)
+        if inspected is not None:
+            _, intent = inspected
+            if (
+                pending.already_committed(
+                    scope.secret_artifact(home, target["name"]), public_box, intent
+                )
+                is not None
+            ):
+                return {
+                    "requires": ["vault-unlocked"],
+                    "actions": [
+                        {
+                            "kind": "derived",
+                            "summary": "finish cleaning up already-published pending FIDO enrollment",
+                        }
+                    ],
+                }
         return {
             "requires": _fido_requirements(scoped),
             "actions": [
@@ -305,8 +342,8 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             "summary": f"{name} already landed as {existing.name}",
         }
 
-    path, intent, fresh = pending.begin(secret_box, scoped)
-    if not fresh:
+    if is_pending:
+        path, intent, fresh = pending.begin(secret_box, scoped)
         committed = pending.already_committed(secret_box, public_box, intent)
         if committed is not None:
             minted, published = committed
@@ -323,8 +360,16 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 ],
                 "observed": {"line": line, "algorithm": scoped["algorithm"]},
             }
+        device_path = binding.resolve(scoped["serial"])
+        if scoped["verify_required"]:
+            tool.check_fido_askpass()
+    else:
+        # Resolve the authenticator and verify askpass BEFORE creating `.pending/`,
+        # so pre-enrollment failures never strand a pending directory on disk.
+        device_path = binding.resolve(scoped["serial"])
+        tool.check_fido_askpass()
+        path, intent, fresh = pending.begin(secret_box, scoped)
 
-    device_path = binding.resolve(scoped["serial"])
     kind_label = (
         "resident credential"
         if scoped["discoverable"]
@@ -353,7 +398,12 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 )
             )
         pub_path = Path(f"{handle}.pub")
-        if not handle.is_file() or not pub_path.is_file():
+        if (
+            handle.is_symlink()
+            or pub_path.is_symlink()
+            or not handle.is_file()
+            or not pub_path.is_file()
+        ):
             raise Refused(
                 "enrollment outcome is uncertain: missing handle or public half"
             )
@@ -376,9 +426,15 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             raise Refused(f"landed material failed its own proof: {reason}")
         minted, published = pending.promote(path, intent, public_box)
     except Exception as error:
-        raise Refused(f"{error}. {pending.guidance(path)}") from error
+        raise Refused(
+            f"{error}. {pending.guidance(path, discoverable=scoped['discoverable'])}"
+        ) from error
     except BaseException:
-        print(pending.guidance(path), file=sys.stderr, flush=True)
+        print(
+            pending.guidance(path, discoverable=scoped["discoverable"]),
+            file=sys.stderr,
+            flush=True,
+        )
         raise
 
     return {
@@ -418,7 +474,9 @@ def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
             "steps": [
                 Step(
                     title=f"{name}: enrollment is pending",
-                    body=pending.guidance(pending_path),
+                    body=pending.guidance(
+                        pending_path, discoverable=scoped["discoverable"]
+                    ),
                     commands=(
                         Command(
                             ("ls", "-l", str(pending_path)),
@@ -570,27 +628,34 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                 }
             )
 
+    pending_path = home.prospective("secret", "ssh", target["name"]) / pending.DIRECTORY
+    is_pending = home.vault_is_open and (
+        pending_path.exists() or pending_path.is_symlink()
+    )
     changed = _record_drift(recorded, scoped) if recorded is not None else []
-    if changed:
+    scope_changed = (
+        changed
+        if is_pending
+        else [field for field in changed if field not in ("application", "algorithm")]
+    )
+    if scope_changed:
         findings.append(
             {
                 "level": "problem",
                 "name": "ssh-landing-scope-mismatch",
                 "message": "recorded FIDO scope/policy differs in "
-                + ", ".join(changed)
+                + ", ".join(scope_changed)
                 + "; inspect before any reenrollment",
             }
         )
 
-    pending_path = home.prospective("secret", "ssh", target["name"]) / pending.DIRECTORY
-    is_pending = home.vault_is_open and (
-        pending_path.exists() or pending_path.is_symlink()
-    )
     if is_pending:
         findings.append(
             {
                 "level": "problem",
-                "message": pending.guidance(pending_path),
+                "message": pending.guidance(
+                    pending_path, discoverable=scoped["discoverable"]
+                ),
                 "name": "ssh-landing-pending",
             }
         )
@@ -698,6 +763,8 @@ def landing_proof(request: dict[str, Any]) -> dict[str, Any]:
         _refuse_record_drift(recorded, scoped)
         _check_public_payload(current, recorded)
         binding.resolve(scoped["serial"])
+        if scoped["verify_required"]:
+            tool.check_fido_askpass()
     except Refused as error:
         return {"result": "failed", "reason": str(error)}
 

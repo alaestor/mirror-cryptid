@@ -7,7 +7,7 @@ from .. import _plugin_io, artifact, generations, interaction
 from ..cards import decimal_serial
 from ..home import Home, payload_filename
 from ..manual import Command, Step, generation_listing
-from . import binding, scope, sign
+from . import binding, scope, sign, tool
 from .constants import PUBLIC
 from .errors import NotReady, Refused
 
@@ -70,16 +70,40 @@ def _fido_member_landings(
     return found
 
 
-def _bind_fido_members(
-    request: dict[str, Any], members: list[str]
-) -> dict[str, dict[str, Any]]:
+def _validate_fido_group(
+    request: dict[str, Any], members: list[str], target_name: str
+) -> tuple[dict[str, dict[str, Any]], str | None]:
     landings = _fido_member_landings(request, members)
-    bound: set[str] = set()
-    for landing_decl in landings.values():
+    serials: set[str] = set()
+    for member, landing_decl in landings.items():
         serial = decimal_serial(landing_decl.get("serial"))
-        if serial and serial not in bound:
-            binding.resolve(serial)
-            bound.add(serial)
+        if serial is None:
+            raise Refused(
+                f"group '{target_name}' member '{member}' has a FIDO2 landing "
+                "without a valid decimal serial; refusing unbound signing"
+            )
+        serials.add(serial)
+    if len(serials) > 1:
+        listed = ", ".join(sorted(serials))
+        raise Refused(
+            f"group '{target_name}' spans multiple FIDO2 authenticators ({listed}); "
+            "simultaneous multi-device FIDO2 signing is not supported because device "
+            "binding requires a single attached authenticator per operation"
+        )
+    return landings, next(iter(serials), None)
+
+
+def _bind_fido_members(
+    request: dict[str, Any], members: list[str], target_name: str
+) -> dict[str, dict[str, Any]]:
+    landings, serial = _validate_fido_group(request, members, target_name)
+    if serial is not None:
+        binding.resolve(serial)
+        if any(
+            bool(decl.get("config", {}).get("verifyRequired", True))
+            for decl in landings.values()
+        ):
+            tool.check_fido_askpass()
     return landings
 
 
@@ -160,6 +184,8 @@ def group_plan(request: dict[str, Any]) -> dict[str, Any]:
     members = member_names(attributes["members"])
     promised = set(request.get("promised", []))
     gated = attributes.get("recipe") == "grant-usable"
+    if gated:
+        _validate_fido_group(request, members, target["name"])
     proof_suffix = (
         ", proved by each member's signature before it commits" if gated else ""
     )
@@ -267,7 +293,7 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
         (staged.path / output_name).write_text(content)
 
         if gated:
-            fido_landings = _bind_fido_members(request, members)
+            fido_landings = _bind_fido_members(request, members, target["name"])
             producers = {
                 member: _plugin_io.credential_artifact_name(
                     request["schema"],
@@ -324,6 +350,15 @@ def group_probe(request: dict[str, Any]) -> dict[str, Any]:
     attributes = target["attributes"]
     output_name = payload_filename(attributes["output"])
     home = Home(Path(request["home"]["root"]))
+
+    if attributes["class"] == "secret" and not home.vault_is_open:
+        return {
+            "requires": [],
+            "actions": [],
+            "observed": {"generation": None, "keys": None},
+            "facts": {"exists": None},
+            "findings": [],
+        }
 
     current = generations.current(group_box(home, target))
     output = current.path / output_name if current else None
@@ -392,6 +427,7 @@ def group_proof_plan(request: dict[str, Any]) -> dict[str, Any]:
     current = generations.current(group_box(home, target))
     if current is None or not (current.path / output_name).is_file():
         return {"requires": []}
+    _validate_fido_group(request, member_names(attributes["members"]), target["name"])
     return {"requires": group_requirements(request, proof=True)}
 
 
@@ -425,7 +461,7 @@ def group_proof(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     try:
-        fido_landings = _bind_fido_members(request, members)
+        fido_landings = _bind_fido_members(request, members, target["name"])
         producers = {
             member: _plugin_io.credential_artifact_name(
                 request["schema"], artifact.credential_name(member), "secret", Refused

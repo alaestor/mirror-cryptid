@@ -573,6 +573,14 @@ def check_ssh_keygen_postquantum(work: Path) -> str:
     return "generated an mldsa44-ed25519 key, derived its public line, and verified a signature"
 
 
+def check_ssh_fido2_token(_: Path) -> str:
+    completed = run(["fido2-token", "-V"])
+    reported = (completed.stdout or completed.stderr).decode(errors="replace").strip()
+    if not reported:
+        raise Failed("`fido2-token -V` reported no version")
+    return f"fido2-token {reported}"
+
+
 def check_oct_output_version(_: Path) -> str:
     offered = run(["oct", "output-versions"]).stdout.decode(errors="replace")
 
@@ -653,6 +661,7 @@ CHECKS: dict[str, Callable[[Path], str]] = {
     "ssh.keygen-postquantum": check_ssh_keygen_postquantum,
     "ssh.pubkey-derive": check_ssh_pubkey_derive,
     "ssh.sign-verify": check_ssh_sign_verify,
+    "ssh.fido2-token": check_ssh_fido2_token,
     "oct.output-version": check_oct_output_version,
     "oct.card-list": check_oct_card_list,
     "ykman.version": check_ykman_version,

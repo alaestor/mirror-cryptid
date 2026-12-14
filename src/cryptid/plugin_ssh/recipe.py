@@ -15,21 +15,6 @@ def signing_proof(handle, public, scratch_root) -> Step:
     sign = shlex.join(
         ("ssh-keygen", "-Y", "sign", "-q", "-f", str(handle), "-n", NAMESPACE, "-")
     )
-    verify = shlex.join(
-        (
-            "ssh-keygen",
-            "-Y",
-            "verify",
-            "-f",
-            "$scratch/allowed-signers",
-            "-I",
-            PRINCIPAL,
-            "-n",
-            NAMESPACE,
-            "-s",
-            "$scratch/challenge.sig",
-        )
-    )
     # Build one shell block with an EXIT trap so proof scratch never stays in the vault generation.
     script = (
         f"scratch=$(mktemp -d {shlex.quote(str(scratch_root / 'ssh-proof.XXXXXX'))}); "
@@ -40,7 +25,6 @@ def signing_proof(handle, public, scratch_root) -> Step:
         f'ssh-keygen -Y verify -f "$scratch/allowed-signers" -I {shlex.quote(PRINCIPAL)} '
         f'-n {shlex.quote(NAMESPACE)} -s "$scratch/challenge.sig" < "$scratch/challenge"'
     )
-    del verify
     return Step(
         "Prove the saved handle with a separate signing challenge",
         "This can request the FIDO PIN and another touch. On failure preserve the handle and "
@@ -110,38 +94,60 @@ def recipe(request: dict) -> dict:
         source = input_path(request, scoped["credential"] + ".private", PRIVATE)
         public = input_path(request, scoped["credential"] + ".public", PUBLIC)
         scratch_parent = home_of(request).private
-        ykman_cmd = shlex.join(
-            (
-                "ykman",
-                "--device",
-                scoped["serial"],
-                "piv",
-                "keys",
-                "import",
-                "--pin-policy",
-                scoped["pin_policy"],
-                "--touch-policy",
-                scoped["touch_policy"],
-                scoped["slot"],
-                "SCRATCH/import.pem",
+        ykman_key_cmd = (
+            shlex.join(
+                (
+                    "ykman",
+                    "--device",
+                    scoped["serial"],
+                    "piv",
+                    "keys",
+                    "import",
+                    "--pin-policy",
+                    scoped["pin_policy"],
+                    "--touch-policy",
+                    scoped["touch_policy"],
+                    scoped["slot"],
+                )
             )
-        ).replace("'SCRATCH/import.pem'", '"$scratch/import.pem"')
+            + ' "$scratch/import.pem"'
+        )
+        subject = f"/O=cryptid/CN={target['name'][:64]}"
+        ykman_cert_cmd = (
+            shlex.join(
+                (
+                    "ykman",
+                    "--device",
+                    scoped["serial"],
+                    "piv",
+                    "certificates",
+                    "import",
+                    scoped["slot"],
+                )
+            )
+            + ' "$scratch/cert.pem"'
+        )
         import_script = (
             f"umask 077; scratch=$(mktemp -d {shlex.quote(str(scratch_parent / 'ssh-piv-import.XXXXXX'))}); "
             "trap 'rm -rf -- \"$scratch\"' EXIT; "
             f'cp {shlex.quote(str(source))} "$scratch/import.pem"; '
             'ssh-keygen -p -q -m PEM -P "" -N "" -f "$scratch/import.pem"; '
-            f"{ykman_cmd}"
+            f'openssl req -new -x509 -key "$scratch/import.pem" -subj {shlex.quote(subject)} '
+            '-days 36500 -out "$scratch/cert.pem"; '
+            f"{ykman_key_cmd}; "
+            f"{ykman_cert_cmd}"
         )
         return emitted(
             authentication(request, scoped["device"], "piv"),
             Step(
-                "Import the vault-backed SSH key into one PIV slot",
+                "Import the vault-backed SSH key and slot certificate into one PIV slot",
                 f"Serial {scoped['serial']}, slot {scoped['slot']}. This replaces that slot, not the whole applet. "
                 "Open the vault before running. The command below copies the OpenSSH private key into a "
                 "temporary directory inside private/ (removed on exit, even on failure), converts only that "
-                "disposable copy to PEM with ssh-keygen, and imports it with ykman. ykman prompts for the "
-                "current PIV management key on the terminal. Preserve the vault source. After import, prove "
+                "disposable copy to PEM with ssh-keygen, generates a matching self-signed X.509 certificate "
+                "(required for OpenSSH PKCS#11 discovery via libykcs11/opensc-pkcs11), and imports both the "
+                "key and certificate with ykman. ykman prompts for the current PIV management key on the "
+                "terminal. Preserve the vault source. After import, prove "
                 f"slot {scoped['slot']} by signing a random challenge over PIV (e.g., via yubikit/PKCS#11) "
                 f"and verifying the ECDSA P-256 signature against {public}.",
                 (Command(("sh", "-eu", "-c", import_script)),),

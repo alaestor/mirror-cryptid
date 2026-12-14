@@ -1,8 +1,8 @@
 """Import a vault-minted ECDSA SSH signing key into a YubiKey PIV slot."""
 
-import json
 import os
 import secrets
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -10,7 +10,7 @@ from .. import _plugin_io, artifact, cards, generations, interaction
 from ..cards import decimal_serial
 from ..home import Home
 from ..manual import Step, generation_listing
-from . import scope, tool
+from . import scope
 from .constants import (
     COPY_TO_PIV,
     HARDWARE,
@@ -24,11 +24,17 @@ from .errors import Refused
 RECIPE = COPY_TO_PIV
 APPLET = PIV_APPLET
 
+VALID_SLOTS = frozenset(
+    {"9a", "9c", "9d", "9e", *(f"{value:02x}" for value in range(0x82, 0x96))}
+)
+PIN_POLICIES = frozenset({"never", "once", "always"})
+TOUCH_POLICIES = frozenset({"never", "always", "cached"})
+
 
 def check(target: dict[str, Any], schema: dict[str, Any]) -> dict[str, str]:
     attributes = target["attributes"]
     credential = schema.get("credentials", {}).get(attributes["credential"])
-    config = attributes["config"]
+    config = attributes.get("config") or {}
     if credential is None:
         raise Refused(f"'{target['name']}' names undeclared credential")
     if credential["purpose"] != "signing":
@@ -42,17 +48,35 @@ def check(target: dict[str, Any], schema: dict[str, Any]) -> dict[str, str]:
     serial = decimal_serial(attributes.get("serial"))
     if serial is None:
         raise Refused(f"'{target['name']}' declares no valid decimal device serial")
-    if None in (config["slot"], config["pinPolicy"], config["touchPolicy"]):
+    slot = config.get("slot")
+    pin_policy = config.get("pinPolicy")
+    touch_policy = config.get("touchPolicy")
+    if None in (slot, pin_policy, touch_policy):
         raise Refused(
             f"'{target['name']}' PIV landing needs slot, pinPolicy, and touchPolicy"
+        )
+    if not isinstance(slot, str) or slot not in VALID_SLOTS:
+        raise Refused(
+            f"'{target['name']}' declares invalid PIV slot {slot!r}; "
+            "expected 9a, 9c, 9d, 9e, or 82-95"
+        )
+    if not isinstance(pin_policy, str) or pin_policy not in PIN_POLICIES:
+        raise Refused(
+            f"'{target['name']}' declares invalid PIV pinPolicy {pin_policy!r}; "
+            f"expected one of {', '.join(sorted(PIN_POLICIES))}"
+        )
+    if not isinstance(touch_policy, str) or touch_policy not in TOUCH_POLICIES:
+        raise Refused(
+            f"'{target['name']}' declares invalid PIV touchPolicy {touch_policy!r}; "
+            f"expected one of {', '.join(sorted(TOUCH_POLICIES))}"
         )
     return {
         "credential": attributes["credential"],
         "device": attributes["device"],
         "serial": serial,
-        "slot": config["slot"],
-        "pin_policy": config["pinPolicy"],
-        "touch_policy": config["touchPolicy"],
+        "slot": slot,
+        "pin_policy": pin_policy,
+        "touch_policy": touch_policy,
     }
 
 
@@ -68,22 +92,6 @@ def _close_unused_secrets(request: dict[str, Any], consumed: set[str]) -> None:
 def _secret(request: dict[str, Any], device: str, role: str) -> str:
     key = f"pin:{device}.{APPLET}.{role}"
     return _plugin_io.read_request_secret(request, key, Refused)
-
-
-def _command(scoped: dict[str, str], private: Path) -> list[str]:
-    return tool.ykman_invocation(
-        "--device",
-        scoped["serial"],
-        "piv",
-        "keys",
-        "import",
-        "--pin-policy",
-        scoped["pin_policy"],
-        "--touch-policy",
-        scoped["touch_policy"],
-        scoped["slot"],
-        str(private),
-    )
 
 
 def _record(
@@ -123,16 +131,21 @@ def _matches(
 def _already_imported(
     request: dict[str, Any], home: Home, scoped: dict[str, str], line: str | None
 ) -> bool:
+    name = request["target"]["name"]
+    _, record = _record(home, name)
+    reset_authorized = f"{scoped['device']}.{APPLET}" in request.get(
+        "prior_destructive", []
+    )
+    if record is None or reset_authorized:
+        return False
     if artifact.promised_side(
         request.get("promised", []), scoped["credential"], "public"
     ):
-        return False
-    name = request["target"]["name"]
-    _, record = _record(home, name)
-    if record is None or f"{scoped['device']}.{APPLET}" in request.get(
-        "prior_destructive", []
-    ):
-        return False
+        raise Refused(
+            f"'{name}' already has a recorded PIV import and its source credential "
+            f"'{scoped['credential']}' is changing; reset {scoped['device']}.{APPLET} "
+            "explicitly before replacing it"
+        )
     if not _matches(record, scoped, line):
         raise Refused(
             f"'{name}' differs from the recorded PIV source or slot policy. "
@@ -141,12 +154,14 @@ def _already_imported(
     return True
 
 
-def _proof_requirements(scoped: dict[str, str]) -> list[Any]:
+def _proof_requirements(
+    scoped: dict[str, str], *, needs_vault: bool = False
+) -> list[Any]:
     device = scoped["device"]
-    needs: list[Any] = [
-        "vault-unlocked",
-        {"card-present": device},
-    ]
+    needs: list[Any] = []
+    if needs_vault or scoped["pin_policy"] != "never":
+        needs.append("vault-unlocked")
+    needs.append({"card-present": device})
     if scoped["pin_policy"] != "never":
         needs.append({"pin": f"{device}.{APPLET}.pin"})
     if scoped["touch_policy"] != "never":
@@ -154,14 +169,53 @@ def _proof_requirements(scoped: dict[str, str]) -> list[Any]:
     return needs
 
 
+def _build_slot_certificate(private_key: Any, target_name: str) -> Any:
+    """Build a self-signed X.509 v3 certificate in memory so PKCS#11 callers
+    (`libykcs11`, `opensc-pkcs11`, OpenSSH `-D`) discover the imported PIV key."""
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes
+    from cryptography.x509.oid import NameOID
+
+    common_name = target_name[:64] or "cryptid-ssh-piv"
+    subject = x509.Name(
+        [
+            x509.NameAttribute(NameOID.ORGANIZATION_NAME, "cryptid"),
+            x509.NameAttribute(NameOID.COMMON_NAME, common_name),
+        ]
+    )
+    now = datetime.now(timezone.utc)
+    return (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(private_key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=5))
+        .not_valid_after(now + timedelta(days=36500))
+        .add_extension(x509.BasicConstraints(ca=False, path_length=None), critical=True)
+        .sign(private_key, hashes.SHA256())
+    )
+
+
 def _import_key(
-    scoped: dict[str, str], management_key: str, private_path: Path
+    scoped: dict[str, str],
+    management_key: str,
+    private_path: Path,
+    *,
+    expected_line: str | None = None,
+    target_name: str = "cryptid-ssh-piv",
 ) -> None:
-    """Import an OpenSSH ECDSA P-256 private key directly via `yubikit.piv.PivSession`."""
+    """Import an OpenSSH ECDSA P-256 private key and matching self-signed X.509
+    certificate via `yubikit.piv.PivSession`."""
     from cryptography.hazmat.primitives.asymmetric import ec
-    from cryptography.hazmat.primitives.serialization import load_ssh_private_key
+    from cryptography.hazmat.primitives.serialization import (
+        Encoding,
+        PublicFormat,
+        load_ssh_private_key,
+        load_ssh_public_key,
+    )
     from yubikit.core.smartcard import SmartCardConnection
-    from yubikit.piv import PIN_POLICY, PivSession, SLOT, TOUCH_POLICY
+    from yubikit.piv import PIN_POLICY, SLOT, TOUCH_POLICY, PivSession
 
     key_bytes = cards.decode_piv_management_key(management_key, Refused)
 
@@ -178,21 +232,48 @@ def _import_key(
     ):
         raise Refused("PIV import requires an ECDSA P-256 private key")
 
+    if expected_line is not None:
+        try:
+            expected_pub = load_ssh_public_key(expected_line.encode())
+        except ValueError as error:
+            raise Refused(
+                f"could not parse source SSH public key for PIV import: {error}"
+            ) from error
+        if (
+            not isinstance(expected_pub, ec.EllipticCurvePublicKey)
+            or expected_pub.curve.name != "secp256r1"
+            or private_key.public_key().public_bytes(
+                Encoding.X962, PublicFormat.UncompressedPoint
+            )
+            != expected_pub.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+        ):
+            raise Refused(
+                "source SSH private key does not match its recorded public key; "
+                "refusing PIV import"
+            )
+
+    certificate = _build_slot_certificate(private_key, target_name)
+    slot_enum = SLOT(int(scoped["slot"], 16))
+
     try:
         device = cards.connect_yubikey(scoped["serial"], Refused)
         with device.open_connection(SmartCardConnection) as connection:
             session = PivSession(connection)
             session.authenticate(key_bytes)
             session.put_key(
-                SLOT(int(scoped["slot"], 16)),
+                slot_enum,
                 private_key,
                 PIN_POLICY[scoped["pin_policy"].upper()],
                 TOUCH_POLICY[scoped["touch_policy"].upper()],
             )
-    except Refused:
-        raise
+            session.put_certificate(slot_enum, certificate)
+    except Refused as error:
+        raise Refused(
+            _plugin_io.redact_secrets(str(error), [management_key])
+        ) from error
     except cards.piv_errors() as error:
-        raise Refused(f"PIV key import failed: {error}") from error
+        detail = _plugin_io.redact_secrets(str(error), [management_key])
+        raise Refused(f"PIV key import failed: {detail}") from error
 
 
 def _challenge(
@@ -202,13 +283,17 @@ def _challenge(
     *,
     request: dict[str, Any] | None = None,
 ) -> tuple[bool, str]:
-    """Sign with exactly the declared token and compare against the expected public key."""
+    """Verify the slot certificate and sign a challenge with the declared token."""
     from cryptography.exceptions import InvalidSignature
     from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric import ec
-    from cryptography.hazmat.primitives.serialization import load_ssh_public_key
-    from yubikit.core.smartcard import SmartCardConnection
-    from yubikit.piv import KEY_TYPE, PivSession, SLOT
+    from cryptography.hazmat.primitives.serialization import (
+        Encoding,
+        PublicFormat,
+        load_ssh_public_key,
+    )
+    from yubikit.core.smartcard import ApduError, SmartCardConnection
+    from yubikit.piv import KEY_TYPE, SLOT, PivSession
 
     try:
         public = load_ssh_public_key(line.encode())
@@ -220,10 +305,31 @@ def _challenge(
     ):
         return False, "the recorded public key is not ECDSA P-256"
 
+    slot_enum = SLOT(int(scoped["slot"], 16))
+    expected_point = public.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+
     try:
         device = cards.connect_yubikey(scoped["serial"], Refused)
         with device.open_connection(SmartCardConnection) as connection:
             session = PivSession(connection)
+            try:
+                cert = session.get_certificate(slot_enum)
+            except (ApduError, ValueError, TypeError) as error:
+                return (
+                    False,
+                    f"PIV slot {scoped['slot']} is missing a valid X.509 certificate: {error}",
+                )
+            cert_pub = cert.public_key()
+            if (
+                not isinstance(cert_pub, ec.EllipticCurvePublicKey)
+                or cert_pub.curve.name != "secp256r1"
+                or cert_pub.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+                != expected_point
+            ):
+                return (
+                    False,
+                    f"PIV slot {scoped['slot']} certificate does not match the recorded SSH public key",
+                )
             if scoped["pin_policy"] != "never":
                 if not pin:
                     return False, "PIV PIN is required for this slot policy"
@@ -243,7 +349,7 @@ def _challenge(
                     policy=scoped["touch_policy"],
                 )
             signature = session.sign(
-                SLOT(int(scoped["slot"], 16)),
+                slot_enum,
                 KEY_TYPE.ECCP256,
                 challenge,
                 hashes.SHA256(),
@@ -254,7 +360,8 @@ def _challenge(
     except Refused as error:
         return False, str(error)
     except cards.piv_errors() as error:
-        return False, f"PIV signature check failed: {error}"
+        detail = _plugin_io.redact_secrets(str(error), [pin] if pin else [])
+        return False, f"PIV signature check failed: {detail}"
 
     return (
         True,
@@ -284,7 +391,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         summary += " after minting its vault artifact"
     return {
         "requires": [
-            *_proof_requirements(scoped),
+            *_proof_requirements(scoped, needs_vault=True),
             {"pin": f"{scoped['device']}.{APPLET}.management-key"},
         ],
         "actions": [
@@ -319,15 +426,21 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 f"'{scoped['credential']}' has no public SSH key; apply it first"
             )
         mgmt_key = f"pin:{scoped['device']}.{APPLET}.management-key"
-        management_key = _secret(request, scoped["device"], "management-key")
         consumed.add(mgmt_key)
+        management_key = _secret(request, scoped["device"], "management-key")
         pin: str | None = None
         if scoped["pin_policy"] != "never":
             pin_key = f"pin:{scoped['device']}.{APPLET}.pin"
-            pin = _secret(request, scoped["device"], "pin")
             consumed.add(pin_key)
+            pin = _secret(request, scoped["device"], "pin")
 
-        _import_key(scoped, management_key, source.path / PRIVATE)
+        _import_key(
+            scoped,
+            management_key,
+            source.path / PRIVATE,
+            expected_line=line,
+            target_name=request["target"]["name"],
+        )
 
         proved, reason = _challenge(scoped, pin, line, request=request)
         if not proved:
@@ -337,7 +450,9 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         with generations.stage(
             scope.public_artifact(home, request["target"]["name"])
         ) as staged:
-            (staged.path / LANDING_RECORD).write_text(json.dumps(record))
+            _plugin_io.write_json_record(
+                staged.path / LANDING_RECORD, record, mode=0o644
+            )
             current = staged.commit()
         return {
             "requires": [],
@@ -438,8 +553,11 @@ def landing_proof(request: dict[str, Any]) -> dict[str, Any]:
         pin: str | None = None
         if scoped["pin_policy"] != "never":
             pin_key = f"pin:{scoped['device']}.{APPLET}.pin"
-            pin = _secret(request, scoped["device"], "pin")
             consumed.add(pin_key)
+            try:
+                pin = _secret(request, scoped["device"], "pin")
+            except Refused as error:
+                return {"result": "failed", "reason": str(error)}
         proved, reason = _challenge(scoped, pin, recorded["line"], request=request)
         return {"result": "proved" if proved else "failed", "reason": reason}
     finally:
@@ -508,7 +626,12 @@ def landing_recover(request: dict[str, Any]) -> dict[str, Any]:
                     f"{scoped['serial']} piv keys import --pin-policy "
                     f"{scoped['pin_policy']} --touch-policy "
                     f"{scoped['touch_policy']} {scoped['slot']} "
-                    "COPY`. Supply the PIV management key when prompted. Delete COPY "
+                    f"COPY`. Then generate a self-signed certificate from COPY with "
+                    f"`openssl req -new -x509 -key COPY -subj '/O=cryptid/CN={name[:64]}' "
+                    "-days 36500 -out CERT.pem` and install it with `ykman --device "
+                    f"{scoped['serial']} piv certificates import {scoped['slot']} CERT.pem` "
+                    "so PKCS#11 callers (OpenSSH `-D`) can discover the slot key. "
+                    "Supply the PIV management key when prompted. Delete COPY and CERT.pem "
                     "before closing the vault. Then make the token sign a challenge "
                     "and verify it against the public line; a successful import "
                     "command alone does not prove the right key is in the slot."
