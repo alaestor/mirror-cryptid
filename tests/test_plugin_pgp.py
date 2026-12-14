@@ -3738,6 +3738,29 @@ class Audit3Regressions(LandingFixtures, Plugin):
         self.assertNotIn("98765432", str(err.exception))
         self.assertIn("[redacted]", str(err.exception))
 
+    def test_cansign_probe_matches_sq_minted_signing_subkey(self):
+        self.home.private.mkdir(parents=True, exist_ok=True)
+        signing = credential("Signer <signer@example.org>")
+        signing["config"]["canSign"] = True
+        self.schema["credentials"]["alice/signer"] = signing
+        self.manifest = manifest.Manifest(self.schema)
+        self.run_verb("apply", "alice/signer")
+        probed = self.run_verb("probe", "alice/signer")
+        self.assertFalse(
+            any(f["name"] == "pgp-cansign-agrees" for f in probed["findings"]),
+            probed["findings"],
+        )
+        self.schema["credentials"]["alice/signer"]["config"]["canSign"] = False
+        self.manifest = manifest.Manifest(self.schema)
+        mismatched = self.run_verb("probe", "alice/signer")
+        self.assertTrue(
+            any(
+                f["name"] == "pgp-cansign-agrees" and f["level"] == "problem"
+                for f in mismatched["findings"]
+            ),
+            mismatched["findings"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -138,6 +138,12 @@ def inspect(
     observed["primary_expires"] = (
         match.group(1) if (match := FIELDS["expires"].search(blocks[0])) else None
     )
+    observed["has_signing_subkey"] = any(
+        (flags := FIELDS["flags"].search(sub)) is not None
+        and "signing" in {f.strip() for f in flags.group(1).split(",")}
+        and not _block_inactive(sub)
+        for sub in blocks[1:]
+    )
 
     if observed["algorithm"] == "ECDH":
         # P-256 and Curve25519 both appear as "ECDH, 256 bits" in sq inspect.

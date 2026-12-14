@@ -345,7 +345,9 @@ def probe_credential(
             }
             if observed_flags:
                 declared_sign = bool(declared.get("canSign", False))
-                observed_sign = "signing" in observed_flags
+                observed_sign = "signing" in observed_flags or bool(
+                    certificate.get("has_signing_subkey", False)
+                )
                 if declared_sign != observed_sign:
                     findings.append(
                         {
