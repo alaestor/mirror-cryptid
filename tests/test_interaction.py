@@ -465,6 +465,8 @@ class PluginTouchOrdering(unittest.TestCase):
 
             fake_pub.__class__ = ec.EllipticCurvePublicKey
             fake_pub.curve.name = "secp256r1"
+            fake_pub.public_bytes.return_value = b"PUB"
+            fake_session.get_certificate.return_value.public_key.return_value = fake_pub
             with (
                 patch("cryptid.cards.connect_yubikey", return_value=fake_device),
                 patch(
@@ -551,6 +553,7 @@ class PluginTouchOrdering(unittest.TestCase):
             }
             with (
                 patch.object(ssh_group.binding, "resolve", return_value="/dev/hidraw0"),
+                patch.object(ssh_group.tool, "check_fido_askpass", return_value=None),
                 patch.object(
                     ssh_group.sign,
                     "round_trip",
