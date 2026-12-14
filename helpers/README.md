@@ -1,6 +1,6 @@
 # Operator and Test Helpers
 
-Standalone Bash scripts bundled with Cryptid (installed in `.#ceremony` as `cryptid-fido-askpass`, `cryptid-legacy-migration`, and `cryptid-reset-secondary-applets`):
+Standalone Bash scripts for operator workflows and test harnesses (`fido-askpass.sh` is installed in `.#cryptid-with-tools` as `cryptid-fido-askpass`):
 
 - `fido-askpass.sh` — `SSH_ASKPASS` helper for PIN-verified FIDO2 operations. Refuses non-PIN requests, reads silently from `/dev/tty` without leaking prompts to stdout, and restores terminal state on exit or signal. Set `SSH_ASKPASS`, `SSH_ASKPASS_REQUIRE=force`, and a non-empty `DISPLAY` placeholder on headless terminals.
 - `legacy-migration.sh` — imports pre-existing credentials into a mounted Cryptid app home (`HOME/private` must be a mountpoint; refuses existing destinations and never opens/closes vaults, touches hardware, or runs `apply`):

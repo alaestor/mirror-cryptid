@@ -4,7 +4,7 @@ Run Cryptid from a controlled environment. An offline, disposable machine limits
 
 ## Normal workflow
 
-Enter the pinned operator shell with `nix develop .#ceremony` (or use `nix build .#ceremony`). It provides `cryptid` and the producer tools used by the shipped protocol (`diceware`, `openssl`, `shuf`, `stty`). Custom schemas must supply any extra producer binaries on `PATH`. `apply` checks producer availability before asking for consent and runs producers only when preparing replacement PINs.
+Run Cryptid with `nix shell .` (just `cryptid`, with its internal tools wrapped) or `nix shell .#cryptid-with-tools` (adds `cryptid`, `cryptid-fido-askpass`, and the pinned native tools such as `sq`, `ykman`, `age`, `gpg`, `ssh-keygen`, `cryptsetup`, `diceware`, and `openssl` to your interactive `PATH`). Use `nix build .#cryptid-with-tools` for a self-contained closure on an offline system. Custom schemas must supply any extra producer binaries on `PATH`; `apply` checks producer availability before asking for consent and runs producers only when preparing replacement PINs.
 
 1. Create the app home and `schema/default.nix`.
 2. Initialize and open the vault: `cryptid vault init && cryptid vault open`.

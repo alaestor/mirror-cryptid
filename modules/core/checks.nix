@@ -39,7 +39,7 @@ top@{ inputs, ... }:
       '';
 
       # The toolchain is keyed by the binary name cryptid invokes; verify each resolves on
-      # both the composed dev/ceremony PATH and packages.cryptid's own wrapped PATH.
+      # both the composed dev/bundle PATH and packages.cryptid's own wrapped PATH.
       checks.toolchain = pkgs.runCommandLocal "check-toolchain" { } ''
         composed=${
           lib.makeBinPath (lib.unique (lib.attrValues (config.cryptid.tools // config.cryptid.ceremonyTools)))
@@ -82,7 +82,8 @@ top@{ inputs, ... }:
       checks.migration-vm = pkgs.testers.runNixOSTest (
         import ../../tests/vm/migration.nix {
           inherit pkgs lib;
-          inherit (config.packages) cryptid ceremony;
+          inherit (config.packages) cryptid;
+          cryptidWithTools = config.packages.cryptid-with-tools;
           hardwareDoubleReader = config.packages.hardware-double-reader;
           inherit (config.cryptid) schemaEvaluator;
         }

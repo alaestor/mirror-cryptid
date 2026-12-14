@@ -2,7 +2,7 @@
   pkgs,
   lib,
   cryptid,
-  ceremony,
+  cryptidWithTools,
   hardwareDoubleReader,
   schemaEvaluator,
 }:
@@ -54,7 +54,7 @@ let
   ceremonyScript = pkgs.writeShellApplication {
     name = "cryptid-vm-migration-ceremony";
     runtimeInputs = [
-      ceremony
+      cryptidWithTools
       pkgs.coreutils
       pkgs.cryptsetup
       pkgs.expect
@@ -185,7 +185,7 @@ in
   nodes.machine = {
     security.sudo.enable = false;
     environment.systemPackages = [
-      ceremony
+      cryptidWithTools
       hardwareDoubleReader
       pkgs.pcsclite
       pkgs.cryptsetup

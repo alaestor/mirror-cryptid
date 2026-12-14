@@ -164,21 +164,19 @@ top@{ ... }:
           };
         };
 
-        packages.ceremony =
+        packages.cryptid-with-tools =
           let
-            helperBins = pkgs.runCommandLocal "cryptid-ceremony-helpers" { } ''
+            fidoAskpass = pkgs.runCommandLocal "cryptid-fido-askpass" { } ''
               mkdir -p "$out/bin"
-              install -m 755 ${../../helpers/legacy-migration.sh} "$out/bin/cryptid-legacy-migration"
               install -m 755 ${../../helpers/fido-askpass.sh} "$out/bin/cryptid-fido-askpass"
-              install -m 755 ${../../helpers/reset-secondary-applets.sh} "$out/bin/cryptid-reset-secondary-applets"
             '';
           in
           pkgs.buildEnv {
-            name = "cryptid-ceremony";
+            name = "cryptid-with-tools";
             paths = lib.unique (
               [
                 config.packages.cryptid
-                helperBins
+                fidoAskpass
               ]
               ++ lib.attrValues (config.cryptid.tools // config.cryptid.ceremonyTools)
             );
