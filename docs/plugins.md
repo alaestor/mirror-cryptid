@@ -42,7 +42,7 @@ Software `ssh` credentials support `ed25519`, `ecdsa-p256`, and `mldsa44-ed25519
 
 Hardware landings do not support `mldsa44-ed25519`:
 
-- **FIDO2 (`generate-on-card`)**: `authentication` purpose only; supports `ed25519` and `ecdsa-p256` with `discoverable`, `application` (`ssh:…`), `verifyRequired`, and `touchRequired`.
+- **FIDO2 (`generate-on-card`)**: `authentication` purpose only; supports `ed25519` and `ecdsa-p256` with `discoverable`, `application` (`ssh:…`), `verifyRequired`, and `touchRequired`. When `verifyRequired = true`, set a FIDO PIN on the token first and configure `SSH_ASKPASS` (for example `cryptid-fido-askpass` from `.#ceremony` or `helpers/fido-askpass.sh`) with `SSH_ASKPASS_REQUIRE=force` and a non-empty `DISPLAY` placeholder on headless terminals.
 - **PIV (`copy-to-piv`)**: `signing` purpose only; supports `ecdsa-p256` with `slot`, `pinPolicy`, and `touchPolicy`. Imports the vault-minted key, writes a self-signed X.509 certificate into the slot, and records a generation only after a signing challenge verifies against the vault key. `verify` is touchless and cannot confirm the slot still signs; run `proof`.
 
 ## Internal plugin contract
