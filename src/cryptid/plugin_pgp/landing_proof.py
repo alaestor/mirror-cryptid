@@ -2,6 +2,7 @@
 functional checks."""
 
 import re
+from dataclasses import dataclass
 from enum import Enum, auto
 from pathlib import Path
 from typing import Any, assert_never
@@ -56,17 +57,42 @@ def proof_operations(
             raise Refused(f"unsupported proof purpose: {other}")
 
 
+@dataclass(frozen=True)
+class WritePlan:
+    """A fresh write must prove the target and any DEC sibling it would lock."""
+
+    policies: dict[str, str]
+    challenges: tuple[Proof, ...]
+
+    @property
+    def joint_dec(self) -> bool:
+        return (
+            "certification" in self.policies
+            and self.policies.get("encryption") in card.IRREVERSIBLE_TOUCH_POLICIES
+        )
+
+
+def write_plan(scoped: dict[str, Any], schema: dict[str, Any]) -> WritePlan:
+    policies = {}
+    if scoped["recipe"] == GENERATE_ON_CARD:
+        policies = card.keyset_touch_policies(
+            schema, scoped["credential"], scoped["device"]
+        )
+    policies[scoped["purpose"]] = scoped["touch_policy"]
+    return WritePlan(policies, proof_operations(scoped, staged=True))
+
+
 def proof_requirements(
     scoped: dict[str, Any],
     observed: dict[str, Any],
     *,
-    admin: bool = False,
-    prove_dec: bool = False,
+    write: WritePlan | None = None,
 ) -> list[Any]:
     """Disclose authentication and possible physical presence for native operations."""
     device = scoped["device"]
-    uses = proof_operations(scoped, staged=admin)
-    if prove_dec:
+    admin = write is not None
+    uses = write.challenges if write else proof_operations(scoped)
+    if write and write.joint_dec:
         uses += (Proof.DECRYPT,)
 
     needs: list[Any] = []
@@ -310,6 +336,7 @@ def landing_proof(
     check_scope_fn,
     *,
     user_pin: str | None = None,
+    write: WritePlan | None = None,
     certificate_input: Path | None = None,
     certificate_output: Path | None = None,
 ) -> dict[str, Any]:
@@ -323,7 +350,7 @@ def landing_proof(
     observed = card.status(identifier)
     slot = observed.get(slot_key) or {}
     fingerprint = slot.get("fingerprint")
-    operations = proof_operations(scoped, staged=certificate_input is not None)
+    operations = write.challenges if write else proof_operations(scoped)
 
     if fingerprint is None:
         return {

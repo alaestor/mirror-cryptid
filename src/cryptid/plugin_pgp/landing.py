@@ -7,6 +7,7 @@ from typing import Any
 from .. import artifact, generations
 from ..manual import Command, Step
 from . import card, landing_proof as _landing_proof_mod, outputs, scope, tool
+from .landing_proof import WritePlan, write_plan
 from .card import (
     declared_purposes,
     decrypt_command,
@@ -314,6 +315,7 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
 
         return {
             "shape": "import",
+            "write": write_plan(scoped, schema),
             "scoped": scoped,
             "identifier": identifier,
             "observed": observed,
@@ -337,22 +339,14 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
         )
 
     members = keyset_members(schema, scoped["credential"], scoped["device"])
-    include_dec = "encryption" in members
-    include_aut = "authentication" in members
-
-    occupied = []
-
-    for purpose, present in (
-        ("encryption", include_dec),
-        ("authentication", include_aut),
-    ):
-        if not present:
-            continue
-
-        member_slot_key = PURPOSES[purpose].slot_key
-
-        if (observed.get(member_slot_key) or {}).get("fingerprint") is not None:
-            occupied.append(members[purpose])
+    write = write_plan(scoped, schema)
+    occupied = [
+        members[purpose]
+        for purpose in write.policies
+        if purpose != "certification"
+        and (observed.get(PURPOSES[purpose].slot_key) or {}).get("fingerprint")
+        is not None
+    ]
 
     if occupied:
         return {
@@ -368,12 +362,7 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
         "identifier": identifier,
         "observed": observed,
         "box": scope.public_artifact(home, target["name"]),
-        "include_dec": include_dec,
-        "include_aut": include_aut,
-        "touch_policies": keyset_touch_policies(
-            schema, scoped["credential"], scoped["device"]
-        )
-        | {scoped["purpose"]: scoped["touch_policy"]},
+        "write": write,
     }
 
 
@@ -385,6 +374,7 @@ def landing_proof(
     request: dict[str, Any],
     *,
     user_pin: str | None = None,
+    write: WritePlan | None = None,
     certificate_input: Path | None = None,
     certificate_output: Path | None = None,
 ) -> dict[str, Any]:
@@ -392,16 +382,9 @@ def landing_proof(
         request,
         check_landing_scope,
         user_pin=user_pin,
+        write=write,
         certificate_input=certificate_input,
         certificate_output=certificate_output,
-    )
-
-
-def _requires_dec_proof(decision: dict[str, Any]) -> bool:
-    return (
-        decision["include_dec"]
-        and decision["touch_policies"].get("encryption")
-        in card.IRREVERSIBLE_TOUCH_POLICIES
     )
 
 
@@ -427,7 +410,9 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         and generations.current(scope.secret_artifact(home, credential)) is None
     ):
         return {
-            "requires": _landing_proof_mod.proof_requirements(scoped, {}, admin=True),
+            "requires": _landing_proof_mod.proof_requirements(
+                scoped, {}, write=write_plan(scoped, request["schema"])
+            ),
             "actions": [
                 {
                     "kind": "generative",
@@ -503,7 +488,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     if decision["shape"] == "import":
         return {
             "requires": _landing_proof_mod.proof_requirements(
-                scoped, decision["observed"], admin=True
+                scoped, decision["observed"], write=decision["write"]
             ),
             "actions": [
                 {
@@ -522,8 +507,8 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     extra = [
         purpose
         for purpose, want in (
-            ("encryption", decision["include_dec"]),
-            ("authentication", decision["include_aut"]),
+            ("encryption", "encryption" in decision["write"].policies),
+            ("authentication", "authentication" in decision["write"].policies),
         )
         if want
     ]
@@ -536,11 +521,66 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         "requires": _landing_proof_mod.proof_requirements(
             scoped,
             decision["observed"],
-            admin=True,
-            prove_dec=_requires_dec_proof(decision),
+            write=decision["write"],
         ),
         "actions": [action],
     }
+
+
+def _prove_then_set_policies(
+    request: dict[str, Any],
+    decision: dict[str, Any],
+    fingerprints: dict[str, str],
+    admin_pin: str,
+    *,
+    cert_path: Path | None = None,
+    user_pin: str | None = None,
+    observed_after: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Neither import nor generation may lock a slot before its required proofs."""
+    write: WritePlan = decision["write"]
+    target = request["target"]
+    scoped = decision["scoped"]
+    policies = write.policies
+    proved = landing_proof(
+        request, write=write, user_pin=user_pin, certificate_input=cert_path
+    )
+    if proved["result"] != "proved":
+        action = "generated on" if cert_path else "imported onto"
+        raise Refused(
+            f"'{target['name']}' was {action} {decision['identifier']} but failed "
+            f"proof, so nothing was recorded: {proved['reason']}. The slot's key "
+            "material was already written to the device -- this cannot be undone "
+            "by cryptid; inspect `oct status` and check whether a wrong User PIN or "
+            "missed touch caused the failure before retrying or re-provisioning the slot"
+        )
+
+    if write.joint_dec:
+        assert (
+            cert_path is not None
+            and user_pin is not None
+            and observed_after is not None
+        )
+        dec_proved = _landing_proof_mod.prove_generated_dec(
+            request,
+            serial=scoped["serial"],
+            identifier=decision["identifier"],
+            fingerprint=fingerprints["encryption"],
+            certificate_input=cert_path,
+            user_pin=user_pin,
+            touch_policy=_landing_proof_mod.Proof.DECRYPT.policy(observed_after),
+        )
+        if dec_proved["result"] != "proved":
+            raise Refused(
+                f"'{target['name']}' generated a DEC subkey on {decision['identifier']} "
+                f"that failed proof before locking touch policy "
+                f"{policies['encryption']!r}, so nothing was locked or recorded: "
+                f"{dec_proved['reason']}. Inspect `oct status` before retrying or "
+                "re-provisioning the slot"
+            )
+    return card.set_touch_policies(
+        decision["identifier"], policies, fingerprints, admin_pin
+    )
 
 
 def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
@@ -629,22 +669,9 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                     "undone by cryptid, only by re-provisioning the slot"
                 )
 
-            # Prove the new key before imposing a potentially irreversible policy.
-            proved = landing_proof(request)
-
-            if proved["result"] != "proved":
-                raise Refused(
-                    f"'{target['name']}' was imported onto {decision['identifier']} but "
-                    f"failed proof, so nothing was recorded: {proved['reason']}. The "
-                    "slot's key material was already imported onto the device -- this "
-                    "cannot be undone by cryptid; inspect `oct status` and check whether "
-                    "a wrong User PIN or missed touch caused the failure before retrying "
-                    "or re-provisioning the slot"
-                )
-
-            observed = card.set_touch_policies(
-                decision["identifier"],
-                {scoped["purpose"]: scoped["touch_policy"]},
+            observed = _prove_then_set_policies(
+                request,
+                decision,
                 {scoped["purpose"]: decision["fingerprint"]},
                 admin_pin,
             )
@@ -680,8 +707,8 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             output,
             scoped["userids"],
             scoped["algorithm"],
-            decision["include_dec"],
-            decision["include_aut"],
+            "encryption" in decision["write"].policies,
+            "authentication" in decision["write"].policies,
         )
         try:
             tool.run_fd_paths(argv, {"{admin}": admin_pin, "{user}": user_pin})
@@ -693,7 +720,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             ) from error
 
         observed_after = status(decision["identifier"])
-        policies = decision["touch_policies"]
+        policies = decision["write"].policies
         fingerprints = {}
         for purpose in policies:
             slot = observed_after.get(PURPOSES[purpose].slot_key) or {}
@@ -711,41 +738,14 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         cert_path = staged.path / CERT
         output.rename(cert_path)
 
-        # Prove the staged certificate and live card key before setting touch policies.
-        proved = landing_proof(request, user_pin=user_pin, certificate_input=cert_path)
-
-        if proved["result"] != "proved":
-            raise Refused(
-                f"'{target['name']}' was generated on {decision['identifier']} but failed "
-                f"proof, so nothing was recorded: {proved['reason']}. The slot's key "
-                "material was already generated on the device -- this cannot be undone "
-                "by cryptid; inspect `oct status` and check whether a wrong User PIN or "
-                "missed touch caused the failure before retrying or re-provisioning the slot"
-            )
-
-        if _requires_dec_proof(decision):
-            dec_proved = _landing_proof_mod.prove_generated_dec(
-                request,
-                serial=scoped["serial"],
-                identifier=decision["identifier"],
-                fingerprint=fingerprints["encryption"],
-                certificate_input=cert_path,
-                user_pin=user_pin,
-                touch_policy=(observed_after.get("decryption_key") or {}).get(
-                    "touch_policy"
-                ),
-            )
-            if dec_proved["result"] != "proved":
-                raise Refused(
-                    f"'{target['name']}' generated a DEC subkey on {decision['identifier']} "
-                    f"that failed proof before locking touch policy "
-                    f"{policies['encryption']!r}, so nothing was locked or recorded: "
-                    f"{dec_proved['reason']}. Inspect `oct status` before retrying or "
-                    "re-provisioning the slot"
-                )
-
-        observed = card.set_touch_policies(
-            decision["identifier"], policies, fingerprints, admin_pin
+        observed = _prove_then_set_policies(
+            request,
+            decision,
+            fingerprints,
+            admin_pin,
+            cert_path=cert_path,
+            user_pin=user_pin,
+            observed_after=observed_after,
         )
         slot = observed[slot_key]
         card.write_record(staged.path, slot)
