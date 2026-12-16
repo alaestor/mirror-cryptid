@@ -1,6 +1,7 @@
 """Deliberate public phase and touch notices on a separate descriptor, never native stderr."""
 
 import os
+from dataclasses import asdict, dataclass
 from typing import Any
 
 # Policy spellings across applets:
@@ -41,6 +42,41 @@ def classify_policy(policy: str | None) -> str | None:
     if normalized in _CACHED_TOUCH:
         return "cached"
     return "possible"
+
+
+@dataclass(frozen=True)
+class Wait:
+    """One operation that can request presence, not a count of physical touches."""
+
+    device: str
+    phase: str
+    policy: str
+    source: str
+    member: str | None = None
+
+    def requirement(self) -> dict[str, Any]:
+        return {"touch": asdict(self)}
+
+    @classmethod
+    def parse(cls, data: dict[str, Any]) -> "Wait":
+        wait = cls(**data)
+        fields = [wait.device, wait.phase, wait.policy, wait.source]
+        if wait.member is not None:
+            fields.append(wait.member)
+        for value in fields:
+            if (
+                not isinstance(value, str)
+                or not value.strip()
+                or not value.isprintable()
+            ):
+                raise ValueError("expected printable nonempty touch details")
+        if classify_policy(wait.policy) is None:
+            raise ValueError("touchless policy cannot request a wait")
+        return wait
+
+    def describe(self) -> str:
+        member = f" ({self.member})" if self.member else ""
+        return f"{self.device}{member}: {self.phase} [{self.source}: {self.policy}]"
 
 
 def touch(

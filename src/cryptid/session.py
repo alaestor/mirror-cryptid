@@ -57,13 +57,15 @@ def unpromptable(wanted: str, remedy: str) -> Refused:
 
 @dataclass(frozen=True)
 class Budget:
-    """The union of every resolved target's requirements. Totals, never a sequence."""
+    """The union of every resolved target's requirements. Totals and attributed waits, not an execution order."""
 
     requirements: tuple[Requirement, ...]
+    waits: tuple[tuple[str, plugins.Wait], ...] = ()
 
     @classmethod
     def of(cls, answers: Iterable[Answer]) -> "Budget":
         needs: dict[str, Requirement] = {}
+        waits = []
         touches = 0
 
         for answer in answers:
@@ -73,6 +75,8 @@ class Budget:
                         raise plugins.PluginError(
                             f"invalid touch requirement {requirement.value!r}: expected a non-negative integer"
                         )
+                    if requirement.wait is not None:
+                        waits.append((answer.target.name, requirement.wait))
                     touches += requirement.value
                     continue
 
@@ -81,7 +85,9 @@ class Budget:
 
         ordered = tuple(needs[key] for key in sorted(needs))
 
-        return cls(ordered + ((Requirement(TOUCH, touches),) if touches else ()))
+        return cls(
+            ordered + ((Requirement(TOUCH, touches),) if touches else ()), tuple(waits)
+        )
 
     @property
     def touches(self) -> int:
@@ -116,6 +122,8 @@ class Budget:
         summary = ", ".join(requirement.describe() for requirement in self.requirements)
         if self.touches:
             summary += " (potential touch waits by operation, not a physical count)"
+        for target, wait in self.waits:
+            summary += f"\n    {target} — {wait.describe()}"
         return summary
 
 

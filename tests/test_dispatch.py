@@ -199,6 +199,37 @@ class Budget(unittest.TestCase):
 
         self.assertEqual(budget.touches, 7)
 
+    def test_waits_preserve_owners_and_multiplicity_alongside_numeric_plugins(self):
+        wait = {
+            "touch": {
+                "device": "token",
+                "phase": "SIG",
+                "policy": "Cached",
+                "source": "observed",
+            }
+        }
+        budget = session.Budget.of(
+            [
+                answer("a", requires=[wait, wait]),
+                answer("b", requires=[wait, {"touch": 2}]),
+            ]
+        )
+        self.assertEqual(budget.touches, 5)
+        self.assertEqual([owner for owner, _ in budget.waits], ["a", "a", "b"])
+        self.assertIn("b — token: SIG [observed: Cached]", budget.describe())
+
+    def test_malformed_waits_do_not_become_budget_entries(self):
+        wait = {"device": "token", "phase": "SIG", "policy": "On", "source": "observed"}
+        for bad in (
+            {},
+            {"phase": "line\nbreak"},
+            {"policy": "Off"},
+            {"member": 1},
+            {"count": 2},
+        ):
+            with self.subTest(bad=bad), self.assertRaises(plugins.PluginError):
+                plugins.Requirement.parse({"touch": wait | bad if bad else {}})
+
     def test_the_same_need_twice_is_still_one_need(self):
         budget = session.Budget.of(
             [

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from .home import Home
+from .interaction import Wait
 from .manifest import Manifest, Target
 from .manual import Command, Step
 
@@ -61,6 +62,7 @@ class Requirement:
 
     kind: str
     value: Any = True
+    wait: Wait | None = None
 
     @classmethod
     def parse(cls, entry: Any) -> "Requirement":
@@ -72,6 +74,11 @@ class Requirement:
             [(kind, value)] = entry.items()
             if not isinstance(kind, str) or not kind:
                 raise PluginError(f"'{entry}' has an invalid requirement kind")
+            if kind == "touch" and isinstance(value, dict):
+                try:
+                    return cls(kind, 1, Wait.parse(value))
+                except (TypeError, ValueError) as error:
+                    raise PluginError(f"invalid touch operation: {error}") from error
             if kind == "touch" and not (
                 value is True or (type(value) is int and value >= 0)
             ):

@@ -51,6 +51,7 @@ Built-in plugins implement contract version 2 over JSON stdio with secrets passe
 
 - **`proof-plan` / `proof`**: `proof-plan` declares check requirements without actions or replacement PINs. If a current PIN is absent from the vault, bare `proof` prompts at the terminal rather than running a producer (refusing without a TTY).
 - **`recipe`**: returns native-tool `steps` for `explain` without probing hardware, authenticating, running producers, or mutating state.
+- **Touch requirements**: each `{"touch": {"device": "...", "phase": "...", "source": "...", "policy": "...", "member": null}}` describes one possible wait. Group proofs can identify a member. Core counts each entry once, even on the same token, and accepts legacy numeric estimates. These are operation allowances, not a physical count or execution order: caching may suppress a prompt and a native operation may ask more than once.
 - **`progress` fd**: optional writable descriptor on `apply`/`proof` for public target and touch-phase notices; stdout remains strictly JSON and write errors never fail a completed hardware mutation.
 - **`pinConstraints`**: published by device plugins in `describe` (regex `pattern`, UTF-8 `maxBytes`, `description`); core validates stored, produced, and typed values before `apply`, and plugins re-enforce them at the mutation boundary.
 - **`landingResources`**: schema-level hook returning `{ applet, slot }` or `{ applet, application }` records paired with normalized device serials to forbid cross-plugin slot/application collisions.
