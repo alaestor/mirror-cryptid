@@ -194,6 +194,7 @@ class PIVScope(unittest.TestCase):
             {
                 "touch": {
                     "device": "yubikey-test",
+                    "operation": "ssh.piv.sign",
                     "phase": "PIV signing proof (slot 9c)",
                     "source": "declared",
                     "policy": "always",
@@ -319,6 +320,7 @@ class PIVScope(unittest.TestCase):
                     {
                         "touch": {
                             "device": "yubikey-test",
+                            "operation": "ssh.piv.sign",
                             "phase": "PIV signing proof (slot 9c)",
                             "source": "declared",
                             "policy": "always",
@@ -1657,6 +1659,9 @@ def fido_wait(phase, source):
         "touch": {
             "device": LANDING_DEVICE,
             "phase": phase,
+            "operation": "ssh.fido.enroll"
+            if source == "enrollment"
+            else "ssh.fido.sign",
             "source": source,
             "policy": "required",
             "member": None,

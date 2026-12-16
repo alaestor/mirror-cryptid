@@ -212,14 +212,23 @@ def fido_requirements(
     if enrolling:
         needs.append(
             interaction.Wait(
-                device, FIDO_ENROLL, "required", "enrollment"
+                device,
+                FIDO_ENROLL,
+                "required",
+                "enrollment",
+                operation="ssh.fido.enroll",
             ).requirement()
         )
     if touch_required:
         phase = GROUP_PROOF if member else FIDO_PROOF
         needs.append(
             interaction.Wait(
-                device, phase, "required", "declared", member
+                device,
+                phase,
+                "required",
+                "declared",
+                member,
+                operation="ssh.fido.sign",
             ).requirement()
         )
     return needs

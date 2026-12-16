@@ -2003,9 +2003,9 @@ def landing_schema() -> dict:
     }
 
 
-def wait_phases(answer):
+def wait_operations(answer):
     return [
-        r["touch"]["phase"].split(" (non-cached")[0]
+        r["touch"]["operation"]
         for r in answer["requires"]
         if isinstance(r, dict) and "touch" in r
     ]
@@ -2386,8 +2386,8 @@ class Landing(LandingFixtures, Plugin):
         self.assertIn({"pin": f"{LANDING_DEVICE}.openpgp.user"}, proof["requires"])
         self.assertIn({"card-present": LANDING_DEVICE}, proof["requires"])
         self.assertEqual(
-            wait_phases(proof),
-            ["OpenPGP public key readback (SIG)", "OpenPGP signing proof (SIG)"],
+            wait_operations(proof),
+            ["pgp.readback", "pgp.sign"],
         )
         self.assertEqual(applied["actions"], [])
 
@@ -3314,8 +3314,8 @@ class Audit3Regressions(LandingFixtures, Plugin):
         with self.mock_oct({0: {"signature_key": landing_slot(fp, touch_policy="On")}}):
             plan_no_sign = self.run_verb("proof-plan", "alice/primary/yubikey-primary")
         self.assertEqual(
-            wait_phases(plan_no_sign),
-            ["OpenPGP certification proof (SIG)"],
+            wait_operations(plan_no_sign),
+            ["pgp.certify"],
         )
 
         oct_calls: list[list[str]] = []
@@ -3348,8 +3348,8 @@ class Audit3Regressions(LandingFixtures, Plugin):
         with self.mock_oct({0: {"signature_key": landing_slot(fp, touch_policy="On")}}):
             plan_can_sign = self.run_verb("proof-plan", "alice/primary/yubikey-primary")
         self.assertEqual(
-            wait_phases(plan_can_sign),
-            ["OpenPGP certification proof (SIG)", "OpenPGP signing proof (SIG)"],
+            wait_operations(plan_can_sign),
+            ["pgp.certify", "pgp.sign"],
         )
 
         oct_calls.clear()
@@ -3621,8 +3621,8 @@ class Audit3Regressions(LandingFixtures, Plugin):
         with self.mock_oct({0: {}}):
             planned = self.run_verb("plan", "alice/primary/yubikey-primary")
         self.assertEqual(
-            wait_phases(planned),
-            ["OpenPGP signing proof (SIG)", "OpenPGP decryption proof (DEC)"],
+            wait_operations(planned),
+            ["pgp.sign", "pgp.decrypt"],
         )
         secrets, _ = plugins.deliver(
             {

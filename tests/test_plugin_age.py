@@ -1350,6 +1350,7 @@ class Mechanism(Plugin):
                 {
                     "touch": {
                         "device": "test-token",
+                        "operation": "age.piv.decrypt",
                         "phase": "PIV decryption proof (slot 82)",
                         "source": "declared",
                         "policy": "always",
@@ -2472,12 +2473,15 @@ class Landing(unittest.TestCase):
                     ],
                 )
                 self.assertEqual(
-                    [(r["touch"]["phase"], r["touch"]["policy"]) for r in needs[4:]],
+                    [
+                        (r["touch"]["operation"], r["touch"]["policy"])
+                        for r in needs[4:]
+                    ],
                     []
                     if policy == "never"
                     else [
-                        ("generating PIV self-signed certificate (slot 82)", policy),
-                        ("PIV decryption proof (slot 82)", policy),
+                        ("age.piv.self-sign", policy),
+                        ("age.piv.decrypt", policy),
                     ],
                 )
 
@@ -2777,11 +2781,11 @@ class PivHybridTagPq(unittest.TestCase):
             plan = plugin_age.verbs.VERBS["plan"](self.request("plan"))
         self.assertEqual(
             [
-                r["touch"]["phase"]
+                r["touch"]["operation"]
                 for r in plan["requires"]
                 if isinstance(r, dict) and "touch" in r
             ],
-            ["PIV decryption proof (slot 82)"],
+            ["age.piv.decrypt"],
         )
         self.assertIn("tagpq", plan["actions"][0]["summary"])
 

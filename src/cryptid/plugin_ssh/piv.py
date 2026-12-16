@@ -160,6 +160,7 @@ def _proof_wait(scoped: dict[str, str]) -> interaction.Wait:
         f"PIV signing proof (slot {scoped['slot']})",
         scoped["touch_policy"],
         "declared",
+        operation="ssh.piv.sign",
     )
 
 

@@ -1,7 +1,8 @@
 """Deliberate public phase and touch notices on a separate descriptor, never native stderr."""
 
 import os
-from dataclasses import asdict, dataclass
+import re
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 # Policy spellings across applets:
@@ -48,6 +49,7 @@ def classify_policy(policy: str | None) -> str | None:
 class Wait:
     """One operation that can request presence, not a count of physical touches."""
 
+    operation: str | None = field(kw_only=True)
     device: str
     phase: str
     policy: str
@@ -55,11 +57,20 @@ class Wait:
     member: str | None = None
 
     def requirement(self) -> dict[str, Any]:
-        return {"touch": asdict(self)}
+        details = asdict(self)
+        if self.operation is None:
+            del details["operation"]
+        return {"touch": details}
 
     @classmethod
     def parse(cls, data: dict[str, Any]) -> "Wait":
-        wait = cls(**data)
+        # Older structured reports have only a display phase. Never guess an ID.
+        if "operation" in data and (
+            not isinstance(data["operation"], str)
+            or not re.fullmatch(r"[a-z][a-z0-9]*(?:[.-][a-z0-9]+)*", data["operation"])
+        ):
+            raise ValueError("invalid touch operation ID")
+        wait = cls(**({"operation": None} | data))
         fields = [wait.device, wait.phase, wait.policy, wait.source]
         if wait.member is not None:
             fields.append(wait.member)

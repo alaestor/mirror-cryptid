@@ -23,10 +23,14 @@ from .errors import Refused
 
 
 class Proof(Enum):
-    READBACK = "OpenPGP public key readback (SIG)"
-    CERTIFY = "OpenPGP certification proof (SIG)"
-    SIGN = "OpenPGP signing proof (SIG)"
-    DECRYPT = "OpenPGP decryption proof (DEC)"
+    READBACK = "pgp.readback", "OpenPGP public key readback (SIG)"
+    CERTIFY = "pgp.certify", "OpenPGP certification proof (SIG)"
+    SIGN = "pgp.sign", "OpenPGP signing proof (SIG)"
+    DECRYPT = "pgp.decrypt", "OpenPGP decryption proof (DEC)"
+
+    def __init__(self, operation: str, phase: str):
+        self.operation = operation
+        self.phase = phase
 
     @property
     def slot(self) -> str:
@@ -107,7 +111,7 @@ def proof_requirements(
         policy = op.policy(observed)
         if interaction.classify_policy(policy) is None:
             continue
-        phase = op.value
+        phase = op.phase
         if op in (Proof.READBACK, Proof.CERTIFY):
             phase = _pubkey_phase(phase, policy)
         needs.append(
@@ -116,6 +120,7 @@ def proof_requirements(
                 phase,
                 policy or "unknown",
                 "observed" if policy else "unobserved",
+                operation=op.operation,
             ).requirement()
         )
     return needs
@@ -198,7 +203,7 @@ def _prove_live_certification(
     _announce_touch(
         request,
         serial,
-        _pubkey_phase(Proof.CERTIFY.value, touch_policy),
+        _pubkey_phase(Proof.CERTIFY.phase, touch_policy),
         touch_policy,
     )
     try:
@@ -229,7 +234,7 @@ def _prove_signature(
     touch_policy: str | None,
 ) -> str | None:
     signature = scratch_path / "sample.sig"
-    _announce_touch(request, serial, Proof.SIGN.value, touch_policy)
+    _announce_touch(request, serial, Proof.SIGN.phase, touch_policy)
     try:
         signature.write_text(
             tool.run_fd_paths(
@@ -277,7 +282,7 @@ def _prove_decryption(
                 str(sample),
             )
         )
-        _announce_touch(request, serial, Proof.DECRYPT.value, touch_policy)
+        _announce_touch(request, serial, Proof.DECRYPT.phase, touch_policy)
         decrypted = tool.run_fd_paths(
             card.decrypt_command(identifier, encrypted), {"{user}": user_pin}
         )
@@ -410,7 +415,7 @@ def landing_proof(
                 _announce_touch(
                     request,
                     scoped["serial"],
-                    _pubkey_phase(Proof.READBACK.value, sig_policy),
+                    _pubkey_phase(Proof.READBACK.phase, sig_policy),
                     sig_policy,
                 )
                 try:

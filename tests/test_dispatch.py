@@ -218,6 +218,23 @@ class Budget(unittest.TestCase):
         self.assertEqual([owner for owner, _ in budget.waits], ["a", "a", "b"])
         self.assertIn("b — token: SIG [observed: Cached]", budget.describe())
 
+    def test_operation_identity_is_independent_of_display_phase(self):
+        waits = [
+            {
+                "touch": {
+                    "device": "token",
+                    "phase": phase,
+                    "policy": "On",
+                    "source": "observed",
+                    "operation": "custom.sign",
+                }
+            }
+            for phase in ("SIG", "Signing proof")
+        ]
+        budget = session.Budget.of([answer("a", requires=waits)])
+        self.assertEqual([w.operation for _, w in budget.waits], ["custom.sign"] * 2)
+        self.assertIn("Signing proof", budget.describe())
+
     def test_malformed_waits_do_not_become_budget_entries(self):
         wait = {"device": "token", "phase": "SIG", "policy": "On", "source": "observed"}
         for bad in (
@@ -225,6 +242,8 @@ class Budget(unittest.TestCase):
             {"phase": "line\nbreak"},
             {"policy": "Off"},
             {"member": 1},
+            {"operation": None},
+            {"operation": "Signing proof"},
             {"count": 2},
         ):
             with self.subTest(bad=bad), self.assertRaises(plugins.PluginError):

@@ -453,6 +453,7 @@ def _certificate_wait(scoped: dict[str, Any]) -> interaction.Wait:
         f"generating PIV self-signed certificate (slot {scoped['slot']})",
         scoped["touch_policy"],
         "declared",
+        operation="age.piv.self-sign",
     )
 
 
@@ -463,6 +464,7 @@ def _proof_wait(scoped: dict[str, Any], member: str | None = None) -> interactio
         scoped["touch_policy"],
         "declared",
         member,
+        operation="age.piv.decrypt",
     )
 
 
