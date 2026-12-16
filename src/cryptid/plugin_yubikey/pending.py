@@ -126,7 +126,7 @@ def start(
 
 
 def _current_matches(
-    current: generations.Generation | None, candidate: str, policy: dict
+    current: generations.Generation | None, candidate: str, policy: dict, binding: str
 ) -> bool:
     if current is None:
         return False
@@ -134,6 +134,13 @@ def _current_matches(
     if payload.is_symlink() or not payload.is_file():
         return False
     try:
+        identity = current.path / roles.BINDING
+        if (
+            identity.is_symlink()
+            or not identity.is_file()
+            or identity.read_bytes() != binding.encode()
+        ):
+            return False
         if payload.read_bytes().decode("utf-8") != candidate:
             return False
     except (OSError, UnicodeDecodeError):
@@ -176,8 +183,10 @@ def finish(artifact: Path) -> generations.Generation:
     if not isinstance(policy, dict):
         raise Refused(f"pending retry policy at {directory / RECORD} is invalid")
     current = generations.current(artifact)
-    if not _current_matches(current, candidate, policy):
+    binding = roles.binding(record.get("serial"), record.get("applet"))
+    if not _current_matches(current, candidate, policy, binding):
         with generations.stage(artifact) as staged:
+            write_secret(staged.path / roles.BINDING, binding)
             write_secret(staged.path / roles.FILE, candidate)
             _plugin_io.write_json_record(staged.path / RETRY_POLICY, policy, mode=0o600)
         current = staged.generation

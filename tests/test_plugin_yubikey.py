@@ -395,6 +395,9 @@ class PlanAndApply(unittest.TestCase):
                         )
                         if rotation:
                             with generations.stage(artifact) as staged:
+                                (staged.path / roles.BINDING).write_text(
+                                    roles.binding("1", applet)
+                                )
                                 (staged.path / roles.FILE).write_text(roles.render(old))
                         previous = generations.current(artifact)
                         hardware = dict(old)
@@ -475,7 +478,7 @@ class PlanAndApply(unittest.TestCase):
                                 verbs.probe(request)["facts"]["exists"], rotation
                             )
                             with self.assertRaises(LayoutRefused):
-                                roles.current(artifact)
+                                roles.current(artifact, serial="1", applet=applet)
 
     def test_confirmed_pending_values_resume_publication_without_repeating_hardware(
         self,
@@ -512,8 +515,27 @@ class PlanAndApply(unittest.TestCase):
                 any(action.get("destructive", False) for action in resumed["actions"])
             )
             commands.assert_called_once()
-        self.assertEqual(roles.current(artifact), values)
+        self.assertEqual(roles.current(artifact, serial="1", applet="openpgp"), values)
         self.assertFalse((artifact / ".pending").exists())
+
+    def test_publication_retry_compares_device_binding_before_reuse(self):
+        self.home.private.mkdir()
+        artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        values = {"admin": "12345678", "user": "123456"}
+        directory, record = pending.start(
+            artifact, "001", "openpgp", list(values), {}, values
+        )
+        record["steps"] = dict.fromkeys(values, "confirmed")
+        pending.write(directory, record)
+        with patch.object(pending.shutil, "rmtree", side_effect=OSError("interrupted")):
+            with self.assertRaisesRegex(OSError, "interrupted"):
+                pending.finish(artifact)
+        first = generations.current(artifact)
+        self.assertEqual((first.path / roles.BINDING).read_text(), "1:openpgp\n")
+        (first.path / roles.BINDING).write_text("2:openpgp\n")
+        published = pending.finish(artifact)
+        self.assertNotEqual(first, published)
+        self.assertEqual(roles.current(artifact, serial="1", applet="openpgp"), values)
 
     def test_incomplete_journal_setup_never_blocks_a_retry_or_reaches_hardware(self):
         self.home.private.mkdir()
@@ -551,7 +573,7 @@ class PlanAndApply(unittest.TestCase):
             finally:
                 os.umask(umask)
         reset.assert_called_once()
-        self.assertEqual(roles.current(artifact), values)
+        self.assertEqual(roles.current(artifact, serial="1", applet="openpgp"), values)
 
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -606,6 +628,7 @@ class PlanAndApply(unittest.TestCase):
         self.home.private.mkdir(exist_ok=True)
         artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
         with generations.stage(artifact) as staged:
+            (staged.path / roles.BINDING).write_text(roles.binding("1", "openpgp"))
             (staged.path / roles.FILE).write_text(roles.render({"admin": "12345678"}))
             staged.commit()
 
@@ -631,6 +654,7 @@ class PlanAndApply(unittest.TestCase):
         self.home.private.mkdir(exist_ok=True)
         artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
         with generations.stage(artifact) as staged:
+            (staged.path / roles.BINDING).write_text(roles.binding("1", "openpgp"))
             (staged.path / roles.FILE).write_text(
                 roles.render({"admin": "12345678", "user": "123456"})
             )
@@ -690,13 +714,15 @@ class PlanAndApply(unittest.TestCase):
         self.assertIn("provisioned", answer["actions"][0]["summary"])
         self.assertTrue(answer["actions"][0]["destructive"])
         self.assertEqual(
-            roles.current(artifact), {"admin": "12345678", "user": "123456"}
+            roles.current(artifact, serial="1", applet="openpgp"),
+            {"admin": "12345678", "user": "123456"},
         )
 
     def test_apply_rotates_in_place_when_the_role_set_matches(self):
         self.home.private.mkdir(exist_ok=True)
         artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
         with generations.stage(artifact) as staged:
+            (staged.path / roles.BINDING).write_text(roles.binding("1", "openpgp"))
             (staged.path / roles.FILE).write_text(
                 roles.render({"admin": "12345678", "user": "123456"})
             )
@@ -727,13 +753,15 @@ class PlanAndApply(unittest.TestCase):
         self.assertIn("rotated", answer["actions"][0]["summary"])
         self.assertFalse(answer["actions"][0]["destructive"])
         self.assertEqual(
-            roles.current(artifact), {"admin": "87654321", "user": "654321"}
+            roles.current(artifact, serial="1", applet="openpgp"),
+            {"admin": "87654321", "user": "654321"},
         )
 
     def test_apply_rotation_refuses_when_the_value_in_force_was_not_delivered(self):
         self.home.private.mkdir(exist_ok=True)
         artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
         with generations.stage(artifact) as staged:
+            (staged.path / roles.BINDING).write_text(roles.binding("1", "openpgp"))
             (staged.path / roles.FILE).write_text(
                 roles.render({"admin": "12345678", "user": "123456"})
             )
@@ -880,7 +908,9 @@ class RetryLimits(unittest.TestCase):
                     json.loads((current.path / provision.RETRY_POLICY).read_text()),
                     self.target["attributes"]["retries"],
                 )
-                self.assertEqual(roles.current(artifact), values)
+                self.assertEqual(
+                    roles.current(artifact, serial="1", applet=applet), values
+                )
                 # Same declared limits never rerun the retry command during rotation.
                 with (
                     patch.object(
@@ -932,6 +962,7 @@ class RetryLimits(unittest.TestCase):
         values = self.configure("openpgp")
         artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
         with generations.stage(artifact) as staged:
+            (staged.path / roles.BINDING).write_text(roles.binding("1", "openpgp"))
             (staged.path / roles.FILE).write_text(roles.render(values))
         with (
             patch.object(provision, "resolve_identifier") as resolve,
@@ -971,7 +1002,7 @@ class RetryLimits(unittest.TestCase):
             )
             verbs.apply(self.request())
             resolve.assert_not_called()
-        self.assertEqual(roles.current(artifact), values)
+        self.assertEqual(roles.current(artifact, serial="1", applet="openpgp"), values)
         policy = generations.current(artifact).path / provision.RETRY_POLICY
         self.assertEqual(
             json.loads(policy.read_text()), self.target["attributes"]["retries"]
@@ -981,6 +1012,7 @@ class RetryLimits(unittest.TestCase):
         values = self.configure("openpgp")
         artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
         with generations.stage(artifact) as staged:
+            (staged.path / roles.BINDING).write_text(roles.binding("1", "openpgp"))
             (staged.path / roles.FILE).write_text(roles.render(values))
         answer = verbs.probe(self.request())
         self.assertTrue(
@@ -1033,6 +1065,7 @@ class DeviceSecretVerbs(unittest.TestCase):
         self.home.private.mkdir(exist_ok=True)
         artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
         with generations.stage(artifact) as staged:
+            (staged.path / roles.BINDING).write_text(roles.binding("1", "openpgp"))
             (staged.path / roles.FILE).write_text(
                 roles.render({"admin": "12345678", "user": "123456"})
             )
@@ -1058,6 +1091,7 @@ class DeviceSecretVerbs(unittest.TestCase):
         self.home.private.mkdir(exist_ok=True)
         artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
         with generations.stage(artifact) as staged:
+            (staged.path / roles.BINDING).write_text(roles.binding("1", "openpgp"))
             (staged.path / roles.FILE).write_text(roles.render({"admin": "12345678"}))
             staged.commit()
 
@@ -1099,6 +1133,7 @@ class MaterializationVerbs(unittest.TestCase):
                 "materializedBy": "yubikey",
                 "class": "secret",
                 "members": ["openpgp", "piv"],
+                "serial": "1",
                 "output": "yubikey-primary.env",
                 "path": "private/yubikey/yubikey-primary.env",
             },
@@ -1115,6 +1150,7 @@ class MaterializationVerbs(unittest.TestCase):
         self.home.private.mkdir(exist_ok=True)
         artifact = scope.device_secret_artifact(self.home, "yubikey-primary", applet)
         with generations.stage(artifact) as staged:
+            (staged.path / roles.BINDING).write_text(roles.binding("1", applet))
             (staged.path / roles.FILE).write_text(roles.render(values))
             staged.commit()
 
@@ -1309,7 +1345,11 @@ class Audit3Regressions(unittest.TestCase):
         return {
             "kind": "materializations",
             "name": "yubikey-primary",
-            "attributes": {"members": list(members), "output": output},
+            "attributes": {
+                "serial": "12345678",
+                "members": list(members),
+                "output": output,
+            },
         }
 
     def _req(self, target, **extra):
@@ -1326,6 +1366,7 @@ class Audit3Regressions(unittest.TestCase):
         openpgp = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
         piv = scope.device_secret_artifact(self.home, "yubikey-primary", "piv")
         with generations.stage(piv) as staged:
+            (staged.path / roles.BINDING).write_text(roles.binding("12345678", "piv"))
             (staged.path / roles.FILE).write_text(
                 roles.render(
                     {"pin": "123456", "puk": "12345678", "management-key": "00" * 24}
@@ -1354,6 +1395,9 @@ class Audit3Regressions(unittest.TestCase):
     def test_materialization_probe_and_recover_do_not_crash_on_pending_state(self):
         artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
         with generations.stage(artifact) as staged:
+            (staged.path / roles.BINDING).write_text(
+                roles.binding("12345678", "openpgp")
+            )
             (staged.path / roles.FILE).write_text(
                 roles.render({"admin": "12345678", "user": "123456"})
             )
@@ -1414,6 +1458,9 @@ class Audit3Regressions(unittest.TestCase):
     def test_rotation_rejects_mismatched_current_value_before_hardware(self):
         artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
         with generations.stage(artifact) as staged:
+            (staged.path / roles.BINDING).write_text(
+                roles.binding("12345678", "openpgp")
+            )
             (staged.path / roles.FILE).write_text(
                 roles.render({"admin": "12345678", "user": "123456"})
             )
@@ -1468,6 +1515,9 @@ class Audit3Regressions(unittest.TestCase):
     ):
         artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
         with generations.stage(artifact) as staged:
+            (staged.path / roles.BINDING).write_text(
+                roles.binding("12345678", "openpgp")
+            )
             (staged.path / roles.FILE).write_text(
                 roles.render({"admin": "12345678", "user": "123456"})
             )

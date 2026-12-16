@@ -386,6 +386,7 @@ class Pins(unittest.TestCase):
                         "class": "secret",
                         "device": "yubikey-primary",
                         "applet": "openpgp",
+                        "serial": "1",
                         "path": "private/yubikey/yubikey-primary/openpgp",
                         "pins": {
                             "admin": {"prompt": False, "command": ["echo", "87654321"]},
@@ -408,12 +409,27 @@ class Pins(unittest.TestCase):
         """A committed generation of the device secret, as provisioning would leave it."""
         artifact = self.home.artifact("secret", "yubikey", "yubikey-primary/openpgp")
         with generations.stage(artifact) as staging:
+            (staging.path / roles.BINDING).write_text("1:openpgp\n")
             (staging.path / roles.FILE).write_text(roles.render(values))
 
     def prepare(self, *requires):
         interaction = self.session()
         interaction.prepare(session.Budget.of([answer("a", list(requires))]))
         return interaction
+
+    def test_stored_pin_requires_the_original_device_binding(self):
+        self.provision({"user": "123456"})
+        secret = self.manifest.data["deviceSecrets"]["yubikey-primary.openpgp"]
+        interaction = self.session()
+        self.assertEqual(
+            interaction.stored(dict(secret, serial="001"), "user"), "123456"
+        )
+        with self.assertRaisesRegex(session.Refused, "device binding"):
+            interaction.stored(dict(secret, serial="2"), "user")
+        box = self.home.artifact("secret", "yubikey", "yubikey-primary/openpgp")
+        (generations.current(box).path / roles.BINDING).unlink()
+        with self.assertRaisesRegex(session.Refused, "device binding"):
+            interaction.stored(secret, "user")
 
     def test_a_provisioned_pin_comes_out_of_the_vault_without_asking(self):
         self.provision({"admin": "12345678", "user": "123456"})

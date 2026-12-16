@@ -2068,7 +2068,9 @@ class Landing(unittest.TestCase):
         )
         self.assertEqual(
             roles.current(
-                self.home.artifact("secret", "yubikey", f"{LANDING_DEVICE}/piv")
+                self.home.artifact("secret", "yubikey", f"{LANDING_DEVICE}/piv"),
+                serial=LANDING_SERIAL,
+                applet="piv",
             ),
             values,
         )

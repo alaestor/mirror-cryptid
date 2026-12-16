@@ -4,10 +4,12 @@ import re
 from pathlib import Path
 
 from . import generations
+from .cards import decimal_serial
 from .home import Refused
 
 # The payload's filename inside a generation directory. Core reads it, so core names it:
 FILE = "secrets.env"
+BINDING = "device.txt"
 
 SEPARATOR = "="
 UNSAFE_CHARACTERS = r"\x00-\x1f\x7f-\x9f\u2028\u2029"
@@ -75,7 +77,16 @@ def read(payload: Path) -> dict[str, str]:
     return parse(text)
 
 
-def current(artifact: Path) -> dict[str, str] | None:
+def binding(serial: str | int | None, applet: str) -> str:
+    normalized = decimal_serial(serial)
+    if normalized is None or not applet:
+        raise Refused("device secret requires a serial and applet")
+    return f"{normalized}:{applet}\n"
+
+
+def current(
+    artifact: Path, *, serial: str | int | None, applet: str
+) -> dict[str, str] | None:
     """Every role in the artifact's current generation, or `None` if it has none.
 
     `None` and `{}` are different answers and both are real: nothing minted yet, versus a
@@ -91,6 +102,21 @@ def current(artifact: Path) -> dict[str, str] | None:
 
     if generation is None:
         return None
+
+    identity = generation.path / BINDING
+    try:
+        matches = (
+            not identity.is_symlink()
+            and identity.is_file()
+            and identity.read_bytes() == binding(serial, applet).encode()
+        )
+    except OSError as error:
+        raise Refused(f"cannot read device binding at {identity}: {error}") from error
+    if not matches:
+        raise Refused(
+            f"missing or mismatched device binding at {identity}; "
+            "verify the original serial and applet before using stored PINs"
+        )
 
     payload = generation.path / FILE
 

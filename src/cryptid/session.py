@@ -351,7 +351,9 @@ class Session:
                 secret["type"],
                 f"{secret['device']}/{secret['applet']}",
             )
-            values = roles.current(artifact)
+            values = roles.current(
+                artifact, serial=secret.get("serial"), applet=secret["applet"]
+            )
         except HomeRefused as error:
             raise Refused(str(error)) from error
 

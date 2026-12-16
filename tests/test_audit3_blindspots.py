@@ -174,6 +174,7 @@ class PendingCascadeCLI(unittest.TestCase):
                 "token": {
                     "materializedBy": "yubikey",
                     "device": "token",
+                    "serial": "12345678",
                     "members": ["openpgp", "piv"],
                     "output": "token.env",
                 }
@@ -184,6 +185,7 @@ class PendingCascadeCLI(unittest.TestCase):
         # Provision PIV so materialization has one healthy sibling alongside openpgp's `.pending`.
         piv_box = self.home.artifact("secret", "yubikey", "token/piv")
         with generations.stage(piv_box, written="20260101T000000") as staged:
+            (staged.path / roles.BINDING).write_text("12345678:piv\n")
             (staged.path / roles.FILE).write_text(
                 roles.render(
                     {

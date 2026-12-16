@@ -49,6 +49,10 @@ Within each artifact, the sequence number in `<timestamp>@<number>` defines orde
 
 Private and public halves share an `operation` ID in `metadata`. Each directory rename is atomic, but publishing both halves is two renames; if interrupted between them, `apply` derives the missing public half from the preserved private half without minting a new key. Cryptid syncs contents and directories before reporting success; unpublished `.staging.*` directories do not block retries.
 
+## Device secret identity
+
+Each published applet generation includes a private `device.txt` with the normalized decimal serial and applet (for example, `12345678:piv` followed by a newline). Rotation, stored PIN delivery and building a combined PIN file refuse missing or mismatched bindings, including generations created before this change. Do not infer ownership from a logical device name, relabel old secrets for a replacement token, or remove history to force provisioning. Preserve the vault and independently reconcile the original device and applet before proceeding.
+
 ## Interrupted applet provisioning
 
 Before changing an applet, Cryptid writes `.pending/{current.env,candidate.env,operation.json}` under the applet's private artifact directory. Steps transition `saved` → `attempted` → `confirmed`. If provisioning stops mid-way:

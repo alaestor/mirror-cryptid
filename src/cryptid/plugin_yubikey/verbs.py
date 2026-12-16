@@ -243,8 +243,10 @@ def _role_drift(existing: list[str], declared: list[str]) -> str | None:
     return None
 
 
-def _current_values(artifact: Path, names: list[str]) -> dict[str, str] | None:
-    existing = roles.current(artifact)
+def _current_values(
+    artifact: Path, names: list[str], serial: str, applet: str
+) -> dict[str, str] | None:
+    existing = roles.current(artifact, serial=serial, applet=applet)
     if existing is not None and (problem := _role_drift(sorted(existing), names)):
         raise Refused(problem)
     return existing
@@ -332,7 +334,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                 }
             ],
         }
-    rotation = _current_values(artifact, names) is not None
+    rotation = _current_values(artifact, names, serial, applet) is not None
     if not names:
         raise Refused(f"{device}.{applet} must declare at least one PIN role")
     _retry_policy(applet, retries, artifact, rotation)
@@ -411,7 +413,7 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
                 }
             ],
         }
-    existing = _current_values(artifact, names)
+    existing = _current_values(artifact, names, serial, applet)
     rotation = existing is not None
     if not names:
         raise Refused(f"{device}.{applet} must declare at least one PIN role")
@@ -552,7 +554,9 @@ def probe(request: dict[str, Any]) -> dict[str, Any]:
         observed["generation"] = current.name if current else None
         if current is not None:
             try:
-                secret = roles.current(box)
+                secret = roles.current(
+                    box, serial=attributes.get("serial"), applet=applet
+                )
             except (LayoutRefused, OSError, UnicodeDecodeError) as error:
                 secret_unreadable = True
                 findings.append(
@@ -627,6 +631,7 @@ def _materialization_values(
     home: Home,
     device: str,
     members: list[str],
+    serial: str | None,
     *,
     skip: Collection[str] = (),
 ) -> tuple[dict[str, str], list[str]]:
@@ -635,7 +640,11 @@ def _materialization_values(
     for applet in members:
         if applet in skip:
             continue
-        secret = roles.current(scope.device_secret_artifact(home, device, applet))
+        secret = roles.current(
+            scope.device_secret_artifact(home, device, applet),
+            serial=serial,
+            applet=applet,
+        )
         if secret is None:
             missing.append(applet)
             continue
@@ -749,7 +758,9 @@ def materialization_probe(request: dict[str, Any]) -> dict[str, Any]:
                 )
                 continue
             try:
-                secret = roles.current(member_box)
+                secret = roles.current(
+                    member_box, serial=attributes.get("serial"), applet=applet
+                )
             except (LayoutRefused, OSError, UnicodeDecodeError) as error:
                 member_errors = True
                 findings.append(
@@ -832,7 +843,7 @@ def materialization_plan(request: dict[str, Any]) -> dict[str, Any]:
             applet for applet in members if f"{device}.{applet}" in promised
         }
         values, missing = _materialization_values(
-            home, device, members, skip=promised_applets
+            home, device, members, attributes.get("serial"), skip=promised_applets
         )
         if missing:
             raise Refused(
@@ -870,7 +881,9 @@ def materialization_apply(request: dict[str, Any]) -> dict[str, Any]:
     if not home.vault_is_open:
         raise Refused("the vault is closed; a materialization has nowhere to go")
 
-    values, missing = _materialization_values(home, device, members)
+    values, missing = _materialization_values(
+        home, device, members, attributes.get("serial")
+    )
     if missing:
         raise Refused(
             f"{device} cannot be materialized yet: {', '.join(missing)} not provisioned"
