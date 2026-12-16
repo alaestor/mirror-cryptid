@@ -134,3 +134,50 @@ def openpgp_ident(oct: Callable[..., str], serial: str) -> str:
     if len(matches) != 1:
         raise MultipleCardsError(f"multiple oct cards report serial '{serial}'")
     return matches[0]
+
+
+def piv_slot_has_key(session: Any, slot: int, refused: type[Exception]) -> bool:
+    """True for a key, False only for an empty slot. Refuse orphan certificates."""
+    from yubikit.piv import OBJECT_ID
+    from yubikit.core.smartcard import SW, ApduError
+
+    try:
+        session.get_slot_metadata(slot)
+    except ApduError as error:
+        if error.sw != SW.REFERENCE_DATA_NOT_FOUND:
+            raise
+    else:
+        return True
+
+    if piv_object(session, OBJECT_ID.from_slot(slot)) is not None:
+        raise refused(
+            f"PIV slot {slot:02x} already holds certificate data; refusing to overwrite"
+        )
+    return False
+
+
+def piv_object(session: Any, object_id: int) -> bytes | None:
+    """Distinguish absent data from unreadable or present-but-empty data."""
+    from yubikit.core.smartcard import SW, ApduError
+
+    try:
+        data = session.get_object(object_id)
+    except ApduError as error:
+        if error.sw == SW.FILE_NOT_FOUND:
+            return None
+        raise
+    if not isinstance(data, bytes):
+        raise ValueError("invalid PIV object response")
+    return data
+
+
+def piv_policy_mismatches(
+    declared: dict[str, Any], observed: dict[str, Any]
+) -> tuple[str, ...]:
+    """Compare native policy names; missing evidence never establishes a match."""
+    return tuple(
+        key
+        for key in ("pin_policy", "touch_policy")
+        if not isinstance(actual := observed.get(key), str)
+        or actual.lower() != declared[key]
+    )

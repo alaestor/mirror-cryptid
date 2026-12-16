@@ -213,16 +213,17 @@ def observe(serial: str, slot: str) -> dict[str, Any] | None:
     A missing certificate is not evidence that its private key is absent. Unsupported
     metadata, transport failures, and occupied but unreadable slots all stop apply.
     """
+    from yubikit.core.smartcard import SmartCardConnection
+    from yubikit.piv import SLOT, PivSession
+
     try:
-        tool.ykman("--device", serial, "piv", "keys", "info", slot)
-    except Refused as error:
-        # This is the pinned ykman CLI's REFERENCE_DATA_NOT_FOUND answer. Compare
-        # the complete terminal error, never a loose substring from a transport error.
-        empty = f"No key stored in slot {slot.upper()} (RETIRED{slot_ui(slot)})."
-        if str(error).splitlines()[-1].removeprefix(
-            f"ykman --device {serial} piv keys info {slot} failed: "
-        ) in (f"ERROR: {empty}", f"Error: {empty}"):
-            return None
+        device = cards.connect_yubikey(serial, Unobservable)
+        with device.open_connection(SmartCardConnection) as connection:
+            if not cards.piv_slot_has_key(
+                PivSession(connection), SLOT(int(slot, 16)), SlotError
+            ):
+                return None
+    except cards.piv_errors() as error:
         raise Unobservable(
             f"cannot establish whether PIV slot {slot} of serial {serial} is empty; "
             "no generation is authorized. Inspect it with ykman piv keys info "
@@ -268,7 +269,7 @@ def observe(serial: str, slot: str) -> dict[str, Any] | None:
 def _decide(request: dict[str, Any]) -> dict[str, Any]:
     """The read-only half `plan` and `apply` share.
 
-    Queries only `ykman piv keys info` and `age-plugin-yubikey --identity`, so it stays
+    Queries only public PIV slot state and `age-plugin-yubikey --identity`, so it stays
     PIN-less like `plugin_pgp.landing`'s own check.
     """
     target = request["target"]
@@ -304,15 +305,15 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
                 "changing identity type requires explicit native key replacement. "
                 "Preserve the existing identity first."
             )
-        for policy in ("pin_policy", "touch_policy"):
-            actual = observed.get(policy)
-            if actual is None or actual.lower() != scoped[policy]:
-                raise Refused(
-                    f"'{target['name']}' slot {scoped['slot']} of serial {scoped['serial']} "
-                    f"reports {policy} {actual!r}, not declared {scoped[policy]!r}. "
-                    "Inspect ykman piv keys info; changing these policies requires "
-                    "explicit native key replacement. Preserve the existing identity first."
-                )
+        mismatches = cards.piv_policy_mismatches(scoped, observed)
+        if mismatches:
+            policy = mismatches[0]
+            raise Refused(
+                f"'{target['name']}' slot {scoped['slot']} of serial {scoped['serial']} "
+                f"reports {policy} {observed.get(policy)!r}, not declared {scoped[policy]!r}. "
+                "Inspect ykman piv keys info; changing these policies requires "
+                "explicit native key replacement. Preserve the existing identity first."
+            )
 
     if (
         observed is not None
@@ -693,19 +694,13 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 "this cannot be undone by cryptid, only by re-provisioning the slot"
             )
 
-        if (observed.get("touch_policy") or "").lower() != scoped["touch_policy"]:
+        mismatches = cards.piv_policy_mismatches(scoped, observed)
+        if mismatches:
+            policy = mismatches[0]
+            label = "PIN policy" if policy == "pin_policy" else "touch policy"
             raise Refused(
-                f"slot {scoped['slot']} of {scoped['serial']} reports touch policy "
-                f"'{observed['touch_policy']}', not requested "
-                f"'{scoped['touch_policy']}'; refusing to record a degraded landing. "
-                "The slot's key and certificate were already regenerated on device -- this "
-                "cannot be undone by cryptid, only by re-provisioning slot"
-            )
-
-        if (observed.get("pin_policy") or "").lower() != scoped["pin_policy"]:
-            raise Refused(
-                f"slot {scoped['slot']} reports PIN policy {observed.get('pin_policy')!r}, "
-                f"not requested {scoped['pin_policy']!r}; hardware was already changed, "
+                f"slot {scoped['slot']} reports {label} {observed.get(policy)!r}, "
+                f"not requested {scoped[policy]!r}; hardware was already changed, "
                 "but no local landing was published"
             )
 
@@ -917,10 +912,9 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     if recorded is None and observed_identity is not None:
-        compatible = observed_identity.get("type") == scoped["identity_type"] and all(
-            (observed_identity.get(policy) or "").lower() == scoped[policy]
-            for policy in ("pin_policy", "touch_policy")
-        )
+        compatible = observed_identity.get("type") == scoped[
+            "identity_type"
+        ] and not cards.piv_policy_mismatches(scoped, observed_identity)
         if compatible:
             findings.append(
                 {
@@ -1028,7 +1022,8 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                 }
             )
         else:
-            if scoped["pin_policy"] != observed["pin_policy"].lower():
+            mismatches = cards.piv_policy_mismatches(scoped, observed)
+            if "pin_policy" in mismatches:
                 findings.append(
                     {
                         "level": "warning",
@@ -1040,7 +1035,7 @@ def landing_probe(request: dict[str, Any]) -> dict[str, Any]:
                     }
                 )
 
-            if scoped["touch_policy"] != observed["touch_policy"].lower():
+            if "touch_policy" in mismatches:
                 findings.append(
                     {
                         "level": "warning",

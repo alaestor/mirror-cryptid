@@ -1480,12 +1480,6 @@ class Tool(unittest.TestCase):
     through -- mirrors `test_plugin_yubikey.py`'s own `Tool` class, for the tool it wraps
     the same way."""
 
-    def test_ykman_builds_an_argv_and_runs_it(self):
-        with patch.object(tool, "run", return_value=b"ok") as run:
-            self.assertEqual(tool.ykman("piv", "info"), b"ok")
-
-        run.assert_called_once_with(["ykman", "piv", "info"])
-
     def test_age_plugin_yubikey_builds_an_argv_and_runs_it(self):
         with patch.object(tool, "run", return_value=b"ok") as run:
             self.assertEqual(
@@ -1518,7 +1512,7 @@ class Tool(unittest.TestCase):
             run.return_value.stderr = b"no device found\n"
 
             with self.assertRaises(Refused) as refusal:
-                tool.ykman("piv", "info")
+                tool.run(tool.ykman_invocation("piv", "info"))
 
         self.assertIn("no device found", str(refusal.exception))
 
@@ -1783,16 +1777,41 @@ class Landing(unittest.TestCase):
         self.proof = proof.start()
         self.addCleanup(proof.stop)
 
-    def test_native_empty_slot_diagnostic_with_transport_warning_is_absent(self):
-        with patch.object(
-            plugin_age.tool,
-            "ykman",
-            side_effect=Refused(
-                "ykman --device 12345678 piv keys info 82 failed: WARNING: Failed opening device\n"
-                "ERROR: No key stored in slot 82 (RETIRED1)."
-            ),
+        from yubikit.core.smartcard import SW, ApduError
+
+        self.enterContext(patch("cryptid.cards.connect_yubikey"))
+        self.session = self.enterContext(patch("yubikit.piv.PivSession")).return_value
+        self.no_key = ApduError(b"", SW.REFERENCE_DATA_NOT_FOUND)
+        self.session.get_object.side_effect = ApduError(b"", SW.FILE_NOT_FOUND)
+
+    def test_certificate_only_slot_is_not_available_for_generation(self):
+        self.home.private.mkdir(exist_ok=True)
+        self.session.get_slot_metadata.side_effect = self.no_key
+        self.session.get_object.side_effect = None
+        for data in (b"", b"not a certificate"):
+            self.session.get_object.return_value = data
+            for verb in ("plan", "apply"):
+                with (
+                    self.subTest(data=data, verb=verb),
+                    patch.object(plugin_age.tool, "run_stdin") as mutate,
+                    self.assertRaisesRegex(Refused, "certificate data"),
+                ):
+                    self.run_verb(verb, {})
+                mutate.assert_not_called()
+
+    def test_key_and_object_absence_statuses_are_not_interchangeable(self):
+        from yubikit.core.smartcard import SW, ApduError
+
+        self.home.private.mkdir(exist_ok=True)
+
+        for metadata, obj in (
+            (ApduError(b"", SW.FILE_NOT_FOUND), ApduError(b"", SW.FILE_NOT_FOUND)),
+            (self.no_key, self.no_key),
         ):
-            self.assertIsNone(plugin_age.landing.observe("12345678", "82"))
+            self.session.get_slot_metadata.side_effect = metadata
+            self.session.get_object.side_effect = obj
+            with self.assertRaisesRegex(Refused, "no generation is authorized"):
+                self.run_verb("plan")
 
     def test_failed_adoption_proof_publishes_neither_half_nor_record(self):
         self.home.private.mkdir(exist_ok=True)
@@ -1883,13 +1902,12 @@ class Landing(unittest.TestCase):
                 return identity_metadata(stub, recipient)
             raise Refused("SlotHasNoIdentity")
 
-        metadata = (
-            b"Key slot: 82"
-            if present
-            else Refused("ERROR: No key stored in slot 82 (RETIRED1).")
-        )
         with (
-            patch.object(plugin_age.tool, "ykman", side_effect=[metadata]),
+            patch.object(
+                self.session,
+                "get_slot_metadata",
+                side_effect=[object() if present else self.no_key],
+            ),
             patch.object(
                 plugin_age.tool, "age_plugin_yubikey", side_effect=answer
             ) as identity,
@@ -2095,7 +2113,9 @@ class Landing(unittest.TestCase):
     def test_transport_failure_never_authorizes_generation(self):
         with (
             patch.object(
-                plugin_age.tool, "ykman", side_effect=Refused("transport failed")
+                self.session,
+                "get_slot_metadata",
+                side_effect=OSError("transport failed"),
             ),
             patch.object(plugin_age.tool, "run_stdin") as mutate,
             self.assertRaisesRegex(Refused, "no generation is authorized"),
@@ -2107,7 +2127,7 @@ class Landing(unittest.TestCase):
         for printed in (Refused("SlotHasNoIdentity"), b"unrecognized certificate"):
             with (
                 self.subTest(printed=printed),
-                patch.object(plugin_age.tool, "ykman", return_value=b"occupied"),
+                patch.object(self.session, "get_slot_metadata", return_value=object()),
                 patch.object(
                     plugin_age.tool, "age_plugin_yubikey", side_effect=[printed]
                 ),
@@ -2260,12 +2280,9 @@ class Landing(unittest.TestCase):
 
         with (
             patch.object(
-                plugin_age.tool,
-                "ykman",
-                side_effect=[
-                    Refused("Error: No key stored in slot 82 (RETIRED1)."),
-                    b"occupied",
-                ],
+                self.session,
+                "get_slot_metadata",
+                side_effect=[self.no_key, object()],
             ),
             patch.object(plugin_age.tool, "age_plugin_yubikey", side_effect=identity),
             patch.object(plugin_age.tool, "run_stdin", side_effect=run_stdin),
@@ -2327,12 +2344,9 @@ class Landing(unittest.TestCase):
 
         with (
             patch.object(
-                plugin_age.tool,
-                "ykman",
-                side_effect=[
-                    Refused("Error: No key stored in slot 82 (RETIRED1)."),
-                    b"occupied",
-                ],
+                self.session,
+                "get_slot_metadata",
+                side_effect=[self.no_key, object()],
             ),
             patch.object(plugin_age.tool, "age_plugin_yubikey", side_effect=identity),
             patch.object(plugin_age.tool, "run_stdin", side_effect=run_stdin),
@@ -2359,12 +2373,9 @@ class Landing(unittest.TestCase):
 
         with (
             patch.object(
-                plugin_age.tool,
-                "ykman",
-                side_effect=[
-                    Refused("Error: No key stored in slot 82 (RETIRED1)."),
-                    b"occupied",
-                ],
+                self.session,
+                "get_slot_metadata",
+                side_effect=[self.no_key, object()],
             ),
             patch.object(
                 plugin_age.tool,
@@ -2392,7 +2403,7 @@ class Landing(unittest.TestCase):
             ).encode()
 
         with (
-            patch.object(plugin_age.tool, "ykman", return_value=b"occupied"),
+            patch.object(self.session, "get_slot_metadata", return_value=object()),
             patch.object(plugin_age.tool, "age_plugin_yubikey", side_effect=answer),
         ):
             probed = self.run_verb("probe")
@@ -2591,7 +2602,7 @@ class Landing(unittest.TestCase):
         # Unrecorded slot with incompatible policy does not claim apply will adopt.
         (box / plugin_age.landing.LANDING_RECORD).unlink()
         with (
-            patch.object(plugin_age.tool, "ykman", return_value=b"occupied"),
+            patch.object(self.session, "get_slot_metadata", return_value=object()),
             patch.object(
                 plugin_age.tool,
                 "age_plugin_yubikey",
@@ -3060,6 +3071,23 @@ class PivHybridTagPq(unittest.TestCase):
             plugin_age.piv_hybrid.generate_on_card(
                 LANDING_SERIAL, 0x82, None, mgmt_hex, "always", "always", "slot1"
             )
+
+        from yubikit.piv import OBJECT_ID, SLOT
+
+        objects = {OBJECT_ID.from_slot(SLOT(0x82)): b"orphan"}
+        fake_device, FakeSession, ops, mlkem = self._mock_piv_env(objects)
+        with (
+            patch("cryptid.cards.connect_yubikey", return_value=fake_device),
+            patch("yubikit.piv.PivSession", side_effect=FakeSession),
+            patch.object(
+                plugin_age.piv_hybrid, "generate_mlkem768", return_value=mlkem
+            ),
+            self.assertRaisesRegex(Refused, "certificate data"),
+        ):
+            plugin_age.piv_hybrid.generate_on_card(
+                LANDING_SERIAL, 0x82, "123456", mgmt_hex, "always", "always", "slot1"
+            )
+        self.assertEqual(ops, [])
 
         # Foreign piv-data object refuses before generate_key.
         slot82_obj = plugin_age.piv_hybrid.slot_data_object_id(0x82)

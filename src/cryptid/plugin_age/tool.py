@@ -38,10 +38,6 @@ def ykman_invocation(*args: str) -> list[str]:
     return ["ykman", *args]
 
 
-def ykman(*args: str) -> bytes:
-    return run(ykman_invocation(*args))
-
-
 def run_stdin(argv: list[str], lines: list[str]) -> bytes:
     """Run one invocation, feeding `lines` to it as successive lines on stdin.
 

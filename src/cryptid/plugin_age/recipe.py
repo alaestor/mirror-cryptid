@@ -105,14 +105,14 @@ def recipe(request: dict) -> dict:
                     return emitted(
                         Step(
                             "Library-only tagpq creation with a managed PIV key",
-                            f"Serial {serial}, slot {slot}. The native generator cannot use the custom unprotected management key. Do not change its protection. Apply checks for an empty key slot and compatible slot data before authentication, handles Iris sealing where required, generates the P-256 key with PIN policy {scoped['pin_policy']} and touch policy {scoped['touch_policy']}, stores hybrid slot data and an unsigned certificate, then proves decryption. There is no equivalent standalone creation command for this configuration.",
+                            f"Serial {serial}, slot {slot}. The native generator cannot use the custom unprotected management key. Do not change its protection. Apply checks for an absent key and certificate and compatible slot data before authentication, handles Iris sealing where required, generates the P-256 key with PIN policy {scoped['pin_policy']} and touch policy {scoped['touch_policy']}, stores hybrid slot data and an unsigned certificate, then proves decryption. There is no equivalent standalone creation command for this configuration.",
                         )
                     )
                 return emitted(
                     prepare(secret, public),
                     Step(
                         "Generate a hybrid ML-KEM-768 + P-256 (tagpq) identity in a confirmed empty PIV slot",
-                        f"Serial {serial}, slot {slot}. Inspect keys info first; an unreadable slot is not empty. "
+                        f"Serial {serial}, slot {slot}. Inspect keys info first; an unreadable slot is not empty. Independently confirm the certificate object is absent too; stop if unsure. "
                         "Confirmed absence also exits nonzero: inspect that diagnostic separately before running generation, not as one unchecked shell sequence. "
                         "Generation changes hardware and has no filesystem rollback. "
                         "`age-plugin-yubikey --generate --type tagpq` requires a factory-default or PIN-protected PIV management key and refuses Cryptid-provisioned custom unprotected management keys; "
@@ -156,7 +156,7 @@ def recipe(request: dict) -> dict:
                 prepare(secret, public),
                 Step(
                     "Generate only in a confirmed empty PIV slot",
-                    f"Serial {serial}, slot {slot}. Inspect keys info first; an unreadable slot is not empty. "
+                    f"Serial {serial}, slot {slot}. Inspect keys info first; an unreadable slot is not empty. Independently confirm the certificate object is absent too; stop if unsure. "
                     "Confirmed absence also exits nonzero: inspect that diagnostic separately before running generation, not as one unchecked shell sequence. "
                     "Generation changes hardware and has no filesystem rollback. ykman asks for the current "
                     "PIV management key and PIN on stdin, in that order, when omitted from argv. "

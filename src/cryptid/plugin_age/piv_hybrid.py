@@ -328,17 +328,6 @@ def encode_slot_data(
     return bytes(out)
 
 
-def _read_optional_object(session, object_id: int) -> bytes | None:
-    from yubikit.core.smartcard import SW, ApduError
-
-    try:
-        return session.get_object(object_id)
-    except ApduError as error:
-        if error.sw == SW.FILE_NOT_FOUND:
-            return None
-        raise
-
-
 def generate_on_card(
     serial: str,
     slot: int,
@@ -358,7 +347,7 @@ def generate_on_card(
     """
     from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
     from yubikit.core import Tlv
-    from yubikit.core.smartcard import SW, ApduError, SmartCardConnection
+    from yubikit.core.smartcard import SmartCardConnection
     from yubikit.piv import (
         KEY_TYPE,
         OBJECT_ID,
@@ -388,17 +377,12 @@ def generate_on_card(
             session = PivSession(connection)
 
             # Pre-flight world-readable slot state before authenticating or spending PIN.
-            try:
-                session.get_slot_metadata(slot_enum)
-            except ApduError as error:
-                if error.sw != SW.REFERENCE_DATA_NOT_FOUND:
-                    raise
-            else:
+            if cards.piv_slot_has_key(session, slot_enum, Refused):
                 raise Refused(
                     f"PIV slot {slot:02x} of serial {serial} already holds a key; "
                     "refusing to overwrite"
                 )
-            existing_slot_data = _read_optional_object(session, slot_obj_id)
+            existing_slot_data = cards.piv_object(session, slot_obj_id)
             check_slot_data_writable(existing_slot_data)
 
             session.authenticate(key_bytes)
@@ -408,7 +392,7 @@ def generate_on_card(
 
             sealing_key: bytes | None = None
             if pin_policy != "never":
-                iris_raw = _read_optional_object(session, IRIS_OBJECT_ID)
+                iris_raw = cards.piv_object(session, IRIS_OBJECT_ID)
                 if iris_raw is None:
                     iris_fields, sealing_key = b"", None
                 else:
@@ -417,7 +401,7 @@ def generate_on_card(
                     sealing_key = secrets.token_bytes(_SEALING_KEY_BYTES)
                     expected_iris = encode_iris(iris_fields, sealing_key)
                     session.put_object(IRIS_OBJECT_ID, expected_iris)
-                    if _read_optional_object(session, IRIS_OBJECT_ID) != expected_iris:
+                    if cards.piv_object(session, IRIS_OBJECT_ID) != expected_iris:
                         raise Refused(
                             "PIV Iris sealing key read-back did not match what was written; "
                             "refusing to proceed"
