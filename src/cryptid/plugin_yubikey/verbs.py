@@ -314,6 +314,17 @@ def _has_pending(box: Path) -> bool:
     return entry.exists() or entry.is_symlink()
 
 
+def _intent(artifact: Path, device: str, serial: str, applet: str) -> dict:
+    current = generations.current(artifact)
+    return {
+        "device": device,
+        "serial": serial,
+        "applet": applet,
+        "mode": "rotate" if current else "reset",
+        "generation": current.name if current else None,
+    }
+
+
 def plan(request: dict[str, Any]) -> dict[str, Any]:
     """Plan provisioning or rotation for one applet, or publication of confirmed pending state."""
     device, applet, attributes = _device_and_applet(request["target"])
@@ -334,7 +345,10 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
                 }
             ],
         }
+    intent = _intent(artifact, device, serial, applet)
     rotation = _current_values(artifact, names, serial, applet) is not None
+    if rotation != (intent["mode"] == "rotate"):
+        raise Refused("device secret changed while planning; plan again")
     if not names:
         raise Refused(f"{device}.{applet} must declare at least one PIN role")
     _retry_policy(applet, retries, artifact, rotation)
@@ -342,6 +356,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
 
     if rotation:
         return {
+            "precondition": intent,
             "requires": [
                 "vault-unlocked",
                 {"card-present": device},
@@ -367,6 +382,7 @@ def plan(request: dict[str, Any]) -> dict[str, Any]:
     if retries:
         commands.insert(1, provision.printable_retry(applet, serial, retries))
     return {
+        "precondition": intent,
         "requires": [
             "vault-unlocked",
             {"card-present": device},
@@ -403,6 +419,8 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
     provision.check_retries(applet, retries, attributes.get("pins", {}))
     serial = _serial(applet, attributes)
     if _confirmed_pending(artifact, serial, applet, retries, names):
+        if request.get("precondition") is not None:
+            raise Refused("pending state changed after planning; plan again")
         minted = pending.finish(artifact)
         return {
             "requires": [],
@@ -457,6 +475,12 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
                     f"{device}.{applet}.{role}; stop before authenticating"
                 )
 
+    intent = _intent(artifact, device, serial, applet)
+    if request.get("precondition") != intent or rotation != (
+        intent["mode"] == "rotate"
+    ):
+        raise Refused("missing or stale device secret approval; plan again")
+
     identifier = _identifier(applet, attributes)
     if applet == OPENPGP and not rotation and retries:
         provision.require_ykman_present(serial)
@@ -471,6 +495,8 @@ def apply(request: dict[str, Any]) -> dict[str, Any]:
         if retries:
             steps.insert(1, provision.retry_step(applet, serial, retries))
             labels.insert(1, "retries")
+    if intent != _intent(artifact, device, serial, applet):
+        raise Refused("device secret changed before provisioning; plan again")
     directory, record = pending.start(
         artifact,
         serial,

@@ -684,6 +684,11 @@ def run_apply(
                     manifest,
                     home,
                     prior_destructive=tuple(sorted(completed_destructive)),
+                    **(
+                        {"precondition": answer.precondition}
+                        if answer.precondition is not None
+                        else {}
+                    ),
                     # Deliver only this target's own declared requirements.
                     **interaction.for_target(answer.requires),
                 )

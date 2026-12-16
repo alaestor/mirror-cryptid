@@ -2009,7 +2009,14 @@ class Landing(unittest.TestCase):
             return b""
 
         def dispatch(
-            verb, target, model, home, secrets=None, promised=(), prior_destructive=()
+            verb,
+            target,
+            model,
+            home,
+            secrets=None,
+            promised=(),
+            prior_destructive=(),
+            **kwargs,
         ):
             if verb == "card-present":
                 self.assertEqual(target.attributes["serial"], LANDING_SERIAL)
@@ -2027,6 +2034,7 @@ class Landing(unittest.TestCase):
                         delivered,
                         promised,
                         prior_destructive,
+                        **kwargs,
                     )
                 )
                 return module.VERBS[verb](request)

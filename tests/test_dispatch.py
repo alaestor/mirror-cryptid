@@ -490,7 +490,14 @@ class Pins(unittest.TestCase):
         received = []
 
         def dispatch(
-            verb, target, model, home, secrets=None, promised=(), prior_destructive=()
+            verb,
+            target,
+            model,
+            home,
+            secrets=None,
+            promised=(),
+            prior_destructive=(),
+            **kwargs,
         ):
             if verb == "card-present":
                 self.assertEqual(target.attributes["serial"], "1")
@@ -512,6 +519,7 @@ class Pins(unittest.TestCase):
                         delivered,
                         promised,
                         prior_destructive,
+                        **kwargs,
                     )
                 )
                 return verbs.VERBS[verb](request)

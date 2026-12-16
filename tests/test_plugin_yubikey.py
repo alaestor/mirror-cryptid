@@ -358,6 +358,18 @@ def deliver(text: str) -> int:
     return read
 
 
+def approved(request):
+    """Supply the expected state for direct verb tests without probing a reader."""
+    attrs = request["target"]["attributes"]
+    home = Home(Path(request["home"]["root"]))
+    box = scope.device_secret_artifact(home, attrs["device"], attrs["applet"])
+    if not (box / pending.DIRECTORY).exists():
+        request["precondition"] = verbs._intent(
+            box, attrs["device"], attrs["serial"], attrs["applet"]
+        )
+    return request
+
+
 class PlanAndApply(unittest.TestCase):
     def test_each_uncertain_step_preserves_candidates_and_blocks_the_next_authentication(
         self,
@@ -452,7 +464,7 @@ class PlanAndApply(unittest.TestCase):
                             ) as commands,
                         ):
                             with self.assertRaisesRegex(Refused, "uncertain"):
-                                verbs.apply(request)
+                                verbs.apply(approved(request))
                             after = dict(hardware)
                             self.assertEqual(generations.current(artifact), previous)
                             self.assertEqual(
@@ -499,7 +511,7 @@ class PlanAndApply(unittest.TestCase):
         ):
             with patch.object(pending, "finish", side_effect=OSError("disk full")):
                 with self.assertRaises(OSError):
-                    verbs.apply(request)
+                    verbs.apply(approved(request))
             changed = copy.deepcopy(self.request())
             changed["target"]["attributes"]["pins"].pop("user")
             for action in (verbs.plan, verbs.apply):
@@ -564,12 +576,12 @@ class PlanAndApply(unittest.TestCase):
         ):
             with patch.object(pending, "write", side_effect=OSError("disk full")):
                 with self.assertRaisesRegex(OSError, "disk full"):
-                    verbs.apply(request())
+                    verbs.apply(approved(request()))
             reset.assert_not_called()
             self.assertEqual(list(artifact.iterdir()), [])
             umask = os.umask(0)
             try:
-                verbs.apply(request())
+                verbs.apply(approved(request()))
             finally:
                 os.umask(umask)
         reset.assert_called_once()
@@ -595,11 +607,47 @@ class PlanAndApply(unittest.TestCase):
         }
 
     def request(self, **secrets):
-        return {
+        request = {
             "target": self.target,
             "home": {"root": str(self.home.root), "private": None},
             "secrets": secrets,
         }
+
+        return approved(request) if secrets and self.home.vault_is_open else request
+
+    def test_rotation_approval_cannot_authorize_a_reset_or_different_generation(self):
+        self.home.private.mkdir()
+        box = scope.device_secret_artifact(self.home, "yubikey-primary", "openpgp")
+        values = {"admin": "12345678", "user": "123456"}
+
+        def publish():
+            with generations.stage(box) as staged:
+                (staged.path / roles.BINDING).write_text("1:openpgp\n")
+                (staged.path / roles.FILE).write_text(roles.render(values))
+            return staged.generation
+
+        first = publish()
+        request = self.request()
+        with patch.object(provision, "resolve_identifier", return_value="1"):
+            request["precondition"] = verbs.plan(request)["precondition"]
+        request["secrets"] = {
+            f"{kind}:yubikey-primary.openpgp.{role}": value
+            for kind in ("pin", "new-pin")
+            for role, value in values.items()
+        }
+        with (
+            patch.object(verbs, "read_secret", side_effect=lambda fd, **kw: fd),
+            patch.object(provision, "resolve_identifier") as lookup,
+        ):
+            second = publish()
+            with self.assertRaisesRegex(Refused, "stale"):
+                verbs.apply(request)
+            second.path.rename(self.home.root / "second")
+            first.path.rename(self.home.root / "first")
+            with self.assertRaisesRegex(Refused, "stale"):
+                verbs.apply(request)
+            lookup.assert_not_called()
+            self.assertFalse((box / pending.DIRECTORY).exists())
 
     def test_plan_requires_the_vault_and_a_new_pin_per_role(self):
         self.home.private.mkdir(exist_ok=True)
@@ -1477,7 +1525,7 @@ class Audit3Regressions(unittest.TestCase):
         )
         with patch.object(provision, "resolve_identifier") as lookup:
             with self.assertRaisesRegex(Refused, "does not match"):
-                verbs.apply(req)
+                verbs.apply(approved(req))
             lookup.assert_not_called()
 
     def test_openpgp_plan_works_offline_with_placeholder_ident(self):
@@ -1551,7 +1599,7 @@ class Audit3Regressions(unittest.TestCase):
         artifact = scope.device_secret_artifact(self.home, "yubikey-primary", "piv")
         with patch.object(tool, "ykman", return_value="27413718\n"):
             with self.assertRaisesRegex(Refused, "no ykman device found"):
-                verbs.apply(req)
+                verbs.apply(approved(req))
         self.assertFalse((artifact / ".pending").exists())
 
     def test_openpgp_apply_with_retries_verifies_ykman_before_oct_reset(self):
@@ -1573,7 +1621,7 @@ class Audit3Regressions(unittest.TestCase):
             patch.object(tool, "run") as run_mock,
         ):
             with self.assertRaisesRegex(Refused, "no ykman device found"):
-                verbs.apply(req)
+                verbs.apply(approved(req))
         run_mock.assert_not_called()
         self.assertFalse((artifact / ".pending").exists())
 
@@ -1595,7 +1643,7 @@ class Audit3Regressions(unittest.TestCase):
             ),
         ):
             with self.assertRaises(Refused) as raised:
-                verbs.apply(req)
+                verbs.apply(approved(req))
         message = str(raised.exception)
         self.assertIn("PC/SC error: card busy", message)
         self.assertNotIn("654321", message)

@@ -138,6 +138,7 @@ class Answer:
     requires: tuple[Requirement, ...]
     actions: tuple[Action, ...]
     deferred: str | None = None
+    precondition: dict[str, Any] | None = None
 
     @property
     def commands(self) -> tuple[Command, ...]:
@@ -188,6 +189,7 @@ def request(
     prior_destructive: tuple[str, ...] = (),
     progress: int | None = None,
     *,
+    precondition: dict[str, Any] | None = None,
     operation: str | None = None,
 ) -> bytes:
     """The message a plugin is handed. Paths, never file contents; fds, never secrets.
@@ -220,6 +222,7 @@ def request(
             "prior_destructive": list(prior_destructive),
             "secrets": secrets,
             "progress": progress,
+            **({"precondition": precondition} if precondition is not None else {}),
             **({"operation": operation} if operation is not None else {}),
         }
     ).encode()
@@ -275,6 +278,7 @@ def call(
     promised: tuple[str, ...] = (),
     prior_destructive: tuple[str, ...] = (),
     *,
+    precondition: dict[str, Any] | None = None,
     operation: str | None = None,
 ) -> dict[str, Any]:
     """Invoke one plugin verb for one target, and hand back what it said."""
@@ -307,6 +311,7 @@ def call(
                 promised,
                 prior_destructive,
                 progress,
+                precondition=precondition,
                 operation=operation,
             ),
             capture_output=True,
@@ -437,11 +442,19 @@ def ask(
     *,
     promised: tuple[str, ...] = (),
     prior_destructive: tuple[str, ...] = (),
+    precondition: dict[str, Any] | None = None,
     **secrets: bytes,
 ) -> Answer:
     """Call a verb and read the parts of the answer core acts on."""
     answered = call(
-        verb, target, manifest, home, secrets or None, promised, prior_destructive
+        verb,
+        target,
+        manifest,
+        home,
+        secrets or None,
+        promised,
+        prior_destructive,
+        **({"precondition": precondition} if precondition is not None else {}),
     )
 
     deferred = parse_deferral(verb, target.name, answered)
@@ -453,6 +466,7 @@ def ask(
         ),
         actions=tuple(Action.parse(entry) for entry in answered.get("actions", [])),
         deferred=deferred,
+        precondition=answered.get("precondition"),
     )
 
 

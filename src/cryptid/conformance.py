@@ -248,6 +248,7 @@ def _check_one(
     secrets: dict[str, bytes],
     *,
     expect_no_actions: bool = False,
+    planned: dict[str, Any] | None = None,
     operation: str | None = None,
 ) -> Check:
     checker = SHAPE_CHECKS[verb]
@@ -255,6 +256,8 @@ def _check_one(
 
     try:
         kwargs = {"operation": operation} if operation else {}
+        if verb == "apply" and planned:
+            kwargs.update(planned)
         answered = plugins.call(verb, target, manifest, home, secrets, **kwargs)
     except plugins.PluginError as error:
         if before is not None and _snapshot(home) != before:
@@ -300,6 +303,8 @@ def _check_one(
     except Nonconformant as error:
         return Check(verb, label, Status.NONCONFORMANT, str(error))
 
+    if verb == "plan" and planned is not None and "precondition" in answered:
+        planned["precondition"] = answered["precondition"]
     detail = "answered the contract's shape"
     if before is not None:
         detail += "; app home unchanged"
@@ -371,6 +376,7 @@ def run(
     # `recover` and `proof` inspect what `apply` minted, so track whether `apply` ran and conformed.
     apply_skipped = False
     apply_conformant = False
+    planned: dict[str, Any] = {}
 
     for verb in verbs:
         if verb == "describe":
@@ -444,7 +450,14 @@ def run(
             )
             checks.append(
                 _check_one(
-                    verb, "vault-open", target, manifest, opened, requirements, secrets
+                    verb,
+                    "vault-open",
+                    target,
+                    manifest,
+                    opened,
+                    requirements,
+                    secrets,
+                    planned=planned,
                 )
             )
             continue
@@ -452,7 +465,14 @@ def run(
         # Everything else runs once against the opened home `apply` populates, in
         # `plugins.VERBS` order, so `recover` and `proof` inspect what `apply` minted.
         check = _check_one(
-            verb, "vault-open", target, manifest, opened, requirements, secrets
+            verb,
+            "vault-open",
+            target,
+            manifest,
+            opened,
+            requirements,
+            secrets,
+            planned=planned,
         )
         checks.append(check)
         if verb == "apply":
