@@ -10,7 +10,7 @@ from ..manual import Command, Step, generation_listing
 from . import binding, scope, sign, tool
 from .constants import PUBLIC
 from .errors import NotReady, Refused
-from .landing import fido_requirements
+from .landing import GROUP_PROOF, fido_requirements
 
 
 def member_names(members: list[dict[str, Any]]) -> list[str]:
@@ -163,11 +163,12 @@ def group_requirements(request: dict[str, Any], *, proof: bool = False) -> list[
     )
     if gated:
         members = member_names(attributes["members"])
-        for landing in _fido_member_landings(request, members).values():
+        for member, landing in _fido_member_landings(request, members).items():
             needs.extend(
                 fido_requirements(
                     landing["device"],
                     landing.get("config", {}).get("touchRequired", True),
+                    member=member,
                 )
             )
     return needs
@@ -306,7 +307,7 @@ def group_apply(request: dict[str, Any]) -> dict[str, Any]:
                 home,
                 producers,
                 before_member=_announce_fido_member(
-                    request, fido_landings, "group grant signing proof"
+                    request, fido_landings, GROUP_PROOF
                 ),
             )
             if not proved:
@@ -473,9 +474,7 @@ def group_proof(request: dict[str, Any]) -> dict[str, Any]:
         dict(zip(members, written)),
         home,
         producers,
-        before_member=_announce_fido_member(
-            request, fido_landings, "group grant signing proof"
-        ),
+        before_member=_announce_fido_member(request, fido_landings, GROUP_PROOF),
     )
 
     return {"result": "proved" if proved else "failed", "reason": reason}

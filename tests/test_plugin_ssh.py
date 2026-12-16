@@ -172,7 +172,7 @@ class PIVScope(unittest.TestCase):
         self.assertEqual(action.kind, "generative")
         self.assertIn("vault-unlocked", planned["requires"])
         self.assertIn({"card-present": "yubikey-test"}, planned["requires"])
-        self.assertNotIn({"touch": 1}, planned["requires"])
+        self.assertFalse(any("touch" in r for r in planned["requires"]))
 
     def test_copy_to_piv_plan_marks_a_batched_import_as_destructive(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -190,7 +190,18 @@ class PIVScope(unittest.TestCase):
         action = plugins.Action.parse(planned["actions"][0])
         self.assertTrue(action.destructive)
         self.assertEqual(action.kind, "generative")
-        self.assertIn({"touch": 1}, planned["requires"])
+        self.assertIn(
+            {
+                "touch": {
+                    "device": "yubikey-test",
+                    "phase": "PIV signing proof (slot 9c)",
+                    "source": "declared",
+                    "policy": "always",
+                    "member": None,
+                }
+            },
+            planned["requires"],
+        )
 
     def test_copy_to_piv_plan_refuses_while_closed(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -305,7 +316,15 @@ class PIVScope(unittest.TestCase):
                     "vault-unlocked",
                     {"card-present": "yubikey-test"},
                     {"pin": "yubikey-test.piv.pin"},
-                    {"touch": 1},
+                    {
+                        "touch": {
+                            "device": "yubikey-test",
+                            "phase": "PIV signing proof (slot 9c)",
+                            "source": "declared",
+                            "policy": "always",
+                            "member": None,
+                        }
+                    },
                 ],
             )
             self.assertEqual(piv.landing_probe(request)["facts"]["exists"], None)
@@ -1633,13 +1652,30 @@ class LandingScope(Landing):
             plugin_ssh.landing.landing_plan(request)
 
 
+def fido_wait(phase, source):
+    return {
+        "touch": {
+            "device": LANDING_DEVICE,
+            "phase": phase,
+            "source": source,
+            "policy": "required",
+            "member": None,
+        }
+    }
+
+
 class LandingPlan(Landing):
     def test_nothing_recorded_is_generative_and_needs_the_vault(self):
         planned = plugin_ssh.landing.landing_plan(self.request("plan"))
 
         self.assertEqual(
             planned["requires"],
-            ["vault-unlocked", {"card-present": LANDING_DEVICE}, {"touch": 2}],
+            [
+                "vault-unlocked",
+                {"card-present": LANDING_DEVICE},
+                fido_wait("FIDO2 enrollment", "enrollment"),
+                fido_wait("FIDO2 signing proof", "declared"),
+            ],
         )
         self.assertEqual(
             [action["kind"] for action in planned["actions"]], ["generative"]
@@ -1667,14 +1703,22 @@ class LandingPlan(Landing):
             self.run_verb("apply")
         self.assertEqual(
             self.run_verb("proof-plan")["requires"],
-            ["vault-unlocked", {"card-present": LANDING_DEVICE}, {"touch": 1}],
+            [
+                "vault-unlocked",
+                {"card-present": LANDING_DEVICE},
+                fido_wait("FIDO2 signing proof", "declared"),
+            ],
         )
 
     def test_touchless_signing_still_requires_touch_to_enroll(self):
         self.schema["landings"][LANDING_NAME]["config"]["touchRequired"] = False
         self.assertEqual(
             self.run_verb("plan")["requires"],
-            ["vault-unlocked", {"card-present": LANDING_DEVICE}, {"touch": 1}],
+            [
+                "vault-unlocked",
+                {"card-present": LANDING_DEVICE},
+                fido_wait("FIDO2 enrollment", "enrollment"),
+            ],
         )
         with self.fake_sk_keygen():
             self.run_verb("apply")

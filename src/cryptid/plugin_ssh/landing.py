@@ -196,13 +196,32 @@ def _check_public_payload(current: generations.Generation, recorded: dict) -> No
         )
 
 
+FIDO_PROOF = "FIDO2 signing proof"
+GROUP_PROOF = "group grant signing proof"
+FIDO_ENROLL = "FIDO2 enrollment"
+
+
 def fido_requirements(
-    device: str, touch_required: bool, *, enrolling: bool = False
+    device: str,
+    touch_required: bool,
+    *,
+    enrolling: bool = False,
+    member: str | None = None,
 ) -> list[Any]:
     needs: list[Any] = [{"card-present": device}]
-    touches = int(enrolling) + int(touch_required)
-    if touches:
-        needs.append({"touch": touches})
+    if enrolling:
+        needs.append(
+            interaction.Wait(
+                device, FIDO_ENROLL, "required", "enrollment"
+            ).requirement()
+        )
+    if touch_required:
+        phase = GROUP_PROOF if member else FIDO_PROOF
+        needs.append(
+            interaction.Wait(
+                device, phase, "required", "declared", member
+            ).requirement()
+        )
     return needs
 
 
@@ -404,7 +423,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         if fresh:
             interaction.fido(
                 request,
-                f"{kind_label} enrollment",
+                f"{FIDO_ENROLL} ({kind_label})",
                 serial=scoped["serial"],
                 touch_required=True,
                 verify_required=True,
@@ -440,7 +459,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         pending.sync(path)
         interaction.fido(
             request,
-            "separate FIDO2 signing proof (saved handle retained on failure)",
+            f"separate {FIDO_PROOF} (saved handle retained on failure)",
             serial=scoped["serial"],
             touch_required=scoped["touch_required"],
             verify_required=scoped["verify_required"],
@@ -794,7 +813,7 @@ def landing_proof(request: dict[str, Any]) -> dict[str, Any]:
 
     interaction.fido(
         request,
-        "FIDO2 signing proof",
+        FIDO_PROOF,
         serial=scoped["serial"],
         touch_required=scoped["touch_required"],
         verify_required=scoped["verify_required"],

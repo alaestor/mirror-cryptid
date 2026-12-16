@@ -154,6 +154,15 @@ def _already_imported(
     return True
 
 
+def _proof_wait(scoped: dict[str, str]) -> interaction.Wait:
+    return interaction.Wait(
+        scoped["device"],
+        f"PIV signing proof (slot {scoped['slot']})",
+        scoped["touch_policy"],
+        "declared",
+    )
+
+
 def _proof_requirements(
     scoped: dict[str, str], *, needs_vault: bool = False
 ) -> list[Any]:
@@ -165,7 +174,7 @@ def _proof_requirements(
     if scoped["pin_policy"] != "never":
         needs.append({"pin": f"{device}.{APPLET}.pin"})
     if scoped["touch_policy"] != "never":
-        needs.append({"touch": 1})
+        needs.append(_proof_wait(scoped).requirement())
     return needs
 
 
@@ -371,7 +380,7 @@ def _challenge(
             if request is not None:
                 interaction.touch(
                     request,
-                    phase=f"PIV signing proof (slot {scoped['slot']})",
+                    phase=_proof_wait(scoped).phase,
                     serial=scoped["serial"],
                     applet=APPLET,
                     pin_domain=(

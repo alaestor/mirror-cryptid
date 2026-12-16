@@ -78,8 +78,12 @@ class GroupRequirements(unittest.TestCase):
                 landing["config"]["touchRequired"] = index < count
             needs = plugin_ssh.group.group_requirements(request, proof=True)
             self.assertEqual(
-                [r["touch"] for r in needs if isinstance(r, dict) and "touch" in r],
-                [1] * count,
+                [
+                    r["touch"]["member"]
+                    for r in needs
+                    if isinstance(r, dict) and "touch" in r
+                ],
+                list(ssh_fixture.GROUP_MEMBERS[:count]),
             )
 
     def test_core_requires_an_explicit_open_before_proving_a_group(self):
@@ -190,11 +194,11 @@ class GroupRequirements(unittest.TestCase):
                 self.assertIn({"card-present": "token"}, requirements)
                 self.assertEqual(
                     [
-                        r["touch"]
+                        r["touch"]["member"]
                         for r in requirements
                         if isinstance(r, dict) and "touch" in r
                     ],
-                    [1],
+                    [member],
                 )
                 if module is plugin_age:
                     self.assertIn({"pin": "token.piv.pin"}, requirements)

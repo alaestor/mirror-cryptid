@@ -442,6 +442,7 @@ class PluginTouchOrdering(unittest.TestCase):
     def test_ssh_piv_and_fido_group_announce_immediately_before_signing(self):
         # 1) SSH PIV challenge respects touchPolicy and announces before session.sign.
         scoped = {
+            "device": "yk",
             "serial": "33205814",
             "slot": "9c",
             "pin_policy": "once",
