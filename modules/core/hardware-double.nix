@@ -215,7 +215,7 @@
               # Bare, because the point is that the whole schema is clean rather than the
               # targets the rehearsal happens to remember to name.
               echo "== proof"
-              prompted proof
+              prompted -v proof
 
               echo "== verify"
               "$CRYPTID_RUN" verify

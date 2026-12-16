@@ -142,7 +142,8 @@ let
       prompted apply --yes "''${names[@]}"
 
       echo "== proof (open vault)"
-      prompted -v proof
+      prompted -v proof | tee "$HOME/proof.log"
+      awk -f ${../migration-proof.awk} "$HOME/proof.log"
 
       echo "== verify (open vault)"
       "$CRYPTID_RUN" -v verify
@@ -169,7 +170,8 @@ let
       "$CRYPTID_RUN" -v verify
 
       echo "== proof from closed vault (auto-unlock) & final close"
-      prompted -v proof
+      prompted -v proof | tee "$HOME/proof.log"
+      awk -f ${../migration-proof.awk} "$HOME/proof.log"
       mountpoint -q -- "$CRYPTID_HOME/private"
       mapper=$(findmnt --noheadings --output SOURCE --mountpoint "$CRYPTID_HOME/private")
       "$CRYPTID_RUN" vault close

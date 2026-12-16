@@ -74,7 +74,9 @@ top@{ inputs, ... }:
           exit 1
         fi
         grep -F 'config.pinPolicy' invalid.log || { cat invalid.log >&2; exit 1; }
-        ${lib.getExe config.packages.migration-simulated} ${../../tests/migration-pq-schema.nix}
+        set -o pipefail
+        ${lib.getExe config.packages.migration-simulated} ${../../tests/migration-pq-schema.nix} | tee ceremony.log
+        awk -f ${../../tests/migration-proof.awk} ceremony.log
         touch $out
       '';
 
