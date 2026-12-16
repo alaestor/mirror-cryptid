@@ -12,6 +12,7 @@ from .constants import (
     REVOCATION,
 )
 from .errors import Refused
+from .landing_proof import Proof, proof_operations, write_plan
 
 
 def recipe(request: dict) -> dict:
@@ -151,6 +152,20 @@ def recipe(request: dict) -> dict:
 
     scoped = landing.check_landing_scope(target, schema)
 
+    checks = {
+        Proof.READBACK: "Reconstruct the certificate with oct pubkey using the declared user IDs (SIG).",
+        Proof.CERTIFY: "Verify a fresh certification signature over the declared user IDs (SIG).",
+        Proof.SIGN: "Sign a sample and verify the detached signature against the certificate (SIG).",
+        Proof.DECRYPT: "Encrypt a sample to the intended subkey and check the decrypted bytes (DEC).",
+    }
+
+    def manual_checks(operations: tuple[Proof, ...]) -> str:
+        steps = [checks[op] for op in operations]
+        if scoped["purpose"] == "authentication":
+            steps.append("Binding only for AUT; no live AUT challenge.")
+        return " ".join(steps)
+
+    adoption = manual_checks(proof_operations(scoped))
     if scoped["recipe"] == "generate-on-card" and scoped["purpose"] != "certification":
         return emitted(
             Step(
@@ -158,17 +173,23 @@ def recipe(request: dict) -> dict:
                 (
                     f"This {scoped['purpose']} subkey is generated jointly by its "
                     f"certification primary {scoped['certified_by']}/{scoped['device']}; "
-                    "explain that primary's landing instead."
+                    "explain that primary's landing instead. For subsequent adoption, "
+                    "verify the subkey fingerprint and certificate binding. " + adoption
                 ),
             )
         )
 
     public = destination(request, "public")
     identifier = "CARD-ID"
+    plan = write_plan(scoped, schema)
     inspection = [
         Command(
             ("oct", "list"), "match CARD-ID to the declared serial before continuing"
-        )
+        ),
+        Command(
+            ("oct", "status", "--card", identifier),
+            "inspect destination slots, algorithms and policies",
+        ),
     ]
 
     if scoped["recipe"] == "copy-to-card":
@@ -179,7 +200,6 @@ def recipe(request: dict) -> dict:
             "/dev/fd paths are secret input channels, not PIN values. "
             "Recreate private pipes/fds before each oct invocation; they are consumed, not reusable PIN stores. "
             "Import changes card slots and has no filesystem rollback. "
-            "A separate certification/signing/decryption proof needs the current OpenPGP user PIN and may need a touch."
         )
         source = input_path(request, scoped["credential"] + ".private", KEY)
         inspect_hint = (
@@ -191,7 +211,6 @@ def recipe(request: dict) -> dict:
         write = landing.import_command(
             identifier, source, scoped["purpose"], "PURPOSE-FINGERPRINT"
         )
-        policies = {scoped["purpose"]: scoped["touch_policy"]}
     else:
         body = (
             f"Device {scoped['device']}, serial {scoped['serial']}, OpenPGP applet. "
@@ -200,19 +219,23 @@ def recipe(request: dict) -> dict:
             "respectively. /dev/fd paths are secret input channels, not PIN values. "
             "Recreate both private pipes/fds before each oct invocation; they are consumed, not reusable PIN stores. "
             "Generation changes card slots and has no filesystem rollback. "
-            "A separate signing/decryption proof needs the current OpenPGP user PIN and may need another touch."
         )
-        members = landing.keyset_members(schema, scoped["credential"], scoped["device"])
         write = landing.generate_command(
             identifier,
             public / CERT,
             scoped["userids"],
             scoped["algorithm"],
-            "encryption" in members,
-            "authentication" in members,
+            "encryption" in plan.policies,
+            "authentication" in plan.policies,
         )
-        policies = landing.keyset_touch_policies(
-            schema, scoped["credential"], scoped["device"]
+
+    if plan.challenges:
+        body += "Live challenges need the user PIN and may require touch. "
+    verify = manual_checks(plan.challenges)
+    if plan.joint_dec:
+        verify += (
+            " Before locking the jointly generated subkey, verify its binding. "
+            + checks[Proof.DECRYPT]
         )
 
     channels = {"{admin}": "/dev/fd/3", "{user}": "/dev/fd/4"}
@@ -224,7 +247,11 @@ def recipe(request: dict) -> dict:
         Step(
             "Inspect before writing",
             body
-            + " STOP if any destination slot is occupied or unreadable. Confirm the serial and, for import, the exact intended fingerprint before proceeding.",
+            + "STOP if any destination slot is occupied or unreadable, or a recorded key is unexpectedly absent. "
+            "Confirm the serial and, for import, the exact intended fingerprint before proceeding. "
+            "For occupied slots, never run the write below. Check fingerprint, algorithm and policy; investigate any mismatch. "
+            "An already recorded match needs no write. Adoption requires certificate binding and these manual checks: "
+            + adoption,
             tuple(inspection),
         )
     )
@@ -238,8 +265,12 @@ def recipe(request: dict) -> dict:
     steps.append(
         Step(
             "Verify before changing touch policies",
-            "Read back all slot fingerprints and compare with the intended certificate. Prove signing and decryption for applicable keys, including jointly generated DEC before irreversible locking. Stop on any mismatch or failed proof. Policy commands are deliberately withheld; fixed policies cannot be undone without deleting keys. Declared policies: "
-            + ", ".join(f"{purpose}: {policy}" for purpose, policy in policies.items()),
+            "Repeat oct status --card CARD-ID. Compare slot fingerprints with the intended certificate and verify bindings. Manual checks: "
+            + verify
+            + " Stop on any mismatch or failed proof. Policy commands are deliberately withheld; fixed policies cannot be undone without deleting keys. Declared policies: "
+            + ", ".join(
+                f"{purpose}: {policy}" for purpose, policy in plan.policies.items()
+            ),
         )
     )
 

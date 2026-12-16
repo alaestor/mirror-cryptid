@@ -84,6 +84,25 @@ class Recipes(unittest.TestCase):
         self.addCleanup(environment.stop)
         self.assertIsNone(shutil.which("cryptid"))
 
+    def test_pgp_manual_barrier_tracks_joint_decryption_policy(self):
+        schema = pgp_landing()
+        sibling = schema["landings"]["alice/card-decrypt/yubikey-primary"]["config"]
+        for policy, needs_dec in (("Cached", False), ("Fixed", True)):
+            with self.subTest(policy=policy):
+                sibling.update(touchPolicy=policy, allowIrreversible=True)
+                answer = plugin_pgp.verbs.VERBS["recipe"](
+                    self.request(schema, "alice/primary/yubikey-primary")
+                )
+                inspection, _, barrier = answer["steps"][-3:]
+                self.assertIn(
+                    ["oct", "status", "--card", "CARD-ID"],
+                    [command["argv"] for command in inspection["commands"]],
+                )
+                self.assertIn("oct pubkey", inspection["body"])
+                self.assertNotIn("oct pubkey", barrier["body"])
+                self.assertIn("(SIG)", barrier["body"])
+                self.assertEqual("(DEC)" in barrier["body"], needs_dec)
+
     def test_hardware_recipes_do_not_observe_devices_or_run_producers(self):
         for module, schema in (
             (plugin_age, age_landing()),
