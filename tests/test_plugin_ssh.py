@@ -2355,6 +2355,15 @@ class Audit3SshRegressions(unittest.TestCase):
             secret_box = plugin_ssh.scope.secret_artifact(home, LANDING_NAME)
             public_box = plugin_ssh.scope.public_artifact(home, LANDING_NAME)
             path, intent, _ = plugin_ssh.pending.begin(secret_box, scoped)
+            (path / "key").write_text("handle")
+            (path / "key.pub").write_text("sk-ssh-ed25519@openssh.com AAAA test\n")
+            record = (
+                json.dumps(
+                    {**scoped, "line": "sk-ssh-ed25519@openssh.com AAAA test"}, indent=2
+                )
+                + "\n"
+            )
+            (path / "landing.json").write_text(record)
             with generations.stage(
                 secret_box, written=intent["written"], operation=intent["operation"]
             ) as staged:
@@ -2366,12 +2375,22 @@ class Audit3SshRegressions(unittest.TestCase):
                 (staged.path / "key.pub").write_text(
                     "sk-ssh-ed25519@openssh.com AAAA test\n"
                 )
-                (staged.path / "landing.json").write_text(
-                    json.dumps(
-                        {**scoped, "line": "sk-ssh-ed25519@openssh.com AAAA test"}
-                    )
-                )
+                (staged.path / "landing.json").write_text(record)
                 staged.commit()
+            handle = generations.current(secret_box).path / "key"
+            handle.unlink()
+            with self.assertRaisesRegex(
+                plugin_ssh.errors.Refused, "invalid enrollment payload"
+            ):
+                plugin_ssh.landing.landing_apply(req)
+            self.assertEqual((path / "key").read_text(), "handle")
+            handle.write_text("handle")
+            public = generations.current(public_box).path / "key.pub"
+            public.write_text("different\n")
+            with self.assertRaisesRegex(plugin_ssh.errors.Refused, "differs"):
+                plugin_ssh.landing.landing_apply(req)
+            self.assertTrue(path.exists())
+            public.write_bytes((path / "key.pub").read_bytes())
             with patch.object(
                 plugin_ssh.binding,
                 "resolve",
@@ -3009,16 +3028,18 @@ class Audit4SSHRegressions(unittest.TestCase):
             scoped = plugin_ssh.landing.check_landing_scope(req["target"], schema)
             secret_box = plugin_ssh.scope.secret_artifact(home, LANDING_NAME)
             public_box = plugin_ssh.scope.public_artifact(home, LANDING_NAME)
-            _, intent, _ = plugin_ssh.pending.begin(secret_box, scoped)
+            path, intent, _ = plugin_ssh.pending.begin(secret_box, scoped)
+            (path / "key").write_text("handle")
+            (path / "key.pub").write_text("ssh-ed25519 AAAA\n")
+            record = json.dumps({**scoped, "line": "ssh-ed25519 AAAA"}, indent=2) + "\n"
+            (path / "landing.json").write_text(record)
             plugin_ssh.pending.publish(secret_box, intent, {"key": "handle"})
             plugin_ssh.pending.publish(
                 public_box,
                 intent,
                 {
                     "key.pub": "ssh-ed25519 AAAA\n",
-                    plugin_ssh.landing.LANDING_RECORD: json.dumps(
-                        {**scoped, "line": "ssh-ed25519 AAAA"}
-                    ),
+                    plugin_ssh.landing.LANDING_RECORD: record,
                 },
             )
             planned = plugin_ssh.landing.landing_plan(req)

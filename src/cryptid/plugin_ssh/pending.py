@@ -111,6 +111,39 @@ def begin(box: Path, scoped: dict) -> tuple[Path, dict, bool]:
     return path, intent, True
 
 
+def _payload(path: Path) -> bytes:
+    if path.is_symlink() or not path.is_file() or not (data := path.read_bytes()):
+        raise Refused(
+            f"missing or invalid enrollment payload at {path}; preserve pending state"
+        )
+    return data
+
+
+def _check_files(
+    generation: generations.Generation, files: dict[str, Path | str]
+) -> None:
+    for name, content in files.items():
+        expected = _payload(content) if isinstance(content, Path) else content.encode()
+        actual = _payload(generation.path / name)
+        if actual != expected:
+            raise Refused(
+                f"published {name} differs from pending enrollment; preserve both copies"
+            )
+
+
+def _public_files(path: Path, intent: dict) -> dict[str, str]:
+    record = _plugin_io.read_json_record(
+        path / LANDING_RECORD, Refused, label="pending landing record", optional=False
+    )
+    assert record is not None
+    line = _payload(path / PUBLIC).decode().strip()
+    if not line or record != {**intent["scoped"], "line": line}:
+        raise Refused(
+            "pending landing record does not match enrollment scope and public key"
+        )
+    return {PUBLIC: line + "\n", LANDING_RECORD: json.dumps(record, indent=2) + "\n"}
+
+
 def already_committed(
     secret_box: Path, public_box: Path, intent: dict
 ) -> tuple[generations.Generation, generations.Generation] | None:
@@ -124,6 +157,9 @@ def already_committed(
         and secret.metadata().operation == operation
         and public.metadata().operation == operation
     ):
+        path = secret_box / DIRECTORY
+        _check_files(secret, {PRIVATE: path / PRIVATE})
+        _check_files(public, _public_files(path, intent))
         return secret, public
     return None
 
@@ -134,6 +170,7 @@ def publish(
     """Reuse an already published half after interruption, never mint another key."""
     current = generations.current(box)
     if current and current.metadata().operation == intent["operation"]:
+        _check_files(current, files)
         return current
     with generations.stage(
         box, written=intent["written"], operation=intent["operation"]
@@ -149,23 +186,11 @@ def publish(
 def promote(
     path: Path, intent: dict, public: Path
 ) -> tuple[generations.Generation, generations.Generation]:
-    record = _plugin_io.read_json_record(
-        path / LANDING_RECORD, Refused, label="pending landing record", optional=False
-    )
-    assert record is not None
-    if not isinstance(record.get("line"), str) or not record["line"]:
-        raise Refused(
-            f"pending landing record at {path / LANDING_RECORD} has no public key line"
-        )
+    files = _public_files(path, intent)
     secret = publish(path.parent, intent, {PRIVATE: path / PRIVATE})
-    published = publish(
-        public,
-        intent,
-        {
-            PUBLIC: record["line"] + "\n",
-            LANDING_RECORD: json.dumps(record, indent=2) + "\n",
-        },
-    )
+    published = publish(public, intent, files)
+    _check_files(secret, {PRIVATE: path / PRIVATE})
+    _check_files(published, files)
     shutil.rmtree(path)
     _plugin_io.sync_directory(path.parent)
     return secret, published

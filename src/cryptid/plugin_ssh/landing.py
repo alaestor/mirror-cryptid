@@ -347,9 +347,9 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         committed = pending.already_committed(secret_box, public_box, intent)
         if committed is not None:
             minted, published = committed
+            line = (published.path / PUBLIC).read_text().strip()
             shutil.rmtree(path)
             _plugin_io.sync_directory(secret_box)
-            line = (published.path / PUBLIC).read_text().strip()
             return {
                 "requires": [],
                 "actions": [
