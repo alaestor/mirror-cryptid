@@ -78,7 +78,7 @@ def recipe(request: dict) -> dict:
             prepare(out),
             Step(
                 "Merge public SSH lines",
-                "The library writes a comment and public key per member, with no invented authorization options. This shell equivalent reads public files only.",
+                "The library writes a comment and public key per member, with no invented authorization options. This shell equivalent reads public files only. It does not prove grant usability: that requires each member to sign a challenge and verify it, with FIDO PIN and presence prompts as configured.",
                 (
                     Command(
                         ("sh", "-eu", "-c", "; ".join(script)),
@@ -112,7 +112,10 @@ def recipe(request: dict) -> dict:
             )
             + ' "$scratch/import.pem"'
         )
-        subject = f"/O=cryptid/CN={target['name'][:64]}"
+        # Shell quoting alone does not escape OpenSSL's /RDN+RDN grammar.
+        common_name = piv.certificate_name(target["name"])
+        escaped = "".join(("\\" if c in "\\/+" else "") + c for c in common_name)
+        subject = f"/O=cryptid/CN={escaped}"
         ykman_cert_cmd = (
             shlex.join(
                 (
@@ -132,7 +135,7 @@ def recipe(request: dict) -> dict:
             "trap 'rm -rf -- \"$scratch\"' EXIT; "
             f'cp {shlex.quote(str(source))} "$scratch/import.pem"; '
             'ssh-keygen -p -q -m PEM -P "" -N "" -f "$scratch/import.pem"; '
-            f'openssl req -new -x509 -key "$scratch/import.pem" -subj {shlex.quote(subject)} '
+            f'openssl req -new -x509 -utf8 -sha256 -addext basicConstraints=critical,CA:FALSE -key "$scratch/import.pem" -subj {shlex.quote(subject)} '
             '-days 36500 -out "$scratch/cert.pem"; '
             f"{ykman_key_cmd}; "
             f"{ykman_cert_cmd}"
@@ -141,7 +144,7 @@ def recipe(request: dict) -> dict:
             authentication(request, scoped["device"], "piv"),
             Step(
                 "Import the vault-backed SSH key and slot certificate into one PIV slot",
-                f"Serial {scoped['serial']}, slot {scoped['slot']}. This replaces that slot, not the whole applet. "
+                f"Serial {scoped['serial']}, slot {scoped['slot']}. STOP unless both key metadata and certificate data are independently confirmed absent. A missing certificate alone is not evidence of an empty slot. Never retry after a partial import. Verify the source key pair first. "
                 "Open the vault before running. The command below copies the OpenSSH private key into a "
                 "temporary directory inside private/ (removed on exit, even on failure), converts only that "
                 "disposable copy to PEM with ssh-keygen, generates a matching self-signed X.509 certificate "

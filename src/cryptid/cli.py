@@ -129,7 +129,7 @@ def parser() -> argparse.ArgumentParser:
             command.add_argument(
                 "--print-commands",
                 action="store_true",
-                help="print the literal commands the plan would run",
+                help="show available action commands, not an execution transcript",
             )
 
         if name == "verify":
@@ -154,7 +154,7 @@ def parser() -> argparse.ArgumentParser:
 
     # One target and one operation, because `explain` answers with prose about a single rule.
     told = commands.add_parser(
-        "explain", help="print a rule, its inputs and outputs, and the commands it runs"
+        "explain", help="show an offline recipe, independent of current work"
     )
     told.add_argument("target", metavar="TARGET")
     told.add_argument(
@@ -379,6 +379,8 @@ def report(
             if not commands:
                 continue
 
+            if not action.commands:
+                print("    # No command preview supplied for this action")
             for command in action.commands:
                 if command.summary:
                     print(f"    # {command.summary}")

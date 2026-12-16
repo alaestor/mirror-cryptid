@@ -9,7 +9,6 @@ from .constants import (
     CERT,
     CERTIFICATION,
     KEY,
-    PURPOSES,
     REVOCATION,
 )
 from .errors import Refused
@@ -166,7 +165,7 @@ def recipe(request: dict) -> dict:
 
     public = destination(request, "public")
     identifier = "CARD-ID"
-    commands = [
+    inspection = [
         Command(
             ("oct", "list"), "match CARD-ID to the declared serial before continuing"
         )
@@ -188,25 +187,11 @@ def recipe(request: dict) -> dict:
             if scoped["purpose"] == "certification"
             else f"select the fingerprint of the {scoped['purpose']} subkey, not its primary"
         )
-        commands += [
-            Command(("sq", "inspect", str(source)), inspect_hint),
-            Command(
-                tuple(
-                    landing.import_command(
-                        identifier, source, scoped["purpose"], "PURPOSE-FINGERPRINT"
-                    )
-                )
-            ),
-            Command(
-                tuple(
-                    landing.touch_command(
-                        identifier,
-                        PURPOSES[scoped["purpose"]].touch_slot,
-                        scoped["touch_policy"],
-                    )
-                )
-            ),
-        ]
+        inspection.append(Command(("sq", "inspect", str(source)), inspect_hint))
+        write = landing.import_command(
+            identifier, source, scoped["purpose"], "PURPOSE-FINGERPRINT"
+        )
+        policies = {scoped["purpose"]: scoped["touch_policy"]}
     else:
         body = (
             f"Device {scoped['device']}, serial {scoped['serial']}, OpenPGP applet. "
@@ -218,45 +203,44 @@ def recipe(request: dict) -> dict:
             "A separate signing/decryption proof needs the current OpenPGP user PIN and may need another touch."
         )
         members = landing.keyset_members(schema, scoped["credential"], scoped["device"])
-        commands += [
-            Command(
-                tuple(
-                    landing.generate_command(
-                        identifier,
-                        public / CERT,
-                        scoped["userids"],
-                        scoped["algorithm"],
-                        "encryption" in members,
-                        "authentication" in members,
-                    )
-                )
-            )
-        ]
-        for purpose, policy in landing.keyset_touch_policies(
-            schema, scoped["credential"], scoped["device"]
-        ).items():
-            commands += [
-                Command(
-                    tuple(
-                        landing.touch_command(
-                            identifier, PURPOSES[purpose].touch_slot, policy
-                        )
-                    )
-                )
-            ]
-
-    commands = [
-        Command(
-            tuple(
-                {"{admin}": "/dev/fd/3", "{user}": "/dev/fd/4"}.get(word, word)
-                for word in c.argv
-            ),
-            c.summary,
+        write = landing.generate_command(
+            identifier,
+            public / CERT,
+            scoped["userids"],
+            scoped["algorithm"],
+            "encryption" in members,
+            "authentication" in members,
         )
-        for c in commands
-    ]
+        policies = landing.keyset_touch_policies(
+            schema, scoped["credential"], scoped["device"]
+        )
+
+    channels = {"{admin}": "/dev/fd/3", "{user}": "/dev/fd/4"}
+    mutation = Command(tuple(channels.get(word, word) for word in write))
     steps = [authentication(request, scoped["device"], "openpgp")]
     if scoped["recipe"] != "copy-to-card":
         steps.append(prepare(public))
-    steps.append(Step("Land the OpenPGP keyset", body, tuple(commands)))
+    steps.append(
+        Step(
+            "Inspect before writing",
+            body
+            + " STOP if any destination slot is occupied or unreadable. Confirm the serial and, for import, the exact intended fingerprint before proceeding.",
+            tuple(inspection),
+        )
+    )
+    steps.append(
+        Step(
+            "Write the OpenPGP keyset",
+            "Stop after this command. Do not repeat a partial write.",
+            (mutation,),
+        )
+    )
+    steps.append(
+        Step(
+            "Verify before changing touch policies",
+            "Read back all slot fingerprints and compare with the intended certificate. Prove signing and decryption for applicable keys, including jointly generated DEC before irreversible locking. Stop on any mismatch or failed proof. Policy commands are deliberately withheld; fixed policies cannot be undone without deleting keys. Declared policies: "
+            + ", ".join(f"{purpose}: {policy}" for purpose, policy in policies.items()),
+        )
+    )
+
     return emitted(*steps)

@@ -101,6 +101,15 @@ class Recipes(unittest.TestCase):
                 for name in schema["landings"]:
                     answer = module.verbs.VERBS["recipe"](self.request(schema, name))
                     self.assertTrue(answer["steps"])
+                    if module is plugin_pgp and len(answer["steps"]) > 1:
+                        inspection, mutation, barrier = answer["steps"][-3:]
+                        self.assertEqual(len(mutation["commands"]), 1)
+                        self.assertFalse(barrier.get("commands"))
+                        self.assertTrue(inspection["commands"])
+                        for step in answer["steps"]:
+                            for command in step.get("commands", []):
+                                self.assertNotIn("touch", command["argv"])
+
         with patch.object(
             plugin_ssh.landing.binding,
             "resolve",

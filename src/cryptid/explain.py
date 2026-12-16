@@ -1,4 +1,4 @@
-"""`explain`: the rule, its inputs, its outputs, and the literal commands it would run."""
+"""`explain`: the rule, its inputs, its outputs, and its offline recipe."""
 
 from . import plugins
 from .home import Home
@@ -47,7 +47,7 @@ def explain(
         raise plugins.PluginError(f"{target.name} returned an empty recipe")
     lines += [
         f"  schema    {home.schema_file}",
-        "  reproducible recipe; independent of whether apply currently needs work",
+        "  offline recipe, not an execution transcript; independent of whether apply currently needs work",
     ]
     for step in steps:
         lines += ["", f"  {step.title}"]

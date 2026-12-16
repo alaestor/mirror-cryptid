@@ -2338,6 +2338,52 @@ class Audit3SshRegressions(unittest.TestCase):
             answer = plugin_ssh.verbs.recipe(
                 {"target": target, "schema": schema, "home": {"root": directory}}
             )
+            from cryptography import x509
+
+            home = Home(Path(directory))
+            source = (
+                home.prospective("secret", "ssh", "alice/ca") / "GENERATION" / "key"
+            )
+            source.parent.mkdir(parents=True)
+            private = ec.generate_private_key(ec.SECP256R1())
+            source.write_bytes(
+                private.private_bytes(
+                    serialization.Encoding.PEM,
+                    serialization.PrivateFormat.OpenSSH,
+                    serialization.NoEncryption(),
+                )
+            )
+            source.chmod(0o600)
+            # No device executable is reachable, even if the recipe changes.
+            for executable in ("sh", "cp", "rm", "mktemp", "ssh-keygen", "openssl"):
+                (home.root / executable).symlink_to(shutil.which(executable))
+            stand_in = home.root / "ykman"
+            stand_in.write_text(
+                f"#!{shutil.which('sh')}\n"
+                + 'if [ "$4" = certificates ]; then cp "$7" captured.pem; exit 42; fi\n'
+            )
+            stand_in.chmod(0o700)
+            result = subprocess.run(
+                answer["steps"][-1]["commands"][0]["argv"],
+                cwd=directory,
+                env={"PATH": directory},
+                capture_output=True,
+            )
+            self.assertEqual(result.returncode, 42, result.stderr)
+            cert = x509.load_pem_x509_certificate(
+                (home.root / "captured.pem").read_bytes()
+            )
+            expected = piv._build_slot_certificate(private, target["name"])
+            self.assertEqual(cert.subject, expected.subject)
+            self.assertEqual(
+                cert.public_key().public_numbers(),
+                private.public_key().public_numbers(),
+            )
+            self.assertEqual(
+                cert.extensions.get_extension_for_class(x509.BasicConstraints),
+                expected.extensions.get_extension_for_class(x509.BasicConstraints),
+            )
+            self.assertFalse(list(home.private.glob("ssh-piv-import.*")))
         rendered = json.dumps(answer)
         script_text = answer["steps"][-1]["commands"][0]["argv"][-1]
         self.assertNotIn("ykman piv keys sign", rendered)

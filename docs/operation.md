@@ -39,7 +39,9 @@ Set `CRYPTID_VAULT_PASSPHRASE` only in non-interactive automation or rehearsals 
 
 ## Native recipes and proof results
 
-`explain TARGET` prints native commands into fresh staging directories — never point a recipe at an existing generation. Native recipes reproduce payloads, not Cryptid metadata or every proof gate; follow each inspection step before running destructive commands.
+`explain TARGET` shows an offline recipe. Some operations are library-only; others deliberately omit policy writes that require independent proof. Neither this view nor the optional commands in `plan --print-commands` is an execution transcript. Use fresh staging directories; never point a recipe at an existing generation. Native recipes reproduce payloads, not Cryptid metadata or every proof gate; follow each inspection step before running destructive commands.
+
+The touch estimate in plan, apply and verbose proof counts potentially touch-gated operations, not physical touches or printed notices. A cached policy can cover multiple operations or expire between them. One command may prompt more than once. Group challenges count separately from landing proofs. Follow the current device and phase notice rather than trying to meet a quota.
 
 If `proof` is interrupted, it summarizes completed targets, the uncertain target, and unattempted work. A passing challenge does not clear a PIN-gated observation warning or verify every token policy. FIDO enrollment and signing proof announce their phases separately and may each request the FIDO PIN and a touch.
 

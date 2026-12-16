@@ -81,7 +81,7 @@ def recipe(request: dict) -> dict:
                 prepare(out),
                 Step(
                     "Merge public recipients",
-                    "The library concatenates one comment and recipient per member in declaration order. This shell equivalent reads only public files.",
+                    "The library concatenates one comment and recipient per member in declaration order. This shell equivalent reads only public files. It omits the mutually-encryptable gate: encrypt a test message for the group and decrypt with every member, including PIV PIN and touch where required.",
                     (
                         Command(
                             ("sh", "-eu", "-c", "; ".join(script)),
@@ -98,6 +98,16 @@ def recipe(request: dict) -> dict:
                 destination(request, "public"),
             )
             if scoped["identity_type"] == "tagpq":
+                provision = schema.get("deviceSecrets", {}).get(
+                    f"{scoped['device']}.piv", {}
+                )
+                if "management-key" in provision.get("pins", {}):
+                    return emitted(
+                        Step(
+                            "Library-only tagpq creation with a managed PIV key",
+                            f"Serial {serial}, slot {slot}. The native generator cannot use the custom unprotected management key. Do not change its protection. Apply checks for an empty key slot and compatible slot data before authentication, handles Iris sealing where required, generates the P-256 key with PIN policy {scoped['pin_policy']} and touch policy {scoped['touch_policy']}, stores hybrid slot data and an unsigned certificate, then proves decryption. There is no equivalent standalone creation command for this configuration.",
+                        )
+                    )
                 return emitted(
                     prepare(secret, public),
                     Step(

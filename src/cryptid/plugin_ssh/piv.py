@@ -169,6 +169,10 @@ def _proof_requirements(
     return needs
 
 
+def certificate_name(target_name: str) -> str:
+    return target_name[:64] or "cryptid-ssh-piv"
+
+
 def _build_slot_certificate(private_key: Any, target_name: str) -> Any:
     """Build a self-signed X.509 v3 certificate in memory so PKCS#11 callers
     (`libykcs11`, `opensc-pkcs11`, OpenSSH `-D`) discover the imported PIV key."""
@@ -176,7 +180,7 @@ def _build_slot_certificate(private_key: Any, target_name: str) -> Any:
     from cryptography.hazmat.primitives import hashes
     from cryptography.x509.oid import NameOID
 
-    common_name = target_name[:64] or "cryptid-ssh-piv"
+    common_name = certificate_name(target_name)
     subject = x509.Name(
         [
             x509.NameAttribute(NameOID.ORGANIZATION_NAME, "cryptid"),

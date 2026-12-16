@@ -2832,6 +2832,15 @@ class PivHybridTagPq(unittest.TestCase):
             ["ok"],
         )
 
+    def test_managed_tagpq_recipe_withholds_incompatible_generator(self):
+        request = self.request("recipe")
+        request["schema"]["deviceSecrets"] = {
+            f"{LANDING_DEVICE}.piv": {"pins": {"management-key": {}}}
+        }
+        answer = plugin_age.verbs.VERBS["recipe"](request)
+        self.assertIn("Library-only", json.dumps(answer))
+        self.assertNotIn("--generate", json.dumps(answer))
+
     def test_tagpq_recipe_warns_about_management_key_and_omits_vault_auth(self):
         steps = plugin_age.verbs.VERBS["recipe"](self.request("recipe"))["steps"]
         rendered = json.dumps(steps)
