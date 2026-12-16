@@ -120,21 +120,21 @@ let
         exit 1
       }
 
-      mapfile -t names < <(
-        nix-instantiate --eval --strict --json \
-          --argstr file "$CRYPTID_HOME/schema/default.nix" \
-          ${schemaEvaluator}/eval.nix \
-          | jq -r '
-              . as $schema
-              | (
-                  "credentials", "landings", "groups",
-                  "materializations", "deviceSecrets", "outputs"
-                ) as $kind
-              | ($schema[$kind] // {})
-              | keys_unsorted[]
-            '
-      )
+      nix-instantiate --eval --strict --json \
+        --argstr file "$CRYPTID_HOME/schema/default.nix" \
+        ${schemaEvaluator}/eval.nix \
+        | jq -r '
+            . as $schema
+            | (
+                "credentials", "landings", "groups",
+                "materializations", "deviceSecrets", "outputs"
+              ) as $kind
+            | ($schema[$kind] // {})
+            | keys_unsorted[]
+          ' > "$HOME/targets"
+      mapfile -t names < "$HOME/targets"
 
+      test "''${#names[@]}" -gt 0
       echo "== plan"
       "$CRYPTID_RUN" plan "''${names[@]}"
 

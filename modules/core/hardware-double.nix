@@ -153,23 +153,23 @@
             # batch does not need sorting here: `cascade.scheduled` topologically orders
             # whatever `apply` is handed.
             # shellcheck disable=SC2016
-            mapfile -t names < <(
-              nix-instantiate --eval --strict --json \
-                --argstr file "$CRYPTID_HOME/schema/default.nix" \
-                "$CRYPTID_SCHEMA_EVALUATOR" \
-                | jq -r '
-                    . as $schema
-                    | (
-                        "credentials", "landings", "groups",
-                        "materializations", "deviceSecrets", "outputs"
-                      ) as $kind
-                    | ($schema[$kind] // {})
-                    | keys_unsorted[]
-                  '
-            )
+            nix-instantiate --eval --strict --json \
+              --argstr file "$CRYPTID_HOME/schema/default.nix" \
+              "$CRYPTID_SCHEMA_EVALUATOR" \
+              | jq -r '
+                  . as $schema
+                  | (
+                      "credentials", "landings", "groups",
+                      "materializations", "deviceSecrets", "outputs"
+                    ) as $kind
+                  | ($schema[$kind] // {})
+                  | keys_unsorted[]
+                ' > "$workdir/targets"
+            mapfile -t names < "$workdir/targets"
 
             if [ "''${#names[@]}" -eq 0 ]; then
               printf 'schema-simulated: %s declares no target -- nothing to apply\n' "$schema" >&2
+              test -z "''${CRYPTID_SIMULATION_SEED:-}" || exit 1
               exit 0
             fi
 

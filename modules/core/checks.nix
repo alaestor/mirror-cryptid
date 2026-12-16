@@ -68,6 +68,12 @@ top@{ inputs, ... }:
       '';
 
       checks.migration-simulated = pkgs.runCommandLocal "check-migration-simulated" { } ''
+        sed 's/pinPolicy = "once";/pinPolicy = "not-a-policy";/' ${../../tests/migration-pq-schema.nix} > invalid.nix
+        if ${lib.getExe config.packages.migration-simulated} "$PWD/invalid.nix" >invalid.log 2>&1; then
+          echo "invalid migration unexpectedly succeeded" >&2
+          exit 1
+        fi
+        grep -F 'config.pinPolicy' invalid.log || { cat invalid.log >&2; exit 1; }
         ${lib.getExe config.packages.migration-simulated} ${../../tests/migration-pq-schema.nix}
         touch $out
       '';
