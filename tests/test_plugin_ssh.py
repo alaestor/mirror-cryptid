@@ -1533,7 +1533,14 @@ class Landing(unittest.TestCase):
     def request(self, verb: str) -> dict:
         target = self.manifest.resolve(LANDING_NAME)
         encoded = plugins.request(verb, target, self.manifest, self.home, {})
-        return json.loads(encoded)
+        request = json.loads(encoded)
+        if verb == "apply":
+            request["precondition"] = {
+                "enroll": plugin_ssh.landing.check_landing_scope(
+                    request["target"], request["schema"]
+                )
+            }
+        return request
 
     def run_verb(self, verb: str) -> dict:
         return plugin_ssh.verbs.VERBS[verb](self.request(verb))
@@ -2071,7 +2078,14 @@ class Fido2StandIn(unittest.TestCase):
     def request(self, verb: str) -> dict:
         target = self.manifest.resolve(LANDING_NAME)
         encoded = plugins.request(verb, target, self.manifest, self.home, {})
-        return json.loads(encoded)
+        request = json.loads(encoded)
+        if verb == "apply":
+            request["precondition"] = {
+                "enroll": plugin_ssh.landing.check_landing_scope(
+                    request["target"], request["schema"]
+                )
+            }
+        return request
 
     def test_refuses_when_no_token_is_connected(self):
         # No `seed()` call: an empty state file is an absent token, the same shape
@@ -2832,6 +2846,9 @@ class Audit4SSHRegressions(unittest.TestCase):
                 "schema": schema,
                 "home": {"root": directory},
             }
+            with self.assertRaisesRegex(plugin_ssh.errors.Refused, "was not planned"):
+                plugin_ssh.landing.landing_apply(req)
+            req["precondition"] = plugin_ssh.landing.landing_plan(req)["precondition"]
             with (
                 patch.object(
                     plugin_ssh.landing.binding,

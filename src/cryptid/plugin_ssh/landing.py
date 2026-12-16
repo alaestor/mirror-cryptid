@@ -288,6 +288,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         else "non-resident FIDO2 credential"
     )
     return {
+        "precondition": {"enroll": scoped},
         "requires": _fido_requirements(scoped, enrolling=True),
         "actions": [
             {
@@ -343,7 +344,11 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     if is_pending:
-        path, intent, fresh = pending.begin(secret_box, scoped)
+        inspected = pending.inspect(secret_box, scoped)
+        if inspected is None:
+            raise Refused("pending enrollment disappeared; inspect before replanning")
+        path, intent = inspected
+        fresh = False
         committed = pending.already_committed(secret_box, public_box, intent)
         if committed is not None:
             minted, published = committed
@@ -364,6 +369,14 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         if scoped["verify_required"]:
             tool.check_fido_askpass()
     else:
+        if request.get("precondition") != {"enroll": scoped}:
+            raise Refused(
+                "fresh FIDO enrollment was not planned; inspect before replanning"
+            )
+        if generations.current(secret_box) is not None:
+            raise Refused(
+                "FIDO handle history exists without a public record; recover it instead of enrolling again"
+            )
         # Resolve the authenticator and verify askpass BEFORE creating `.pending/`,
         # so pre-enrollment failures never strand a pending directory on disk.
         device_path = binding.resolve(scoped["serial"])
