@@ -329,7 +329,14 @@ class PromisedGroupChanges(unittest.TestCase):
             plan = group.group_plan(request)
             self.assertTrue(plan["actions"])
             self.assertIn({"pin": "token.piv.pin"}, plan["requires"])
-            self.assertIn({"touch": 1}, plan["requires"])
+            self.assertEqual(
+                [
+                    r["touch"]["member"]
+                    for r in plan["requires"]
+                    if isinstance(r, dict) and "touch" in r
+                ],
+                [member],
+            )
             publish(home, "public", "age", "card/token", {"recipient.txt": "new"})
             reader, writer = os.pipe()
             os.write(writer, b"654321")

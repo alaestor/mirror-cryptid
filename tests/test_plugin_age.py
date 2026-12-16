@@ -1347,7 +1347,15 @@ class Mechanism(Plugin):
                 "vault-unlocked",
                 {"card-present": "test-token"},
                 {"pin": "test-token.piv.pin"},
-                {"touch": 1},
+                {
+                    "touch": {
+                        "device": "test-token",
+                        "phase": "PIV decryption proof (slot 82)",
+                        "source": "declared",
+                        "policy": "always",
+                        "member": None,
+                    }
+                },
             ]
             self.assertEqual(self.run_verb("proof-plan", "sealed")["requires"], needs)
 
@@ -2447,22 +2455,31 @@ class Landing(unittest.TestCase):
                 ask("recover")["steps"][0]["body"],
             )
 
-    def test_landing_plan_deduplicates_pin_and_budgets_two_touches_for_always(self):
+    def test_landing_plan_deduplicates_pin_but_not_cached_operations(self):
         self.home.private.mkdir(exist_ok=True)
-        self.schema["landings"][LANDING_NAME]["config"]["touchPolicy"] = "always"
-        self.manifest = manifest.Manifest(self.schema)
-        with self.mock_identity(present=False):
-            planned = self.run_verb("plan")
-        self.assertEqual(
-            planned["requires"],
-            [
-                "vault-unlocked",
-                {"card-present": LANDING_DEVICE},
-                {"pin": f"{LANDING_DEVICE}.piv.management-key"},
-                {"pin": f"{LANDING_DEVICE}.piv.pin"},
-                {"touch": 2},
-            ],
-        )
+        for policy in ("always", "cached", "never"):
+            with self.subTest(policy=policy), self.mock_identity(present=False):
+                self.schema["landings"][LANDING_NAME]["config"]["touchPolicy"] = policy
+                self.manifest = manifest.Manifest(self.schema)
+                needs = self.run_verb("plan")["requires"]
+                self.assertEqual(
+                    needs[:4],
+                    [
+                        "vault-unlocked",
+                        {"card-present": LANDING_DEVICE},
+                        {"pin": f"{LANDING_DEVICE}.piv.management-key"},
+                        {"pin": f"{LANDING_DEVICE}.piv.pin"},
+                    ],
+                )
+                self.assertEqual(
+                    [(r["touch"]["phase"], r["touch"]["policy"]) for r in needs[4:]],
+                    []
+                    if policy == "never"
+                    else [
+                        ("generating PIV self-signed certificate (slot 82)", policy),
+                        ("PIV decryption proof (slot 82)", policy),
+                    ],
+                )
 
     def test_pin_policy_never_never_passes_pin_to_roundtrip_proof(self):
         self.home.private.mkdir(exist_ok=True)
@@ -2758,8 +2775,14 @@ class PivHybridTagPq(unittest.TestCase):
     def test_tagpq_plan_budgets_one_touch_even_for_always_policy(self):
         with patch.object(plugin_age.landing, "observe", return_value=None):
             plan = plugin_age.verbs.VERBS["plan"](self.request("plan"))
-        self.assertIn({"touch": 1}, plan["requires"])
-        self.assertNotIn({"touch": 2}, plan["requires"])
+        self.assertEqual(
+            [
+                r["touch"]["phase"]
+                for r in plan["requires"]
+                if isinstance(r, dict) and "touch" in r
+            ],
+            ["PIV decryption proof (slot 82)"],
+        )
         self.assertIn("tagpq", plan["actions"][0]["summary"])
 
     def test_tagpq_decide_and_probe_detect_identity_type_drift(self):

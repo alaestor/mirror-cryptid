@@ -415,13 +415,11 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     ]
     if _needs_pin_for_apply(scoped):
         requires.append({"pin": f"{device}.{APPLET}.pin"})
-    if scoped["identity_type"] == "tag" and scoped["touch_policy"] != "never":
-        # Cached presence may expire between these operations.
-        # Self-signed certificate generation signs once on card and the post-generation proof decrypts.
-        requires.append({"touch": 2})
-    elif scoped["touch_policy"] != "never":
-        # `tagpq` uses an unsigned RFC 9925 certificate (0 touches) + 1 proof touch.
-        requires.append({"touch": 1})
+    if scoped["touch_policy"] != "never":
+        # The tagpq certificate is unsigned. Cached presence can expire before proof.
+        if scoped["identity_type"] == "tag":
+            requires.append(_certificate_wait(scoped).requirement())
+        requires.append(_proof_wait(scoped).requirement())
     kind_label = (
         "ML-KEM-768 + P-256 (tagpq)"
         if scoped["identity_type"] == "tagpq"
@@ -449,15 +447,34 @@ def read_secret(request: dict[str, Any], device: str, role: str) -> str:
     )
 
 
+def _certificate_wait(scoped: dict[str, Any]) -> interaction.Wait:
+    return interaction.Wait(
+        scoped["device"],
+        f"generating PIV self-signed certificate (slot {scoped['slot']})",
+        scoped["touch_policy"],
+        "declared",
+    )
+
+
+def _proof_wait(scoped: dict[str, Any], member: str | None = None) -> interaction.Wait:
+    return interaction.Wait(
+        scoped["device"],
+        f"PIV decryption proof (slot {scoped['slot']})",
+        scoped["touch_policy"],
+        "declared",
+        member,
+    )
+
+
 def proof_requirements(
-    scoped: dict[str, Any], *, include_vault: bool = True
+    scoped: dict[str, Any], *, include_vault: bool = True, member: str | None = None
 ) -> list[Any]:
     needs: list[Any] = ["vault-unlocked"] if include_vault else []
     needs.append({"card-present": scoped["device"]})
     if scoped["pin_policy"] != "never":
         needs.append({"pin": f"{scoped['device']}.{APPLET}.pin"})
     if scoped["touch_policy"] != "never":
-        needs.append({"touch": 1})
+        needs.append(_proof_wait(scoped, member).requirement())
     return needs
 
 
@@ -469,36 +486,32 @@ def pin_domain_for(scoped: dict[str, Any]) -> str:
     )
 
 
-def announce_proof_touch(
+def proof_notice(
     request: dict[str, Any],
     scoped: dict[str, Any],
     *,
     member: str | None = None,
-) -> Any:
-    """Announce an upcoming PIV decryption proof and return an `on_touch` callback."""
-    pin_domain = pin_domain_for(scoped)
+    confirmed: bool = False,
+) -> None:
+    wait = _proof_wait(scoped, member)
     interaction.touch(
         request,
-        phase=f"PIV decryption proof (slot {scoped['slot']})",
+        phase=f"token waiting for touch (slot {scoped['slot']})"
+        if confirmed
+        else wait.phase,
         serial=scoped["serial"],
         applet=APPLET,
-        pin_domain=pin_domain,
-        policy=scoped["touch_policy"],
+        pin_domain=pin_domain_for(scoped),
+        policy=wait.policy,
+        certainty="confirmed" if confirmed else None,
         member=member,
     )
 
-    def _on_touch() -> None:
-        interaction.touch(
-            request,
-            phase=f"token waiting for touch (slot {scoped['slot']})",
-            serial=scoped["serial"],
-            applet=APPLET,
-            pin_domain=pin_domain,
-            certainty="confirmed",
-            member=member,
-        )
 
-    return _on_touch
+def announce_proof_touch(request: dict[str, Any], scoped: dict[str, Any]) -> Any:
+    """The terminal callback confirms the same wait, not another operation."""
+    proof_notice(request, scoped)
+    return lambda: proof_notice(request, scoped, confirmed=True)
 
 
 def _prove(
@@ -633,7 +646,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 # requires a real touch to self-sign the PIV certificate.
                 interaction.touch(
                     request,
-                    phase=f"generating PIV self-signed certificate (slot {scoped['slot']})",
+                    phase=_certificate_wait(scoped).phase,
                     serial=scoped["serial"],
                     applet=APPLET,
                     pin_domain="PIV PIN and management key (supplied, not FIDO)",
