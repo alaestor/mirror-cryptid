@@ -419,6 +419,10 @@ class PIVScope(unittest.TestCase):
             session.return_value.get_certificate.return_value = (
                 piv._build_slot_certificate(private, self.target["name"])
             )
+            session.return_value.get_slot_metadata.return_value = SimpleNamespace(
+                pin_policy=yubikit_piv.PIN_POLICY.ONCE,
+                touch_policy=yubikit_piv.TOUCH_POLICY.NEVER,
+            )
             session.return_value.sign.side_effect = lambda _slot, _kind, data, _hash: (
                 private.sign(data, ec.ECDSA(hashes.SHA256()))
             )
@@ -451,14 +455,20 @@ class PIVScope(unittest.TestCase):
             ),
             patch.object(yubikit_piv, "PivSession") as session,
         ):
+            session.return_value.get_slot_metadata.return_value = SimpleNamespace(
+                pin_policy=yubikit_piv.PIN_POLICY.ONCE,
+                touch_policy=yubikit_piv.TOUCH_POLICY.NEVER,
+            )
+            session.return_value.get_certificate.return_value.public_key.return_value = expected
             session.return_value.sign.side_effect = lambda _slot, _kind, data, _hash: (
                 actual.sign(data, ec.ECDSA(hashes.SHA256()))
             )
-            proved, _ = piv._challenge(
+            proved, reason = piv._challenge(
                 piv.check(self.target, self.schema), "123456", line
             )
 
         self.assertFalse(proved)
+        self.assertIn("signed with a different key", reason)
 
     def test_piv_challenge_refuses_if_the_declared_serial_is_absent(self):
         line = (
@@ -2571,13 +2581,29 @@ class Audit4SSHRegressions(unittest.TestCase):
         other_private = ec.generate_private_key(ec.SECP256R1())
         wrong_cert = piv._build_slot_certificate(other_private, "other")
 
+        from yubikit.core.smartcard import SW, ApduError
+
         stored: dict[str, object] = {}
+        keys = {}
 
         class FakeSession:
+            def get_slot_metadata(self, slot):
+                if slot not in keys:
+                    raise ApduError(b"", SW.REFERENCE_DATA_NOT_FOUND)
+                return SimpleNamespace(
+                    pin_policy=stored["pin_policy"], touch_policy=stored["touch_policy"]
+                )
+
+            def get_object(self, object_id):
+                if "cert" not in stored:
+                    raise ApduError(b"", SW.FILE_NOT_FOUND)
+                return b"occupied"
+
             def authenticate(self, key):
                 stored["mgmt"] = key
 
             def put_key(self, slot, key, pin_policy, touch_policy):
+                keys[slot] = key
                 stored["key_slot"] = slot
                 stored["pin_policy"] = pin_policy
                 stored["touch_policy"] = touch_policy
@@ -2593,7 +2619,7 @@ class Audit4SSHRegressions(unittest.TestCase):
                 stored["pin"] = pin
 
             def sign(self, _slot, _kind, data, _hash):
-                return private.sign(data, ec.ECDSA(hashes.SHA256()))
+                return keys[_slot].sign(data, ec.ECDSA(hashes.SHA256()))
 
         fake_session = FakeSession()
         fake_conn = MagicMock()
@@ -2619,13 +2645,33 @@ class Audit4SSHRegressions(unittest.TestCase):
             proved, reason = piv._challenge(scoped, "123456", pub_line)
             self.assertTrue(proved, reason)
 
+            for policy, wrong in (
+                ("pin_policy", yubikit_piv.PIN_POLICY.NEVER),
+                ("touch_policy", yubikit_piv.TOUCH_POLICY.ALWAYS),
+            ):
+                with self.subTest(policy=policy), patch.dict(stored, {policy: wrong}):
+                    stored.pop("pin", None)
+                    proved, reason = piv._challenge(scoped, "123456", pub_line)
+                    self.assertFalse(proved)
+                    self.assertIn("policy", reason)
+                    self.assertNotIn("pin", stored)
+
+            # Either interruption point (key alone or complete pair) is occupied.
+            stored.pop("mgmt")
+            for has_cert in (True, False):
+                if not has_cert:
+                    stored.pop("cert")
+                with self.assertRaisesRegex(
+                    plugin_ssh.errors.Refused, "already holds a key"
+                ):
+                    piv._import_key(scoped, "01" * 24, key_path, expected_line=pub_line)
+                self.assertNotIn("mgmt", stored)
+
             # Missing or mismatched slot certificate fails proof (C1).
             stored["cert"] = wrong_cert
             proved_wrong, reason_wrong = piv._challenge(scoped, "123456", pub_line)
             self.assertFalse(proved_wrong)
             self.assertIn("certificate", reason_wrong)
-
-            from yubikit.core.smartcard import ApduError
 
             stored["cert"] = None
             fake_session.get_certificate = MagicMock(side_effect=ApduError(b"", 0x6A82))

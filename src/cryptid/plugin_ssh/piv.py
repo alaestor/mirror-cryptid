@@ -214,8 +214,8 @@ def _import_key(
         load_ssh_private_key,
         load_ssh_public_key,
     )
-    from yubikit.core.smartcard import SmartCardConnection
-    from yubikit.piv import PIN_POLICY, SLOT, TOUCH_POLICY, PivSession
+    from yubikit.core.smartcard import SW, ApduError, SmartCardConnection
+    from yubikit.piv import OBJECT_ID, PIN_POLICY, SLOT, TOUCH_POLICY, PivSession
 
     key_bytes = cards.decode_piv_management_key(management_key, Refused)
 
@@ -259,6 +259,26 @@ def _import_key(
         device = cards.connect_yubikey(scoped["serial"], Refused)
         with device.open_connection(SmartCardConnection) as connection:
             session = PivSession(connection)
+            # A failed import can leave a private key without a certificate.
+            # Only the specific absence status for each object permits writing.
+            try:
+                session.get_slot_metadata(slot_enum)
+            except ApduError as error:
+                if error.sw != SW.REFERENCE_DATA_NOT_FOUND:
+                    raise
+            else:
+                raise Refused(
+                    f"PIV slot {scoped['slot']} already holds a key; refusing to overwrite"
+                )
+            try:
+                session.get_object(OBJECT_ID.from_slot(slot_enum))
+            except ApduError as error:
+                if error.sw != SW.FILE_NOT_FOUND:
+                    raise
+            else:
+                raise Refused(
+                    f"PIV slot {scoped['slot']} already holds certificate data; refusing to overwrite"
+                )
             session.authenticate(key_bytes)
             session.put_key(
                 slot_enum,
@@ -293,7 +313,7 @@ def _challenge(
         load_ssh_public_key,
     )
     from yubikit.core.smartcard import ApduError, SmartCardConnection
-    from yubikit.piv import KEY_TYPE, SLOT, PivSession
+    from yubikit.piv import KEY_TYPE, PIN_POLICY, SLOT, TOUCH_POLICY, PivSession
 
     try:
         public = load_ssh_public_key(line.encode())
@@ -329,6 +349,15 @@ def _challenge(
                 return (
                     False,
                     f"PIV slot {scoped['slot']} certificate does not match the recorded SSH public key",
+                )
+            metadata = session.get_slot_metadata(slot_enum)
+            if (
+                metadata.pin_policy != PIN_POLICY[scoped["pin_policy"].upper()]
+                or metadata.touch_policy != TOUCH_POLICY[scoped["touch_policy"].upper()]
+            ):
+                return (
+                    False,
+                    f"PIV slot {scoped['slot']} PIN or touch policy differs from the declaration",
                 )
             if scoped["pin_policy"] != "never":
                 if not pin:
