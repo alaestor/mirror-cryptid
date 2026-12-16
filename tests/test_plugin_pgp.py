@@ -3310,6 +3310,8 @@ class Audit3Regressions(LandingFixtures, Plugin):
             oct_calls.append(list(argv))
             if argv[1] == "pubkey":
                 return "-----BEGIN PGP PUBLIC KEY BLOCK-----\nfake\n-----END PGP PUBLIC KEY BLOCK-----\n"
+            if argv[1] == "sign":
+                return "signature"
             raise AssertionError(f"unexpected oct fd-path call: {argv}")
 
         secrets, _ = plugins.deliver({f"pin:{LANDING_DEVICE}.openpgp.user": b"123456"})
@@ -3324,8 +3326,7 @@ class Audit3Regressions(LandingFixtures, Plugin):
         ):
             proved = self.run_verb("proof", "alice/primary/yubikey-primary", secrets)
         self.assertEqual(proved["result"], "proved")
-        self.assertTrue(any(call[1] == "pubkey" for call in oct_calls))
-        self.assertFalse(any(call[1] == "sign" for call in oct_calls))
+        self.assertEqual([call[1] for call in oct_calls], ["pubkey"])
 
         # Enabling canSign adds the detached signature proof (2 touches).
         self.schema["credentials"]["alice/primary"]["config"]["canSign"] = True
@@ -3333,6 +3334,21 @@ class Audit3Regressions(LandingFixtures, Plugin):
         with self.mock_oct({0: {"signature_key": landing_slot(fp, touch_policy="On")}}):
             plan_can_sign = self.run_verb("proof-plan", "alice/primary/yubikey-primary")
         self.assertIn({"touch": 2}, plan_can_sign["requires"])
+
+        oct_calls.clear()
+        secrets, _ = plugins.deliver({f"pin:{LANDING_DEVICE}.openpgp.user": b"123456"})
+        with (
+            self.mock_oct({0: {"signature_key": landing_slot(fp, touch_policy="On")}}),
+            patch.object(
+                plugin_pgp.tool, "run_fd_paths", side_effect=fake_run_fd_paths
+            ),
+            patch.object(
+                plugin_pgp.tool, "sq", return_value=landing_inspect(fp, primary=True)
+            ),
+        ):
+            proved = self.run_verb("proof", "alice/primary/yubikey-primary", secrets)
+        self.assertEqual(proved["result"], "proved")
+        self.assertEqual([call[1] for call in oct_calls], ["pubkey", "sign"])
 
     def test_copy_to_card_authentication_proof_plan_needs_no_vault_or_pin(self):
         self.declare_copy_to_card()

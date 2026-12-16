@@ -2,8 +2,9 @@
 functional checks."""
 
 import re
+from enum import Enum, auto
 from pathlib import Path
-from typing import Any
+from typing import Any, assert_never
 
 from .. import generations, interaction
 from . import card, outputs, scope, tool
@@ -20,6 +21,41 @@ from .constants import (
 from .errors import Refused
 
 
+class Proof(Enum):
+    READBACK = auto()
+    CERTIFY = auto()
+    SIGN = auto()
+    DECRYPT = auto()
+
+    @property
+    def slot(self) -> str:
+        return "decryption_key" if self is Proof.DECRYPT else "signature_key"
+
+    def policy(self, observed: dict[str, Any]) -> str | None:
+        return (observed.get(self.slot) or {}).get("touch_policy")
+
+
+def proof_operations(
+    scoped: dict[str, Any], *, staged: bool = False
+) -> tuple[Proof, ...]:
+    """Readback supplies the binding check; functional challenges follow it."""
+    generated = scoped["recipe"] == GENERATE_ON_CARD
+    prefix = (Proof.READBACK,) if generated and not staged else ()
+    match scoped["purpose"]:
+        case "authentication":
+            return prefix  # AUT has binding evidence only.
+        case "encryption":
+            return (*prefix, Proof.DECRYPT)
+        case "certification" if not generated:
+            return (
+                (Proof.CERTIFY, Proof.SIGN) if scoped["can_sign"] else (Proof.CERTIFY,)
+            )
+        case "certification" | "signing":
+            return (*prefix, Proof.SIGN)
+        case other:
+            raise Refused(f"unsupported proof purpose: {other}")
+
+
 def proof_requirements(
     scoped: dict[str, Any],
     observed: dict[str, Any],
@@ -28,28 +64,10 @@ def proof_requirements(
     prove_dec: bool = False,
 ) -> list[Any]:
     """Disclose authentication and possible physical presence for native operations."""
-    device, purpose = scoped["device"], scoped["purpose"]
-    uses: list[str] = []
-
-    if scoped["recipe"] == GENERATE_ON_CARD:
-        # Standalone proof/adopt reconstructs the live certificate via `oct pubkey` (SIG).
-        # During `generate` (`admin=True`), `oct admin generate` writes the cert directly.
-        if not admin:
-            uses.append("signature_key")
-        if purpose != "authentication":
-            uses.append(PURPOSES[purpose].slot_key)
-    else:
-        if purpose == "certification":
-            # Every landed certification primary is proved via `oct pubkey` (SIG),
-            # plus `oct sign detached` (SIG) when `canSign = true`.
-            uses.append("signature_key")
-            if scoped["can_sign"]:
-                uses.append("signature_key")
-        elif purpose != "authentication":
-            uses.append(PURPOSES[purpose].slot_key)
-
+    device = scoped["device"]
+    uses = proof_operations(scoped, staged=admin)
     if prove_dec:
-        uses.append(PURPOSES["encryption"].slot_key)
+        uses += (Proof.DECRYPT,)
 
     needs: list[Any] = []
     if admin or uses:
@@ -62,9 +80,7 @@ def proof_requirements(
     if uses:
         # One allowance per native operation; an unknown policy may ask for touch,
         # and a cached policy may satisfy more than one operation.
-        touches = sum(
-            (observed.get(slot) or {}).get("touch_policy") != "Off" for slot in uses
-        )
+        touches = sum(op.policy(observed) != "Off" for op in uses)
         if touches:
             needs.append({"touch": touches})
     return needs
@@ -307,8 +323,7 @@ def landing_proof(
     observed = card.status(identifier)
     slot = observed.get(slot_key) or {}
     fingerprint = slot.get("fingerprint")
-    sig_policy = (observed.get("signature_key") or {}).get("touch_policy")
-    dec_policy = (observed.get("decryption_key") or {}).get("touch_policy")
+    operations = proof_operations(scoped, staged=certificate_input is not None)
 
     if fingerprint is None:
         return {
@@ -347,9 +362,11 @@ def landing_proof(
 
     with tool.sq_home() as (scratch_path, work):
         if live_reconstruction:
-            if certificate_input is not None:
+            if Proof.READBACK not in operations:
+                assert certificate_input is not None
                 pubkey_path = certificate_input
             else:
+                sig_policy = Proof.READBACK.policy(observed)
                 assert userids is not None
                 if user_pin is None:
                     user_pin = card.read_pin(request, scoped["device"], "user")
@@ -390,103 +407,65 @@ def landing_proof(
                 "reason": f"{identifier}: {problem}",
             }
 
-        def _publish_cert() -> None:
-            if certificate_output is not None and live_reconstruction:
-                certificate_output.write_bytes(pubkey_path.read_bytes())
-
         binding = f"{fingerprint} is bound by a valid certification on {identifier}"
+        evidence = AUT_PROOF_UNSUPPORTED
+        for operation in operations:
+            if operation is Proof.READBACK:
+                continue  # Already performed to obtain the certificate for binding.
+            if user_pin is None:
+                user_pin = card.read_pin(request, scoped["device"], "user")
+            policy = operation.policy(observed)
+            sample = scratch_path / "sample"
+            sample.write_bytes(PROOF_SAMPLE)
+            match operation:
+                case Proof.CERTIFY:
+                    if not userids:
+                        return {
+                            "result": "failed",
+                            "reason": f"'{target['name']}' declares no userids to prove live card certification under",
+                        }
+                    _, error = _prove_live_certification(
+                        request,
+                        scoped["serial"],
+                        identifier,
+                        userids,
+                        user_pin,
+                        fingerprint,
+                        scratch_path,
+                        work,
+                        policy,
+                    )
+                    evidence = "a live certification signature verified"
+                case Proof.SIGN:
+                    error = _prove_signature(
+                        request,
+                        scoped["serial"],
+                        identifier,
+                        pubkey_path,
+                        sample,
+                        user_pin,
+                        scratch_path,
+                        work,
+                        policy,
+                    )
+                    evidence = "a real signature verified"
+                case Proof.DECRYPT:
+                    error = _prove_decryption(
+                        request,
+                        scoped["serial"],
+                        identifier,
+                        pubkey_path,
+                        sample,
+                        user_pin,
+                        scratch_path,
+                        policy,
+                    )
+                    evidence = "a real round trip decrypted"
+                case _:
+                    assert_never(operation)
+            if error is not None:
+                return {"result": "failed", "reason": error}
 
-        if scoped["purpose"] == "authentication":
-            _publish_cert()
-            return {"result": "proved", "reason": f"{binding}; {AUT_PROOF_UNSUPPORTED}"}
-
-        sample = scratch_path / "sample"
-        sample.write_bytes(PROOF_SAMPLE)
-
-        if user_pin is None:
-            user_pin = card.read_pin(request, scoped["device"], "user")
-
-        if scoped["purpose"] == "certification":
-            if not live_reconstruction:
-                if not userids:
-                    return {
-                        "result": "failed",
-                        "reason": (
-                            f"'{target['name']}' declares no userids to prove "
-                            "live card certification under"
-                        ),
-                    }
-                _, live_error = _prove_live_certification(
-                    request,
-                    scoped["serial"],
-                    identifier,
-                    userids,
-                    user_pin,
-                    fingerprint,
-                    scratch_path,
-                    work,
-                    sig_policy,
-                )
-                if live_error is not None:
-                    return {"result": "failed", "reason": live_error}
-
-                if not scoped["can_sign"]:
-                    _publish_cert()
-                    return {
-                        "result": "proved",
-                        "reason": f"{binding}; a live certification signature verified",
-                    }
-
-            if sign_error := _prove_signature(
-                request,
-                scoped["serial"],
-                identifier,
-                pubkey_path,
-                sample,
-                user_pin,
-                scratch_path,
-                work,
-                sig_policy,
-            ):
-                return {"result": "failed", "reason": sign_error}
-
-            _publish_cert()
-            return {
-                "result": "proved",
-                "reason": f"{binding}; a real signature verified",
-            }
-
-        if scoped["purpose"] == "signing":
-            if sign_error := _prove_signature(
-                request,
-                scoped["serial"],
-                identifier,
-                pubkey_path,
-                sample,
-                user_pin,
-                scratch_path,
-                work,
-                sig_policy,
-            ):
-                return {"result": "failed", "reason": sign_error}
-
-            _publish_cert()
-            return {
-                "result": "proved",
-                "reason": f"{binding}; a real signature verified",
-            }
-
-        if dec_error := _prove_decryption(
-            request,
-            scoped["serial"],
-            identifier,
-            pubkey_path,
-            sample,
-            user_pin,
-            scratch_path,
-            dec_policy,
-        ):
-            return {"result": "failed", "reason": dec_error}
-
-        _publish_cert()
-        return {"result": "proved", "reason": f"{binding}; a real round trip decrypted"}
+        if certificate_output is not None and live_reconstruction:
+            certificate_output.write_bytes(pubkey_path.read_bytes())
+        return {"result": "proved", "reason": f"{binding}; {evidence}"}
