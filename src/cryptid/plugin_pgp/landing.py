@@ -1,8 +1,9 @@
 """Landing OpenPGP keys (SIG/DEC/AUT) on the OpenPGP applet: `plan`, `apply`, `probe`,
 and `recover`."""
 
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, assert_never
 
 from .. import artifact, generations
 from ..manual import Command, Step
@@ -186,7 +187,38 @@ def _copy_source_fingerprint(home, scoped: dict[str, Any]) -> str | None:
         return scope.purpose_fingerprint(work, public.path / CERT, scoped["purpose"])
 
 
-def _decide(request: dict[str, Any]) -> dict[str, Any]:
+@dataclass(frozen=True)
+class Noop:
+    scoped: dict[str, Any]
+    current: generations.Generation
+
+
+@dataclass(frozen=True)
+class _Pending:
+    scoped: dict[str, Any]
+    identifier: str
+    observed: dict[str, Any]
+    box: Path
+
+
+@dataclass(frozen=True)
+class Adopt(_Pending):
+    slot: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Import(_Pending):
+    write: WritePlan
+    keyfile: Path
+    fingerprint: str
+
+
+@dataclass(frozen=True)
+class Generate(_Pending):
+    write: WritePlan
+
+
+def _decide(request: dict[str, Any]) -> Noop | Adopt | Import | Generate:
     """Read-only decision shared by `plan` and `apply`. Touches only `oct status`."""
     target = request["target"]
     schema = request["schema"]
@@ -264,35 +296,20 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
         and recorded is not None
         and recorded.get("fingerprint") == fingerprint
     ):
-        return {
-            "shape": "noop",
-            "scoped": scoped,
-            "identifier": identifier,
-            "observed": observed,
-            "box": box,
-            "current": recorded_generation,
-        }
+        assert recorded_generation is not None
+        return Noop(scoped, recorded_generation)
 
     if fingerprint is not None and (recorded is None or sibling_reprovisioned):
-        return {
-            "shape": "adopt",
-            "scoped": scoped,
-            "identifier": identifier,
-            "observed": observed,
-            "slot": slot,
-            "box": box,
-        }
+        return Adopt(scoped, identifier, observed, box, slot)
 
     if fingerprint is not None and recorded is not None:
         # Drifted: the card no longer carries the key this landing's record names.
         # `probe` reports it and `plan`/`apply` refuse rather than overwriting.
-        return {
-            "shape": "drifted",
-            "scoped": scoped,
-            "identifier": identifier,
-            "observed": observed,
-            "recorded": recorded,
-        }
+        raise Refused(
+            f"'{target['name']}' recorded {recorded['fingerprint']} but "
+            f"{identifier} now reports a different key; this needs "
+            "investigation, not replacement"
+        )
 
     # The slot is empty. `copy-to-card` reads the credential's vault-resident secret key.
     if scoped["recipe"] == COPY_TO_CARD:
@@ -313,16 +330,15 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
                 "itself first"
             )
 
-        return {
-            "shape": "import",
-            "write": write_plan(scoped, schema),
-            "scoped": scoped,
-            "identifier": identifier,
-            "observed": observed,
-            "box": box,
-            "keyfile": secret.path / KEY,
-            "fingerprint": desired,
-        }
+        return Import(
+            scoped,
+            identifier,
+            observed,
+            box,
+            write_plan(scoped, schema),
+            secret.path / KEY,
+            desired,
+        )
 
     # The slot is empty. Only the keyset's primary (`certification` purpose) may mint.
     if scoped["purpose"] != "certification":
@@ -349,21 +365,14 @@ def _decide(request: dict[str, Any]) -> dict[str, Any]:
     ]
 
     if occupied:
-        return {
-            "shape": "occupied",
-            "scoped": scoped,
-            "identifier": identifier,
-            "occupied": occupied,
-        }
+        raise Refused(
+            f"{identifier} already carries unrecorded material in the slot(s) "
+            f"generating this keyset would write ({', '.join(occupied)}); "
+            "cryptid will not overwrite what it did not make -- reprovision the applet "
+            "(a declared wipe) first"
+        )
 
-    return {
-        "shape": "generate",
-        "scoped": scoped,
-        "identifier": identifier,
-        "observed": observed,
-        "box": scope.public_artifact(home, target["name"]),
-        "write": write,
-    }
+    return Generate(scoped, identifier, observed, box, write)
 
 
 def landing_proof_plan(request: dict[str, Any]) -> dict[str, Any]:
@@ -448,47 +457,32 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
         }
 
     decision = _decide(request)
-    scoped = decision["scoped"]
+    scoped = decision.scoped
 
     device = scoped["device"]
-    if decision["shape"] == "noop":
+    if isinstance(decision, Noop):
         return {"requires": [], "actions": []}
 
-    if decision["shape"] == "adopt":
+    if isinstance(decision, Adopt):
         return {
             "requires": _landing_proof_mod.proof_requirements(
-                scoped, decision["observed"]
+                scoped, decision.observed
             ),
             "actions": [
                 {
                     "kind": "derived",
                     "summary": (
                         f"adopt the {scoped['purpose']} key already on "
-                        f"{decision['identifier']}, minted outside this apply"
+                        f"{decision.identifier}, minted outside this apply"
                     ),
                 }
             ],
         }
 
-    if decision["shape"] == "drifted":
-        raise Refused(
-            f"'{request['target']['name']}' recorded {decision['recorded']['fingerprint']} "
-            f"but {decision['identifier']} now reports a different key; this needs "
-            "investigation, not a plan"
-        )
-
-    if decision["shape"] == "occupied":
-        raise Refused(
-            f"{decision['identifier']} already carries unrecorded material in the slot(s) "
-            f"generating this keyset would write ({', '.join(decision['occupied'])}); "
-            "cryptid will not overwrite what it did not make -- reprovision the applet "
-            "(a declared wipe) first"
-        )
-
-    if decision["shape"] == "import":
+    if isinstance(decision, Import):
         return {
             "requires": _landing_proof_mod.proof_requirements(
-                scoped, decision["observed"], write=decision["write"]
+                scoped, decision.observed, write=decision.write
             ),
             "actions": [
                 {
@@ -502,13 +496,16 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
             ],
         }
 
+    if not isinstance(decision, Generate):
+        assert_never(decision)
+
     summary = f"generate a {scoped['algorithm']} certification primary on {device}"
 
     extra = [
         purpose
         for purpose, want in (
-            ("encryption", "encryption" in decision["write"].policies),
-            ("authentication", "authentication" in decision["write"].policies),
+            ("encryption", "encryption" in decision.write.policies),
+            ("authentication", "authentication" in decision.write.policies),
         )
         if want
     ]
@@ -520,8 +517,8 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     return {
         "requires": _landing_proof_mod.proof_requirements(
             scoped,
-            decision["observed"],
-            write=decision["write"],
+            decision.observed,
+            write=decision.write,
         ),
         "actions": [action],
     }
@@ -529,7 +526,7 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
 
 def _prove_then_set_policies(
     request: dict[str, Any],
-    decision: dict[str, Any],
+    decision: Import | Generate,
     fingerprints: dict[str, str],
     admin_pin: str,
     *,
@@ -538,9 +535,9 @@ def _prove_then_set_policies(
     observed_after: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Neither import nor generation may lock a slot before its required proofs."""
-    write: WritePlan = decision["write"]
+    write: WritePlan = decision.write
     target = request["target"]
-    scoped = decision["scoped"]
+    scoped = decision.scoped
     policies = write.policies
     proved = landing_proof(
         request, write=write, user_pin=user_pin, certificate_input=cert_path
@@ -548,7 +545,7 @@ def _prove_then_set_policies(
     if proved["result"] != "proved":
         action = "generated on" if cert_path else "imported onto"
         raise Refused(
-            f"'{target['name']}' was {action} {decision['identifier']} but failed "
+            f"'{target['name']}' was {action} {decision.identifier} but failed "
             f"proof, so nothing was recorded: {proved['reason']}. The slot's key "
             "material was already written to the device -- this cannot be undone "
             "by cryptid; inspect `oct status` and check whether a wrong User PIN or "
@@ -564,7 +561,7 @@ def _prove_then_set_policies(
         dec_proved = _landing_proof_mod.prove_generated_dec(
             request,
             serial=scoped["serial"],
-            identifier=decision["identifier"],
+            identifier=decision.identifier,
             fingerprint=fingerprints["encryption"],
             certificate_input=cert_path,
             user_pin=user_pin,
@@ -572,49 +569,34 @@ def _prove_then_set_policies(
         )
         if dec_proved["result"] != "proved":
             raise Refused(
-                f"'{target['name']}' generated a DEC subkey on {decision['identifier']} "
+                f"'{target['name']}' generated a DEC subkey on {decision.identifier} "
                 f"that failed proof before locking touch policy "
                 f"{policies['encryption']!r}, so nothing was locked or recorded: "
                 f"{dec_proved['reason']}. Inspect `oct status` before retrying or "
                 "re-provisioning the slot"
             )
     return card.set_touch_policies(
-        decision["identifier"], policies, fingerprints, admin_pin
+        decision.identifier, policies, fingerprints, admin_pin
     )
 
 
 def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
     """Land the key, or adopt/no-op per `_decide`; card writes are destructive."""
     decision = _decide(request)
-    scoped = decision["scoped"]
+    scoped = decision.scoped
     target = request["target"]
 
-    if decision["shape"] == "noop":
+    if isinstance(decision, Noop):
         return {
             "requires": [],
             "actions": [],
-            "summary": f"{target['name']} already landed as {decision['current'].name}",
+            "summary": f"{target['name']} already landed as {decision.current.name}",
         }
 
-    if decision["shape"] == "drifted":
-        raise Refused(
-            f"'{target['name']}' recorded {decision['recorded']['fingerprint']} but "
-            f"{decision['identifier']} now reports a different key; this needs "
-            "investigation, not an apply"
-        )
-
-    if decision["shape"] == "occupied":
-        raise Refused(
-            f"{decision['identifier']} already carries unrecorded material in the slot(s) "
-            f"generating this keyset would write ({', '.join(decision['occupied'])}); "
-            "cryptid will not overwrite what it did not make -- reprovision the applet "
-            "(a declared wipe) first"
-        )
-
-    if decision["shape"] == "adopt":
-        slot = decision["slot"]
+    if isinstance(decision, Adopt):
+        slot = decision.slot
         written = generations.now()
-        with generations.stage(decision["box"], written=written) as staged:
+        with generations.stage(decision.box, written=written) as staged:
             cert_dest = (
                 staged.path / CERT if scoped["recipe"] == GENERATE_ON_CARD else None
             )
@@ -622,7 +604,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 
             if proved["result"] != "proved":
                 raise Refused(
-                    f"'{target['name']}' is on {decision['identifier']} but failed proof, "
+                    f"'{target['name']}' is on {decision.identifier} but failed proof, "
                     f"so it was not adopted: {proved['reason']}"
                 )
 
@@ -636,33 +618,33 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                     "kind": "derived",
                     "summary": (
                         f"adopted the {scoped['purpose']} key already on "
-                        f"{decision['identifier']} as {committed.name}"
+                        f"{decision.identifier} as {committed.name}"
                     ),
                 }
             ],
         }
 
-    if decision["shape"] == "import":
+    if isinstance(decision, Import):
         device = scoped["device"]
         admin_pin = card.read_pin(request, device, "admin")
         slot_key = PURPOSES[scoped["purpose"]].slot_key
 
-        with generations.stage(decision["box"]) as staged:
+        with generations.stage(decision.box) as staged:
             argv = import_command(
-                decision["identifier"],
-                decision["keyfile"],
+                decision.identifier,
+                decision.keyfile,
                 scoped["purpose"],
-                decision["fingerprint"],
+                decision.fingerprint,
             )
             tool.run_fd_paths(argv, {"{admin}": admin_pin})
 
-            observed_after = status(decision["identifier"])
+            observed_after = status(decision.identifier)
             slot = observed_after.get(slot_key) or {}
 
-            if slot.get("fingerprint") != decision["fingerprint"]:
+            if slot.get("fingerprint") != decision.fingerprint:
                 raise Refused(
-                    f"oct admin import ran, but {decision['identifier']} did not report "
-                    f"the expected {scoped['purpose']} key {decision['fingerprint']} "
+                    f"oct admin import ran, but {decision.identifier} did not report "
+                    f"the expected {scoped['purpose']} key {decision.fingerprint} "
                     f"(read back {slot.get('fingerprint') or 'no fingerprint'}); "
                     "nothing was recorded. The slot's key "
                     "material was already imported onto the device -- this cannot be "
@@ -672,7 +654,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
             observed = _prove_then_set_policies(
                 request,
                 decision,
-                {scoped["purpose"]: decision["fingerprint"]},
+                {scoped["purpose"]: decision.fingerprint},
                 admin_pin,
             )
             slot = observed[slot_key]
@@ -687,12 +669,15 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                     "destructive": True,
                     "summary": (
                         f"copied {slot.get('fingerprint')} onto "
-                        f"{decision['identifier']} as {committed.name}"
+                        f"{decision.identifier} as {committed.name}"
                     ),
                 }
             ],
             "observed": {"fingerprint": slot.get("fingerprint")},
         }
+
+    if not isinstance(decision, Generate):
+        assert_never(decision)
 
     device = scoped["device"]
     admin_pin = card.read_pin(request, device, "admin")
@@ -700,34 +685,34 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
 
     slot_key = PURPOSES[scoped["purpose"]].slot_key
 
-    with generations.stage(decision["box"]) as staged:
+    with generations.stage(decision.box) as staged:
         output = staged.path / "generate.pgp"
         argv = generate_command(
-            decision["identifier"],
+            decision.identifier,
             output,
             scoped["userids"],
             scoped["algorithm"],
-            "encryption" in decision["write"].policies,
-            "authentication" in decision["write"].policies,
+            "encryption" in decision.write.policies,
+            "authentication" in decision.write.policies,
         )
         try:
             tool.run_fd_paths(argv, {"{admin}": admin_pin, "{user}": user_pin})
         except Refused as error:
             raise Refused(
-                f"oct admin generate failed on {decision['identifier']}: {error}. "
+                f"oct admin generate failed on {decision.identifier}: {error}. "
                 "Key material on the device may already have changed and cannot be "
                 "undone by cryptid; inspect `oct status` before retrying or reprovisioning"
             ) from error
 
-        observed_after = status(decision["identifier"])
-        policies = decision["write"].policies
+        observed_after = status(decision.identifier)
+        policies = decision.write.policies
         fingerprints = {}
         for purpose in policies:
             slot = observed_after.get(PURPOSES[purpose].slot_key) or {}
             fingerprint = slot.get("fingerprint")
             if not fingerprint:
                 raise Refused(
-                    f"oct admin generate ran, but {decision['identifier']} still reports "
+                    f"oct admin generate ran, but {decision.identifier} still reports "
                     f"no {purpose} key; nothing was recorded. Key material on the "
                     "device may already have changed and cannot be undone by cryptid"
                 )
@@ -751,7 +736,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
         card.write_record(staged.path, slot)
         committed = staged.commit()
 
-    summary = f"generated {slot.get('fingerprint')} on {decision['identifier']} as {committed.name}"
+    summary = f"generated {slot.get('fingerprint')} on {decision.identifier} as {committed.name}"
     action = {"kind": "generative", "destructive": True, "summary": summary}
 
     return {

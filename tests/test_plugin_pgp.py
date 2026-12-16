@@ -3611,7 +3611,7 @@ class Audit3Regressions(LandingFixtures, Plugin):
         request["prior_destructive"] = [f"{LANDING_DEVICE}.openpgp"]
         with self.mock_oct({0: {"decryption_key": landing_slot(new_fp, "Cached")}}):
             decision = plugin_pgp.landing._decide(request)
-        self.assertEqual(decision["shape"], "adopt")
+        self.assertIsInstance(decision, plugin_pgp.landing.Adopt)
 
     def test_generate_on_card_proves_dec_before_locking_irreversible_policy(self):
         self.open_vault()
