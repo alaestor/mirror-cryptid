@@ -2003,6 +2003,14 @@ def landing_schema() -> dict:
     }
 
 
+def wait_phases(answer):
+    return [
+        r["touch"]["phase"].split(" (non-cached")[0]
+        for r in answer["requires"]
+        if isinstance(r, dict) and "touch" in r
+    ]
+
+
 def landing_slot(
     fingerprint="AAAABBBBCCCCDDDDEEEEFFFF0000111122223333", touch_policy="Off"
 ):
@@ -2377,7 +2385,10 @@ class Landing(LandingFixtures, Plugin):
         self.assertEqual(planned, {"requires": [], "actions": []})
         self.assertIn({"pin": f"{LANDING_DEVICE}.openpgp.user"}, proof["requires"])
         self.assertIn({"card-present": LANDING_DEVICE}, proof["requires"])
-        self.assertIn({"touch": 2}, proof["requires"])
+        self.assertEqual(
+            wait_phases(proof),
+            ["OpenPGP public key readback (SIG)", "OpenPGP signing proof (SIG)"],
+        )
         self.assertEqual(applied["actions"], [])
 
     def test_a_populated_slot_with_no_record_is_adopted_without_regenerating(self):
@@ -3302,7 +3313,10 @@ class Audit3Regressions(LandingFixtures, Plugin):
 
         with self.mock_oct({0: {"signature_key": landing_slot(fp, touch_policy="On")}}):
             plan_no_sign = self.run_verb("proof-plan", "alice/primary/yubikey-primary")
-        self.assertIn({"touch": 1}, plan_no_sign["requires"])
+        self.assertEqual(
+            wait_phases(plan_no_sign),
+            ["OpenPGP certification proof (SIG)"],
+        )
 
         oct_calls: list[list[str]] = []
 
@@ -3333,7 +3347,10 @@ class Audit3Regressions(LandingFixtures, Plugin):
         self.manifest = manifest.Manifest(self.schema)
         with self.mock_oct({0: {"signature_key": landing_slot(fp, touch_policy="On")}}):
             plan_can_sign = self.run_verb("proof-plan", "alice/primary/yubikey-primary")
-        self.assertIn({"touch": 2}, plan_can_sign["requires"])
+        self.assertEqual(
+            wait_phases(plan_can_sign),
+            ["OpenPGP certification proof (SIG)", "OpenPGP signing proof (SIG)"],
+        )
 
         oct_calls.clear()
         secrets, _ = plugins.deliver({f"pin:{LANDING_DEVICE}.openpgp.user": b"123456"})
@@ -3603,7 +3620,10 @@ class Audit3Regressions(LandingFixtures, Plugin):
         self.manifest = manifest.Manifest(self.schema)
         with self.mock_oct({0: {}}):
             planned = self.run_verb("plan", "alice/primary/yubikey-primary")
-        self.assertIn({"touch": 2}, planned["requires"])
+        self.assertEqual(
+            wait_phases(planned),
+            ["OpenPGP signing proof (SIG)", "OpenPGP decryption proof (DEC)"],
+        )
         secrets, _ = plugins.deliver(
             {
                 f"pin:{LANDING_DEVICE}.openpgp.admin": b"12345678",

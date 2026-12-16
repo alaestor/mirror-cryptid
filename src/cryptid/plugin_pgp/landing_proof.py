@@ -3,7 +3,7 @@ functional checks."""
 
 import re
 from dataclasses import dataclass
-from enum import Enum, auto
+from enum import Enum
 from pathlib import Path
 from typing import Any, assert_never
 
@@ -23,10 +23,10 @@ from .errors import Refused
 
 
 class Proof(Enum):
-    READBACK = auto()
-    CERTIFY = auto()
-    SIGN = auto()
-    DECRYPT = auto()
+    READBACK = "OpenPGP public key readback (SIG)"
+    CERTIFY = "OpenPGP certification proof (SIG)"
+    SIGN = "OpenPGP signing proof (SIG)"
+    DECRYPT = "OpenPGP decryption proof (DEC)"
 
     @property
     def slot(self) -> str:
@@ -103,12 +103,21 @@ def proof_requirements(
         needs.append({"pin": f"{device}.{APPLET}.admin"})
     if uses or (admin and scoped["recipe"] == GENERATE_ON_CARD):
         needs.append({"pin": f"{device}.{APPLET}.user"})
-    if uses:
-        # One allowance per native operation; an unknown policy may ask for touch,
-        # and a cached policy may satisfy more than one operation.
-        touches = sum(op.policy(observed) != "Off" for op in uses)
-        if touches:
-            needs.append({"touch": touches})
+    for op in uses:
+        policy = op.policy(observed)
+        if interaction.classify_policy(policy) is None:
+            continue
+        phase = op.value
+        if op in (Proof.READBACK, Proof.CERTIFY):
+            phase = _pubkey_phase(phase, policy)
+        needs.append(
+            interaction.Wait(
+                device,
+                phase,
+                policy or "unknown",
+                "observed" if policy else "unobserved",
+            ).requirement()
+        )
     return needs
 
 
@@ -189,7 +198,7 @@ def _prove_live_certification(
     _announce_touch(
         request,
         serial,
-        _pubkey_phase("OpenPGP certification proof (SIG)", touch_policy),
+        _pubkey_phase(Proof.CERTIFY.value, touch_policy),
         touch_policy,
     )
     try:
@@ -220,7 +229,7 @@ def _prove_signature(
     touch_policy: str | None,
 ) -> str | None:
     signature = scratch_path / "sample.sig"
-    _announce_touch(request, serial, "OpenPGP signing proof (SIG)", touch_policy)
+    _announce_touch(request, serial, Proof.SIGN.value, touch_policy)
     try:
         signature.write_text(
             tool.run_fd_paths(
@@ -268,7 +277,7 @@ def _prove_decryption(
                 str(sample),
             )
         )
-        _announce_touch(request, serial, "OpenPGP decryption proof (DEC)", touch_policy)
+        _announce_touch(request, serial, Proof.DECRYPT.value, touch_policy)
         decrypted = tool.run_fd_paths(
             card.decrypt_command(identifier, encrypted), {"{user}": user_pin}
         )
@@ -401,7 +410,7 @@ def landing_proof(
                 _announce_touch(
                     request,
                     scoped["serial"],
-                    _pubkey_phase("OpenPGP public key readback (SIG)", sig_policy),
+                    _pubkey_phase(Proof.READBACK.value, sig_policy),
                     sig_policy,
                 )
                 try:
