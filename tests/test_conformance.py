@@ -92,6 +92,21 @@ class Run(Plugged):
                 (check,) = [c for c in report.checks if c.name == "after-apply"]
                 self.assertEqual(check.status, status)
 
+    def test_deferred_plan_is_not_convergence(self):
+        self.answers()
+        original = plugins.call
+
+        def exchange(verb, *args, **kwargs):
+            if verb == "plan":
+                return {"deferred": "missing input"}
+            return original(verb, *args, **kwargs)
+
+        with patch.object(plugins, "call", side_effect=exchange):
+            report = self.run_report(verbs=("plan", "apply"), converges=True)
+        self.assertEqual(report.verdict, conformance.Status.NONCONFORMANT)
+        (check,) = [c for c in report.checks if c.name == "after-apply"]
+        self.assertIn("deferred", check.detail)
+
     def test_action_free_plan_passes_convergence_check(self):
         self.answers()
         report = self.run_report(verbs=("plan", "apply"), converges=True)

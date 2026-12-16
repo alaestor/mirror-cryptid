@@ -92,6 +92,7 @@ def _requires_actions(
     verb: str,
 ) -> None:
     try:
+        plugins.parse_deferral(verb, "plugin", answered)
         requires = tuple(
             plugins.Requirement.parse(entry) for entry in answered.get("requires", [])
         )
@@ -292,6 +293,8 @@ def _check_one(
                 "probe answered a definite 'exists' for a vault-only target with the "
                 "vault shut; 'null' was expected"
             )
+        if expect_no_actions and answered.get("deferred") is not None:
+            raise Nonconformant("plan deferred after a successful apply")
         if expect_no_actions and answered.get("actions"):
             raise Nonconformant("plan still announces actions after a successful apply")
     except Nonconformant as error:

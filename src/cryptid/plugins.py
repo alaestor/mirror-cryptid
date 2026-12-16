@@ -416,6 +416,19 @@ def steps(target: Target, manifest: Manifest, home: Home) -> tuple[Step, ...]:
         raise PluginError(f"recover {target.name}: {error}") from error
 
 
+def parse_deferral(verb: str, name: str, answered: dict[str, Any]) -> str | None:
+    deferred = answered.get("deferred")
+    if deferred is not None and (
+        verb != "plan"
+        or not isinstance(deferred, str)
+        or not deferred.strip()
+        or answered.get("actions")
+        or answered.get("requires")
+    ):
+        raise PluginError(f"{verb} {name}: invalid deferral")
+    return deferred
+
+
 def ask(
     verb: str,
     target: Target,
@@ -431,15 +444,7 @@ def ask(
         verb, target, manifest, home, secrets or None, promised, prior_destructive
     )
 
-    deferred = answered.get("deferred")
-    if deferred is not None and (
-        verb != "plan"
-        or not isinstance(deferred, str)
-        or not deferred.strip()
-        or answered.get("actions")
-        or answered.get("requires")
-    ):
-        raise PluginError(f"{verb} {target.name}: invalid deferral")
+    deferred = parse_deferral(verb, target.name, answered)
 
     return Answer(
         target=target,
