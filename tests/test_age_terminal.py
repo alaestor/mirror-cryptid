@@ -67,11 +67,17 @@ class CachedPin(unittest.TestCase):
             b"ok",
         )
 
+    def test_negative_diagnostic_does_not_announce_touch(self):
+        self.invoke(
+            "os.write(2, b'No touch required\\n')\nprompt()\n",
+            on_touch=lambda: self.fail("false wait"),
+        )
+
     def test_on_touch_invoked_on_touch_prompt(self):
         touches: list[int] = []
         self.assertEqual(
             self.invoke(
-                "os.write(2, b'Please touch your YubiKey\\n')\nos.write(1, b'ok')\n",
+                "os.write(2, b'Please tou')\nos.write(2, b'ch your YubiKey\\nPlease touch again')\nprompt()\nos.write(1, b'ok')\n",
                 on_touch=lambda: touches.append(1),
             ),
             b"ok",

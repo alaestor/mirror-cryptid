@@ -113,7 +113,10 @@ class Budget:
     def describe(self) -> str:
         if not self.requirements:
             return "nothing"
-        return ", ".join(requirement.describe() for requirement in self.requirements)
+        summary = ", ".join(requirement.describe() for requirement in self.requirements)
+        if self.touches:
+            summary += " (potential touch waits by operation, not a physical count)"
+        return summary
 
 
 @dataclass

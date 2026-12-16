@@ -196,14 +196,25 @@ def _check_public_payload(current: generations.Generation, recorded: dict) -> No
         )
 
 
-def _fido_requirements(scoped: dict[str, Any], *, enrolling: bool = False) -> list[Any]:
-    # OpenSSH handles the FIDO PIN itself. Enrollment requests presence even for
-    # a credential whose later signing operations do not require another touch.
-    needs: list[Any] = ["vault-unlocked", {"card-present": scoped["device"]}]
-    touches = int(enrolling) + int(scoped["touch_required"])
+def fido_requirements(
+    device: str, touch_required: bool, *, enrolling: bool = False
+) -> list[Any]:
+    needs: list[Any] = [{"card-present": device}]
+    touches = int(enrolling) + int(touch_required)
     if touches:
         needs.append({"touch": touches})
     return needs
+
+
+def _fido_requirements(scoped: dict[str, Any], *, enrolling: bool = False) -> list[Any]:
+    # OpenSSH handles the FIDO PIN itself. Enrollment requests presence even for
+    # a credential whose later signing operations do not require another touch.
+    return [
+        "vault-unlocked",
+        *fido_requirements(
+            scoped["device"], scoped["touch_required"], enrolling=enrolling
+        ),
+    ]
 
 
 def _has_pending(home: Home, name: str) -> bool:

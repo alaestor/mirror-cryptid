@@ -10,6 +10,7 @@ from ..manual import Command, Step, generation_listing
 from . import binding, scope, sign, tool
 from .constants import PUBLIC
 from .errors import NotReady, Refused
+from .landing import fido_requirements
 
 
 def member_names(members: list[dict[str, Any]]) -> list[str]:
@@ -161,17 +162,14 @@ def group_requirements(request: dict[str, Any], *, proof: bool = False) -> list[
         ["vault-unlocked"] if gated or attributes["class"] == "secret" else []
     )
     if gated:
-        schema = request["schema"]
-        for member in member_names(attributes["members"]):
-            producer = artifact.generated_landing(
-                schema, artifact.credential_name(member)
+        members = member_names(attributes["members"])
+        for landing in _fido_member_landings(request, members).values():
+            needs.extend(
+                fido_requirements(
+                    landing["device"],
+                    landing.get("config", {}).get("touchRequired", True),
+                )
             )
-            if producer:
-                landing = schema["landings"][producer]
-                if landing.get("device"):
-                    needs.append({"card-present": landing["device"]})
-                if landing.get("config", {}).get("touchRequired", True):
-                    needs.append({"touch": 1})
     return needs
 
 

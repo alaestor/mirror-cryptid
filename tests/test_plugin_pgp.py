@@ -3585,6 +3585,9 @@ class Audit3Regressions(LandingFixtures, Plugin):
         sibling = self.schema["landings"]["alice/card-decrypt/yubikey-primary"]
         sibling["config"] = {"touchPolicy": "Fixed", "allowIrreversible": True}
         self.manifest = manifest.Manifest(self.schema)
+        with self.mock_oct({0: {}}):
+            planned = self.run_verb("plan", "alice/primary/yubikey-primary")
+        self.assertIn({"touch": 2}, planned["requires"])
         secrets, _ = plugins.deliver(
             {
                 f"pin:{LANDING_DEVICE}.openpgp.admin": b"12345678",

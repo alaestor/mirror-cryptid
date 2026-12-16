@@ -59,6 +59,29 @@ class GroupRequirements(unittest.TestCase):
             },
         )
 
+    def test_fido_group_counts_each_challenge_even_on_one_device(self):
+        schema = ssh_fixture.group_schema(gated=True)
+        schema["landings"] = {}
+        for member in ssh_fixture.GROUP_MEMBERS:
+            schema["landings"][f"{member}/token"] = {
+                "credential": member,
+                "device": "token",
+                "recipe": "generate-on-card",
+                "config": {"touchRequired": False},
+            }
+        request = {
+            "schema": schema,
+            "target": {"attributes": schema["groups"]["builders"]},
+        }
+        for count in range(3):
+            for index, landing in enumerate(schema["landings"].values()):
+                landing["config"]["touchRequired"] = index < count
+            needs = plugin_ssh.group.group_requirements(request, proof=True)
+            self.assertEqual(
+                [r["touch"] for r in needs if isinstance(r, dict) and "touch" in r],
+                [1] * count,
+            )
+
     def test_core_requires_an_explicit_open_before_proving_a_group(self):
         for fixture, module, group in (
             (age_fixture, plugin_age, "recipients"),
@@ -165,7 +188,14 @@ class GroupRequirements(unittest.TestCase):
                 requirements = module.verbs.plan(request)["requires"]
                 self.assertIn("vault-unlocked", requirements)
                 self.assertIn({"card-present": "token"}, requirements)
-                self.assertIn({"touch": 1}, requirements)
+                self.assertEqual(
+                    [
+                        r["touch"]
+                        for r in requirements
+                        if isinstance(r, dict) and "touch" in r
+                    ],
+                    [1],
+                )
                 if module is plugin_age:
                     self.assertIn({"pin": "token.piv.pin"}, requirements)
 

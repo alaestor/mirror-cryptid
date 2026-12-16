@@ -21,7 +21,11 @@ from .errors import Refused
 
 
 def proof_requirements(
-    scoped: dict[str, Any], observed: dict[str, Any], *, admin: bool = False
+    scoped: dict[str, Any],
+    observed: dict[str, Any],
+    *,
+    admin: bool = False,
+    prove_dec: bool = False,
 ) -> list[Any]:
     """Disclose authentication and possible physical presence for native operations."""
     device, purpose = scoped["device"], scoped["purpose"]
@@ -43,6 +47,9 @@ def proof_requirements(
                 uses.append("signature_key")
         elif purpose != "authentication":
             uses.append(PURPOSES[purpose].slot_key)
+
+    if prove_dec:
+        uses.append(PURPOSES["encryption"].slot_key)
 
     needs: list[Any] = []
     if admin or uses:

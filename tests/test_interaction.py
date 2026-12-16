@@ -447,7 +447,11 @@ class PluginTouchOrdering(unittest.TestCase):
             "pin_policy": "once",
             "touch_policy": "always",
         }
+        from yubikit.piv import PIN_POLICY, TOUCH_POLICY
+
         fake_session = MagicMock()
+        fake_session.get_slot_metadata.return_value.pin_policy = PIN_POLICY.ONCE
+        fake_session.get_slot_metadata.return_value.touch_policy = TOUCH_POLICY.ALWAYS
         with _ProgressCapture() as cap:
             request = {"target": {"name": "alice/ca/yk"}, "progress": cap.fd}
 
@@ -574,7 +578,7 @@ class PluginTouchOrdering(unittest.TestCase):
         self.assertIn("33205814", events[1][1])
         self.assertIn("applet: fido2", events[1][1])
 
-    def test_age_terminal_triggers_on_touch_once_without_leaking_pin(self):
+    def test_age_terminal_distinguishes_touch_and_pin_prompts(self):
         # Verify the regex matches age-plugin-yubikey touch notices cleanly.
         self.assertIsNotNone(
             age_terminal._TOUCH_PROMPT.search(

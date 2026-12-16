@@ -415,12 +415,12 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     ]
     if _needs_pin_for_apply(scoped):
         requires.append({"pin": f"{device}.{APPLET}.pin"})
-    if scoped["identity_type"] == "tag" and scoped["touch_policy"] == "always":
+    if scoped["identity_type"] == "tag" and scoped["touch_policy"] != "never":
+        # Cached presence may expire between these operations.
         # Self-signed certificate generation signs once on card and the post-generation proof decrypts.
         requires.append({"touch": 2})
     elif scoped["touch_policy"] != "never":
-        # `tagpq` uses an unsigned RFC 9925 certificate (0 touches) + 1 proof touch;
-        # `tag` with cached touch reuses the cert touch for proof.
+        # `tagpq` uses an unsigned RFC 9925 certificate (0 touches) + 1 proof touch.
         requires.append({"touch": 1})
     kind_label = (
         "ML-KEM-768 + P-256 (tagpq)"

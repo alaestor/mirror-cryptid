@@ -17,7 +17,9 @@ from .errors import Refused
 _PIN_PROMPT = re.compile(
     rb"Enter PIN for YubiKey with serial (?:\xe2\x81\xa8)?([0-9]+)(?:\xe2\x81\xa9)?(?: |:)"
 )
-_TOUCH_PROMPT = re.compile(rb"(?:please\s+)?touch\b", re.IGNORECASE)
+_TOUCH_PROMPT = re.compile(
+    rb"\bplease\s+touch\b|\btouch\s+(?:your|the)\s+yubikey\b", re.IGNORECASE
+)
 
 
 def _write_all(fd: int, data: bytes) -> None:

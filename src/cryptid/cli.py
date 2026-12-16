@@ -843,6 +843,8 @@ def run_proof(home: Home, targets: list[str], *, verbose: bool = False) -> int:
                 "must not plan actions or replacement PINs"
             )
     budget = session.Budget.of(answers)
+    if verbose:
+        print(f"proof requires {budget.describe()}", flush=True)
 
     was_open = home.vault_is_open
 

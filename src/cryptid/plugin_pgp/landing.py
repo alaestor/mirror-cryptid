@@ -397,6 +397,14 @@ def landing_proof(
     )
 
 
+def _requires_dec_proof(decision: dict[str, Any]) -> bool:
+    return (
+        decision["include_dec"]
+        and decision["touch_policies"].get("encryption")
+        in card.IRREVERSIBLE_TOUCH_POLICIES
+    )
+
+
 def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
     """What `apply` would do, from the same read-only decision `apply` makes."""
     scoped = check_landing_scope(request["target"], request["schema"])
@@ -526,7 +534,10 @@ def landing_plan(request: dict[str, Any]) -> dict[str, Any]:
 
     return {
         "requires": _landing_proof_mod.proof_requirements(
-            scoped, decision["observed"], admin=True
+            scoped,
+            decision["observed"],
+            admin=True,
+            prove_dec=_requires_dec_proof(decision),
         ),
         "actions": [action],
     }
@@ -712,10 +723,7 @@ def landing_apply(request: dict[str, Any]) -> dict[str, Any]:
                 "missed touch caused the failure before retrying or re-provisioning the slot"
             )
 
-        if (
-            decision["include_dec"]
-            and policies.get("encryption") in card.IRREVERSIBLE_TOUCH_POLICIES
-        ):
+        if _requires_dec_proof(decision):
             dec_proved = _landing_proof_mod.prove_generated_dec(
                 request,
                 serial=scoped["serial"],
